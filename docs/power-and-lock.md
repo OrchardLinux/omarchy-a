@@ -29,6 +29,12 @@ orchard `docs/bring-up/suspend.md`); this model decides when.
 8. A board without suspend behaves the same, minus sleep.
 9. Being plugged in lights the screen, as on any tablet, asleep or awake. Being
    unplugged wakes the kernel (orchard) but stays dark and sleeps again.
+10. An empty battery puts the tablet to sleep and keeps it there: never a
+    power-off, which would start iOS on the next boot. UPower suspends at
+    its 2 % level (`/etc/UPower/UPower.conf.d/60-omarchy-a.conf`); while the
+    battery is at that level and discharging, Power and Home leave a dark
+    tablet dark, so it does not light only to sleep again 25 s later. A
+    charger that charges wakes it.
 
 ## Login: the session starts locked
 

@@ -11,6 +11,15 @@ releasing, rename that section to the version (`## [0.3.0] - YYYY-MM-DD`). The
 release workflow uses that section as the GitHub release notes and fails if it
 is missing or empty.
 
+## Unreleased
+
+### Desktop
+
+- An empty battery puts the tablet to sleep and keeps it asleep until a
+  charger charges it, instead of waking on every press only to sleep again
+  25 seconds later, which made the screen go dark long before the
+  auto-lock. It never powers off, which would start iOS on the next boot.
+
 ## [0.4.0] - 2026-11-29
 
 Built on orchard 0.3.13.
