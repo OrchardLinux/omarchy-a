@@ -5,3 +5,6 @@ name = "omarchy-a"
 [release]
 build = "tools/build.py"
 selects-platform = true  # tools/build.py takes --platform NAME ... or --platform all
+# orchard's parts the release takes, handed to tools/build.py as --inputs FILE
+# (orchard docs/distribution-contract.md); 32-bit releases take the loaders and m1n1's 32-bit build.
+inputs = ["kernel", "m1n1", "pongo", "tools", "cascadia", "m1n1-armv7"]

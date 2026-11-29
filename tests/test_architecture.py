@@ -118,7 +118,7 @@ class ArchitectureSelectionTests(unittest.TestCase):
             (orchard / 'src/orchard').mkdir(parents=True)
             platform(orchard, 'apple-16k', 'arm64')
             platform(orchard, 'apple-armv7', 'arm')
-            calls, keys, inputs = [], {}, []
+            calls, keys = [], {}
             tools = root / 'arm'
             tools.mkdir()
             for name in ('busybox', 'dropbear', 'dropbearkey'):
@@ -130,26 +130,25 @@ class ArchitectureSelectionTests(unittest.TestCase):
                 keys[name] = extra
                 return target, 'f' * 64
 
-            def command(module, *args):
-                if module == 'orchard.inputs':
-                    inputs.append(args)
-                    path = Path(args[args.index('--output') + 1])
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(json.dumps({'platforms': {'apple-armv7': {'boards': {'p105': 's5l8942x-p105'}}},
-                                                'shared': {'tools': {name: str(tools / name) for name in
-                                                                     ('busybox', 'dropbear', 'dropbearkey')}}}))
+            # orchard's parts, handed over as orchard build does.
+            handed = root / 'inputs.json'
+            handed.write_text(json.dumps({'architecture': 'arm',
+                                          'platforms': {'apple-armv7': {'boards': {'p105': 's5l8942x-p105'}}},
+                                          'shared': {'tools': {name: str(tools / name) for name in
+                                                               ('busybox', 'dropbear', 'dropbearkey')}}}))
 
             argv = ['build', '--version', 'test', '--output', str(root / 'release'),
-                    '--orchard', str(orchard), '--platform', 'apple-armv7']
+                    '--orchard', str(orchard), '--platform', 'apple-armv7', '--inputs', str(handed)]
             with patch.dict(os.environ, dict(os.environ)), patch.object(sys, 'argv', argv), patch.object(entry, 'PROJECT', root), \
-                    patch.object(entry, 'component', component), patch.object(entry, 'orchard_command', command), \
+                    patch.object(entry, 'component', component), \
                     patch.object(entry, 'builder_key', side_effect=lambda image: 'id:' + (image or '')), \
                     patch.object(entry, 'package_version', return_value='0.3.1'), \
                     patch.object(entry, 'fetch_recipe', side_effect=lambda path: (path.mkdir(parents=True),
                                                                                  (path / 'PKGBUILD').write_text('r'))), \
                     patch.object(entry, 'run', side_effect=lambda *args: calls.append(tuple(map(str, args)))):
                 entry.main()
-            self.assertEqual(inputs[0][-2:], ('--platform', 'apple-armv7'))
+            release = next(call for call in calls if 'release.build' in call)
+            self.assertEqual(release[release.index('--inputs') + 1], str(handed.resolve()))
             # The package is keyed by the recipe and the version too.
             self.assertIn('0.3.1', keys['package'])
             for name in ('package', 'base'):
