@@ -7,13 +7,15 @@ An experimental, [Omarchy](https://omarchy.org/)-inspired desktop for Apple A-se
 You need a Mac or Linux computer, a USB cable, and a [compatible device](https://github.com/OrchardLinux/orchard/blob/main/docs/compatibility.md) (iPad Air 2, iPad 5–7, iPhone 7–X) on iOS or iPadOS 15 or later.
 
 1. **Back up your device.**
-2. **Connect it** to the computer while it runs iOS or iPadOS. Unlock it and tap **Trust**.
-3. **Install:**
+2. **Get the installer.** On your computer, run:
    ```sh
-   curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/latest/download/install.sh | sh
+   curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/installer/install.sh | sh
    ```
-   The installer makes room for Linux (at least 9 GB, your apps and data stay), guides the few seconds of buttons that put the device in DFU mode, and installs.
-4. **After a restart**, start it again from your computer: connect the device and run `orchard launch`.
+   It installs and opens **Install Omarchy A**.
+3. **Connect your device** while it runs iOS or iPadOS. Unlock it and tap **Trust**. The installer takes it from there: it makes room for Linux (at least 9 GB; your apps and data stay), guides the few seconds of buttons that put the device in DFU mode, and installs.
+4. **After a restart**, start it again from your computer: open **Orchard** and connect the device.
+
+Prefer the terminal, or no display on that computer? `curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/installer/install.sh | sh -s -- --cli` runs the same steps there, and `orchard launch` starts the system again.
 
 Update from the device with **Update > Omarchy** in the menu. To get every merged change as it lands instead of waiting for a release, run `omarchy-channel nightly` in a terminal on the device; `omarchy-channel stable` goes back. The Linux storage is not encrypted. For problems, see [Troubleshooting](docs/troubleshooting.md).
 
