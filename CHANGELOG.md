@@ -15,9 +15,10 @@ is missing or empty.
 
 ### Desktop
 
-- An empty battery turns the tablet off, as iOS does, instead of putting it
-  to sleep again 25 seconds after every wake, which made the screen go dark
-  long before the auto-lock.
+- An empty battery puts the tablet to sleep and keeps it asleep until a
+  charger charges it, instead of waking on every press only to sleep again
+  25 seconds later, which made the screen go dark long before the
+  auto-lock. It never powers off, which would start iOS on the next boot.
 
 ## [0.4.0] - 2026-11-29
 

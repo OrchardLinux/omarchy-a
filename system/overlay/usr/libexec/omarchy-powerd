@@ -74,6 +74,11 @@ class Machine:
         self.no_suspend = False
         self.hold_release = False
         self.aborts = 0
+        # The battery is empty and nothing charges it (battery_empty()):
+        # Power and Home leave a dark tablet dark, so it sleeps until a
+        # charger brings it back ('wake' from plugging in; the session's
+        # wake requests are held back too), never lit to sleep again at once.
+        self.empty = False
 
     def _darken(self):
         self.lock_ok = self.settle_due = self.no_suspend = self.playing = False
@@ -162,6 +167,8 @@ class Machine:
         return []
 
     def _settling(self, event):
+        if event in ('power', 'home') and self.empty:
+            return []
         if event in ('power', 'home', 'wake'):
             return self._light('cancel-settle')
         if event == 'settle':
@@ -181,6 +188,8 @@ class Machine:
         return []
 
     def _dark(self, event):
+        if event in ('power', 'home') and self.empty:
+            return []
         if event in ('power', 'home', 'wake'):
             return self._light()
         if event == 'lock-ok':
@@ -198,6 +207,9 @@ class Machine:
         return []
 
     def _suspending(self, event):
+        if event in ('power', 'home') and self.empty:
+            # The press woke the kernel; sleep-ended settles it again.
+            return []
         if event in ('power', 'home', 'wake'):
             # The kernel aborts or ends the sleep for this press (wakeup_count).
             return self._light('cancel-suspend')
@@ -233,6 +245,26 @@ class Machine:
 
 def log(message):
     print(message, flush=True)
+
+
+POWER_SUPPLIES = Path('/sys/class/power_supply')
+# UPower's PercentageAction: where it puts the tablet to sleep.
+EMPTY_PERCENT = 2
+
+
+def battery_empty(supplies=POWER_SUPPLIES):
+    """Whether a battery is at UPower's action level and nothing charges it."""
+    for supply in supplies.glob('*'):
+        try:
+            if (supply / 'type').read_text().strip() != 'Battery':
+                continue
+            if (supply / 'status').read_text().strip() != 'Discharging':
+                continue
+            if int((supply / 'capacity').read_text()) <= EMPTY_PERCENT:
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def parse_supply_uevent(message):
@@ -746,6 +778,10 @@ class Daemon:
     # --- the machine --------------------------------------------------------
     def feed(self, event, when=None):
         before = self.machine.state
+        if event in ('power', 'home'):
+            self.machine.empty = battery_empty()
+            if self.machine.empty and before != ON:
+                log(f'{event}: the battery is empty and not charging: stays asleep')
         when = time.monotonic() if when is None else when
         self.key_time = when
         actions = self.machine.handle(event)
@@ -1083,6 +1119,10 @@ class Daemon:
                     connection.sendall(b'ok\n')
                 elif request == 'undim':
                     self.undim()
+                    connection.sendall(b'ok\n')
+                elif request == 'wake' and self.machine.state != ON and battery_empty():
+                    # A touch on the dark screen of an empty tablet: it stays
+                    # asleep, as for Power and Home. Plugging in still wakes.
                     connection.sendall(b'ok\n')
                 elif request in ('idle', 'wake', 'lock'):
                     self.feed(request)
