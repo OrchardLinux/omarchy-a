@@ -48,6 +48,12 @@ class MenuShutdownTests(unittest.TestCase):
         command.write_text('#!/bin/sh\n' + body)
         command.chmod(0o755)
 
+    @staticmethod
+    def without_osd(calls):
+        # The reboot and shutdown OSD comes from a background job, so it can
+        # land anywhere among the other calls.
+        return [call for call in calls if not call.startswith('omarchy-osd ')]
+
     def run_action(self, action, **extra):
         self.log.write_text('')
         env = {**os.environ, 'PATH': str(self.root), 'CALL_LOG': str(self.log), **extra}
@@ -90,19 +96,20 @@ class MenuShutdownTests(unittest.TestCase):
     def test_reboot_requests_normal_system_reboot(self):
         result, calls = self.run_action(menu_action('reboot'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[-1], 'systemctl reboot --no-wall')
+        self.assertEqual(self.without_osd(calls)[-1], 'systemctl reboot --no-wall')
 
     def test_shutdown_requests_normal_system_poweroff(self):
         result, calls = self.run_action(menu_action('shutdown'))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any(call.startswith('systemd-inhibit ') for call in calls), calls)
-        self.assertEqual(calls[-1], 'systemctl poweroff --no-wall')
+        self.assertEqual(self.without_osd(calls)[-1], 'systemctl poweroff --no-wall')
 
     def test_failure_is_notified_and_returned(self):
         for name, verb in (('logout', 'labwc --exit'), ('reboot', 'systemctl reboot --no-wall'),
                            ('shutdown', 'systemctl poweroff --no-wall')):
             with self.subTest(name):
                 result, calls = self.run_action(menu_action(name), TEST_STATUS='1')
+                calls = self.without_osd(calls)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(calls[-2], verb)
                 self.assertTrue(calls[-1].startswith('omarchy-notification-send -u critical system.'), calls)
