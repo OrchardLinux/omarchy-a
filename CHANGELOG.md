@@ -11,6 +11,35 @@ releasing, rename that section to the version (`## [0.3.0] - YYYY-MM-DD`). The
 release workflow uses that section as the GitHub release notes and fails if it
 is missing or empty.
 
+## [0.4.0] - 2026-11-29
+
+Built on orchard 0.3.13.
+
+### Install
+
+- The graphical installer is the way to install now. One command on a Mac or
+  a Linux computer installs "Install Omarchy A" and opens it; connect the
+  device while it runs iOS or iPadOS, and the installer makes room for Linux,
+  guides you into DFU mode and installs. No separate palera1n or Resize APFS
+  steps. The command-line installer stays available with `--cli`.
+
+### Devices
+
+- From orchard 0.3.13: the iPhone XR installs (the boot loader no longer
+  resets it into iOS); the iPad Air's microphones record; Wi-Fi on the iPad
+  Air and iPad mini 2 and 3 starts again after a restart without a reboot;
+  the iPod touch 6 wakes from sleep on an alarm; rotation on the iPad Air
+  (Cellular); faster startup; and installing on a device whose iOS was
+  removed by hand.
+
+### Desktop
+
+- Faster and lighter on 2 GB devices: a passing GPU check is remembered across
+  restarts, the rotation, light-sensor and USB-disk helpers don't stay running
+  on devices without that hardware, memory settings and Firefox defaults suit
+  2 GB, and the lock screen's clock wakes once a minute instead of every
+  second. By tcballard.
+
 ## [0.3.9] - 2026-11-29
 
 Built on orchard 0.3.12.
