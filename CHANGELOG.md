@@ -11,7 +11,14 @@ releasing, rename that section to the version (`## [0.3.0] - YYYY-MM-DD`). The
 release workflow uses that section as the GitHub release notes and fails if it
 is missing or empty.
 
-## Unreleased
+## [0.4.1] - 2026-11-30
+
+Built on orchard 0.3.14.
+
+### Install
+
+- Installs finish again: with 0.4.0 every install stopped at its finishing
+  step (orchard 0.3.14).
 
 ### Desktop
 
