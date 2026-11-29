@@ -7,16 +7,13 @@ An experimental, [Omarchy](https://omarchy.org/)-inspired desktop for Apple A-se
 You need a Mac or Linux computer, a USB cable, and a [compatible device](https://github.com/OrchardLinux/orchard/blob/main/docs/compatibility.md) (iPad Air 2, iPad 5–7, iPhone 7–X) on iOS or iPadOS 15 or later.
 
 1. **Back up your device.**
-2. **Make room for Linux (at least 9 GB):**
-   - Install [palera1n 3.0 beta 3](https://github.com/palera1n/palera1n/releases/tag/v3.0.0-beta.3). On a Mac, run `export RA1N_CLI=1 PALERA1N=/Applications/palera1n.app/Contents/MacOS/palera1n` before the next step.
-   - Download and unzip [Resize APFS](https://github.com/OrchardLinux/resize-apfs/releases/latest), then run `./resize-apfs boot` in its folder and follow the prompts.
-   - When the device has started, open the **Resize APFS** app, choose **Adjust size**, and wait for **Completed and verified**.
-3. **Put the device in [DFU mode](https://support.apple.com/en-us/108900)**; the screen stays black.
-4. **Install:**
+2. **Connect it** to the computer while it runs iOS or iPadOS. Unlock it and tap **Trust**.
+3. **Install:**
    ```sh
    curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/latest/download/install.sh | sh
    ```
-5. **After a restart**, start it again from your computer: DFU mode, then `orchard launch`.
+   The installer makes room for Linux (at least 9 GB, your apps and data stay), guides the few seconds of buttons that put the device in DFU mode, and installs.
+4. **After a restart**, start it again from your computer: connect the device and run `orchard launch`.
 
 Update from the device with **Update > Omarchy** in the menu. To get every merged change as it lands instead of waiting for a release, run `omarchy-channel nightly` in a terminal on the device; `omarchy-channel stable` goes back. The Linux storage is not encrypted. For problems, see [Troubleshooting](docs/troubleshooting.md).
 
