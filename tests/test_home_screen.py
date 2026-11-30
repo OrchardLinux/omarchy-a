@@ -106,10 +106,22 @@ class HomePlugin(unittest.TestCase):
     def test_weather_and_the_calendar_can_be_hosted_on_today(self):
         for name in ('weather', 'clock'):
             panel = (SHELL / 'plugins/panels' / name / 'Panel.qml').read_text()
-            self.assertIn('readonly property Component pageContent: panel.content', panel, name)
+            # Each gives Today its own small card; the popup is unchanged.
+            self.assertIn('readonly property Component pageContent: Component {', panel, name)
             self.assertIn('open: root.popupOpen', panel, name)
         weather = (SHELL / 'plugins/panels/weather/Panel.qml').read_text()
         self.assertIn('target: root.hosted ? "" : root.ipcTarget', weather)
+
+    def test_weather_and_the_calendar_cards_show_the_forecast_and_month(self):
+        weather = (SHELL / 'plugins/panels/weather/Panel.qml').read_text()
+        self.assertIn('model: root.forecastDays', weather)
+        clock = (SHELL / 'plugins/panels/clock/Panel.qml').read_text()
+        self.assertIn('Model.monthGrid(root.today.getFullYear(), root.today.getMonth()', clock)
+
+    def test_today_has_no_dock_and_scrolls_to_the_bottom(self):
+        home = (SHELL / 'plugins/home/Home.qml').read_text()
+        self.assertIn('opacity: 1 - home.todayAmount', home)
+        self.assertIn('HomeModel.rowsFor(home.appAreaHeight', home)
 
 
 if __name__ == '__main__':

@@ -89,9 +89,10 @@ Item {
   // The page left of the home page, as a phone's Today view: built-in panels
   // (Agents, Weather, the calendar), live. Each is hosted the way the control
   // center hosts its modules' pages: an instance of the panel's Panel.qml
-  // whose bar is this stand-in, its popup never shown, its content
-  // (pageContent) drawn on the page as a card. Nothing is copied, so each
-  // follows the panel's own changes.
+  // whose bar is this stand-in, its popup never shown, its pageContent (the
+  // popup's content, or a card the panel draws for a narrow page) shown on
+  // the page as a card. Nothing is copied, so each follows the panel's own
+  // changes.
   // Shown (timers running, data fresh) only while Today is on screen.
   property bool todayShown: false
   onTodayShownChanged: {
@@ -270,7 +271,14 @@ Item {
       required property var modelData
 
       readonly property real cellWidth: Math.floor(width / root.columns)
-      readonly property int perPage: HomeModel.rowsFor(pages.height, root.cellHeight, root.rowSpacing, root.pageTopMargin) * root.columns
+      // The pages run to the bottom edge, so Today's cards can scroll the
+      // whole height; app icons keep to the room above the dots and dock.
+      readonly property real appAreaHeight: Math.max(0, dots.y - pages.y)
+      // 1 on Today, 0 a page away: the dock and dots fade out as Today
+      // comes in, as they are no use there.
+      readonly property real todayAmount: root.hasToday && pages.width > 0
+        ? Math.max(0, Math.min(1, 1 - (pages.contentX - pages.originX) / pages.width)) : 0
+      readonly property int perPage: HomeModel.rowsFor(home.appAreaHeight, root.cellHeight, root.rowSpacing, root.pageTopMargin) * root.columns
       // The app pages: the user's, or every loose app cut to size.
       readonly property var appPages: {
         if (root.pageIds) {
@@ -321,7 +329,7 @@ Item {
         anchors.topMargin: home.topInset
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: dots.top
+        anchors.bottom: parent.bottom
         orientation: ListView.Horizontal
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
@@ -367,12 +375,14 @@ Item {
             onDoubleTapped: root.openWallpapers()
           }
 
-          // Today: a scrolling stack of cards, each drawn as its panel's
-          // popup is and as tall as its content, in home.today's order.
+          // Today: a scrolling stack of cards, each its panel's pageContent
+          // and as tall as its content, in home.today's order.
           Flickable {
             visible: page.today
             anchors.fill: parent
             anchors.margins: 10
+            // Clear of the bottom edge, where labwc's swipe starts.
+            anchors.bottomMargin: 18
             contentHeight: todayColumn.height
             boundsBehavior: Flickable.StopAtBounds
             clip: true
@@ -387,7 +397,7 @@ Item {
                   required property string modelData
                   readonly property var content: root.todayContents[modelData] || null
                   width: todayColumn.width
-                  height: cardContent.item ? Math.min(cardContent.item.implicitHeight + 16, pages.height - 20) : 60
+                  height: cardContent.item ? Math.min(cardContent.item.implicitHeight + 16, pages.height - 28) : 60
                   radius: Style.cornerRadius
                   color: Commons.Color.popups.background
                   border.color: Commons.Color.popups.border
@@ -429,7 +439,7 @@ Item {
         id: searchPill
         visible: !(root.hasToday && pages.currentIndex === 0)
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: dots.visible ? dots.top : dock.top
+        anchors.bottom: pages.count > 1 ? dots.top : dock.top
         anchors.bottomMargin: 10
         width: 108
         height: 30
@@ -457,7 +467,8 @@ Item {
 
       Row {
         id: dots
-        visible: pages.count > 1
+        visible: pages.count > 1 && opacity > 0
+        opacity: 1 - home.todayAmount
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dock.top
         anchors.bottomMargin: 10
@@ -478,7 +489,8 @@ Item {
 
       Rectangle {
         id: dock
-        visible: root.dockEntries.length > 0
+        visible: root.dockEntries.length > 0 && opacity > 0
+        opacity: 1 - home.todayAmount
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -486,7 +498,9 @@ Item {
         anchors.rightMargin: 10
         // Clear of the bottom edge, where labwc's swipe starts.
         anchors.bottomMargin: 18
-        height: visible ? root.iconSize + 24 : 0
+        // Its room is kept while it fades out on Today: the app pages are
+        // sized above it.
+        height: root.dockEntries.length > 0 ? root.iconSize + 24 : 0
         radius: 18
         color: Qt.rgba(0, 0, 0, 0.45)
 
