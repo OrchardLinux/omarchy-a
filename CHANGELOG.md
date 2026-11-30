@@ -13,6 +13,11 @@ is missing or empty.
 
 ## Unreleased
 
+### Releases
+
+- Release notes and the README describe Omarchy A as the full desktop it
+  is, without the old "experimental" footer.
+
 ## [0.4.2] - 2026-11-30
 
 Built on orchard 0.3.16.
