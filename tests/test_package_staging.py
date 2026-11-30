@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from package_tree import INSTALL, PROJECT, mode, tree
+from package_tree import INSTALL, PROJECT, inputs, mode, tree
 
 HERE = PROJECT / 'desktop'
 
@@ -22,6 +22,21 @@ class PackageStagingTests(unittest.TestCase):
                 self.assertEqual(mode(directory), expected, directory)
         # The package writes into no home: the tablet user's defaults are /etc/skel's.
         self.assertFalse((target / 'home').exists())
+
+    def test_the_pinned_omarchy_version_ships_for_omafox(self):
+        # Omafox needs `omarchy version` to read Quattro (4) or newer.
+        self.assertEqual((tree() / 'usr/share/omarchy/version').read_text(), '4.0.0.alpha\n')
+
+    def test_a_missing_upstream_version_stops_the_install(self):
+        with tempfile.TemporaryDirectory(prefix='omarchy-a-noversion-') as directory:
+            base = Path(directory)
+            build, upstream, wheel = inputs(base)
+            (upstream / 'version').unlink()
+            result = subprocess.run(['bash', str(INSTALL), str(base / 'root'), str(build), str(upstream), str(wheel)],
+                                    capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing input', result.stderr)
+        self.assertIn('version', result.stderr)
 
     def test_upstream_commands_ship_except_the_held_ones(self):
         target = tree()

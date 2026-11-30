@@ -54,6 +54,7 @@ def inputs(base):
         (upstream / 'bin' / name).write_text('#!/bin/bash\necho upstream\n')
     (upstream / 'default/hypr/toggles').mkdir(parents=True)
     (upstream / 'default/hypr/toggles/bar-glassy.lua').write_text('-- glassy\n')
+    (upstream / 'version').write_text('4.0.0.alpha\n')
     (upstream / 'applications').mkdir()
     (upstream / 'applications/foot.desktop').write_text('[Desktop Entry]\nName=Terminal\n')
     (wheel / 'dbus_next/aio').mkdir(parents=True)

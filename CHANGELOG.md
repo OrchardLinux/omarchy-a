@@ -16,6 +16,8 @@ next patch version by itself.
 
 ### Desktop
 
+- The desktop starts again on a fresh install (since 0.4.2 the session could
+  end at login).
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
