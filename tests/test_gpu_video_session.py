@@ -25,9 +25,8 @@ def detection():
 
 
 class Session(unittest.TestCase):
-    def run_session(self, devices, icd=True, probe=PASS, ticks=None, compatible=None):
-        """devices: {sysfs class path: (device path, driver name)}; probe: the probe's shell text, None for no probe;
-        compatible: {device path: device-tree compatible string} for of_node."""
+    def run_session(self, devices, icd=True, probe=PASS, ticks=None):
+        """devices: {sysfs class path: (device path, driver name)}; probe: the probe's shell text, None for no probe."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, (device, driver) in devices.items():
@@ -38,9 +37,6 @@ class Session(unittest.TestCase):
                 if not (target / 'driver').exists():
                     (target / 'driver').symlink_to(target / 'driver-dir' / driver)
                 (node / 'device').symlink_to(target)
-            for device, value in (compatible or {}).items():
-                (root / 'sys/devices' / device / 'of_node').mkdir(parents=True, exist_ok=True)
-                (root / 'sys/devices' / device / 'of_node/compatible').write_bytes(value.encode() + b'\0')
             if probe is not None:
                 (root / 'gpu-probe').write_text('#!/bin/sh\necho "$@" > "$FAKE/probe-args"\n'
                                                 'env > "$FAKE/probe-env"\n' + probe + '\n')
@@ -120,16 +116,11 @@ class Session(unittest.TestCase):
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
 
-    def test_gtk_draws_with_vulkan_on_the_a7(self):
-        # The A7's driver offers LINEAR dma-bufs only, so GTK would take its GL renderer, which draws WebKit
-        # pages blank there: the A7's GPU desktop names GTK's Vulkan renderer.
-        env = self.run_session(self.GPU, compatible={'soc/gpu': 'apple,s5l8960x-gpu'})
-        self.assertEqual(env['GSK_RENDERER'], 'vulkan')
-        # Another GPU keeps GTK's own choice, and so does the A7's software desktop.
-        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU, compatible={'soc/gpu': 'apple,t7000-gpu'}))
-        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU))
-        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU, compatible={'soc/gpu': 'apple,s5l8960x-gpu'},
-                                                          probe='exit 1'))
+    def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
+        # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
+        # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.
+        self.assertEqual(self.run_session(self.GPU)['GSK_RENDERER'], 'vulkan')
+        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU, probe='exit 1'))
 
     def test_passing_gpu_probe_is_cached_and_invalidates_on_driver_change(self):
         with tempfile.TemporaryDirectory() as tmp:
