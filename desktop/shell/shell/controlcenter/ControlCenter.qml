@@ -973,12 +973,15 @@ Item {
     property string title: ""
     property string subtitle: ""
     height: root.phone ? Style.space(64) : Style.space(56)
+    // The page arrow's touch target: the shell's touch minimum.
+    readonly property real arrowWidth: root.touchMin
     readonly property color ink: on && available ? root.onText : root.text
     Row {
       x: Style.space(12)
       anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(10)
       Text {
+        id: tileGlyph
         anchors.verticalCenter: parent.verticalCenter
         text: tile.glyph
         color: tile.ink
@@ -987,7 +990,7 @@ Item {
       }
       Column {
         anchors.verticalCenter: parent.verticalCenter
-        width: tile.width - Style.space(12) * 2 - Style.space(10) - Style.font.title - (tile.page !== "" && !root.phone ? Style.space(20) : 0)
+        width: tile.width - Style.space(12) - tileGlyph.width - Style.space(10) - (tile.page !== "" && !root.phone ? tile.arrowWidth + Style.space(4) : Style.space(12))
         Text {
           width: parent.width
           textFormat: Text.PlainText
@@ -1012,8 +1015,8 @@ Item {
     }
     // Tap toggles; a right click opens the page. Held still (0.4 s), the
     // touch arms the page as on a slider: the tile shows it is held, lifting
-    // opens the page, sliding off cancels. One rule for every control: a tap
-    // never opens another level.
+    // opens the page, sliding off cancels. The arrow at the tile's right end
+    // (not on a phone, which has none) is the one place a tap opens it.
     MouseArea {
       id: tileMouse
       anchors.fill: parent
@@ -1050,20 +1053,37 @@ Item {
         else tile.activate()
       }
     }
+    // The arrow is its own touch target, the whole right end of the tile: a
+    // tap on it opens the page; a tap anywhere else toggles. Its glyph alone
+    // (the old 32-unit hint) was too small to hit by finger.
     Item {
+      id: pageArrow
       visible: tile.page !== "" && !root.phone
       anchors.right: parent.right
-      width: Style.space(32)
+      width: tile.arrowWidth
       height: parent.height
+      Rectangle {
+        // The edge between the toggle and the page.
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(1, Style.space(1))
+        height: parent.height * 0.5
+        color: tile.ink
+        opacity: 0.25
+      }
       Text {
         anchors.centerIn: parent
         text: "󰅂"
-        color: tileMouse.holding ? Commons.Color.accent : tile.ink
+        color: tileMouse.holding || arrowMouse.pressed ? Commons.Color.accent : tile.ink
         font.family: Style.font.family
         font.pixelSize: Style.font.heading
       }
-      // A hint only: a tap toggles anywhere on the tile, a long press (or a
-      // right click) opens the page.
+      MouseArea {
+        id: arrowMouse
+        anchors.fill: parent
+        preventStealing: true
+        onClicked: root.openPage(tile.page)
+      }
     }
   }
 
