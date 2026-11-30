@@ -141,6 +141,22 @@ jobs:
         env:
           ORCHARD_REF: main
       - run: .venv/bin/python -m unittest discover -s tests -v
+  supported-devices:
+    # The README's chips and devices (between its supported markers) follow
+    # orchard main's compatibility table. Checked for every nightly and
+    # release; nothing waits for it. When it fails, run
+    # `ci/supported-devices write` and open a pull request with the result.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            README.md
+            ci/supported-devices
+          sparse-checkout-cone-mode: false
+      - run: python3 ci/supported-devices check
   # The build jobs start beside the tests, not after them: a failed test costs
   # some building, and `assets` (so every draft and preview) still waits for both.
   artwork-check:
@@ -441,9 +457,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          { (cd source && ci/release-notes "$TAG")
-            printf '\n---\n\n%s\n' 'Experimental image: automatic tablet login and unrestricted passwordless sudo; no local access protection. Automated checks do not qualify hardware. Publish compatible shared-launcher assets before announcing launch support.'
-          } > notes.md
+          (cd source && ci/release-notes "$TAG") > notes.md
           gh release create "$TAG" assets/* --draft --verify-tag --title "$TAG" \
             --notes-file notes.md
   nightly:
@@ -490,7 +504,7 @@ jobs:
           source/ci/nightly record --name "$NAME" --commit "$GITHUB_SHA" --run-id "$RUN_ID" \
             --input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" > assets/nightly.json
           base="https://github.com/$GH_REPO/releases/download"
-          printf '%s\n' "omarchy-a main $GITHUB_SHA with orchard $ORCHARD_TAG (run $RUN_ID). Untested on hardware, not a release; kept 7 days." \
+          printf '%s\n' "omarchy-a main $GITHUB_SHA with orchard $ORCHARD_TAG (run $RUN_ID). A nightly build, not a release; kept 7 days." \
             '' "Install: \`curl -fsSL $base/$NAME/install.sh | sh\`" > notes.md
           # A rerun of the same commit on the same day replaces that nightly.
           gh release delete "$NAME" --cleanup-tag --yes 2>/dev/null || true
@@ -501,7 +515,7 @@ jobs:
           mkdir pointer
           cp assets/nightly.json pointer/latest.json
           cp assets/install.sh pointer/
-          printf '%s\n' "Points at the newest nightly, $NAME (latest.json): omarchy-a main with orchard's newest nightly, untested on hardware." \
+          printf '%s\n' "Points at the newest nightly, $NAME (latest.json): omarchy-a main with orchard's newest nightly." \
             '' "Install it: \`curl -fsSL $base/nightly/install.sh | sh\`" > pointer-notes.md
           gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
           gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/nightly -f sha="$GITHUB_SHA" >/dev/null
@@ -543,7 +557,7 @@ jobs:
           packages=(repo/omarchy-a-*.pkg.tar.zst)
           (( ${#packages[@]} == 1 )) && [[ -f repo/omarchy-a-nightly.db && -f repo/omarchy-a-nightly.files ]]
           package=${packages[0]##*/}
-          notes="The nightly channel's pacman repository: omarchy-a from main, the newest merged change. On a tablet: \`omarchy-channel nightly\` (\`omarchy-channel stable\` goes back). Untested on hardware."
+          notes="The nightly channel's pacman repository: omarchy-a from main, the newest merged change. On a tablet: \`omarchy-channel nightly\` (\`omarchy-channel stable\` goes back)."
           if ! gh release view pacman-nightly >/dev/null 2>&1; then
             gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/pacman-nightly -f sha="$GITHUB_SHA" >/dev/null 2>&1 || true
             # Another run may create it at the same moment.
