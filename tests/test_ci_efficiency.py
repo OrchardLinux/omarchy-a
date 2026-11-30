@@ -22,8 +22,8 @@ class CIEfficiency(unittest.TestCase):
             needs = re.search(r'^    needs: (.*)$', job(self.workflow, name), re.M)
             self.assertNotIn('test', needs.group(1) if needs else '', name)
         self.assertIn('needs: [test, orchard, artwork, userspace]', job(self.workflow, 'assets'))
-        # The draft release goes through the assembly.
-        self.assertIn('needs: assets', job(self.workflow, 'draft'))
+        # The release goes through the assembly, and every job before it must have succeeded.
+        self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace, assets]', job(self.workflow, 'release'))
 
     def test_artwork_needs_a_mac_only_when_boot_changed(self):
         key = "key: boot-artwork-v1-${{ hashFiles('boot/**') }}"

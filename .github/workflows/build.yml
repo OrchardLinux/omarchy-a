@@ -20,6 +20,9 @@ on:
         description: Publish this run as the rolling nightly pre-release (from main only)
         type: boolean
         default: false
+      orchard_release:
+        description: Set by orchard once it publishes a release (its tag); releases Omarchy A on it when it is newer than the one the last release is built on
+        required: false
   # Nightly: main with orchard's newest nightly and the Orchard package
   # repository's packages, as the rolling `nightly` pre-release, when any of
   # them changed since the last one. After orchard's own nightly (03:17 UTC),
@@ -27,6 +30,10 @@ on:
   # The nightly channel's pacman repository (release `pacman-nightly`) does
   # not wait for it: a push to main builds only the omarchy-a package and
   # publishes it there (the userspace and pacman-nightly jobs).
+  # Releases (ci/release, docs/releasing.md): a build of main whose
+  # CHANGELOG.md names a version without a tag yet is that release, built
+  # and published by this run; so is a pushed tag, and a new orchard release
+  # (its dispatch, or this schedule) cuts the next patch release.
   schedule:
     - cron: '30 4 * * *'
 permissions:
@@ -50,6 +57,8 @@ jobs:
       nightly: ${{ steps.plan.outputs.nightly }}
       name: ${{ steps.plan.outputs.name }}
       version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.release.outputs.release }}
+      kind: ${{ steps.release.outputs.kind }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,25 +66,49 @@ jobs:
           # The history and its tags, for the package's version; the files of this commit only.
           fetch-depth: 0
           filter: blob:none
-      # The omarchy-a package's version (release/package.py): this commit's
-      # release tag, or between releases <last release>.r<commits>.g<commit>,
+      # Whether this run is a release, and which (ci/release): checked on
+      # every run, so a pull request naming an unusable version fails here.
+      # The orchard releases are asked only when an orchard release may be
+      # new: on orchard's dispatch and on the schedule.
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          WAKE: ${{ inputs.orchard_release }}
+        run: |
+          git tag > "$RUNNER_TEMP/tags"
+          args=()
+          if [[ -n "$WAKE" ]]; then args+=(--orchard-wake); echo "Started by orchard $WAKE"; fi
+          if [[ -n "$WAKE" || "$EVENT" == schedule ]] && [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            latest=$(gh api repos/OrchardLinux/orchard/releases/latest --jq .tag_name)
+            gh release download --pattern release.toml --dir "$RUNNER_TEMP/latest"
+            built_on=$(ci/release built-on "$RUNNER_TEMP/latest/release.toml")
+            echo "orchard's newest release $latest; the last Omarchy A release is built on ${built_on:-(unknown)}"
+            args+=(--orchard-latest "$latest" --orchard-released "$built_on")
+          fi
+          ci/release plan --event "$EVENT" --ref "$GITHUB_REF" --tags "$RUNNER_TEMP/tags" "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+      # The omarchy-a package's version (release/package.py): this run's
+      # release, or between releases <last release>.r<commits>.g<commit>,
       # which pacman takes over the last release (the nightly channel). Here,
       # where git has the history: the package job's container has no git.
       - id: version
+        env:
+          RELEASE: ${{ steps.release.outputs.release }}
         run: |
-          version=$(python3 -m release.package --print-version)
+          version=$(OMARCHY_A_VERSION=${RELEASE#v} python3 -m release.package --print-version)
           echo "omarchy-a $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: resolve
         env:
-          REF_TYPE: ${{ github.ref_type }}
+          RELEASE: ${{ steps.release.outputs.release }}
           CHOSEN: ${{ inputs.hardware_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$HARDWARE_TAG"
           # A release is built on orchard's newest release, never on a nightly:
           # orchard removes nightlies after 14 days, and the release links its files.
-          if [[ "$REF_TYPE" == tag && -z "$CHOSEN" ]]; then
+          if [[ -n "$RELEASE" && ( -z "$CHOSEN" || "$CHOSEN" == nightly ) ]]; then
             # With the job's token: the anonymous API is rate-limited on runners.
             tag=$(gh api repos/OrchardLinux/orchard/releases/latest --jq .tag_name)
           elif [[ "$tag" == nightly ]]; then
@@ -102,7 +135,10 @@ jobs:
           WANTED: ${{ inputs.nightly }}
           ORCHARD_TAG: ${{ steps.resolve.outputs.tag }}
           PACKAGES: ${{ steps.packages.outputs.index }}
+          RELEASE: ${{ steps.release.outputs.release }}
         run: |
+          # A release is no nightly: its files name its own tag.
+          if [[ -n "$RELEASE" ]]; then printf '%s\n' nightly=false name= | tee -a "$GITHUB_OUTPUT"; exit 0; fi
           # No earlier nightly, or none that can be read: the run builds one.
           gh release download nightly --pattern latest.json --dir previous 2>/dev/null || true
           # A further input of the nightly is one more --input NAME=VALUE here and where it is recorded (the nightly job).
@@ -125,16 +161,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Validate release tag
-        if: github.ref_type == 'tag'
-        env:
-          TAG: ${{ github.ref_name }}
-        run: '[[ "$TAG" =~ ^v[A-Za-z0-9][A-Za-z0-9._-]*$ ]]'
-      - name: Check release notes
-        if: github.ref_type == 'tag'
-        env:
-          TAG: ${{ github.ref_name }}
-        run: ci/release-notes "$TAG" >/dev/null
       # Tests follow orchard main; builds use the pinned orchard release (ci/dependencies).
       - name: Install orchard main
         run: bash ci/dependencies --tools-only
@@ -145,12 +171,14 @@ jobs:
   # some building, and `assets` (so every draft and preview) still waits for both.
   artwork-check:
     # The artwork is drawn on a Mac, and only when boot/ changed: otherwise the
-    # kept result of its last drawing is used, on a Linux runner.
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true'
+    # kept result of its last drawing is used, on a Linux runner. An Intel
+    # Mac: GitHub is short of arm64 Mac runners and drops a job that gets none
+    # within 15 minutes; the drawing is the same on either kind.
+    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true'
     needs: orchard
     runs-on: ubuntu-24.04
     outputs:
-      runner: ${{ steps.kept.outputs.cache-hit == 'true' && 'ubuntu-24.04' || 'macos-15' }}
+      runner: ${{ steps.kept.outputs.cache-hit == 'true' && 'ubuntu-24.04' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -163,7 +191,7 @@ jobs:
           lookup-only: true
   # Pongo is not built here: releases ship hardware's one Pongo (quiet/pongo.bin).
   artwork:
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true'
+    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true'
     needs: [orchard, artwork-check]
     runs-on: ${{ needs.artwork-check.outputs.runner }}
     timeout-minutes: 30
@@ -208,7 +236,7 @@ jobs:
   userspace:
     # A push to main builds only the omarchy-a package, for the nightly
     # channel (pacman-nightly); the image is the nightly's, a tag's or a dispatch's.
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: orchard
     runs-on: ubuntu-24.04-arm
     container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
@@ -220,8 +248,8 @@ jobs:
       ORCHARD_BUILD_NATIVE: '1'
       ORCHARD_BUILD_ENV_ID: archlinuxarm-1db43d1-desktop-and-system
       HARDWARE_TAG: ${{ needs.orchard.outputs.tag }}
-      # The root image too, or only the package (a push to main).
-      IMAGE: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
+      # The root image too, or only the package (a push to main that is no release).
+      IMAGE: ${{ github.event_name != 'push' || needs.orchard.outputs.release != '' }}
     steps:
       - name: Reuse unchanged successful outputs
         if: inputs.reuse_run_id != ''
@@ -253,13 +281,9 @@ jobs:
           ORCHARD_CHECKOUT: ${{ github.workspace }}/.orchard
           VERSION: ${{ needs.orchard.outputs.version }}
         run: |
-          # The package's version: this tag, or between releases the one the
-          # first job read from git (this checkout has no history).
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            OMARCHY_A_VERSION=${GITHUB_REF_NAME#v}
-          else
-            OMARCHY_A_VERSION=$VERSION
-          fi
+          # The package's version: this run's release, or between releases the
+          # one the first job read from git (this checkout has no history).
+          OMARCHY_A_VERSION=$VERSION
           [[ -n $OMARCHY_A_VERSION ]]
           export OMARCHY_A_VERSION
           python -m release.package --output out/package --architecture aarch64
@@ -280,13 +304,12 @@ jobs:
         if: inputs.reuse_run_id == '' && env.IMAGE == 'true'
         env:
           ORCHARD_CHECKOUT: ${{ github.workspace }}/.orchard
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
+          RELEASE: ${{ needs.orchard.outputs.release }}
           RUN_ID: ${{ github.run_id }}
           NIGHTLY: ${{ needs.orchard.outputs.name }}
         run: |
           VERSION="preview-$RUN_ID"
-          if [[ "$REF_TYPE" == tag ]]; then VERSION="${REF_NAME#v}"; elif [[ -n "$NIGHTLY" ]]; then VERSION="$NIGHTLY"; fi
+          if [[ -n "$RELEASE" ]]; then VERSION="${RELEASE#v}"; elif [[ -n "$NIGHTLY" ]]; then VERSION="$NIGHTLY"; fi
           bash system/build-rootfs --package out/package --release "$VERSION" --output out/base
           # Not compressed again: the root archive in it already is.
           tar -C out -cf out/omarchy-userspace.tar base
@@ -348,8 +371,7 @@ jobs:
       - run: bash ci/dependencies
       - name: Assemble, audit and stage hosted assets
         env:
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
+          RELEASE: ${{ needs.orchard.outputs.release }}
           RUN_ID: ${{ github.run_id }}
           NIGHTLY: ${{ needs.orchard.outputs.name }}
         run: |
@@ -362,9 +384,9 @@ jobs:
           tar -xzf out/downloads/boot-inputs.tar.gz -C out
           VERSION="preview-$RUN_ID"
           TAG="v$VERSION"
-          if [[ "$REF_TYPE" == tag ]]; then TAG="$REF_NAME"; VERSION="${TAG#v}"; fi
+          if [[ -n "$RELEASE" ]]; then TAG="$RELEASE"; VERSION="${TAG#v}"; fi
           # A nightly is its own pre-release: its files are published under its name.
-          if [[ "$REF_TYPE" != tag && -n "$NIGHTLY" ]]; then TAG="$NIGHTLY"; VERSION="$NIGHTLY"; fi
+          if [[ -z "$RELEASE" && -n "$NIGHTLY" ]]; then TAG="$NIGHTLY"; VERSION="$NIGHTLY"; fi
           # Every platform's kernel from orchard's bundles; the shared tools are in each.
           kernels=()
           for bundle in out/platforms/*/components; do
@@ -415,13 +437,40 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
-  draft:
-    if: github.ref_type == 'tag'
-    needs: assets
+  release:
+    # The release (ci/release): this run's own files, published as the latest
+    # release under its tag, with its CHANGELOG notes; no second build. A
+    # release of main tags this commit. Only when every job before it
+    # succeeded: a skipped, failed or timed-out one fails the release, and
+    # nothing partial is published (gh uploads every file to a draft first
+    # and publishes it only once all are there).
+    if: ${{ !cancelled() && needs.orchard.outputs.release != '' }}
+    needs: [orchard, test, artwork-check, artwork, userspace, assets]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
+      attestations: read
+    # One release at a time: a second run for the same version finds its tag.
+    concurrency:
+      group: omarchy-a-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.orchard.outputs.release }}
+      KIND: ${{ needs.orchard.outputs.kind }}
+      ORCHARD_TAG: ${{ needs.orchard.outputs.tag }}
     steps:
+      - name: Require every job before to have succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"$NEEDS")
+          if [[ -n $failed ]]; then
+            echo "::error::$TAG is not released; these jobs did not succeed: ${failed//$'\n'/, }"
+            exit 1
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: omarchy-release-assets
@@ -432,20 +481,27 @@ jobs:
           path: source
           sparse-checkout: |
             CHANGELOG.md
-            ci/release-notes
+            ci/release
           sparse-checkout-cone-mode: false
-      - name: Create draft release
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+      - name: Verify the checksums and the build attestation
         run: |
-          { (cd source && ci/release-notes "$TAG")
-            printf '\n---\n\n%s\n' 'Experimental image: automatic tablet login and unrestricted passwordless sudo; no local access protection. Automated checks do not qualify hardware. Publish compatible shared-launcher assets before announcing launch support.'
-          } > notes.md
-          gh release create "$TAG" assets/* --draft --verify-tag --title "$TAG" \
-            --notes-file notes.md
+          (cd assets && sha256sum --check --strict SHA256SUMS)
+          # A public build is attested (the assets job); its bundle is among the assets.
+          if [[ -f assets/omarchy-a-build.sigstore.jsonl ]]; then gh attestation verify assets/SHA256SUMS --repo "$GH_REPO"; fi
+      - name: Publish the release
+        run: |
+          (cd source && ci/release notes --tag "$TAG" --orchard "$ORCHARD_TAG") > notes.md
+          if [[ "$KIND" == tag ]]; then
+            gh release create "$TAG" assets/* --verify-tag --latest --title "$TAG" --notes-file notes.md
+          else
+            # A run of an earlier commit may have released this version meanwhile.
+            if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              echo "::notice::$TAG is released already, by an earlier commit's run; nothing to do."
+              exit 0
+            fi
+            gh release create "$TAG" assets/* --target "$GITHUB_SHA" --latest --title "$TAG" --notes-file notes.md
+          fi
+          echo "Released $TAG: https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
   nightly:
     # Every nightly is its own pre-release, nightly-YYYYMMDD-<commit>, with
     # everything a release has; the release `nightly` points at the newest

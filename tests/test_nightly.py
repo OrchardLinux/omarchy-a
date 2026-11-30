@@ -124,10 +124,10 @@ class Workflow(unittest.TestCase):
         self.assertIn('PACKAGES: ${{ needs.orchard.outputs.packages }}', self.job('nightly'))
         self.assertNotIn('needs:', plan)
         for name in ('artwork-check', 'artwork'):
-            self.assertIn("    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || "
+            self.assertIn("    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
                           "needs.orchard.outputs.nightly == 'true'\n", self.job(name), name)
         # The userspace job also runs on a push to main, for the package alone.
-        self.assertIn("    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || "
+        self.assertIn("    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
                       "needs.orchard.outputs.nightly == 'true' || (github.event_name == 'push' && github.ref == "
                       "'refs/heads/main')\n", self.job('userspace'))
 
@@ -140,15 +140,15 @@ class Workflow(unittest.TestCase):
         self.assertIn('cp assets/install.sh pointer/', publish)
         self.assertEqual(publish.count('--prerelease --verify-tag --latest=false'), 2)
         self.assertEqual(self.text.count('contents: write'), 3)
-        self.assertIn("    if: github.ref_type == 'tag'\n", self.job('draft'))
+        self.assertIn("    if: ${{ !cancelled() && needs.orchard.outputs.release != '' }}\n", self.job('release'))
 
     def test_a_push_to_main_builds_the_package_alone_and_publishes_it_to_the_nightly_channel(self):
         userspace = self.job('userspace')
-        self.assertIn("IMAGE: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}", userspace)
+        self.assertIn("IMAGE: ${{ github.event_name != 'push' || needs.orchard.outputs.release != '' }}", userspace)
         self.assertIn("if: inputs.reuse_run_id == '' && env.IMAGE == 'true'\n", userspace)
         self.assertIn('if [[ $IMAGE == true ]]; then bash system/install-toolchain; fi', userspace)
         self.assertIn('run: ci/nightly-repo out/package out/pacman-nightly', userspace)
-        # No image: no assembly, no image nightly, no draft (they need the image's jobs).
+        # No image: no assembly, no image nightly, no release (they need the image's jobs).
         self.assertIn('needs: [test, orchard, artwork, userspace]', self.job('assets'))
         channel = self.job('pacman-nightly')
         self.assertIn("    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || "
