@@ -11,6 +11,15 @@ releasing, rename that section to the version (`## [0.3.0] - YYYY-MM-DD`). The
 release workflow uses that section as the GitHub release notes and fails if it
 is missing or empty.
 
+## Unreleased
+
+### Desktop
+
+- Rebooting, powering off or logging out shows its notice before the
+  desktop goes.
+- About and fastfetch show the installed Omarchy A version, instead of
+  upstream's 4.0.0.alpha and "development".
+
 ## [0.4.1] - 2026-11-30
 
 Built on orchard 0.3.14.
