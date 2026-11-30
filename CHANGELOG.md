@@ -19,6 +19,10 @@ next patch version by itself.
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
+- The Agents panel signs in to Claude, Codex and Grok, and its terminal
+  buttons open each agent in foot. Terminal apps opened through omarchy-
+  launch-tui start again, and agent usage refreshes two collectors at a time
+  on devices with under 2 GB.
 
 ### Releases
 
