@@ -16,7 +16,7 @@ Every device and feature: [Does my device work?](https://github.com/OrchardLinux
 
 ## Install
 
-On a Mac or Linux computer, run:
+As with installing any system, back up anything on the device you want to keep. Then, on a Mac or Linux computer, run:
 
 ```sh
 curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/installer/install.sh | sh
