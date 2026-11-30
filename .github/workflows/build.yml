@@ -141,6 +141,22 @@ jobs:
         env:
           ORCHARD_REF: main
       - run: .venv/bin/python -m unittest discover -s tests -v
+  supported-devices:
+    # The README's chips and devices (between its supported markers) follow
+    # orchard main's compatibility table. Checked for every nightly and
+    # release; nothing waits for it. When it fails, run
+    # `ci/supported-devices write` and open a pull request with the result.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            README.md
+            ci/supported-devices
+          sparse-checkout-cone-mode: false
+      - run: python3 ci/supported-devices check
   # The build jobs start beside the tests, not after them: a failed test costs
   # some building, and `assets` (so every draft and preview) still waits for both.
   artwork-check:

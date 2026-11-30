@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""The README's list of where Omarchy A runs, from orchard's compatibility table.
+
+The block between <!-- supported:start --> and <!-- supported:end --> in
+README.md names the chip range orchard covers (its Chips table), the chips and
+device models with a confirmed install (an
+Installs ✅ in the table's "Does my device work?" section) and the models whose
+desktop runs on the GPU (a GPU ✅). A model is named without its variant: iPad
+Air (Wi-Fi) is the iPad Air. A README with a <!-- platform:start --> /
+<!-- platform:end --> block instead (OrchardLinux/tools' README) gets the
+one-line chip range there: --readme ../tools/README.md.
+
+  ci/supported-devices check [--table FILE]   fails when the block is out of date
+  ci/supported-devices write [--table FILE]   rewrites the block
+  ci/supported-devices descriptions [--apply] [--table FILE]
+      the GitHub organisation's and the orchard, omarchy-a and tools
+      repositories' descriptions with the chip range of the table: prints
+      each that differs; --apply sets them with `gh api` (as the person
+      running it, never from CI)
+
+Without --table, the table is orchard main's docs/compatibility.md.
+"""
+import argparse
+import json
+import subprocess
+from pathlib import Path
+import re
+import sys
+import urllib.request
+
+TABLE = 'https://raw.githubusercontent.com/OrchardLinux/orchard/main/docs/compatibility.md'
+README = Path(__file__).resolve().parents[1] / 'README.md'
+START, END = '<!-- supported:start -->', '<!-- supported:end -->'
+PLATFORM_START, PLATFORM_END = '<!-- platform:start -->', '<!-- platform:end -->'
+# Parenthesised words that name a variant of a model, not the model.
+VARIANT = {'Wi-Fi', 'Cellular', 'China', 'GSM', 'Global', 'Intel', 'Qualcomm', 'S8000', 'S8003'}
+YES = '✅'
+ORG = 'OrchardLinux'
+# Each description with the confirmed chip range: None is the organisation.
+DESCRIPTIONS = {
+    None: 'Linux and a full touch desktop for the whole Apple A-series platform: iPads and iPhones from {lowest} to {highest}.',
+    'omarchy-a': 'The full Omarchy desktop for the whole Apple A-series platform: iPads, iPhones and iPods from {lowest} to {highest}.',
+    'orchard': 'Linux for the whole Apple A-series platform, iPads and iPhones from {lowest} to {highest}: device descriptions, '
+               'kernel configs, firmware recipes and the build recipes the orchard command runs',
+    'tools': "Orchard's installer, launcher and command line for Linux on the whole Apple A-series platform: "
+             'iPads and iPhones from {lowest} to {highest}',
+}
+
+
+def rows(table):
+    """(device, chip, installs, gpu) of each row of the "Does my device work?" table."""
+    section = table.split('## Does my device work?', 1)[1].split('\n## ', 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith('|')]
+    header = [cell.strip() for cell in lines[0].strip('|').split('|')]
+    at = {name: header.index(name) for name in ('Device', 'Chip', 'Installs', 'GPU')}
+    for line in lines[2:]:
+        cells = [cell.strip() for cell in line.strip('|').split('|')]
+        yield tuple(cells[at[name]] for name in ('Device', 'Chip', 'Installs', 'GPU'))
+
+
+def model(device):
+    """iPad Air (Wi-Fi) -> iPad Air; iPad Pro 2 (12.9-inch, Wi-Fi) -> iPad Pro 2 (12.9-inch)."""
+    match = re.fullmatch(r'(.*?) \((.*)\)', device)
+    if not match:
+        return device
+    kept = [part.strip() for part in match.group(2).split(',') if part.strip() not in VARIANT]
+    return f'{match.group(1)} ({", ".join(kept)})' if kept else match.group(1)
+
+
+def listed(names):
+    names = list(dict.fromkeys(names))
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def confirmed_chips(table):
+    """The chips with a confirmed install, lowest first (the table's order)."""
+    return list(dict.fromkeys(chip.split(',')[0] for _, chip, installs, _ in rows(table) if installs == YES))
+
+
+def chip_range(table):
+    """(lowest, highest) chip orchard covers: the first and last of its Chips table."""
+    section = table.split('\n## Chips', 1)[1].split('\n## ', 1)[0]
+    names = [line.strip('|').split('|')[0].strip() for line in section.splitlines() if line.startswith('|')][2:]
+    return names[0], names[-1]
+
+
+def block(table):
+    found = list(rows(table))
+    installs = [(model(device), chip.split(',')[0]) for device, chip, installs, _ in found if installs == YES]
+    gpu = [model(device) for device, _, _, gpu in found if gpu == YES]
+    lowest, highest = chip_range(table)
+    lines = [START, '', f'**For the whole Apple A-series platform, {lowest} to {highest}.** '
+             f'Installs confirmed on {listed(confirmed_chips(table))}.', '',
+             f'**Installed and running on** the {listed(name for name, _ in installs)}.']
+    if gpu:
+        lines += ['', f'**Fully GPU-accelerated desktop on** the {listed(gpu)}.']
+    return '\n'.join(lines + ['', END])
+
+
+def platform(table):
+    lowest, highest = chip_range(table)
+    return (f'{PLATFORM_START}\nFor the whole Apple A-series platform: iPads and iPhones from {lowest} to {highest}.\n'
+            f'{PLATFORM_END}')
+
+
+def replaced(readme, table):
+    """The README with each of its generated blocks rewritten."""
+    for start, end, new in ((START, END, block), (PLATFORM_START, PLATFORM_END, platform)):
+        if start in readme:
+            before, rest = readme.split(start, 1)
+            readme = before + new(table) + rest.split(end, 1)[1]
+    return readme
+
+
+def descriptions(table, apply, gh=subprocess.run):
+    lowest, highest = chip_range(table)
+    for repository, template in DESCRIPTIONS.items():
+        path = f'orgs/{ORG}' if repository is None else f'repos/{ORG}/{repository}'
+        wanted = template.format(lowest=lowest, highest=highest)
+        current = json.loads(gh(['gh', 'api', path], check=True, capture_output=True, text=True).stdout).get('description')
+        if current == wanted:
+            continue
+        print(f'{path}: {wanted}')
+        if apply:
+            gh(['gh', 'api', '-X', 'PATCH', path, '-f', f'description={wanted}'], check=True, capture_output=True)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('action', choices=('check', 'write', 'descriptions'))
+    parser.add_argument('--apply', action='store_true', help='descriptions: set them with gh api')
+    parser.add_argument('--table', type=Path, help='a compatibility.md (default: orchard main)')
+    parser.add_argument('--readme', type=Path, default=README)
+    args = parser.parse_args(argv)
+    if args.table:
+        table = args.table.read_text(encoding='utf-8')
+    else:
+        with urllib.request.urlopen(TABLE, timeout=30) as response:
+            table = response.read().decode('utf-8')
+    if args.action == 'descriptions':
+        return descriptions(table, args.apply)
+    readme = args.readme.read_text(encoding='utf-8')
+    if START not in readme and PLATFORM_START not in readme:
+        print(f'{args.readme} has no supported or platform block', file=sys.stderr)
+        return 1
+    wanted = replaced(readme, table)
+    if wanted == readme:
+        return 0
+    if args.action == 'write':
+        args.readme.write_text(wanted, encoding='utf-8')
+        return 0
+    print("README.md's supported devices differ from orchard's compatibility table; "
+          'run ci/supported-devices write and commit the result.', file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
