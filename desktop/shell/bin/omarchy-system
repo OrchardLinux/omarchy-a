@@ -60,16 +60,20 @@ exit_session() {
     fi
   fi
 
-  # Only show the OSD once the exit has taken 2 seconds, so a quick one doesn't flash it.
-  # Orchard: a logout says so at once, until the desktop is gone; it is the
-  # only sign of it before the next desktop shows the lock.
-  local osd_pid=""
-  if [[ $action == "logout" ]]; then
-    omarchy-osd -i logout -m "$message" -d 0 || true
-  else
-    { sleep 2; omarchy-osd -i "${action/firmware/reboot}" -m "$message" -d 0; } &
-    osd_pid=$!
-  fi
+  # Orchard: upstream shows the OSD only once the exit has taken 2 seconds, so
+  # a quick one doesn't flash it. On a tablet the desktop is gone before then,
+  # and the screen stays dark for a long while after, so every exit says so
+  # at once, waits until the notice is really on screen (the shell maps it a
+  # frame or two later), and leaves it up for a second, while the apps close,
+  # so it can be read.
+  omarchy-osd -i "${action/firmware/reboot}" -m "$message" -d 0 || true
+  local tries
+  for (( tries = 0; tries < 20; tries++ )); do
+    [[ $(omarchy-shell osd drawn 2>/dev/null) == drawn ]] && break
+    sleep 0.1
+  done
+  sleep 1 &
+  local readable_pid=$!
 
   if [[ $action != "logout" ]]; then
     omarchy-state clear re*-required
@@ -77,18 +81,15 @@ exit_session() {
 
   # Proceed as soon as apps exit, with a bound for unresponsive windows.
   timeout 2s omarchy-hyprland-window-close-all --wait
+  wait "$readable_pid"
   if "${command[@]}"; then
     # Orchard: a logout ends only the desktop; arch-ipad-login-session starts
-    # the next one behind the lock in the same login session. Its OSD went
-    # with the old desktop; nothing is left to wait for.
-    if [[ $action == "logout" ]]; then
-      return 0
-    fi
-    # The unit kills the delayed OSD when this script exits, so stay until the session goes down.
-    wait "$osd_pid"
+    # the next one behind the lock in the same login session. Its OSD goes
+    # with the old desktop. A reboot or power off leaves it up until the
+    # session goes down.
+    return 0
   else
     local status=$?
-    [[ -z $osd_pid ]] || kill "$osd_pid" 2>/dev/null
     omarchy-shell -q osd close
     return "$status"
   fi

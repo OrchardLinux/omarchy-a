@@ -121,6 +121,9 @@ Item {
     }
     function close(): string { root.close(); return "ok" }
     function state(): string { return root.opened ? "open" : "closed" }
+    // Orchard: "drawn" once the open card is on screen, not only asked for.
+    // A reboot, power off or logout waits for it before the desktop goes.
+    function drawn(): string { return root.opened && panel.contentRevealed ? "drawn" : "waiting" }
     function ping(): string { return "ok" }
   }
 

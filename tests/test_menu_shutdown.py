@@ -20,6 +20,9 @@ STUBS = {
     'timeout': LOG + 'shift\nexec "$@"\n',
     'omarchy-i18n': 'printf "%s" "$1"\n',
     'omarchy-osd': LOG,
+    # The notice is on screen at the first ask unless NOT_DRAWN is set.
+    'omarchy-shell': LOG + '[ -n "$NOT_DRAWN" ] || [ "$2" != drawn ] || echo drawn\n',
+    'sleep': LOG,
     'omarchy-state': LOG,
     'omarchy-notification-send': LOG,
     'omarchy-hyprland-window-close-all': LOG + 'exit "${CLOSE_STATUS:-0}"\n',
@@ -48,12 +51,6 @@ class MenuShutdownTests(unittest.TestCase):
         command.write_text('#!/bin/sh\n' + body)
         command.chmod(0o755)
 
-    @staticmethod
-    def without_osd(calls):
-        # The reboot and shutdown OSD comes from a background job, so it can
-        # land anywhere among the other calls.
-        return [call for call in calls if not call.startswith('omarchy-osd ')]
-
     def run_action(self, action, **extra):
         self.log.write_text('')
         env = {**os.environ, 'PATH': str(self.root), 'CALL_LOG': str(self.log), **extra}
@@ -79,45 +76,59 @@ class MenuShutdownTests(unittest.TestCase):
                      'omarchy-hyprland-window-close-all'):
             self.assertTrue(os.access(BIN / name, os.X_OK), name)
 
+    def exit_steps(self, calls, icon, message, verb):
+        # Every exit shows its notice at once and waits until it is on screen,
+        # then closes the apps and goes. The second the notice stays up for
+        # runs in the background, so it can land anywhere after that.
+        self.assertIn('sleep 1', calls)
+        steps = [call for call in calls if call != 'sleep 1']
+        start = steps.index('omarchy-osd -i %s -m %s -d 0' % (icon, message))
+        clear = [] if icon == 'logout' else ['omarchy-state clear re*-required']
+        self.assertEqual(steps[start:], ['omarchy-osd -i %s -m %s -d 0' % (icon, message),
+                                         'omarchy-shell osd drawn'] + clear +
+                         ['timeout 2s omarchy-hyprland-window-close-all --wait',
+                          'omarchy-hyprland-window-close-all --wait', verb])
+
     def test_logout_shows_osd_closes_windows_then_ends_the_compositor(self):
         # login-session starts labwc again when it exits, behind the lock.
         # Upstream's uwsm stop has no session here.
         result, calls = self.run_action(menu_action('logout'))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('--setenv=LABWC_PID', calls[0])
-        # Upstream shows the OSD only once the exit has taken 2 s, from a
-        # background job, so it lands anywhere among the other calls.
-        self.assertIn('omarchy-osd -i logout -m system.loggingOut -d 0', calls)
-        self.assertEqual([call for call in calls[1:] if not call.startswith('omarchy-osd ')],
-                         ['timeout 2s omarchy-hyprland-window-close-all --wait',
-                          'omarchy-hyprland-window-close-all --wait',
-                          'labwc --exit'])
+        self.exit_steps(calls, 'logout', 'system.loggingOut', 'labwc --exit')
 
-    def test_reboot_requests_normal_system_reboot(self):
+    def test_reboot_shows_its_notice_before_the_reboot(self):
         result, calls = self.run_action(menu_action('reboot'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.without_osd(calls)[-1], 'systemctl reboot --no-wall')
+        self.exit_steps(calls, 'reboot', 'system.rebooting', 'systemctl reboot --no-wall')
 
-    def test_shutdown_requests_normal_system_poweroff(self):
+    def test_shutdown_shows_its_notice_before_the_poweroff(self):
         result, calls = self.run_action(menu_action('shutdown'))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any(call.startswith('systemd-inhibit ') for call in calls), calls)
-        self.assertEqual(self.without_osd(calls)[-1], 'systemctl poweroff --no-wall')
+        self.exit_steps(calls, 'shutdown', 'system.shuttingDown', 'systemctl poweroff --no-wall')
+
+    def test_a_notice_that_never_draws_holds_the_exit_two_seconds_at_most(self):
+        result, calls = self.run_action(menu_action('reboot'), NOT_DRAWN='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.count('omarchy-shell osd drawn'), 20)
+        self.assertEqual(calls.count('sleep 0.1'), 20)
+        self.assertEqual([c for c in calls if c != 'sleep 1'][-1], 'systemctl reboot --no-wall')
 
     def test_failure_is_notified_and_returned(self):
         for name, verb in (('logout', 'labwc --exit'), ('reboot', 'systemctl reboot --no-wall'),
                            ('shutdown', 'systemctl poweroff --no-wall')):
             with self.subTest(name):
                 result, calls = self.run_action(menu_action(name), TEST_STATUS='1')
-                calls = self.without_osd(calls)
+                calls = [call for call in calls if call != 'sleep 1']
                 self.assertEqual(result.returncode, 1)
-                self.assertEqual(calls[-2], verb)
+                self.assertEqual(calls[-3:-1], [verb, 'omarchy-shell -q osd close'])
                 self.assertTrue(calls[-1].startswith('omarchy-notification-send -u critical system.'), calls)
 
     def test_a_window_that_will_not_close_does_not_block_the_exit(self):
         result, calls = self.run_action(menu_action('logout'), CLOSE_STATUS='124')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[-1], 'labwc --exit')
+        self.assertEqual([c for c in calls if c != 'sleep 1'][-1], 'labwc --exit')
 
     def test_failure_messages_are_in_the_catalog(self):
         catalog = json.loads((PROJECT / 'desktop/shell/default/i18n/en/cli.json').read_text())
