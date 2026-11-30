@@ -19,6 +19,10 @@ next patch version by itself.
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
+- Phones get a home screen: a dock and pages of app icons over the
+  wallpaper, Today with the Agents, Weather and calendar panels to its left,
+  and search with a pull down or the Search pill. Tapping a running app
+  brings its window back.
 
 ### Releases
 
