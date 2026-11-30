@@ -47,7 +47,7 @@ Without SSH, log in as `tablet` on the USB serial console, e.g. on macOS
 Run `orchard install` again. It reads the disk afresh, and a partition an interrupted run created shows up as a target to replace. The install log is `/run/orchard/install.log` on the recovery until it restarts.
 
 - The installer checks the partition table against its plan before the first write and refuses a stale plan; nothing is changed then.
-- Replacing an existing installation permanently deletes it without a backup.
+- Replacing an existing installation deletes it.
 - If Omarchy A doesn't start after the install, put the iPad in DFU mode and run `orchard launch`.
 
 See [How it works](how-it-works.md) for the installation lifecycle and failure handling.

@@ -54,8 +54,6 @@ jobs:
           gh attestation verify assets/SHA256SUMS --repo "$GH_REPO"
       - name: Publish the exact existing assets without rebuilding or overwriting
         run: |
-          { (cd source && ci/release-notes "$TAG")
-            printf '\n---\n\n%s\n' 'Automated build and checksum verification passed. Experimental: physical-device qualification is not claimed.'
-          } > notes.md
+          (cd source && ci/release-notes "$TAG") > notes.md
           gh release create "$TAG" assets/* --target "$SOURCE_SHA" --latest --title "$TAG" \
             --notes-file notes.md

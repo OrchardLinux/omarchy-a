@@ -79,7 +79,6 @@ Before announcing a release:
 - Resolve its hosted index with `orchard resolve https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml` from a clean host environment.
 - Test installation and `orchard launch` after a cold restart on supported hardware; do not infer device qualification from unit tests or container checks.
 - Confirm the published root and orchard files come from the audited build and retain their build receipts, source pins, licenses and corresponding source/build inputs.
-- Include the experimental status and the README's automatic-login/passwordless-sudo warning in release notes.
 
 ## Updates
 

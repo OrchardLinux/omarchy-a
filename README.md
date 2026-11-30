@@ -1,10 +1,22 @@
 # Omarchy A
 
-An experimental, [Omarchy](https://omarchy.org/)-inspired desktop for Apple A-series devices. Built on Arch Linux ARM, with Omarchy's look and feel reworked for touch.
+The full [Omarchy](https://omarchy.org/) desktop for Apple A-series iPads, iPhones and iPods. Built on Arch Linux ARM, with Omarchy's look and feel reworked for touch.
+
+<!-- supported:start -->
+
+**For the whole Apple A-series platform, A5 to A13.** Installs confirmed on A5, A7, A8, A8X, A9, A10, A10X, A11 and A12.
+
+**Installed and running on** the iPad mini 1, iPad Air, iPad mini 2, iPad mini 4, iPod touch 6, iPad Air 2, iPad 5, iPhone 6s Plus, iPad 6, iPad 7, iPad Pro 2 (12.9-inch), iPhone X and iPhone XR.
+
+**Fully GPU-accelerated desktop on** the iPad mini 4, iPod touch 6, iPad 5, iPhone 6s Plus, iPad 6 and iPad 7.
+
+<!-- supported:end -->
+
+Every device and feature: [Does my device work?](https://github.com/OrchardLinux/orchard/blob/main/docs/compatibility.md#does-my-device-work)
 
 ## Install
 
-Back up your device, then run this on a Mac or Linux computer:
+As with installing any system, back up anything on the device you want to keep. Then, on a Mac or Linux computer, run:
 
 ```sh
 curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/installer/install.sh | sh
