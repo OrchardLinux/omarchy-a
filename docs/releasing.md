@@ -5,11 +5,42 @@ root and orchard's files must come from that build. The arm64 and the 32-bit
 (armv7h) release are two releases of the same shape, each its root as a block
 image; the 32-bit one is not published by the workflow below yet.
 
-## GitHub builds
+## Releases
 
-Push a `v*` version tag to run the native build workflow and create a draft release, or use manual dispatch to build downloadable workflow artifacts without creating a release. Its component release tag must already be published; the tools are orchard's `main`, and the receipt records the exact commit. See [BUILD.md](../BUILD.md#github-actions). Review and qualify the draft before publishing; the automatic-login/passwordless-sudo warning remains required.
+A version change on main releases itself; nobody tags or publishes by hand.
+The version lives in one place, the newest `## [X] - DATE` heading of
+[CHANGELOG.md](../CHANGELOG.md):
 
-Public tag/manual builds attest all final assets, including `SHA256SUMS`, and retain `omarchy-a-build.sigstore.jsonl` with workflow/draft release assets. Private or unknown-visibility builds skip signing and bundle copying. Signing permissions belong only to final assembly; public signing failures prevent release creation. The bundle is not listed in the signed checksum manifest. Verify a file with `gh attestation verify FILE --repo OrchardLinux/omarchy-a`; this does not qualify the image on a device.
+1. A pull request renames `## Unreleased` to `## [X] - DATE` (and opens a new
+   empty Unreleased). Its build already checks the version: newer than every
+   release, with notes under it (`ci/release`).
+2. Merging it runs `Build Omarchy A` on main. Its first job sees that vX has
+   no tag yet, so this run is the release vX: it builds the full image on
+   orchard's newest release, and its `release` job tags the commit and
+   publishes the run's own files as the latest release, with that section as
+   the notes (prefixed `Built on orchard X.` when the section does not say
+   it). No second build, no draft. About 13 minutes from the merge.
+3. A failed, skipped or timed-out job fails the release and publishes
+   nothing; the next build of main (another merge, a manual dispatch of the
+   workflow on main, or the nightly schedule) tries again, since vX still has
+   no tag.
+
+**A new orchard release** releases Omarchy A on it too. orchard's release
+workflow starts this one (`gh workflow run build.yml -R OrchardLinux/omarchy-a
+--ref main -f orchard_release=vY`, with a token that may run Actions here);
+the nightly schedule checks the same, as a fallback. When orchard's newest
+release is not the one the latest Omarchy A release links its files from
+(its `release.toml`), the run releases the next patch version of main
+(0.4.2 -> 0.4.3), notes `Built on orchard Y.` and what is under Unreleased.
+That is a tag only: main takes pull requests only, so no commit changes
+CHANGELOG.md, and the next version heading must be newer than it (the pull
+request's build says so).
+
+A hand-pushed `v*` tag still works: its build releases that tag the same way.
+A manual dispatch on another branch builds downloadable workflow artifacts
+only. See [BUILD.md](../BUILD.md#github-actions).
+
+Public release/manual builds attest all final assets, including `SHA256SUMS`, and retain `omarchy-a-build.sigstore.jsonl` with workflow/release assets. Private or unknown-visibility builds skip signing and bundle copying. Signing permissions belong only to final assembly; public signing failures prevent release creation. The bundle is not listed in the signed checksum manifest. Verify a file with `gh attestation verify FILE --repo OrchardLinux/omarchy-a`; this does not qualify the image on a device.
 
 ## Prepare hosted assets
 

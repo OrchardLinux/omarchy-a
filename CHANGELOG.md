@@ -6,10 +6,11 @@ each release names the orchard release it is built on, and
 [orchard's changelog](https://github.com/OrchardLinux/orchard/blob/main/CHANGELOG.md)
 covers them.
 
-Add an entry under **Unreleased** in the same pull request as the change. When
-releasing, rename that section to the version (`## [0.3.0] - YYYY-MM-DD`). The
-release workflow uses that section as the GitHub release notes and fails if it
-is missing or empty.
+Add an entry under **Unreleased** in the same pull request as the change. To
+release, rename that section to the version (`## [0.3.0] - YYYY-MM-DD`): once
+merged, the build of main publishes it, with that section as the release notes
+([docs/releasing.md](docs/releasing.md)). A new orchard release publishes the
+next patch version by itself.
 
 ## Unreleased
 
