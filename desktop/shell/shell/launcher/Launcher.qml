@@ -723,9 +723,10 @@ Item {
   function focusSearch() {
     root.searchOnReveal = false
     searchField.forceActiveFocus()
-    // As a tap on the field: hide first, so show asks again.
-    Qt.inputMethod.hide()
-    Qt.inputMethod.show()
+    // Focus alone does not raise the on-screen keyboard (Qt's input method
+    // show does not reach it): ask for it as the password prompt and a
+    // notification reply do. Only in touch mode, where it is the keyboard.
+    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "show"])
   }
 
   // The long bottom swipe: past where the overview turns back, the launcher
