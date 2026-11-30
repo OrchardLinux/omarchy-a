@@ -19,6 +19,7 @@ next patch version by itself.
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
+- Settings keeps the field you're typing in above the on-screen keyboard.
 
 ### Releases
 
