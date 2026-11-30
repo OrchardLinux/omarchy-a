@@ -16,6 +16,8 @@ next patch version by itself.
 
 ### Desktop
 
+- 32-bit tablets: the Power and Home buttons work again (the power daemon
+  crashed on every press).
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
