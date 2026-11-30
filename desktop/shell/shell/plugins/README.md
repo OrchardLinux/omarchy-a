@@ -112,7 +112,7 @@ A phone's home screen, on the Bottom layer above the wallpaper: a home page with
 
 It shows on a screen only in touch mode (`OMARCHY_TOUCH_MODE=1`) and when the screen's shorter side is under 600 logical pixels, a phone's, as the launcher counts it: there apps run full screen one at a time, and the screen behind them is where they are found. Tablets and desktops keep their desktop. `disabledPlugins` turns it off.
 
-Its settings live in the `home:` subtree of `shell.json`: `dock` (up to four desktop ids) and optionally `pages` (lists of desktop ids, one per page); without `pages` every app the launcher shows is laid out by name. `omarchy-shell omarchy.home goHome` closes what is over it, minimises every window and shows the home page; `omarchy-shell omarchy.home active` says whether it shows anywhere.
+Its settings live in the `home:` subtree of `shell.json`: `dock` (up to four desktop ids) and optionally `pages` (lists of desktop ids, one per page); without `pages` every app the launcher shows is laid out by name. `omarchy-shell omarchy.home goHome` closes what is over it, minimises every window and shows the home page (the Home button's single press, `omarchy-home-button`, where a home screen shows); `omarchy-shell omarchy.home active` says whether it shows anywhere.
 
 ## Omarchy menu
 

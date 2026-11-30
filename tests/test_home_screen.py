@@ -1,8 +1,10 @@
 """The phone home screen: where it shows, what it holds, and how it reaches the rest of the shell."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -122,6 +124,48 @@ class HomePlugin(unittest.TestCase):
         home = (SHELL / 'plugins/home/Home.qml').read_text()
         self.assertIn('opacity: 1 - home.todayAmount', home)
         self.assertIn('HomeModel.rowsFor(home.appAreaHeight', home)
+
+
+class HomeButton(unittest.TestCase):
+    """One press of Home, with the shell and the keyboard stood in for."""
+
+    def press(self, home_active):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            calls = tmp / 'calls'
+            bin_dir = tmp / 'bin'
+            bin_dir.mkdir()
+            stubs = {
+                'omarchy-shell': 'echo "omarchy-shell $*" >>"%s"\n'
+                                 '[[ "$*" == *"omarchy.home active"* ]] && echo %s\n'
+                                 '[[ "$*" == "lock status" ]] && echo \'{"secure":false}\'\n'
+                                 'exit 0' % (calls, 'true' if home_active else 'false'),
+                'omarchy-keyboard': 'echo "omarchy-keyboard $*" >>"%s"' % calls,
+                'labwc': 'echo "labwc $*" >>"%s"' % calls,
+            }
+            for name, body in stubs.items():
+                stub = bin_dir / name
+                stub.write_text('#!/bin/bash\n' + body + '\n')
+                stub.chmod(0o755)
+            env = dict(os.environ, PATH='%s:%s' % (bin_dir, os.environ['PATH']), XDG_RUNTIME_DIR=str(tmp))
+            subprocess.run(['bash', str(PROJECT / 'desktop/shell/bin/omarchy-home-button')], env=env, check=True, timeout=10)
+            # The keyboard is hidden in the background; give it a moment to log.
+            for _ in range(50):
+                if not home_active or 'omarchy-keyboard hide' in calls.read_text():
+                    break
+                subprocess.run(['sleep', '0.05'])
+            return calls.read_text().splitlines()
+
+    def test_one_press_goes_home_where_a_home_screen_shows(self):
+        calls = self.press(home_active=True)
+        self.assertIn('omarchy-shell -q omarchy.home goHome', calls)
+        self.assertIn('omarchy-keyboard hide', calls)
+        self.assertNotIn('omarchy-shell omarchy.dock apps', calls)
+
+    def test_one_press_opens_the_launcher_elsewhere(self):
+        calls = self.press(home_active=False)
+        self.assertEqual(calls[-1], 'omarchy-shell omarchy.dock apps')
+        self.assertFalse([call for call in calls if 'goHome' in call or 'keyboard' in call])
 
 
 if __name__ == '__main__':
