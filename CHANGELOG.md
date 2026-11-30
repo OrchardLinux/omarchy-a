@@ -13,12 +13,21 @@ is missing or empty.
 
 ## Unreleased
 
+## [0.4.2] - 2026-11-30
+
+Built on orchard 0.3.16.
+
 ### Desktop
 
 - Rebooting, powering off or logging out shows its notice before the
   desktop goes.
 - About and fastfetch show the installed Omarchy A version, instead of
   upstream's 4.0.0.alpha and "development".
+
+### Install
+
+- A new install tells the installer when it has started for the first time,
+  so the installer can say it is ready (orchard 0.3.16).
 
 ## [0.4.1] - 2026-11-30
 
