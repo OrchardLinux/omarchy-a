@@ -25,8 +25,9 @@ def detection():
 
 
 class Session(unittest.TestCase):
-    def run_session(self, devices, icd=True, probe=PASS, ticks=None):
-        """devices: {sysfs class path: (device path, driver name)}; probe: the probe's shell text, None for no probe."""
+    def run_session(self, devices, icd=True, probe=PASS, ticks=None, compatible=None):
+        """devices: {sysfs class path: (device path, driver name)}; probe: the probe's shell text, None for no probe;
+        compatible: {device path: device-tree compatible string} for of_node."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, (device, driver) in devices.items():
@@ -37,6 +38,9 @@ class Session(unittest.TestCase):
                 if not (target / 'driver').exists():
                     (target / 'driver').symlink_to(target / 'driver-dir' / driver)
                 (node / 'device').symlink_to(target)
+            for device, value in (compatible or {}).items():
+                (root / 'sys/devices' / device / 'of_node').mkdir(parents=True, exist_ok=True)
+                (root / 'sys/devices' / device / 'of_node/compatible').write_bytes(value.encode() + b'\0')
             if probe is not None:
                 (root / 'gpu-probe').write_text('#!/bin/sh\necho "$@" > "$FAKE/probe-args"\n'
                                                 'env > "$FAKE/probe-env"\n' + probe + '\n')
@@ -44,7 +48,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
@@ -115,6 +119,17 @@ class Session(unittest.TestCase):
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
+
+    def test_gtk_draws_with_vulkan_on_the_a7(self):
+        # The A7's driver offers LINEAR dma-bufs only, so GTK would take its GL renderer, which draws WebKit
+        # pages blank there: the A7's GPU desktop names GTK's Vulkan renderer.
+        env = self.run_session(self.GPU, compatible={'soc/gpu': 'apple,s5l8960x-gpu'})
+        self.assertEqual(env['GSK_RENDERER'], 'vulkan')
+        # Another GPU keeps GTK's own choice, and so does the A7's software desktop.
+        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU, compatible={'soc/gpu': 'apple,t7000-gpu'}))
+        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU))
+        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU, compatible={'soc/gpu': 'apple,s5l8960x-gpu'},
+                                                          probe='exit 1'))
 
     def test_passing_gpu_probe_is_cached_and_invalidates_on_driver_change(self):
         with tempfile.TemporaryDirectory() as tmp:

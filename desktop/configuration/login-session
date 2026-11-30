@@ -50,6 +50,12 @@ if [[ -n $gpu ]]; then
   done
   gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}"
     MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1)
+  # The A7 (iPad Air, iPad mini 2/3): GTK 4 takes its Vulkan renderer only when the driver offers a dma-buf
+  # modifier other than LINEAR, and the A7's offers LINEAR alone. GTK's GL renderer on Zink then draws text
+  # twice and WebKit's pages not at all (Web shows an empty window); its Vulkan renderer draws them right.
+  if grep -qs 'apple,s5l8960x-gpu' "$gpu/device/of_node/compatible"; then
+    gpu_desktop+=(GSK_RENDERER=vulkan)
+  fi
   if [[ -n $display ]]; then
     gpu_desktop+=("WLR_DRM_DEVICES=$display")
     # simpledrm cannot scan out a buffer the GPU drew (it takes no dma-buf), so
