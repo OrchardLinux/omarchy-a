@@ -39,6 +39,7 @@ User-installed plugins live alongside these conceptually but on disk under
 | OSD           | `omarchy.osd`             | `panel`                 | `osd/Osd.qml`                         |
 | Polkit agent  | `omarchy.polkit`          | `service`               | `polkit/PolkitAgent.qml`              |
 | Dock          | `omarchy.dock`            | `service`               | `dock/Dock.qml`                       |
+| Edge Back     | `omarchy.edge-back`       | `service`               | `edge-back/EdgeBack.qml`              |
 
 First-party bar-only widgets also carry manifests next to their QML files,
 e.g. `bar/widgets/Workspaces.manifest.json`. Rich popup widgets live in their
@@ -104,6 +105,17 @@ runs inside the long-lived `omarchy-shell` process, replacing the old
 App dock shown on floating workspaces, and hidden on tiled ones and behind a fullscreen window. Floating is not a Hyprland layout, so the dock reads each workspace's mode through `omarchy-hyprland-workspace-layout-current`, caches it, and is told to read again over `omarchy-shell omarchy.dock refresh` by the layout commands. `omarchy-shell omarchy.dock apps` toggles its grid of every app.
 
 Its settings live in the `dock:` subtree of `shell.json`: `position` (`top`, `bottom`, `left` or `right`) and `pinned` (desktop ids). A `shell.json` without pins uses the defaults. `omarchy dock` sets both.
+
+## Edge Back
+
+A swipe right from the left screen edge presses Escape, the touch way out of
+menus, dialogs, pickers and terminal apps. The edge is a 14 px input-only
+strip over 17–59% of the screen's height, ending above the on-screen keyboard
+while it is up; it never takes keyboard focus, so Escape reaches whatever had
+it. The key goes through `/usr/libexec/omarchy-wtype` (the package's wtype,
+the compositor's virtual-keyboard protocol). It is mounted in the touch
+session only (`OMARCHY_TOUCH_MODE=1`): a mouse and a keyboard have Escape
+already, and would only lose clicks on the strip.
 
 ## Omarchy menu
 
