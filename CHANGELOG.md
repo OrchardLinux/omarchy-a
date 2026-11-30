@@ -19,6 +19,8 @@ next patch version by itself.
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
+- Swipe right from the left edge of the screen to go back: it presses
+  Escape, which closes menus, dialogs and pickers and leaves terminal apps.
 
 ### Releases
 
