@@ -19,6 +19,8 @@ next patch version by itself.
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
+- Tapping Sign in for a Wi-Fi network in the control center closes it, so
+  the sign-in window is no longer hidden behind it.
 
 ### Releases
 
