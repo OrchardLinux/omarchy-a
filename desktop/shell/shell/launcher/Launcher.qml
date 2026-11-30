@@ -708,7 +708,24 @@ Item {
     root.opened = true
     if (root.mapped && panel.contentRevealed && !root.following) revealIn.restart()
     root.mapped = true
-    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    Qt.callLater(function() { if (!searchField.activeFocus) keyCatcher.forceActiveFocus() })
+  }
+
+  // Opens straight into search, the keyboard up for typing: the home
+  // screen's Search. The field takes focus once the surface has the
+  // keyboard, at once when it already has.
+  property bool searchOnReveal: false
+  function openSearch() {
+    root.open()
+    if (panel.contentRevealed) root.focusSearch()
+    else root.searchOnReveal = true
+  }
+  function focusSearch() {
+    root.searchOnReveal = false
+    searchField.forceActiveFocus()
+    // As a tap on the field: hide first, so show asks again.
+    Qt.inputMethod.hide()
+    Qt.inputMethod.show()
   }
 
   // The long bottom swipe: past where the overview turns back, the launcher
@@ -734,6 +751,7 @@ Item {
   }
 
   function close() {
+    root.searchOnReveal = false
     if (!root.opened) return
     root.opened = false
     root.menuEntry = null
@@ -1033,7 +1051,8 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       // Under a finger the reveal is the finger's (follow()).
       if (!root.following) revealIn.restart()
       // The surface now has the keyboard: typing goes to search, arrows move.
-      if (!searchField.activeFocus) keyCatcher.forceActiveFocus()
+      if (root.searchOnReveal) root.focusSearch()
+      else if (!searchField.activeFocus) keyCatcher.forceActiveFocus()
     }
 
     // The launcher's own background, below the bar: the wallpaper with the

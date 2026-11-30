@@ -39,6 +39,7 @@ User-installed plugins live alongside these conceptually but on disk under
 | OSD           | `omarchy.osd`             | `panel`                 | `osd/Osd.qml`                         |
 | Polkit agent  | `omarchy.polkit`          | `service`               | `polkit/PolkitAgent.qml`              |
 | Dock          | `omarchy.dock`            | `service`               | `dock/Dock.qml`                       |
+| Home screen   | `omarchy.home`            | `service`               | `home/Home.qml`                       |
 
 First-party bar-only widgets also carry manifests next to their QML files,
 e.g. `bar/widgets/Workspaces.manifest.json`. Rich popup widgets live in their
@@ -104,6 +105,14 @@ runs inside the long-lived `omarchy-shell` process, replacing the old
 App dock shown on floating workspaces, and hidden on tiled ones and behind a fullscreen window. Floating is not a Hyprland layout, so the dock reads each workspace's mode through `omarchy-hyprland-workspace-layout-current`, caches it, and is told to read again over `omarchy-shell omarchy.dock refresh` by the layout commands. `omarchy-shell omarchy.dock apps` toggles its grid of every app.
 
 Its settings live in the `dock:` subtree of `shell.json`: `position` (`top`, `bottom`, `left` or `right`) and `pinned` (desktop ids). A `shell.json` without pins uses the defaults. `omarchy dock` sets both.
+
+## Home screen
+
+A phone's home screen, on the Bottom layer above the wallpaper: a home page with a dock of a few apps, pages of app icons to its right, and Today to its left (the Agents panel's content, hosted as the control center hosts its pages, loaded only while Today shows). Tapping an app that has a window brings that window back instead of starting the app again. A pull down or the Search pill opens the launcher's search. A double tap on the home page picks a wallpaper, as on the bare background.
+
+It shows on a screen only in touch mode (`OMARCHY_TOUCH_MODE=1`) and when the screen's shorter side is under 600 logical pixels, a phone's, as the launcher counts it: there apps run full screen one at a time, and the screen behind them is where they are found. Tablets and desktops keep their desktop. `disabledPlugins` turns it off.
+
+Its settings live in the `home:` subtree of `shell.json`: `dock` (up to four desktop ids) and optionally `pages` (lists of desktop ids, one per page); without `pages` every app the launcher shows is laid out by name. `omarchy-shell omarchy.home goHome` closes what is over it, minimises every window and shows the home page; `omarchy-shell omarchy.home active` says whether it shows anywhere.
 
 ## Omarchy menu
 
