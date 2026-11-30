@@ -68,7 +68,7 @@ Item {
       "printf 'device\\t%s\\n' \"$model\"",
       "printf 'name\\t%s\\n' \"$(cat /etc/hostname 2>/dev/null || uname -n)\"",
       "printf 'system\\t%s\\n' \"$(. /etc/os-release 2>/dev/null; echo \"$PRETTY_NAME\")\"",
-      "printf 'version\\t%s\\n' \"$(omarchy-version 2>/dev/null || cat \"$OMARCHY_PATH/version\" 2>/dev/null)\"",
+      "printf 'version\\t%s\\n' \"$(omarchy-version 2>/dev/null)\"",
       "printf 'kernel\\t%s\\n' \"$(uname -r)\"",
       "printf 'memory\\t%s\\n' \"$(awk '/^MemTotal:/ { printf \"%.1f GB\", $2 / 1048576 }' /proc/meminfo)\"",
       "printf 'storage\\t%s\\n' \"$(df -B1 / 2>/dev/null | awk 'NR == 2 { printf \"%.0f GB of %.0f GB free\", $4 / 1e9, $2 / 1e9 }')\""

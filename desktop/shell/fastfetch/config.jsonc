@@ -82,7 +82,7 @@
       "type": "command",
       "key": "│ ├󰔫",
       "keyColor": "blue",
-      "text": "printf 'development'"
+      "text": "omarchy-version"
     },
     {
       "type": "kernel",

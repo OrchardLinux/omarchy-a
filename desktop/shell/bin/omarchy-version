@@ -1,0 +1,35 @@
+#!/bin/bash
+
+# omarchy:summary=Print the installed Omarchy version
+
+# Upstream Omarchy's, for this repository: the tablet's Omarchy is the
+# omarchy-a package, so its version is the one shown (in About and
+# fastfetch), not upstream's.
+
+omarchy_path=${OMARCHY_PATH:-/usr/share/omarchy}
+omarchy_path=${omarchy_path%/}
+
+if [[ $omarchy_path != "/usr/share/omarchy" ]]; then
+  hash=$(git -C "$omarchy_path" rev-parse --short HEAD 2>/dev/null || true)
+
+  if [[ -n $hash ]]; then
+    echo "dev ($hash)"
+  else
+    echo "dev"
+  fi
+
+  exit 0
+fi
+
+# Orchard: omarchy-a first; upstream's edge channel installs omarchy-dev
+# instead of omarchy, so check those too.
+for package in omarchy-a omarchy-dev omarchy; do
+  version=$(pacman -Q "$package" 2>/dev/null | awk '{ print $2 }')
+  [[ -n $version ]] && break
+done
+
+[[ -n $version ]] || exit 1
+
+# Orchard: without pacman's build number (0.4.0-1 is 0.4.0's first package),
+# which says nothing to someone using the tablet.
+echo "${version%-*}"
