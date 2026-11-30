@@ -13,6 +13,12 @@ is missing or empty.
 
 ## Unreleased
 
+### Desktop
+
+- Bluetooth uses a private address that changes over time, so the device
+  can't be tracked by its fixed Bluetooth address. Paired accessories keep
+  working.
+
 ### Releases
 
 - Release notes and the README describe Omarchy A as the full desktop it

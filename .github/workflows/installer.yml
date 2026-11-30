@@ -64,7 +64,9 @@ jobs:
     if: needs.check.outputs.tag != ''
     # stamp.py re-signs the macOS app ad hoc with codesign and zips it with
     # ditto; a Mac runner has both.
-    runs-on: macos-15
+    # An Intel Mac: GitHub is short of arm64 Mac runners and drops a job that
+    # gets none within 15 minutes. Stamping is the same on either kind.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     permissions:
       contents: write
@@ -131,7 +133,7 @@ jobs:
           {
             printf 'Install Omarchy A, built from [Orchard tools %s](https://github.com/%s/releases/tag/%s). ' \
               "$TOOLS_TAG" "$TOOLS_REPO" "$TOOLS_TAG"
-            printf '%s\n\n' 'It installs the newest Omarchy A release. Beta.'
+            printf '%s\n\n' 'It installs the newest Omarchy A release.'
             printf '%s\n\n' 'macOS and Linux:'
             printf '```sh\ncurl -fsSL %s/install.sh | sh\n```\n\n' "$base"
             printf '%s\n' '| Asset | Bytes | SHA-256 |' '| --- | ---: | --- |'
