@@ -52,9 +52,14 @@ Item {
   readonly property var dockEntries: entriesFor(HomeModel.dockIds(root.config, root.columns))
   readonly property var pageIds: HomeModel.pageIds(root.config)
 
-  // Today shows the Agents panel while it is on (it is unless the user turned
-  // it off in disabledPlugins).
-  readonly property bool hasToday: !!shell && !!shell.pluginRegistry && shell.pluginRegistry.isEnabled("omarchy.agents")
+  // Today's cards: Agents, Weather and the calendar unless home.today says
+  // otherwise, each while its plugin is on (not in disabledPlugins).
+  readonly property var todayIds: {
+    var registry = root.shell ? root.shell.pluginRegistry : null
+    if (!registry) return []
+    return HomeModel.todayIds(root.config).filter(function(id) { return registry.isEnabled(id) })
+  }
+  readonly property bool hasToday: todayIds.length > 0
   readonly property int homeIndex: HomeModel.homeIndex(root.hasToday)
 
   function entriesFor(ids) {
@@ -81,12 +86,13 @@ Item {
   }
 
   // ---------------------------------------------------------------- Today
-  // The page left of the home page, as a phone's Today view: the built-in
-  // Agents panel, live. It is hosted the way the control center hosts its
-  // modules' pages: an instance of the panel whose bar is this stand-in, its
-  // popup never shown, its content (pageContent) drawn on the page instead.
-  // Nothing is copied, so it follows the panel's own changes.
-  // Shown (its timers running, its data fresh) only while Today is on screen.
+  // The page left of the home page, as a phone's Today view: built-in panels
+  // (Agents, Weather, the calendar), live. Each is hosted the way the control
+  // center hosts its modules' pages: an instance of the panel's Panel.qml
+  // whose bar is this stand-in, its popup never shown, its content
+  // (pageContent) drawn on the page as a card. Nothing is copied, so each
+  // follows the panel's own changes.
+  // Shown (timers running, data fresh) only while Today is on screen.
   property bool todayShown: false
   onTodayShownChanged: {
     if (todayShown) loadToday()
@@ -94,22 +100,34 @@ Item {
   }
   // Loaded when Today first shows, and let go a little after leaving it (a
   // quick look back does not reload it): on a phone memory is short. Nothing
-  // of the panel is compiled on a screen that never shows Today.
+  // of the panels is compiled on a screen that never shows Today.
+  property bool todayLoaded: false
   function loadToday() {
     unloadToday.stop()
-    if (!root.hasToday || agentsLoader.status !== Loader.Null) return
-    // From where the bar loads it, as the plugin registry resolves it.
-    var registry = root.shell.pluginRegistry
-    var manifest = registry.installedPlugins ? registry.installedPlugins["omarchy.agents"] : null
-    var url = manifest ? registry.entryPointUrl(manifest, "barWidget") : ""
-    if (!url) return
-    agentsLoader.setSource(url, { host: todayHost, bar: todayHost, moduleName: "omarchy.agents" })
+    if (root.hasToday) root.todayLoaded = true
   }
-  onHasTodayChanged: if (!hasToday) agentsLoader.source = ""
+  onHasTodayChanged: if (!hasToday) todayLoaded = false
   Timer {
     id: unloadToday
     interval: 15000
-    onTriggered: agentsLoader.source = ""
+    onTriggered: root.todayLoaded = false
+  }
+
+  // The panel beside the plugin's manifest, as the bar's widget loads it.
+  function todayPanelUrl(id) {
+    var registry = root.shell ? root.shell.pluginRegistry : null
+    var manifest = registry && registry.installedPlugins ? registry.installedPlugins[id] : null
+    var url = manifest ? String(registry.entryPointUrl(manifest, "barWidget") || "") : ""
+    return url ? url.replace(/[^/]*$/, "Panel.qml") : ""
+  }
+
+  // Each loaded panel's content, by plugin id.
+  property var todayContents: ({})
+  function setTodayContent(id, content) {
+    var next = ({})
+    for (var key in root.todayContents) if (key !== id) next[key] = root.todayContents[key]
+    if (content) next[id] = content
+    root.todayContents = next
   }
 
   // What a hosted panel asks of a bar, as the control center's page host
@@ -150,13 +168,24 @@ Item {
 
   Item {
     visible: false
-    Loader {
-      id: agentsLoader
-      onLoaded: item.hostShown = Qt.binding(function() { return root.todayShown })
-      onStatusChanged: if (status === Loader.Error) console.warn("home: the Agents panel did not load")
+    Repeater {
+      model: root.todayLoaded ? root.todayIds : []
+      delegate: Loader {
+        id: todayPanel
+        required property string modelData
+        Component.onCompleted: {
+          var url = root.todayPanelUrl(modelData)
+          if (url) setSource(url, { host: todayHost, bar: todayHost, moduleName: modelData })
+        }
+        onLoaded: {
+          item.hostShown = Qt.binding(function() { return root.todayShown })
+          root.setTodayContent(modelData, item.pageContent || null)
+        }
+        onStatusChanged: if (status === Loader.Error) console.warn("home: the " + modelData + " panel did not load")
+        Component.onDestruction: root.setTodayContent(modelData, null)
+      }
     }
   }
-  readonly property Component todayContent: agentsLoader.item ? agentsLoader.item.pageContent : null
 
   // ------------------------------------------------------------- actions
 
@@ -272,7 +301,7 @@ Item {
 
       // A pull down on a page opens search; sideways is the pages' own flick.
       DragHandler {
-        // Not on Today, where a pull down scrolls the Agents panel.
+        // Not on Today, where a pull down scrolls its cards.
         enabled: !(root.hasToday && pages.currentIndex === 0)
         target: null
         xAxis.enabled: false
@@ -339,7 +368,7 @@ Item {
           }
 
           // Today: a scrolling stack of cards, each drawn as its panel's
-          // popup is and as tall as its content. The Agents panel is the first.
+          // popup is and as tall as its content, in home.today's order.
           Flickable {
             visible: page.today
             anchors.fill: parent
@@ -351,20 +380,26 @@ Item {
               id: todayColumn
               width: parent.width
               spacing: 12
-              Rectangle {
-                width: parent.width
-                height: agentsCard.item ? Math.min(agentsCard.item.implicitHeight + 16, pages.height - 20) : 60
-                radius: Style.cornerRadius
-                color: Commons.Color.popups.background
-                border.color: Commons.Color.popups.border
-                border.width: 2
-                clip: true
-                Loader {
-                  id: agentsCard
-                  anchors.fill: parent
-                  anchors.margins: 8
-                  active: page.today && !!root.todayContent
-                  sourceComponent: root.todayContent
+              Repeater {
+                model: page.today ? root.todayIds : []
+                delegate: Rectangle {
+                  id: todayCard
+                  required property string modelData
+                  readonly property var content: root.todayContents[modelData] || null
+                  width: todayColumn.width
+                  height: cardContent.item ? Math.min(cardContent.item.implicitHeight + 16, pages.height - 20) : 60
+                  radius: Style.cornerRadius
+                  color: Commons.Color.popups.background
+                  border.color: Commons.Color.popups.border
+                  border.width: 2
+                  clip: true
+                  Loader {
+                    id: cardContent
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    active: !!todayCard.content
+                    sourceComponent: todayCard.content
+                  }
                 }
               }
             }

@@ -47,6 +47,20 @@ function dockIds(config, columns) {
 
 // The app pages the user laid out, as lists of desktop ids, or null to lay
 // every app out by name.
+// Today's cards, in order: the panels a phone most wants at a glance. The
+// user's home.today replaces the list (an empty one turns Today off).
+var TODAY = ["omarchy.agents", "omarchy.weather", "omarchy.clock"]
+
+function todayIds(config) {
+  var out = []
+  var ids = Array.isArray(config.today) ? config.today : TODAY
+  for (var i = 0; i < ids.length; i++) {
+    var id = String(ids[i] || "").trim()
+    if (id && out.indexOf(id) === -1) out.push(id)
+  }
+  return out
+}
+
 function pageIds(config) {
   if (!Array.isArray(config.pages)) return null
   var out = []
@@ -86,6 +100,8 @@ if (typeof module !== "undefined") {
     normalizeId: normalizeId,
     homeConfig: homeConfig,
     dockIds: dockIds,
+    todayIds: todayIds,
+    TODAY: TODAY,
     pageIds: pageIds,
     rowsFor: rowsFor,
     paginate: paginate,

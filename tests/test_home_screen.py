@@ -54,6 +54,12 @@ class HomeModel(unittest.TestCase):
         self.assertEqual(self.model('m.paginate([1, 2, 3, 4, 5], 2)'), [[1, 2], [3, 4], [5]])
         self.assertEqual(self.model('m.paginate([], 16)'), [])
 
+    def test_today_is_agents_weather_and_the_calendar_unless_the_user_says(self):
+        self.assertEqual(self.model('m.todayIds({})'), ['omarchy.agents', 'omarchy.weather', 'omarchy.clock'])
+        self.assertEqual(self.model('m.todayIds({today: ["omarchy.weather", "omarchy.weather", " "]})'),
+                         ['omarchy.weather'])
+        self.assertEqual(self.model('m.todayIds({today: []})'), [])
+
     def test_home_is_the_page_after_today(self):
         self.assertEqual(self.model('[m.homeIndex(true), m.pageCount(true, 2)]'), [1, 4])
         self.assertEqual(self.model('[m.homeIndex(false), m.pageCount(false, 0)]'), [0, 1])
@@ -96,6 +102,14 @@ class HomePlugin(unittest.TestCase):
         self.assertIn('open: root.popupOpen', agents)
         self.assertIn('target: root.hosted ? "" : root.ipcTarget', agents)
         self.assertIn('registry.entryPointUrl(manifest, "barWidget")', (HOME / 'Home.qml').read_text())
+
+    def test_weather_and_the_calendar_can_be_hosted_on_today(self):
+        for name in ('weather', 'clock'):
+            panel = (SHELL / 'plugins/panels' / name / 'Panel.qml').read_text()
+            self.assertIn('readonly property Component pageContent: panel.content', panel, name)
+            self.assertIn('open: root.popupOpen', panel, name)
+        weather = (SHELL / 'plugins/panels/weather/Panel.qml').read_text()
+        self.assertIn('target: root.hosted ? "" : root.ipcTarget', weather)
 
 
 if __name__ == '__main__':

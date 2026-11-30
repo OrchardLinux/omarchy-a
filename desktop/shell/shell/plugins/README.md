@@ -108,7 +108,7 @@ Its settings live in the `dock:` subtree of `shell.json`: `position` (`top`, `bo
 
 ## Home screen
 
-A phone's home screen, on the Bottom layer above the wallpaper: a home page with a dock of a few apps, pages of app icons to its right, and Today to its left (the Agents panel's content, hosted as the control center hosts its pages, loaded only while Today shows). Tapping an app that has a window brings that window back instead of starting the app again. A pull down or the Search pill opens the launcher's search. A double tap on the home page picks a wallpaper, as on the bare background.
+A phone's home screen, on the Bottom layer above the wallpaper: a home page with a dock of a few apps, pages of app icons to its right, and Today to its left (cards of the Agents, Weather and calendar panels' content, or the panels in `home.today`, hosted as the control center hosts its pages and loaded only while Today shows). Tapping an app that has a window brings that window back instead of starting the app again. A pull down or the Search pill opens the launcher's search. A double tap on the home page picks a wallpaper, as on the bare background.
 
 It shows on a screen only in touch mode (`OMARCHY_TOUCH_MODE=1`) and when the screen's shorter side is under 600 logical pixels, a phone's, as the launcher counts it: there apps run full screen one at a time, and the screen behind them is where they are found. Tablets and desktops keep their desktop. `disabledPlugins` turns it off.
 

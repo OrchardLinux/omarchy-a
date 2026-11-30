@@ -521,7 +521,8 @@ Panel {
   }
 
   ShellIpc {
-    target: root.ipcTarget
+    // Hosted (the home screen's Today), the target stays the bar's panel's.
+    target: root.hosted ? "" : root.ipcTarget
 
     function open(): void { root.openFromHotkey() }
     function close(): void { root.close() }
@@ -531,12 +532,15 @@ Panel {
     function edit(): void { root.openFromHotkey(); root.startEditingLocation() }
   }
 
+  // The content, for a host that shows it as a page (the home screen's Today).
+  readonly property Component pageContent: panel.content
+
   KeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
     owner: root.barIdentity
     bar: root.bar
-    open: root.opened
+    open: root.popupOpen
     // Anchor under the widget rather than the middle of the bar, so the
     // popup follows wherever the widget is placed.
     centerOnBar: false
