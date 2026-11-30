@@ -23,6 +23,9 @@ next patch version by itself.
   wallpaper, Today with the Agents, Weather and calendar panels to its left,
   and search with a pull down or the Search pill. Tapping a running app
   brings its window back.
+- On a phone, one press of Home goes back to the home screen: apps are
+  minimised and whatever was open over the home screen closes. Two presses
+  still open the overview, and tablets keep opening the launcher.
 
 ### Releases
 
