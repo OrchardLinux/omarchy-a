@@ -28,7 +28,7 @@ Include = /etc/pacman.d/mirrorlist
 Include = /etc/pacman.d/mirrorlist
 '''
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'mesa', 'libva-v4l2-request'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omacalc']}
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'folio-touch']}
 
 
 def section(start, end):
@@ -150,10 +150,10 @@ class Installation(unittest.TestCase):
         self.assertFalse([call for call in calls if re.search(r'(^| )-(R|U)', call)])
         self.assertNotIn('-U', ASSEMBLE.read_text())
 
-    def test_armv7_takes_files_and_omacalc_from_ours_and_keeps_archs_mesa(self):
+    def test_armv7_is_the_slim_set_with_files_and_keeps_archs_mesa(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omacalc omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox folio-touch omarchy-a'
         self.assertEqual(calls, [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
                                  f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
 

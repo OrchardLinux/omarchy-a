@@ -10,12 +10,11 @@
 wlroots0.20
 labwc
 omafox
-omactivity
+# The Activity monitor is the 64-bit desktop's: the ARMv7 (512 MB) set is slim.
+omactivity aarch64
 folio-touch
 # 64-bit boards: Mesa from OrchardLinux's fork in the place of Arch's (OpenGL through Zink or in
 # software, the GPU's Vulkan driver, the login's GPU probe), and the VA-API bridge to the hardware
 # video decoders. The GPU parts and the bridge sit unused on a board without that hardware.
 mesa aarch64
 libva-v4l2-request aarch64
-# Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
-omacalc armv7h
