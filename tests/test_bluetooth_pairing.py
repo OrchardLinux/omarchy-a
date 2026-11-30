@@ -110,3 +110,7 @@ class Reconnect(unittest.TestCase):
         conf = (PROJECT / 'system/overlay/etc/bluetooth/main.conf').read_text()
         self.assertIn('FastConnectable = true', conf)
         self.assertIn('AutoEnable = true', conf)
+
+    def test_device_uses_a_private_address(self):
+        conf = (PROJECT / 'system/overlay/etc/bluetooth/main.conf').read_text()
+        self.assertIn('Privacy = device', conf)

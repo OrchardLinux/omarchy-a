@@ -13,6 +13,12 @@ is missing or empty.
 
 ## Unreleased
 
+### Desktop
+
+- Bluetooth uses a private address that changes over time, so the device
+  can't be tracked by its fixed Bluetooth address. Paired accessories keep
+  working.
+
 ## [0.4.2] - 2026-11-30
 
 Built on orchard 0.3.16.
