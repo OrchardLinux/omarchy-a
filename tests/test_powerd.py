@@ -516,13 +516,19 @@ class Buttons(unittest.TestCase):
         self.assertFalse(powerd.parse_logind_started('Monitoring bus message stream.'))
 
     def test_only_a_running_playback_stream_counts(self):
-        def node(media, state):
-            return {'info': {'state': state, 'props': {'media.class': media}}}
-        self.assertTrue(powerd.streams_running(json.dumps([node('Stream/Output/Audio', 'running')])))
-        for nodes in ([node('Stream/Output/Audio', 'idle')], [node('Stream/Input/Audio', 'running')],
-                      [node('Audio/Sink', 'running')], [{'type': 'PipeWire:Interface:Core'}], []):
-            self.assertFalse(powerd.streams_running(json.dumps(nodes)))
-        self.assertFalse(powerd.streams_running('not json'))
+        def update(streams, *nodes):
+            return powerd.update_streams(streams, json.dumps(nodes))
+        def node(ident, media, state):
+            return {'id': ident, 'info': {'state': state, 'props': {'media.class': media}}}
+        streams = {}
+        self.assertTrue(update(streams, node(1, 'Stream/Output/Audio', 'running')))
+        self.assertTrue(update(streams, node(2, 'Audio/Sink', 'running')))
+        self.assertTrue(update(streams, node(3, 'Stream/Output/Video', 'running')))
+        self.assertTrue(update(streams, {'id': 1, 'info': None}))
+        self.assertFalse(update(streams, node(3, 'Stream/Output/Video', 'idle')))
+        self.assertFalse(update(streams, node(1, 'Stream/Input/Audio', 'running')))
+        with self.assertRaises(ValueError):
+            powerd.update_streams(streams, 'not json')
 
 
 class Integration(unittest.TestCase):
@@ -862,7 +868,7 @@ class EventLoop(unittest.TestCase):
                               ('STATS', self.stats), ('BACKLIGHTS', self.work / 'backlight'),
                               ('BRIGHTNESS', self.remembered),
                               ('WAKEUP_COUNT', self.work / 'wakeup_count'), ('SOCKET', str(self.work / 'ctl')),
-                              ('session_user', lambda: None), ('command', self.fake_command), ('log', lambda *_: None)):
+                              ('session_user', lambda **_: None), ('command', self.fake_command), ('log', lambda *_: None)):
             patcher = patch.object(powerd, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
