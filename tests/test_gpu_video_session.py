@@ -44,7 +44,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
@@ -115,6 +115,12 @@ class Session(unittest.TestCase):
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
+
+    def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
+        # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
+        # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.
+        self.assertEqual(self.run_session(self.GPU)['GSK_RENDERER'], 'vulkan')
+        self.assertNotIn('GSK_RENDERER', self.run_session(self.GPU, probe='exit 1'))
 
     def test_passing_gpu_probe_is_cached_and_invalidates_on_driver_change(self):
         with tempfile.TemporaryDirectory() as tmp:
