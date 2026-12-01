@@ -7,43 +7,43 @@ set -euo pipefail
 [[ $# == 1 && $1 == --shell ]] || { echo 'Usage: omarchy-battery-status --shell' >&2; exit 2; }
 base=${OMARCHY_POWER_SUPPLY_PATH:-/sys/class/power_supply}
 battery=''
-for candidate in "$base"/*; do
-  [[ -r $candidate/type && $(<"$candidate/type") == Battery ]] || continue
-  [[ ! -r $candidate/present || $(<"$candidate/present") == 1 ]] || continue
-  [[ -z $battery ]] || exit 0  # Ambiguous: show UPower alone.
-  battery=$candidate
-done
-[[ -n $battery && -r $battery/capacity ]] || exit 0
-read -r percentage < "$battery/capacity"
-[[ $percentage =~ ^[0-9]+$ && $percentage -le 100 ]] || exit 0
-printf 'percentage\t%s%%\n' "$percentage"
-
 external=unknown
 for candidate in "$base"/*; do
-  [[ -r $candidate/type && $(<"$candidate/type") != Battery && -r $candidate/online ]] || continue
-  if read -r online < "$candidate/online"; then
+  [[ -r $candidate/type ]] && read -r type < "$candidate/type" || continue
+  if [[ $type == Battery ]]; then
+    if [[ -r $candidate/present ]]; then
+      read -r present < "$candidate/present" && [[ $present == 1 ]] || continue
+    fi
+    [[ -z $battery ]] || exit 0  # Ambiguous: show UPower alone.
+    battery=$candidate
+  elif [[ $external != connected && -r $candidate/online ]] && read -r online < "$candidate/online"; then
     case "$online" in
-      1) external=connected; break ;;
+      1) external=connected ;;
       0) external=disconnected ;;
     esac
   fi
 done
+[[ -n $battery && -r $battery/capacity ]] || exit 0
+read -r percentage < "$battery/capacity"
+[[ $percentage =~ ^[0-9]+$ && 10#$percentage -le 100 ]] || exit 0
+printf 'percentage\t%s%%\n' "$percentage"
 printf 'external_power\t%s\n' "$external"
 
 if [[ -r $battery/energy_full ]] && read -r full < "$battery/energy_full" &&
-    [[ $full =~ ^[0-9]+$ && $full -gt 0 ]]; then
-  awk -v uwh="$full" 'BEGIN { printf "size\t%.1fWh\n", uwh / 1000000 }'
+    [[ $full =~ ^[0-9]+$ && 10#$full -gt 0 ]]; then
+  LC_NUMERIC=C printf 'size\t%.1fWh\n' "${full}e-6"
 fi
 if [[ -r $battery/cycle_count ]] && read -r cycles < "$battery/cycle_count"; then
   [[ ! $cycles =~ ^[0-9]+$ ]] || printf 'cycles\t%s\n' "$cycles"
 fi
 if [[ -r $battery/power_now ]]; then
   read -r microwatts < "$battery/power_now"
-  [[ ! $microwatts =~ ^-?[0-9]+$ ]] || awk -v u="$microwatts" 'BEGIN { if (u < 0) u = -u; printf "rate\t%.1fW\n", u / 1000000 }'
+  [[ ! $microwatts =~ ^-?[0-9]+$ ]] || LC_NUMERIC=C printf 'rate\t%.1fW\n' "${microwatts#-}e-6"
 elif [[ -r $battery/current_now && -r $battery/voltage_now ]]; then
   read -r microamps < "$battery/current_now"
   read -r microvolts < "$battery/voltage_now"
   if [[ $microamps =~ ^-?[0-9]+$ && $microvolts =~ ^[0-9]+$ ]]; then
-    awk -v i="$microamps" -v v="$microvolts" 'BEGIN { if (i < 0) i = -i; printf "rate\t%.1fW\n", i * v / 1000000000000 }'
+    picowatts=$((10#${microamps#-} * 10#$microvolts))
+    LC_NUMERIC=C printf 'rate\t%.1fW\n' "${picowatts}e-12"
   fi
 fi

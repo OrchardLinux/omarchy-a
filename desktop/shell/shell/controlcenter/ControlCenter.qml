@@ -175,7 +175,7 @@ Item {
   // The battery: how full, whether it charges, and at how many watts. Its
   // page (the battery panel) has the rest; with no battery found the row
   // is dimmed and the page says so.
-  PowerPanel.Status { id: battery }
+  readonly property var battery: Commons.BatteryStatus
   readonly property string batteryNote: {
     if (!battery.batteryPresent) return Commons.I18n.t("controlCenter.noBattery", "No battery")
     var parts = []
