@@ -14,6 +14,8 @@ next patch version by itself.
 
 ## Unreleased
 
+## [0.4.3] - 2026-12-01
+
 ### Desktop
 
 - The desktop starts again on a fresh install (since 0.4.2 the session could
