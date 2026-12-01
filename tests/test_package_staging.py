@@ -30,6 +30,15 @@ class PackageStagingTests(unittest.TestCase):
         self.assertRegex(lock['omarchy_version'], r'^4\.[0-9]+\.')
         self.assertEqual((tree() / 'usr/share/omarchy/version').read_text(), lock['omarchy_version'] + '\n')
 
+    def test_the_packaged_omarchy_version_answers_quattro(self):
+        # What Omafox runs before setting up, on the packaged files: without a
+        # Quattro (4) or newer answer the first login ended (0.4.2).
+        omarchy = tree() / 'usr/share/omarchy'
+        result = subprocess.run(['bash', str(omarchy / 'bin/omarchy'), 'version'], capture_output=True, text=True,
+                                timeout=30, env={**os.environ, 'OMARCHY_PATH': str(omarchy)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreaterEqual(int(result.stdout.strip().split('.')[0]), 4, result.stdout)
+
     def test_a_failed_firefox_theme_never_ends_the_login(self):
         first_theme = (HERE / 'configuration/first-theme').read_text()
         omafox = first_theme[first_theme.index('command -v omafox'):]
