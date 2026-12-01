@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -38,6 +39,31 @@ FloatingWindow {
   readonly property bool twoColumns: content.width >= Style.space(940)
   readonly property int rowHeight: Style.space(42)
   readonly property int pad: Style.space(20)
+
+  // The on-screen keyboard covers the bottom of the window (its height as the
+  // menu and KeyboardPanel reckon it). The page can scroll that far past its
+  // end, and a focused field is scrolled into view above it.
+  readonly property int keyboardInset: host && host.shell && host.shell.keyboardVisible
+    ? (width > height ? 220 : 270) : 0
+  onKeyboardInsetChanged: revealTimer.restart()
+
+  function revealFocus() {
+    var item = scroller.focusItem
+    if (!item || win.keyboardInset === 0) return
+    for (var p = item; p && p !== scroller.contentItem; p = p.parent) {}
+    if (!p) return
+    var top = item.mapToItem(scroller.contentItem, 0, 0).y
+    var margin = Style.space(12)
+    var shown = scroller.height - win.keyboardInset
+    var maxY = Math.max(0, scroller.contentHeight + scroller.bottomMargin - scroller.height)
+    if (top + item.height + margin > scroller.contentY + shown)
+      scroller.contentY = Math.min(maxY, top + item.height + margin - shown)
+    else if (top - margin < scroller.contentY)
+      scroller.contentY = Math.max(0, top - margin)
+  }
+
+  // After the field has focus and the keyboard has come up.
+  Timer { id: revealTimer; interval: 80; onTriggered: win.revealFocus() }
   readonly property int sidebarWidth: content.width >= Style.space(940) ? Style.space(260) : Style.space(216)
 
   // What the menu knows now; every row reads it.
@@ -676,9 +702,13 @@ FloatingWindow {
           id: scroller
           anchors.fill: parent
           contentHeight: pageColumn.height + win.pad * 2
+          // Room to scroll the page's end above the keyboard.
+          bottomMargin: win.keyboardInset
           clip: true
           boundsBehavior: Flickable.StopAtBounds
-          interactive: contentHeight > height
+          interactive: contentHeight + bottomMargin > height
+          readonly property var focusItem: Window.activeFocusItem
+          onFocusItemChanged: revealTimer.restart()
 
           Column {
             id: pageColumn

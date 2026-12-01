@@ -47,6 +47,16 @@ for script in "$upstream"/bin/*; do
   cp -P "$script" "$omarchy/bin/"
 done
 cp -R "$shell/." "$omarchy/"
+# The upstream release the pin belongs to, which `omarchy version` prints for
+# programs that check what Omarchy they run on (Omafox needs 4 or newer).
+# Recorded with the pin: upstream's own version file reads 4.0.0.alpha even at
+# its 4.6 release candidates. About and fastfetch show omarchy-version, the
+# omarchy-a package's own.
+base=$(sed -n 's/^omarchy_version=//p' "$here/upstream.lock")
+[[ -n $base ]] || { echo 'desktop/upstream.lock names no omarchy_version' >&2; exit 1; }
+mkdir -p "$omarchy"
+printf '%s\n' "$base" > "$omarchy/version"
+chmod 0644 "$omarchy/version"
 find "$omarchy" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} +
 
 # Upstream's themes at the pin. Jade Horse, upstream's default, is the tablet's
