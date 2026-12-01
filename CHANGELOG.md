@@ -14,6 +14,23 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.4.6] - 2026-12-02
+
+Built on orchard 0.3.20.
+
+### Devices
+
+- From orchard 0.3.20: touch on the iPhone 8 and iPhone 8 Plus (GSM); Wi-Fi
+  on the A11 iPhones that lacked their module's firmware name, and the power
+  coprocessor's firmware for every A11 iPhone; the iPad 8's touchscreen,
+  Wi-Fi, Bluetooth and motion sensors, and the iPad 8, iPad mini 5 and iPad
+  Air 3 start; the iPhone XR's SmartIO; Wi-Fi and Bluetooth on the iPhone
+  SE; and more boards in the kernel.
+
+## [0.4.5] - 2026-12-01
+
+Built on orchard 0.3.19.
+
 ### Desktop
 
 - 32-bit tablets: the Power and Home buttons work again (the power daemon
