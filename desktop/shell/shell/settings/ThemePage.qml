@@ -28,32 +28,16 @@ Item {
   Process {
     id: lister
     running: true
-    command: ["bash", "-lc", [
-      "cat ~/.local/state/omarchy/current/theme.name 2>/dev/null; echo",
-      "for dir in ~/.config/omarchy/themes/*/ \"$OMARCHY_PATH\"/themes/*/; do",
-      "  [[ -f $dir/colors.toml ]] || continue",
-      "  name=${dir%/}; name=${name##*/}",
-      // The wallpaper a switch to it starts on: omarchy-theme-set's first.
-      "  bg=$(find -L \"$dir/backgrounds\" -maxdepth 1 -type f ! -name '._*' \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \\) -printf '%f\\n' 2>/dev/null | sort | head -1)",
-      "  [[ -n $bg ]] && bg=${dir}backgrounds/$bg",
-      "  printf 't\\t%s\\t%s\\t%s\\n' \"$name\" \"$(tr '\\n' ';' < \"$dir/colors.toml\")\" \"$bg\"",
-      "done"
-    ].join("\n")]
-    property string collected: ""
-    stdout: SplitParser { onRead: function(data) { lister.collected += data + "\n" } }
-    onExited: {
-      var lines = lister.collected.split("\n")
-      page.current = lines[0].trim()
-      var seen = {}
-      var out = []
-      for (var i = 1; i < lines.length; i++) {
-        var parts = lines[i].split("\t")
-        if (parts[0] !== "t" || !parts[1] || seen[parts[1]]) continue
-        seen[parts[1]] = true
-        out.push({ slug: parts[1], name: Model.displayName(parts[1]), colors: Model.parseColors((parts[2] || "").split(";").join("\n")), wallpaper: parts[3] || "" })
+    command: ["python3", Quickshell.env("OMARCHY_PATH") + "/shell/settings/page-data.py", "themes"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!text.trim()) return
+        var data = JSON.parse(text)
+        page.current = data.current
+        page.themes = data.rows.map(function(row) { row.name = Model.displayName(row.slug); row.colors = Model.parseColors(row.colors); return row })
+        page.ready = true
       }
-      page.themes = out
-      page.ready = true
     }
   }
 

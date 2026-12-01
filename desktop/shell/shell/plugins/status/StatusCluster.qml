@@ -3,7 +3,6 @@ import Quickshell
 import Quickshell.Services.Pipewire
 import qs.Commons
 import qs.Commons as Commons
-import "../panels/network" as Network
 import "../panels/bluetooth" as BluetoothStatus
 import "../panels/power" as Power
 
@@ -31,10 +30,10 @@ Row {
 
   spacing: Style.space(10)
 
-  Network.Status { id: network }
+  readonly property var network: SessionStatus.network
   BluetoothStatus.Status { id: bluetooth }
   Power.Status { id: battery }
-  RotationLock { id: rotation }
+  readonly property var rotation: SessionStatus.rotation
 
   readonly property var source: Pipewire.defaultAudioSource
   PwObjectTracker { objects: root.source ? [root.source] : [] }

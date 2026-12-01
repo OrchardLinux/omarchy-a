@@ -20,3 +20,5 @@ AfterStartup 1.0 AfterStartup.qml
 ShellIpc 1.0 ShellIpc.qml
 Translations 1.0 Translations.qml
 WatchedFile 1.0 WatchedFile.qml
+singleton ShellFacts 1.0 ShellFacts.qml
+singleton SessionStatus 1.0 SessionStatus.qml

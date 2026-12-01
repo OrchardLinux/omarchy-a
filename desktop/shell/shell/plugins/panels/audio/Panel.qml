@@ -179,6 +179,7 @@ Panel {
       volumeSinkName = String(sink.name)
       return
     }
+    if (!ShellFacts.hasReader("omarchy-audio-output-sink")) return
     if (volumeSinkProc.running) {
       volumeSinkStale = true
       return
@@ -706,7 +707,7 @@ Panel {
 
   Timer {
     interval: 5000
-    running: root.opened
+    running: root.opened && ShellFacts.hasReader("omarchy-audio-sink-availability")
     repeat: true
     triggeredOnStart: true
     onTriggered: {
@@ -725,6 +726,10 @@ Panel {
     onTriggered: root.resolveVolumeSink()
   }
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.resolveVolumeSink() }
+  }
   AfterStartup { onTriggered: root.resolveVolumeSink() }
 
   Timer {

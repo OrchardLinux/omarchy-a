@@ -116,7 +116,8 @@ ShellRoot {
     function close(): void { shell.notificationCenter.close() }
   }
 
-  readonly property Settings settings: Settings { shell: shell }
+  readonly property var settingsHost: shell
+  readonly property Settings settings: Settings { shell: settingsHost }
 
   // labwc's long bottom swipe (bottomSwipeFarSocket): lines "p 0.42" while
   // the finger moves past where the overview turns back, then "end 1" (let
@@ -1956,8 +1957,42 @@ ShellRoot {
 
   // ---------------------------------------------------------- shell IPC
 
+  // Hold a single press for the double-press window. Check the lock again
+  // on expiry since a lock request can arrive while the timer is armed.
+  function homeLocked() {
+    var state = IpcRegistry.call("lock", "isLocked", [])
+    return state.ran ? state.output !== "false" : Quickshell.env("OMARCHY_START_LOCKED") === "1"
+  }
+  Timer {
+    id: homePress
+    property double stamp: 0
+    property bool dismissedCenter: false
+    interval: 300
+    onTriggered: {
+      if (!dismissedCenter && !shell.homeLocked()) appGrid.load().toggle()
+      stamp = 0
+    }
+  }
+
   ShellIpc {
     target: "shell"
+
+    function home(overview: string, timestamp: string): void {
+      if (shell.homeLocked()) { homePress.stop(); homePress.stamp = 0; return }
+      var dismissed = shell.controlCenter.opened || shell.notificationCenter.opened
+      shell.controlCenter.close()
+      shell.notificationCenter.close()
+      var stamp = Number(timestamp)
+      if (overview === "1" || (homePress.running && stamp >= homePress.stamp && stamp - homePress.stamp < 300)) {
+        homePress.stop()
+        homePress.stamp = 0
+        Quickshell.execDetached(["labwc", "--overview"])
+      } else {
+        homePress.stamp = stamp
+        homePress.dismissedCenter = dismissed
+        homePress.restart()
+      }
+    }
 
     function prepareThemeIntro(fromPath: string, token: string, colorsB64: string, shellB64: string): void {
       shell.bootIntro.prepareTheme(fromPath, token, colorsB64, shellB64)

@@ -33,7 +33,7 @@ def inputs(base):
     """BUILD, OMARCHY and DBUS_NEXT for install-tree, under BASE."""
     build, upstream, wheel = base / 'build', base / UPSTREAM_DIR, base / 'wheel'
     build.mkdir()
-    for name in ('wvkbd-mobintl', 'wtype', 'omarchy-powerd', 'omarchy-bluetooth-pair', 'omarchy-mute-switch', 'omarchy-powerctl', 'omarchy-keyboard', 'arch-ipad-rotate-output', 'arch-ipad-auto-brightness', 'omarchy-desktop-ready', 'omarchy-rotation-lock', 'omarchy-launcher-recent-files', 'omarchy-render-labwc-theme', 'omarchy-render-labwc-buttons'):
+    for name in ('wvkbd-mobintl', 'wtype', 'omarchy-powerd', 'omarchy-bluetooth-pair', 'omarchy-mute-switch', 'omarchy-powerctl', 'omarchy-keyboard', 'arch-ipad-rotate-output', 'arch-ipad-auto-brightness', 'omarchy-desktop-ready', 'omarchy-rotation-lock', 'omarchy-launcher-recent-files', 'omarchy-render-labwc-theme', 'omarchy-render-labwc-buttons', 'omarchy-shell-ipc'):
         (build / name).write_bytes(elf())
     (build / 'wtype.LICENSE').write_text('MIT\n')
     (upstream / 'themes/jade-horse/backgrounds').mkdir(parents=True)

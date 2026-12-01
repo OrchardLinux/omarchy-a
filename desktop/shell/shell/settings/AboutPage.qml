@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 
@@ -10,11 +11,21 @@ Item {
   id: page
 
   property var settings: null
-  // Read by Settings as its window opens (Settings.qml), so the table is
-  // whole when the page comes in instead of growing under the finger; read
-  // again here, as storage changes.
-  readonly property var facts: settings && settings.host ? settings.host.aboutFacts : []
-  Component.onCompleted: if (settings && settings.host) settings.host.readAbout()
+  property var facts: []
+  Process {
+    running: true
+    command: ["python3", Quickshell.env("OMARCHY_PATH") + "/shell/settings/page-data.py", "about"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!text.trim()) return
+        var data = JSON.parse(text)
+        page.facts = Object.keys(data).filter(function(key) { return !!data[key] }).map(function(key) {
+          return { label: Commons.I18n.t("settings.about" + key), value: data[key] }
+        })
+      }
+    }
+  }
   readonly property bool ready: facts.length > 0
 
   width: parent ? parent.width : 0

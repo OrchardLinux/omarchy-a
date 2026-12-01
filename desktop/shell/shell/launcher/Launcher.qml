@@ -669,7 +669,7 @@ Item {
     if (root.searching) return
     root.searching = true
     root.now = Date.now()
-    recentFilesProc.running = true
+    if (Date.now() - recentFilesProc.lastRead >= 30000) recentFilesProc.running = true
   }
 
   // Cancel, Escape, or a tap beside an empty search: back to the tabs.
@@ -890,7 +890,9 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
 
   Process {
     id: recentFilesProc
-    command: ["bash", "-lc", 'exec "$@"', "bash", Quickshell.env("OMARCHY_PATH") + "/bin/omarchy-launcher-recent-files", "6"]
+    property double lastRead: 0
+    command: [Quickshell.env("OMARCHY_PATH") + "/bin/omarchy-launcher-recent-files", "6"]
+    onExited: function(code) { if (code === 0) lastRead = Date.now() }
     stdout: StdioCollector {
       onStreamFinished: {
         try {

@@ -8,10 +8,8 @@ import Quickshell.Services.UPower
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../plugins/panels/network" as Network
 import "../plugins/panels/bluetooth" as BluetoothStatus
 import "../plugins/panels/bluetooth/Model.js" as BluetoothModel
-import "../plugins/status" as StatusParts
 import "../plugins/panels/power/Model.js" as PowerModel
 
 // The control center (SHELL-SPEC, step 2): the main view. States you flip
@@ -48,9 +46,9 @@ Item {
 
   // ------------------------------------------------------------ state
 
-  Network.Status { id: network }
+  readonly property var network: SessionStatus.network
   BluetoothStatus.Status { id: bluetooth }
-  StatusParts.RotationLock { id: rotation }
+  readonly property var rotation: SessionStatus.rotation
 
   readonly property var idleService: shell ? shell.firstPartyServiceFor("omarchy.idle") : null
   readonly property bool stayAwake: idleService ? idleService.stayAwake === true : false
@@ -88,7 +86,7 @@ Item {
   onKeyboardShownChanged: if (!keyboardShown) keyboardForTyping = false
 
   property int brightness: -1
-  property bool autoBrightness: false
+  readonly property bool autoBrightness: SessionStatus.autoOn
 
   readonly property string wifiSubtitle: {
     if (!network.wifiEnabled) return Commons.I18n.t("controlCenter.off")
@@ -226,24 +224,9 @@ Item {
     id: brightnessSet
     onRunningChanged: if (!running && root.brightnessQueued) root.setBrightness(root.brightness)
   }
-  Process {
-    id: brightnessRead
-    command: ["omarchy-brightness-display"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var value = parseInt(text, 10)
-        root.brightness = isNaN(value) ? -1 : value
-      }
-    }
-  }
-  Process {
-    id: autoRead
-    command: ["omarchy-auto-brightness", "status"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.autoBrightness = /auto-brightness: on/.test(text)
-    }
+  Connections {
+    target: SessionStatus
+    function onBrightnessChanged() { if (!brightnessSet.running) root.brightness = SessionStatus.brightness }
   }
 
   // ------------------------------------------------------------ cells
@@ -333,8 +316,8 @@ Item {
 
   function prepare() {
     battery.refresh()
-    if (!brightnessRead.running) brightnessRead.running = true
-    if (!autoRead.running) autoRead.running = true
+    root.brightness = SessionStatus.brightness
+    SessionStatus.refreshBrightness()
     root.focusKey = ""
   }
 
