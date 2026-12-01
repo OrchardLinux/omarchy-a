@@ -26,9 +26,6 @@ next patch version by itself.
   the keyboard away.
 - Swipe right from the left edge of the screen to go back: it presses
   Escape, which closes menus, dialogs and pickers and leaves terminal apps.
-- In the control center, a tap on the arrow beside a tile or a slider opens
-  its page; a tap elsewhere still does what it did, and a long press still
-  opens the page.
 
 ## [0.4.4] - 2026-12-01
 
