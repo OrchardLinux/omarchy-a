@@ -51,7 +51,10 @@ runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 display_socket=${WAYLAND_DISPLAY:-}
 [[ $display_socket == /* ]] || display_socket="$runtime_dir/$display_socket"
 if [[ -z ${WAYLAND_DISPLAY:-} || ! -e $display_socket ]]; then
-  socket=$(ls -t "$runtime_dir"/wayland-[0-9]* 2>/dev/null | grep -v '\.lock$' | head -n1)
+  socket=
+  for candidate in "$runtime_dir"/wayland-[0-9]*; do
+    [[ -S $candidate && ( -z $socket || $candidate -nt $socket ) ]] && socket=$candidate
+  done
   [[ -n $socket ]] && export WAYLAND_DISPLAY=${socket##*/}
 fi
 
@@ -71,7 +74,14 @@ fi
 socket_id=$(printf '%s\n%s' "$OMARCHY_PATH/shell" "${WAYLAND_DISPLAY:-}" | md5sum)
 socket="${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-shell-${socket_id:0:16}.sock"
 request="$*"
-if [[ -S $socket && $request != *$'\x1e'* && $request != *$'\x1f'* ]]; then
+if [[ -S $socket && -x /usr/libexec/omarchy-shell-ipc ]]; then
+  output=$(timeout --kill-after=1s "${OMARCHY_SHELL_IPC_TIMEOUT:-2s}" /usr/libexec/omarchy-shell-ipc "$socket" "$@")
+  case $? in
+    0) if (( !QUIET )) && [[ -n $output ]]; then printf '%s\n' "$output"; fi; exit 0 ;;
+    2) ;; # No request dispatched; let qs provide its normal response.
+    *) fail "omarchy-shell is not responding" ;;
+  esac
+elif [[ -S $socket && $request != *$'\x1e'* && $request != *$'\x1f'* ]] && command -v socat >/dev/null; then
   saved_ifs=$IFS
   IFS=$'\x1f'
   request="$*"

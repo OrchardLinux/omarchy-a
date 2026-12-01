@@ -155,7 +155,7 @@ Panel {
 
   function refresh() {
     Commons.BatteryStatus.refresh()
-    if (!profilesProc.running) profilesProc.running = true
+    if (ShellFacts.hasReader("powerprofilesctl") && !profilesProc.running && !root.profiles.length) profilesProc.running = true
   }
 
   function updateProfiles(raw) {
@@ -234,14 +234,24 @@ Panel {
 
   Process {
     id: actionProc
-    onExited: root.refresh()
+    onExited: refreshProfiles.restart()
   }
 
+  // Get the installed list once. PowerProfiles delivers external changes
+  // (including the performance profile becoming available) over D-Bus.
+  Connections {
+    target: ShellFacts.hasReader("powerprofilesctl") ? PowerProfiles : null
+    function onProfileChanged() { refreshProfiles.restart() }
+    function onHasPerformanceProfileChanged() { refreshProfiles.restart() }
+  }
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.refresh() }
+  }
   Timer {
-    interval: 5000
-    running: root.opened
-    repeat: true
-    onTriggered: if (!profilesProc.running) profilesProc.running = true
+    id: refreshProfiles
+    interval: 100
+    onTriggered: if (profilesProc.running) restart(); else profilesProc.running = true
   }
 
   // Rotate the status phrase while the panel is open and we're in a

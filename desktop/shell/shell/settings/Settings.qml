@@ -33,6 +33,8 @@ Item {
     return loader ? loader.item : null
   }
 
+  readonly property var menuChildren: Model.childIndex(menu ? menu.items : {}, menu ? menu.itemOrder : [])
+
   function open(target) {
     root.path = String(target || "")
     root.pathRevision++
@@ -48,57 +50,53 @@ Item {
   // submenu here rather than in the menu.
   function places(id) {
     if (!root.menu || !root.menu.items) return false
-    return Model.sectionFor(Layout.SECTIONS, { items: root.menu.items, itemOrder: root.menu.itemOrder }, id) !== ""
+    return Model.sectionFor(Layout.SECTIONS, { items: root.menu.items, itemOrder: root.menu.itemOrder, children: root.menuChildren }, id) !== ""
   }
 
   function close() {
     root.opened = false
   }
 
-  // About's facts: model, system, version, kernel, memory and storage, read
-  // as the window opens so the page shows them whole. A line the system
-  // cannot answer is left out.
-  property var aboutFacts: []
   onOpenedChanged: {
-    if (opened) {
-      readAbout()
-      windowLoader.setSource(Qt.resolvedUrl("SettingsWindow.qml"), {
-        host: root, menu: Qt.binding(function() { return root.menu })
-      })
-    } else {
+    if (opened) windowLoader.setSource(Qt.resolvedUrl("SettingsWindow.qml"), { host: root })
+    else {
       windowLoader.source = ""
       Qt.callLater(function() { gc() })
     }
   }
-  function readAbout() { if (!aboutReader.running) { aboutReader.collected = ""; aboutReader.running = true } }
+
+  // The format used by the General row is the system time-zone ID.
+  readonly property var values: ({
+    "page:datetime": timezone,
+    "appearance.theme": Model.displayName(themeName.text.trim()) || "Unknown",
+    "appearance.icons": Model.displayName(iconsName.text.trim() || "papercraft"),
+    "appearance.font": appearance.font || "",
+    "appearance.background": appearance.background || ""
+  })
+  property string timezone: ""
+  AfterStartup { onTriggered: zoneReader.running = true }
+  Connections {
+    target: Commons.TimeZone
+    function onRevisionChanged() { zoneReader.running = true }
+  }
   Process {
-    id: aboutReader
-    command: ["bash", "-lc", [
-      "model=$(tr -d '\\0' < /proc/device-tree/model 2>/dev/null); [[ -n $model ]] || model=$(cat /sys/class/dmi/id/product_name 2>/dev/null)",
-      "printf 'device\\t%s\\n' \"$model\"",
-      "printf 'name\\t%s\\n' \"$(cat /etc/hostname 2>/dev/null || uname -n)\"",
-      "printf 'system\\t%s\\n' \"$(. /etc/os-release 2>/dev/null; echo \"$PRETTY_NAME\")\"",
-      "printf 'version\\t%s\\n' \"$(omarchy-version 2>/dev/null)\"",
-      "printf 'kernel\\t%s\\n' \"$(uname -r)\"",
-      "printf 'memory\\t%s\\n' \"$(awk '/^MemTotal:/ { printf \"%.1f GB\", $2 / 1048576 }' /proc/meminfo)\"",
-      "printf 'storage\\t%s\\n' \"$(df -B1 / 2>/dev/null | awk 'NR == 2 { printf \"%.0f GB of %.0f GB free\", $4 / 1e9, $2 / 1e9 }')\""
-    ].join("\n")]
-    property string collected: ""
-    stdout: SplitParser { onRead: function(data) { aboutReader.collected += data + "\n" } }
-    onExited: {
-      var labels = {
-        device: "settings.aboutDevice", name: "settings.aboutName", system: "settings.aboutSystem",
-        version: "settings.aboutVersion", kernel: "settings.aboutKernel", memory: "settings.aboutMemory",
-        storage: "settings.aboutStorage"
-      }
-      var out = []
-      var lines = aboutReader.collected.split("\n")
-      for (var i = 0; i < lines.length; i++) {
-        var parts = lines[i].split("\t")
-        if (!labels[parts[0]] || !parts[1] || !parts[1].trim()) continue
-        out.push({ label: Commons.I18n.t(labels[parts[0]]), value: parts[1].trim() })
-      }
-      root.aboutFacts = out
+    id: zoneReader
+    command: ["timedatectl", "show", "-p", "Timezone", "--value"]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.timezone = text.trim() }
+  }
+  readonly property string current: Quickshell.env("HOME") + "/.local/state/omarchy/current/"
+  WatchedFile { id: themeName; path: root.current + "theme.name" }
+  WatchedFile { id: iconsName; path: root.current + "icons.name" }
+  property var appearance: ({})
+  function readAppearance() {
+    if (!appearanceReader.running) appearanceReader.running = true
+  }
+  Process {
+    id: appearanceReader
+    command: ["python3", Quickshell.env("OMARCHY_PATH") + "/shell/settings/page-data.py", "appearance"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { if (text.trim()) root.appearance = JSON.parse(text) }
     }
   }
 
@@ -155,6 +153,6 @@ Item {
 
   Loader {
     id: windowLoader
-    asynchronous: false
+    asynchronous: true
   }
 }

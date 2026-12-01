@@ -814,7 +814,7 @@ Item {
     // background, so a glassy one stays glassy until then rather than
     // flashing opaque. Once clear, transparent wins over a stale glassy.
     if (look !== "none") glassy = !Lite.enabled && look === "glassy"
-    if (!Lite.enabled && look !== glassSyncedLook) {
+    if (ShellFacts.hypr && !Lite.enabled && look !== glassSyncedLook) {
       glassSyncedLook = look
       Util.execDetached("omarchy-bar sync-glass")
     }
@@ -1525,6 +1525,7 @@ Item {
   function refreshTransparentForeground() {
     if (!requestedTransparent || transparentForegroundProc.running) return
 
+    if (!ShellFacts.hasReader("omarchy-bar-text-color")) return
     transparentForegroundProc.command = [
       "omarchy-bar-text-color",
       root.position,
@@ -1535,6 +1536,10 @@ Item {
     transparentForegroundProc.running = true
   }
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.scheduleTransparentForegroundRefresh() }
+  }
   onRequestedTransparentChanged: scheduleTransparentForegroundRefresh()
   onPositionChanged: scheduleTransparentForegroundRefresh()
   onThemeForegroundChanged: scheduleTransparentForegroundRefresh()
@@ -1645,18 +1650,16 @@ Item {
   // Presence of the `bar-off` flag = bar hidden. Watching the parent toggles
   // directory because FileView can't observe a file that doesn't exist yet,
   // and the flag is created/removed by `omarchy-toggle-bar`.
-  Process {
-    id: barHiddenProbe
-    running: true
-    command: ["bash", "-c", "[[ -f $HOME/.local/state/omarchy/toggles/bar-off ]] && echo yes || echo no"]
-    stdout: SplitParser { onRead: function(line) { root.barHidden = String(line).trim() === "yes" } }
-  }
   FileView {
-    path: root.home + "/.local/state/omarchy/toggles"
+    id: barHiddenFlag
     watchChanges: true
+    onFileChanged: reload()
+    path: root.home + "/.local/state/omarchy/toggles/bar-off"
     printErrors: false
-    onFileChanged: barHiddenProbe.running = true
+    onLoaded: root.barHidden = true
+    onLoadFailed: root.barHidden = false
   }
+
 
   // The directory watch can permanently stop delivering events after flag
   // changes land in quick succession, stranding the bar off screen until the
@@ -1669,7 +1672,7 @@ Item {
     // directory watch after the flag flipped, so its answer is current, and
     // killing it here can swallow the result entirely.
     function syncHidden(): void {
-      barHiddenProbe.running = true
+      barHiddenFlag.reload()
     }
   }
 

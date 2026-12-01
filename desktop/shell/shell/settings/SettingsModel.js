@@ -20,7 +20,17 @@ function whenAllows(ctx, entry) {
   return !(ctx.whenResults && ctx.whenResults[entry.id] === false)
 }
 
+function childIndex(items, order) {
+  var index = Object.create(null)
+  for (var i = 0; i < order.length; i++) {
+    var child = items[order[i]]
+    if (child) (index[child.parent] || (index[child.parent] = [])).push(child)
+  }
+  return index
+}
+
 function childrenOf(ctx, id) {
+  if (ctx && ctx.children) return ctx.children[id] || []
   var out = []
   var order = ctx && Array.isArray(ctx.itemOrder) ? ctx.itemOrder : []
   for (var i = 0; i < order.length; i++) {
@@ -429,54 +439,6 @@ function pathLabel(ctx, entry) {
   return parts.join(" › ")
 }
 
-// The commands a set of rows needs and the values they show, as one bash
-// script: one line per answer, "m\t<command>" for a command not installed,
-// "v\t<row key>\t<value>" for a value.
-function stateScript(sections, ctx, providers) {
-  var commands = {}
-  var lines = []
-  var order = Array.isArray(ctx.itemOrder) ? ctx.itemOrder : []
-  for (var i = 0; i < order.length; i++) {
-    var entry = item(ctx, order[i])
-    if (!entry) continue
-    var names = commandsIn(entry.action)
-    if (entry.provider && providers && providers[entry.provider]) names = names.concat(commandsIn(providers[entry.provider].script))
-    for (var n = 0; n < names.length; n++) commands[names[n]] = true
-  }
-  var checked = (ctx.labwcChecked || [])
-  var list = Object.keys(commands).sort()
-  // Missing, or (outside a Hyprland session) calling hyprctl: in doubt a row
-  // stays dimmed. A command checked to work under labwc too (layout's
-  // LABWC_CHECKED: omarchy-bar reloads Hyprland only for its blur) is not.
-  if (list.length) lines.push("for c in " + list.join(" ") + "; do p=$(command -v \"$c\" 2>/dev/null) || { printf 'm\\t%s\\n' \"$c\"; continue; }; [[ -z $HYPRLAND_INSTANCE_SIGNATURE ]] && [[ \" " + checked.join(" ") + " \" != *\" $c \"* ]] && grep -qE '\\bhyprctl\\b|\\bomarchy-hyprland-' \"$p\" 2>/dev/null && printf 'h\\t%s\\n' \"$c\"; done")
-  for (var s = 0; s < sections.length; s++)
-    for (var g = 0; g < sections[s].groups.length; g++)
-      for (var r = 0; r < sections[s].groups[g].rows.length; r++) {
-        var spec = sections[s].groups[g].rows[r]
-        if (!spec.value) continue
-        lines.push("v=$( { " + spec.value + " ; } 2>/dev/null | head -n1 ); [[ -n $v ]] && printf 'v\\t%s\\t%s\\n' " + shellQuote(rowKey(spec)) + " \"$v\"")
-      }
-  return lines.join("\n")
-}
-
-function parseState(text) {
-  var missing = {}
-  var hyprland = {}
-  var values = {}
-  var lines = String(text || "").split("\n")
-  for (var i = 0; i < lines.length; i++) {
-    var parts = lines[i].split("\t")
-    if (parts[0] === "m" && parts[1]) missing[parts[1]] = true
-    else if (parts[0] === "h" && parts[1]) hyprland[parts[1]] = true
-    else if (parts[0] === "v" && parts[1]) values[parts[1]] = parts.slice(2).join("\t")
-  }
-  return { missing: missing, hyprland: hyprland, values: values }
-}
-
-function shellQuote(value) {
-  return "'" + String(value).replace(/'/g, "'\\''") + "'"
-}
-
 // A deep link: "appearance", "appearance/theme", or a menu id
 // ("setup.security"), into the section that places it and the page to open.
 function route(path, sections, ctx) {
@@ -557,6 +519,6 @@ if (typeof module !== "undefined") module.exports = { nativePages: nativePages,
   parseColors: parseColors, displayName: displayName, swatchesOf: swatchesOf,
   commandsIn: commandsIn, resolveRow: resolveRow, resolveRows: resolveRows, menuSpecs: menuSpecs,
   choiceRows: choiceRows, sectionGroups: sectionGroups, sectionFor: sectionFor, unplaced: unplaced,
-  search: search, stateScript: stateScript, parseState: parseState, route: route, pairLabel: pairLabel,
+  search: search, childIndex: childIndex, route: route, pairLabel: pairLabel,
   childrenOf: childrenOf, shown: shown, isChoice: isChoice
 }
