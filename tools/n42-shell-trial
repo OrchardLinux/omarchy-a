@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run from linux-a9. Only install restarts the graphical session.
+set -euo pipefail
+checkout=$(cd "$(dirname "$0")/.." && pwd)
+ssh=scripts/a6/n42-ssh.sh
+tag=${2:?usage: n42-shell-trial install|measure TAG}
+[[ $tag =~ ^[a-zA-Z0-9_-]+$ && -x $ssh ]] || exit 2
+case ${1:-} in
+  install)
+    client="$checkout/out/armv7h/omarchy-shell-ipc"
+    [[ -f $client ]]
+    stage=$("$ssh" 'mktemp -d /var/tmp/qs-install.XXXXXXXX')
+    COPYFILE_DISABLE=1 tar -cf - -C "$checkout/desktop/shell/bin" omarchy-shell omarchy-home-button \
+      -C "$checkout/out/armv7h" omarchy-shell-ipc | "$ssh" "tar -xf - -C '$stage'"
+    "$ssh" "cd '$stage' && cp -p /usr/share/omarchy/bin/omarchy-shell omarchy-shell.before && cp -p /usr/share/omarchy/bin/omarchy-home-button omarchy-home-button.before && if test -f /usr/libexec/omarchy-shell-ipc; then cp -p /usr/libexec/omarchy-shell-ipc omarchy-shell-ipc.before; fi && install -m755 omarchy-shell-ipc /usr/libexec/omarchy-shell-ipc && install -m755 omarchy-shell omarchy-home-button /usr/share/omarchy/bin/" </dev/null
+    echo "CLI backups in $stage"
+    exec scripts/a6/n42-shell-ab.sh "$tag" "$checkout"
+    ;;
+  measure)
+    stage=$("$ssh" 'mktemp -d /var/tmp/qs-measure.XXXXXXXX')
+    COPYFILE_DISABLE=1 tar -cf - -C "$checkout/tools" measure-shell-open.py \
+      -C "$PWD/scripts/a6" n42-usability-device.py | "$ssh" "tar -xf - -C '$stage'"
+    echo "Device trace files in $stage"
+    "$ssh" "python3 -u '$stage/measure-shell-open.py' '$tag' </dev/null" | tee "build/a6-n42-flights/open-$tag.txt"
+    ;;
+  *) exit 2 ;;
+esac

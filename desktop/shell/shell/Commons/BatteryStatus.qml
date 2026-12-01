@@ -1,5 +1,7 @@
 pragma Singleton
 import QtQuick
+import QtQml.Models
+import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
@@ -11,9 +13,53 @@ import "../plugins/panels/power/Model.js" as Model
 Singleton {
   id: root
 
-  // The battery script's readings (omarchy-battery-status --shell), read
-  // on power events and once a minute for drivers that miss notifications.
+  // One uevent file contains the measured properties of each power supply.
+  // Read them together when UPower signals or the one-minute fallback fires.
+  readonly property string supplyDir: Quickshell.env("OMARCHY_POWER_SUPPLY_PATH") || "/sys/class/power_supply"
+  FolderListModel {
+    id: supplies
+    folder: "file://" + root.supplyDir
+    showFiles: false
+    showDotAndDotDot: false
+  }
+  Instantiator {
+    id: readings
+    model: supplies
+    delegate: FileView {
+      required property string fileName
+      path: root.supplyDir + "/" + fileName + "/uevent"
+      printErrors: false
+      onLoaded: Qt.callLater(root.collect)
+      onLoadFailed: Qt.callLater(root.collect)
+    }
+    onObjectRemoved: Qt.callLater(root.collect)
+  }
   property var batteryInfo: ({})
+  function collect() {
+    var battery = null, packs = 0, power = "unknown"
+    for (var i = 0; i < readings.count; i++) {
+      var file = readings.objectAt(i)
+      if (!file || !file.loaded) continue
+      var props = {}
+      for (var line of file.text().split("\n")) {
+        var match = /^POWER_SUPPLY_(\w+)=(.*)$/.exec(line)
+        if (match) props[match[1]] = match[2]
+      }
+      if (props.TYPE === "Battery" && props.PRESENT !== "0") { packs++; battery = props }
+      else if (props.ONLINE === "1") power = "connected"
+      else if (props.ONLINE === "0" && power !== "connected") power = "disconnected"
+    }
+    var info = { external_power: power }
+    if (packs === 1 && /^\d+$/.test(battery.CAPACITY) && Number(battery.CAPACITY) <= 100) {
+      info.percentage = battery.CAPACITY + "%"
+      if (Number(battery.ENERGY_FULL) > 0) info.size = (Number(battery.ENERGY_FULL) / 1e6).toFixed(1) + "Wh"
+      if (battery.CYCLE_COUNT !== undefined) info.cycles = battery.CYCLE_COUNT
+      var watts = battery.POWER_NOW !== undefined ? Number(battery.POWER_NOW) / 1e6
+        : Number(battery.CURRENT_NOW) * Number(battery.VOLTAGE_NOW) / 1e12
+      if (isFinite(watts)) info.rate = Math.abs(watts).toFixed(1) + "W"
+    }
+    root.batteryInfo = info
+  }
   readonly property bool externalPower: batteryInfo.external_power === "connected"
   readonly property var batteryDevice: {
     var device = UPower.displayDevice
@@ -43,28 +89,15 @@ Singleton {
     scheduleRead.restart()
   }
 
-  function updateKeyValue(raw) {
-    var next = Model.parseKeyValue(raw)
-    // Keep last known good data if a refresh briefly returns nothing — happens
-    // around AC plug/unplug events. Avoids the section collapsing mid-transition.
-    if (Object.keys(next).length > 0) batteryInfo = next
-    else batteryInfo = Object.assign({}, batteryInfo, { external_power: "unknown" })
-  }
-
-  // Charger and pack properties often change together. Coalesce the burst.
   Timer {
     id: scheduleRead
     interval: 100
     onTriggered: {
-      if (batteryProc.running) restart()
-      else batteryProc.running = true
+      for (var i = 0; i < readings.count; i++) {
+        var file = readings.objectAt(i)
+        if (file) file.reload()
+      }
     }
-  }
-
-  Process {
-    id: batteryProc
-    command: ["omarchy-battery-status", "--shell"]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateKeyValue(text) }
   }
 
   Connections {

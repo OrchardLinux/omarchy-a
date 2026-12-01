@@ -52,11 +52,20 @@ assert.deepEqual(specs[0], { toggle: ['appearance.top-bar.indicators.battery-per
 
     def test_a_command_checked_under_labwc_is_not_taken_for_hyprland(self):
         # omarchy-bar mentions Hyprland (a glassy bar's blur) but works here.
-        self.run_node(r'''
-assert.ok(L.LABWC_CHECKED.includes('omarchy-bar'));
-const script = M.stateScript(L.SECTIONS, ctx({ labwcChecked: L.LABWC_CHECKED }), {});
-assert.match(script, / omarchy-bar " != \*" \$c "\*/);
-''')
+        import json
+        import os
+        import sys
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            command = Path(directory) / 'omarchy-bar'
+            command.write_text('#!/bin/sh\nhyprctl reload\n')
+            command.chmod(0o755)
+            env = dict(os.environ, PATH=directory, HYPRLAND_INSTANCE_SIGNATURE='')
+            raw = subprocess.check_output([sys.executable, ROOT / 'shell/services/shell-facts.py',
+                                           'commands', 'omarchy-bar', 'omarchy-absent'], env=env)
+            result = json.loads(raw)
+            self.assertEqual(result['hyprland'], {})
+            self.assertEqual(result['missing'], {'omarchy-absent': True})
 
     def test_a_page_whose_rows_are_all_hidden_is_dimmed(self):
         # Touchpad Haptics on anything but a Dell XPS: every level's guard says no.
@@ -94,7 +103,6 @@ assert.deepEqual(M.route('keyboard/shortcuts', L.SECTIONS, ctx()).page.page, 'sh
 assert.deepEqual(M.route('appearance/theme', L.SECTIONS, ctx()), { section: 'appearance', page: { kind: 'native', page: 'theme' } });
 assert.deepEqual(M.route('setup.security', L.SECTIONS, ctx()), { section: 'security', page: { kind: 'menu', id: 'setup.security' } });
 assert.deepEqual(M.route('nowhere', L.SECTIONS, ctx()), { section: '', page: null });
-assert.deepEqual(M.parseState('m\tomarchy-bar\nh\tomarchy-x\nv\tappearance.icons\tPapercraft\n'), { missing: { 'omarchy-bar': true }, hyprland: { 'omarchy-x': true }, values: { 'appearance.icons': 'Papercraft' } });
 // A command that is here but Hyprland's: dimmed and tagged outside Hyprland.
 const corners = M.resolveRow({ entry: 'appearance.windows.corners' }, ctx({ hyprland: Object.fromEntries(M.commandsIn(menu.items['appearance.windows.corners.sharp'].action).map(c => [c, true])) }), {});
 assert.equal(corners.available, false);

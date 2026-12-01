@@ -56,6 +56,7 @@ BarWidget {
   property bool refreshPending: false
 
   function refresh() {
+    if (!ShellFacts.hypr) return
     if (queryProc.running) {
       refreshPending = true
       return

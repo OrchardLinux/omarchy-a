@@ -18,7 +18,12 @@ BarIndicator {
   useActiveColor: true
   activeColor: Commons.Color.urgent
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.refresh() }
+  }
   function refresh() {
+    if (!ShellFacts.hasReader("omarchy-sudo-passwordless")) return
     if (!root.bar) return
     if (statusProc.running) {
       root.refreshPending = true

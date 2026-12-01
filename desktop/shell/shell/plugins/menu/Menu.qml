@@ -7,6 +7,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "MenuModel.js" as MenuModel
+import "../../settings/SettingsModel.js" as SettingsModel
 
 Item {
   id: root
@@ -308,6 +309,16 @@ Item {
     root.providerQueue = []
     root.items = mergedMenu.items
     root.itemOrder = mergedMenu.itemOrder
+    if (!skipGuards) {
+      var commands = {}
+      for (var id in mergedMenu.items) {
+        var entry = mergedMenu.items[id]
+        var provider = entry.provider ? root.providers[entry.provider] : null
+        for (var name of SettingsModel.commandsIn((entry.action || "") + "\n" + (provider ? provider.script : "")))
+          commands[name] = true
+      }
+      ShellFacts.configure(commands)
+    }
     root.rowsLoaded = true
     if (!skipGuards && root.defaultMenuSettled && root.userMenuSettled) root.scheduleGuards()
     if (root.opened) {
@@ -962,6 +973,7 @@ Item {
     opened = false
     filterText = ""
     root.runAction(action)
+    guardInputsChanged.restart()
   }
 
   function cancel() {
@@ -984,7 +996,6 @@ Item {
     selectedIndex = 0
     cursorActive = true
     root.disarmPointer()
-    root.evaluateGuards()
     opened = true
     rebuildDisplay()
     invalidateVolatileProvider(activeMenu)
@@ -1168,7 +1179,7 @@ Item {
 
   Connections {
     target: root.appLibrary
-    function onPackagesChanged() { guardInputsChanged.restart() }
+    function onPackagesChanged() { ShellFacts.invalidate() }
     function onAppsChanged() {
       if (root.providersLoaded["apps"]) root.mergeAppRows()
     }
@@ -1266,6 +1277,10 @@ Item {
   }
 
   property bool guardsDeferred: false
+  Connections {
+    target: ShellFacts
+    function onUpdated() { guardInputsChanged.restart() }
+  }
   function scheduleGuards() {
     if (Startup.ready || opened) evaluateGuards()
     else guardsDeferred = true
@@ -1273,6 +1288,7 @@ Item {
   AfterStartup { onTriggered: if (root.guardsDeferred) root.evaluateGuards() }
 
   function evaluateGuards() {
+    if (!ShellFacts.settled) { guardsDeferred = true; return }
     guardsDeferred = false
     // Process ignores a command change while it is running, and `collected`
     // belongs to the run in flight, so a second evaluation cannot overwrite
@@ -1286,24 +1302,20 @@ Item {
     }
     root.guardsPending = false
 
-    var script = MenuModel.guardScript(root.items)
+    var script = MenuModel.guardScript(root.items, ShellFacts.hardware, ShellFacts.hypr, ShellFacts.hyprland)
     if (!script) {
       root.whenResults = ({})
       root.checkedResults = ({})
       root.disabledResults = ({})
       return
     }
-    guardProc.collected = ""
-    guardProc.command = ["bash", "-lc", script]
+    guardProc.command = ["bash", "-c", script]
     guardProc.running = true
   }
 
   Process {
     id: guardProc
-    property string collected: ""
-    stdout: SplitParser {
-      onRead: function(data) { guardProc.collected += data + "\n" }
-    }
+    stdout: StdioCollector { id: guardOutput; waitForEnd: true }
     onExited: function(exitCode, exitStatus) {
       // A batch that was killed rather than finished has only told us about
       // the rows it reached, and a row whose `when:` went unanswered shows.
@@ -1317,7 +1329,7 @@ Item {
       var nextWhen = ({})
       var nextChecked = ({})
       var nextDisabled = ({})
-      var lines = guardProc.collected.split("\n")
+      var lines = guardOutput.text.split("\n")
       for (var i = 0; i < lines.length; i++) {
         var line = lines[i].trim()
         if (!line) continue

@@ -37,8 +37,8 @@ Panel {
   // Orchard: the tablet's own row, which upstream's panel does not have:
   // ambient-light auto-brightness (hidden without the tool). Rotation lock and
   // Stay Awake are the control center's toggles.
-  property bool autoAvailable: false
-  property bool autoOn: false
+  readonly property bool autoAvailable: SessionStatus.autoAvailable
+  readonly property bool autoOn: SessionStatus.autoOn
   // Orchard: the screen turns with the iPad (arch-ipad-rotate-output, under
   // the rotation lock); labwc has no command to turn it by hand, so upstream's
   // rotate menu stays shut.
@@ -49,7 +49,6 @@ Panel {
 
   function setAuto(on) {
     if (!autoAvailable || autoWriteProc.running) return
-    root.autoOn = on  // optimistic: the switch moves at once
     autoWriteProc.command = ["omarchy-auto-brightness", on ? "on" : "off"]
     autoWriteProc.running = true
   }
@@ -400,7 +399,6 @@ Panel {
 
   function refresh() {
     if (!stateProc.running) stateProc.running = true
-    if (!autoReadProc.running && !autoWriteProc.running) autoReadProc.running = true
   }
 
   // The focused display's brightness, for the bar icon's wheel and IPC.
@@ -815,20 +813,6 @@ Panel {
       if (root.textSizePreviewIndex >= 0
           && root.nearestTextStop(Style.font.baseSize) === root.textSizePreviewIndex)
         root.textSizePreviewIndex = -1
-    }
-  }
-
-  // Orchard: the tablet rows' state.
-  Process {
-    id: autoReadProc
-    command: ["omarchy-auto-brightness", "status"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var m = /^auto-brightness:\s*(on|off)/m.exec(String(text || ""))
-        root.autoAvailable = m !== null
-        if (m) root.autoOn = m[1] === "on"
-      }
     }
   }
 

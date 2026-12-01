@@ -1,0 +1,90 @@
+"""Read data for the Settings page being displayed. Paths in JSON can contain newlines."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+home = Path.home()
+current = home / ".local/state/omarchy/current"
+config = home / ".config/omarchy"
+omarchy = Path(os.environ["OMARCHY_PATH"])
+pictures = {".jpg", ".jpeg", ".png", ".webp"}
+videos = {".mp4", ".webm", ".mov", ".mkv"}
+
+
+def read(path):
+    try:
+        return path.read_text(errors="replace").strip("\0\n ")
+    except OSError:
+        return ""
+
+
+def output(*argv):
+    try:
+        return subprocess.check_output(argv, stderr=subprocess.DEVNULL, text=True, timeout=4).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def appearance():
+    background = (current / "background").resolve().stem
+    return {"font": output("fc-match", "monospace", "-f", "%{family}").partition(",")[0],
+            "background": re.sub(r"^\d+-", "", background).replace("-", " ") if (current / "background").exists() else ""}
+
+
+def entries(kind):
+    seen = set()
+    for base in (config, omarchy):
+        for path in sorted((base / kind).glob("*/")):
+            if path.name not in seen and path.is_dir() and (kind != "themes" or (path / "colors.toml").is_file()):
+                seen.add(path.name)
+                yield path
+
+
+def themes():
+    rows = []
+    for path in entries("themes"):
+        images = sorted(p for p in (path / "backgrounds").glob("*") if not p.name.startswith("._")
+                        and p.suffix.lower() in pictures and p.is_file())
+        rows.append({"slug": path.name, "colors": read(path / "colors.toml"),
+                     "wallpaper": str(images[0]) if images else ""})
+    return {"current": read(current / "theme.name"), "rows": rows}
+
+
+def icons():
+    rows = [{"id": p.name, "preview": str(p / "preview.png") if (p / "preview.png").is_file() else ""}
+            for p in entries("icons")]
+    if all(row["id"] != "original" for row in rows):
+        rows.append({"id": "original", "preview": ""})
+    return {"current": read(current / "icons.name") or "papercraft", "rows": rows}
+
+
+def backgrounds():
+    rows = []
+    theme = read(current / "theme.name")
+    for folder in (current / "theme/backgrounds", config / "backgrounds" / theme):
+        for p in sorted(folder.glob("*")):
+            ext = p.suffix.lower()
+            if ext in pictures | videos | {".gif", ".bmp"} and p.is_file():
+                rows.append({"path": str(p), "real": str(p.resolve()), "video": ext in videos})
+    return {"current": str((current / "background").resolve()), "rows": rows}
+
+
+def about():
+    import platform
+    usage = shutil.disk_usage("/")
+    memory = next((line.split()[1] for line in read(Path("/proc/meminfo")).splitlines()
+                   if line.startswith("MemTotal:")), "")
+    return {"Device": read(Path("/proc/device-tree/model")) or read(Path("/sys/class/dmi/id/product_name")),
+            "Name": os.uname().nodename, "System": platform.freedesktop_os_release().get("PRETTY_NAME", ""),
+            "Version": output("omarchy-version") or read(omarchy / "version"), "Kernel": os.uname().release,
+            "Memory": f"{int(memory) / 1048576:.1f} GB" if memory else "",
+            "Storage": f"{usage.free / 1e9:.0f} GB of {usage.total / 1e9:.0f} GB free"}
+
+
+if __name__ == "__main__":
+    print(json.dumps({"appearance": appearance, "themes": themes, "icons": icons,
+                      "backgrounds": backgrounds, "about": about}[sys.argv[1]]()))

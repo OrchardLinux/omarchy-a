@@ -29,31 +29,16 @@ Item {
   Process {
     id: lister
     running: true
-    command: ["bash", "-lc", [
-      "omarchy-icons-current --id 2>/dev/null; echo",
-      "for dir in ~/.config/omarchy/icons/*/ \"$OMARCHY_PATH\"/icons/*/; do",
-      "  [[ -d $dir ]] || continue",
-      "  name=${dir%/}; name=${name##*/}",
-      "  preview=; [[ -f $dir/preview.png ]] && preview=$dir/preview.png",
-      "  printf 's\\t%s\\t%s\\n' \"$name\" \"$preview\"",
-      "done",
-      "printf 's\\toriginal\\t\\n'"
-    ].join("\n")]
-    property string collected: ""
-    stdout: SplitParser { onRead: function(data) { lister.collected += data + "\n" } }
-    onExited: {
-      var lines = lister.collected.split("\n")
-      page.current = lines[0].trim()
-      var seen = {}
-      var out = []
-      for (var i = 1; i < lines.length; i++) {
-        var parts = lines[i].split("\t")
-        if (parts[0] !== "s" || !parts[1] || seen[parts[1]]) continue
-        seen[parts[1]] = true
-        out.push({ id: parts[1], name: Model.displayName(parts[1]), preview: parts[2] || "" })
+    command: ["python3", Quickshell.env("OMARCHY_PATH") + "/shell/settings/page-data.py", "icons"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!text.trim()) return
+        var data = JSON.parse(text)
+        page.current = data.current
+        page.sets = data.rows.map(function(row) { row.name = Model.displayName(row.id); return row })
+        page.ready = true
       }
-      page.sets = out
-      page.ready = true
     }
   }
 
