@@ -1620,7 +1620,8 @@ Item {
     onExited: function(code) { service.storeReady = code === 0 }
   }
 
-  Component.onCompleted: { storePrepare.running = true; stackModeProc.running = true }
+  Component.onCompleted: storePrepare.running = true // quiet.json supplies the lock's Focus icon.
+  AfterStartup { onTriggered: stackModeProc.running = true }
   // A reload or a clean exit inside the save delay still writes.
   Component.onDestruction: flushStore()
 

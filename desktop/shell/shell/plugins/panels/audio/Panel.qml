@@ -16,8 +16,8 @@ Panel {
 
   readonly property var sink: Pipewire.defaultAudioSink
   readonly property var source: Pipewire.defaultAudioSource
-  readonly property var nodes: Pipewire.nodes ? Pipewire.nodes.values : []
-  readonly property var mprisPlayers: Mpris.players ? Mpris.players.values : []
+  readonly property var nodes: (Startup.ready || opened) && Pipewire.nodes ? Pipewire.nodes.values : []
+  readonly property var mprisPlayers: opened && Mpris.players ? Mpris.players.values : []
   readonly property var mediaService: bar?.shell?.firstPartyServiceFor("omarchy.media")
   readonly property var activeMediaPlayer: mediaService ? mediaService.activePlayer : null
 
@@ -157,11 +157,11 @@ Panel {
   // Re-resolve whenever the selected output changes, and when nodes or links
   // come and go: a tuning being applied or removed underneath us, or a DSP sink
   // rerouted to another output, shows up as exactly that.
-  onSinkChanged: resolveVolumeSink()
-  onNodesChanged: volumeSinkResolveTimer.restart()
+  onSinkChanged: if (Startup.ready || opened) resolveVolumeSink()
+  onNodesChanged: if (Startup.ready || opened) volumeSinkResolveTimer.restart()
 
   Connections {
-    target: Pipewire.linkGroups
+    target: Startup.ready || root.opened ? Pipewire.linkGroups : null
     function onValuesChanged() { volumeSinkResolveTimer.restart() }
   }
 
@@ -369,6 +369,7 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
+      resolveVolumeSink()
       refreshDisplayAudioModels()
       focusSection = "output"
       selectedIndex = -1  // first keyboard cursor reveal starts on the output slider
@@ -724,7 +725,7 @@ Panel {
     onTriggered: root.resolveVolumeSink()
   }
 
-  Component.onCompleted: root.resolveVolumeSink()
+  AfterStartup { onTriggered: root.resolveVolumeSink() }
 
   Timer {
     id: audioModelRefreshTimer

@@ -246,7 +246,7 @@ Item {
     Quickshell.execDetached([root.omarchyPath + "/bin/omarchy-clipboard-open", "--history-index", String(row.historyIndex)])
   }
 
-  Component.onCompleted: initProc.running = true
+  Component.onCompleted: Qt.callLater(function() { initProc.running = true })
 
   ListModel { id: displayModel }
 
