@@ -106,10 +106,15 @@ jobs:
           done
           shasum -a 256 --check --strict SHA256SUMS
           [[ "v$(cat VERSION)" == "$TOOLS_TAG" ]]
+          # tools publishes a release from its main branch since 0.3.7 (from the tag before):
+          # its release workflow on either ref is the signer.
           for asset in "${assets[@]}" SHA256SUMS; do
             gh attestation verify "$asset" --repo "$TOOLS_REPO" \
               --signer-workflow "$TOOLS_REPO/.github/workflows/release.yml" \
-              --source-ref "refs/tags/$TOOLS_TAG"
+              --source-ref "refs/tags/$TOOLS_TAG" ||
+            gh attestation verify "$asset" --repo "$TOOLS_REPO" \
+              --signer-workflow "$TOOLS_REPO/.github/workflows/release.yml" \
+              --source-ref refs/heads/main
           done
 
       - name: Stamp
