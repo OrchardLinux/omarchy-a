@@ -27,7 +27,7 @@ The version lives in one place, the newest `## [X] - DATE` heading of
 
 **A new orchard release** releases Omarchy A on it too. orchard's release
 workflow starts this one (`gh workflow run build.yml -R OrchardLinux/omarchy-a
---ref main -f orchard_release=vY`, with a token that may run Actions here);
+--ref main -f orchard_release=vY`, with `ORCHARD_DISPATCH_TOKEN`, below);
 the nightly schedule checks the same, as a fallback. When orchard's newest
 release is not the one the latest Omarchy A release links its files from
 (its `release.toml`), the run releases the next patch version of main
@@ -35,6 +35,28 @@ release is not the one the latest Omarchy A release links its files from
 That is a tag only: main takes pull requests only, so no commit changes
 CHANGELOG.md, and the next version heading must be newer than it (the pull
 request's build says so).
+
+**Then installed tablets get it.** Right after publishing, the `release` job
+tells the Orchard package repository (OrchardLinux/packages) about the new
+tag, whose *Follow sources* moves the `omarchy-a` package to it and publishes
+it; tablets take it with their next Update > Omarchy. The whole chain, in
+short:
+
+- an **orchard** release starts this build (above) and moves the kernel
+  packages to itself;
+- an **Omarchy A** release moves the `omarchy-a` package to itself;
+- a **tools** release stamps the installer with itself.
+
+The starts across repositories use one organisation secret,
+`ORCHARD_DISPATCH_TOKEN`: a fine-grained token with *Actions: read and write*
+and *Contents: read and write* on OrchardLinux/omarchy-a and
+OrchardLinux/packages. They come after publishing, so they can never hold back
+or undo a release: without the secret, or if a start fails, the job only
+warns, and the package repository's scheduled run moves the package within
+about 20 minutes anyway. To check after a release: the `release` job's last
+step shows no warning, OrchardLinux/packages has a *Follow sources* run
+(started by `repository_dispatch`) that committed "omarchy-a: the source's new
+release", and the *Build and publish* run after it is green.
 
 A hand-pushed `v*` tag still works: its build releases that tag the same way.
 A manual dispatch on another branch builds downloadable workflow artifacts
@@ -72,7 +94,7 @@ https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml
 
 Only that entry point follows latest. Its manifest and image references point to specific release tags, preventing cross-release mixing.
 
-Every public release carries its `install.sh` (written for the release's URLs by orchard's `producers/install_script.py`): it installs the `orchard` command of [OrchardLinux/tools](https://github.com/OrchardLinux/tools), or brings it up to date, and runs `orchard install` for that release's index. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions. Publish the pinned [orchard release](https://github.com/OrchardLinux/orchard/blob/main/docs/releases.md) first: its tag provides the components and the loaders. Change the README's install command only once a release with `install.sh` is published.
+Every public release carries its `install.sh`, stamped for the release by tools' `stamp.py --script-only` (from the latest tools release): it installs the `orchard` command of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with that command's own install script (which also offers usbmuxd on Linux, asking first), then opens the installer's window from the `installer` release, or with `-s -- --cli` (or without a display) runs `orchard install` for that release's index in the terminal. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions. Publish the pinned [orchard release](https://github.com/OrchardLinux/orchard/blob/main/docs/releases.md) first: its tag provides the components and the loaders. Change the README's install command only once a release with `install.sh` is published.
 
 Before announcing a release:
 
@@ -82,6 +104,6 @@ Before announcing a release:
 
 ## Updates
 
-`install.sh` leaves the `orchard` command on the user's computer (`install`, `launch`, `devices`, `update`, and the rest); `orchard update` replaces it with its newest build, and running an `install.sh` again does the same.
+`install.sh` leaves the `orchard` command on the user's computer (`install`, `launch`, `devices`, `update`, and the rest); `orchard update` replaces it with its latest release (an as-new or newer one stays), and running an `install.sh` again does the same.
 
 Running the README command again installs the latest release. Cached images are verified and reused by hash. This updates available installation data; upgrading an existing desktop installation is a separate, currently unimplemented workflow.

@@ -43,9 +43,10 @@ fi
 omarchy-theme-set-gnome || echo 'Warning: could not update GTK theme settings' >&2
 # This only registers the user hook and queues local theme state; it does not
 # copy or reuse the VM's Firefox profile. Package installation is a separate step.
+# Firefox's theme is not the desktop's: a failed setup is said and tried again
+# at the next login, and never keeps the desktop from starting.
 if command -v omafox >/dev/null; then
   if [[ ! -s "$HOME/.config/omarchy/hooks/theme-set.d/omafox" || ! -s "$HOME/.local/state/omafox/theme.json" ]]; then
-    omafox setup
+    omafox setup || echo 'Warning: could not set up the Firefox theme' >&2
   fi
-  [[ -s "$HOME/.config/omarchy/hooks/theme-set.d/omafox" && -s "$HOME/.local/state/omafox/theme.json" ]] || exit 1
 fi
