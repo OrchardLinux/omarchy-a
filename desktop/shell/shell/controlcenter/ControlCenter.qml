@@ -12,10 +12,6 @@ import "../plugins/panels/network" as Network
 import "../plugins/panels/bluetooth" as BluetoothStatus
 import "../plugins/panels/bluetooth/Model.js" as BluetoothModel
 import "../plugins/status" as StatusParts
-import "../plugins/panels/monitor" as Monitor
-import "../plugins/panels/network" as NetworkPanel
-import "../plugins/panels/audio" as AudioPanel
-import "../plugins/panels/power" as PowerPanel
 import "../plugins/panels/power/Model.js" as PowerModel
 
 // The control center (SHELL-SPEC, step 2): the main view. States you flip
@@ -117,8 +113,7 @@ Item {
   // A module's page: its panel's content, pushed in from the right. A
   // module without a page yet opens the bar's panel for it.
   function openPage(module) {
-    var panelForPage = root.modules[module]
-    if (panelForPage) { panelForPage.open(); return }
+    if (root.modules.open(module)) return
     root.close()
     run(["omarchy-shell", "shell", "toggle", module])
   }
@@ -128,57 +123,8 @@ Item {
   // in for the bar it would read its colours and font from, and opening or
   // closing it shows or leaves the page.
 
-  QtObject {
-    id: pageHost
-    readonly property color foreground: root.text
-    readonly property color barForeground: root.text
-    readonly property color urgent: Commons.Color.urgent
-    readonly property string fontFamily: Style.font.family
-    readonly property var shell: root.shell
-    readonly property string position: "top"
-    readonly property bool vertical: false
-    readonly property int barSize: Style.bar.sizeHorizontal
-    // The rest of what a panel's own bar button and popup ask of a bar,
-    // inert here: hosted, neither is ever shown.
-    readonly property var activePopout: null
-    readonly property bool foregroundAnimationEnabled: false
-    readonly property int sizeHorizontal: Style.bar.sizeHorizontal
-    readonly property int iconFont: Style.font.icon
-    readonly property int iconSize: Style.font.icon
-    readonly property int iconSlot: Style.space(28)
-    readonly property bool iconCanvas: false
-    readonly property var clickTargets: []
-    function barSizeFor() { return Style.bar.sizeHorizontal }
-    function showTooltip() {}
-    function hideTooltip() {}
-    function requestPopout() { return false }
-    function releasePopout() {}
-    function notePopoutCard() {}
-    function popoutCardFor() { return null }
-    function targetBelongsToWindow() { return false }
-    function run(command) { Quickshell.execDetached(["sh", "-c", command]) }
-    function switchPanelFrom(panel, direction) { return false }
-    function showPage(panel) { root.showPage(panel) }
-    function leavePage(panel) { root.leavePage(panel) }
-    // How tall a page can be (pageLoader's cap), for content that fills it.
-    readonly property real pageRoom: pageLoader.maxHeight
-  }
-
-  Item {
-    visible: false
-    Monitor.Panel { id: displayModule; host: pageHost; bar: pageHost; moduleName: "omarchy.monitor" }
-    NetworkPanel.Panel { id: networkModule; host: pageHost; bar: pageHost; moduleName: "omarchy.network" }
-    AudioPanel.Panel { id: audioModule; host: pageHost; bar: pageHost; moduleName: "omarchy.audio" }
-    BluetoothStatus.Panel { id: bluetoothModule; host: pageHost; bar: pageHost; moduleName: "omarchy.bluetooth" }
-    PowerPanel.Panel { id: powerModule; host: pageHost; bar: pageHost; moduleName: "omarchy.power" }
-  }
-  readonly property var modules: ({
-    "omarchy.monitor": displayModule,
-    "omarchy.network": networkModule,
-    "omarchy.audio": audioModule,
-    "omarchy.bluetooth": bluetoothModule,
-    "omarchy.power": powerModule
-  })
+  required property var modules
+  readonly property real pageRoom: pageLoader.maxHeight
 
   // The battery: how full, whether it charges, and at how many watts. Its
   // page (the battery panel) has the rest; with no battery found the row
@@ -266,6 +212,7 @@ Item {
   }
   // The screen follows the finger while it drags: one write at a time, and
   // a level moved to during a write is written as soon as that one ends.
+  readonly property bool writingBrightness: brightnessSet.running || brightnessQueued
   property bool brightnessQueued: false
   function setBrightness(percent) {
     root.brightness = Math.max(1, Math.min(100, Math.round(percent)))
@@ -439,7 +386,8 @@ Item {
   property bool popupStyle: false
   function togglePopup() {
     if (root.opened) { root.close(); return }
-    root.popupStyle = !root.phone
+    var screen = panel.focusedScreen()
+    root.popupStyle = screen ? Math.min(screen.width, screen.height) >= 600 : !root.phone
     root.show()
   }
   function animateIn() {
