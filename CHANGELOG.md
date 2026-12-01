@@ -9,8 +9,8 @@ covers them.
 Add an entry under **Unreleased** in the same pull request as the change. To
 release, rename that section to the version (`## [0.3.0] - YYYY-MM-DD`): once
 merged, the build of main publishes it, with that section as the release notes
-([docs/releasing.md](docs/releasing.md)). A new orchard release publishes the
-next patch version by itself.
+([docs/releasing.md](docs/releasing.md)). Nothing else releases: a new orchard
+release is checked here and released on by hand.
 
 ## Unreleased
 

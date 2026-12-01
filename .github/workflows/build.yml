@@ -20,9 +20,6 @@ on:
         description: Publish this run as the rolling nightly pre-release (from main only)
         type: boolean
         default: false
-      orchard_release:
-        description: Set by orchard once it publishes a release (its tag); releases Omarchy A on it when it is newer than the one the last release is built on
-        required: false
   # Nightly: main with orchard's newest nightly and the Orchard package
   # repository's packages, as the rolling `nightly` pre-release, when any of
   # them changed since the last one. After orchard's own nightly (03:17 UTC),
@@ -32,8 +29,9 @@ on:
   # publishes it there (the userspace and pacman-nightly jobs).
   # Releases (ci/release, docs/releasing.md): a build of main whose
   # CHANGELOG.md names a version without a tag yet is that release, built
-  # and published by this run; so is a pushed tag, and a new orchard release
-  # (its dispatch, or this schedule) cuts the next patch release.
+  # and published by this run; so is a pushed tag. Nothing else releases: a
+  # new orchard release is checked and released on by hand. To build on one,
+  # dispatch this workflow with hardware_tag=vX.
   schedule:
     - cron: '30 4 * * *'
 permissions:
@@ -68,26 +66,12 @@ jobs:
           filter: blob:none
       # Whether this run is a release, and which (ci/release): checked on
       # every run, so a pull request naming an unusable version fails here.
-      # The orchard releases are asked only when an orchard release may be
-      # new: on orchard's dispatch and on the schedule.
       - id: release
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          WAKE: ${{ inputs.orchard_release }}
         run: |
           git tag > "$RUNNER_TEMP/tags"
-          args=()
-          if [[ -n "$WAKE" ]]; then args+=(--orchard-wake); echo "Started by orchard $WAKE"; fi
-          if [[ -n "$WAKE" || "$EVENT" == schedule ]] && [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            latest=$(gh api repos/OrchardLinux/orchard/releases/latest --jq .tag_name)
-            gh release download --pattern release.toml --dir "$RUNNER_TEMP/latest"
-            built_on=$(ci/release built-on "$RUNNER_TEMP/latest/release.toml")
-            echo "orchard's newest release $latest; the last Omarchy A release is built on ${built_on:-(unknown)}"
-            args+=(--orchard-latest "$latest" --orchard-released "$built_on")
-          fi
-          ci/release plan --event "$EVENT" --ref "$GITHUB_REF" --tags "$RUNNER_TEMP/tags" "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+          ci/release plan --event "$EVENT" --ref "$GITHUB_REF" --tags "$RUNNER_TEMP/tags" | tee -a "$GITHUB_OUTPUT"
       # The omarchy-a package's version (release/package.py): this run's
       # release, or between releases <last release>.r<commits>.g<commit>,
       # which pacman takes over the last release (the nightly channel). Here,
@@ -531,24 +515,6 @@ jobs:
           fi
           echo "Released $TAG: https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
           echo "published=true" >> "$GITHUB_OUTPUT"
-      # The package repository moves the omarchy-a package to this release at
-      # once (its Follow sources; without this, its next scheduled run does), and
-      # installed tablets get it with their next update. After publishing, so it
-      # can never hold back or undo the release: a missing secret or a failed
-      # start only warns. ORCHARD_DISPATCH_TOKEN is the organisation's one token
-      # for cross-repository starts (docs/releasing.md).
-      - name: Move the omarchy-a package to this release
-        if: steps.publish.outputs.published == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.ORCHARD_DISPATCH_TOKEN }}
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::warning::Secret ORCHARD_DISPATCH_TOKEN is not set: the omarchy-a package moves to $TAG on Follow sources' next scheduled run"
-            exit 0
-          fi
-          gh api repos/OrchardLinux/packages/dispatches -f event_type=source-updated \
-            -f "client_payload[repo]=$GH_REPO" -f "client_payload[tag]=$TAG" ||
-            echo "::warning::source-updated was not sent: the omarchy-a package moves to $TAG on Follow sources' next scheduled run"
   nightly:
     # Every nightly is its own pre-release, nightly-YYYYMMDD-<commit>, with
     # everything a release has; the release `nightly` points at the newest

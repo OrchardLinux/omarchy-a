@@ -1,4 +1,4 @@
-"""ci/release: a version heading merged to main, a pushed tag or a new orchard release is a release."""
+"""ci/release: a version heading merged to main or a pushed tag is a release; nothing else is."""
 import contextlib
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -67,22 +67,11 @@ class Plan(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no notes'):
             self.plan(RELEASED, ref='refs/tags/v0.9.0')
 
-    def test_a_new_orchard_release_cuts_the_next_patch_release(self):
-        orchard = {'orchard_latest': 'v0.3.17', 'orchard_released': 'v0.3.16'}
-        self.assertEqual(self.plan(RELEASED, event='workflow_dispatch', wake=True, **orchard), ('v0.4.3', 'orchard'))
-        self.assertEqual(self.plan(RELEASED, event='schedule', **orchard), ('v0.4.3', 'orchard'))
-        # Only when asked: a push or a plain dispatch does not look at orchard.
-        self.assertEqual(self.plan(RELEASED, **orchard), ('', ''))
-        self.assertEqual(self.plan(RELEASED, event='workflow_dispatch', **orchard), ('', ''))
-
-    def test_an_orchard_release_already_built_on_or_unknown_is_no_release(self):
-        self.assertEqual(self.plan(RELEASED, event='schedule', orchard_latest='v0.3.16', orchard_released='v0.3.16'),
-                         ('', ''))
-        self.assertEqual(self.plan(RELEASED, event='schedule', orchard_latest='v0.3.17', orchard_released=''), ('', ''))
-
-    def test_a_pending_version_heading_wins_over_an_orchard_release(self):
-        self.assertEqual(self.plan(VERSIONED, event='schedule', orchard_latest='v0.3.17', orchard_released='v0.3.16'),
-                         ('v0.4.3', 'changelog'))
+    def test_a_new_orchard_release_never_releases_by_itself(self):
+        # Only a version heading merged to main releases; the schedule and a dispatch build only.
+        for event in ('schedule', 'workflow_dispatch', 'push'):
+            self.assertEqual(self.plan(RELEASED, event=event), ('', ''))
+        self.assertEqual(self.plan(VERSIONED, event='schedule'), ('v0.4.3', 'changelog'))
 
 
 class Notes(unittest.TestCase):
@@ -99,26 +88,23 @@ class Notes(unittest.TestCase):
         self.assertTrue(self.notes(VERSIONED.replace('## [0.4.3] - 2026-12-01\n', '## [0.4.3] - 2026-12-01\n\n- New.\n'),
                                    'v0.4.3').startswith('Built on orchard 0.3.17.\n\n- New.'))
 
-    def test_an_orchard_release_names_it_and_what_main_adds(self):
-        self.assertEqual(self.notes(RELEASED, 'v0.4.3'), 'Built on orchard 0.3.17.\n\n### Desktop\n\n- Something new.')
+    def test_a_version_without_a_section_has_no_notes(self):
+        with self.assertRaisesRegex(ValueError, 'no notes'):
+            self.notes(RELEASED, 'v0.4.3')
 
 
 class Command(unittest.TestCase):
-    def test_plan_prints_step_outputs_and_built_on_reads_release_toml(self):
+    def test_plan_prints_step_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             (directory / 'CHANGELOG.md').write_text(VERSIONED)
             (directory / 'tags').write_text('\n'.join(sorted(TAGS)))
-            (directory / 'release.toml').write_text(
-                '"url" = "https://github.com/OrchardLinux/orchard/releases/download/v0.3.16/m1n1.bin"\n'
-                '"url" = "https://github.com/OrchardLinux/orchard/releases/download/v0.3.16/pongo.bin"\n')
             output = io.StringIO()
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(release.main(['plan', '--event', 'push', '--ref', MAIN,
                                                '--tags', str(directory / 'tags'),
                                                '--changelog', str(directory / 'CHANGELOG.md')]), 0)
-                self.assertEqual(release.main(['built-on', str(directory / 'release.toml')]), 0)
-            self.assertEqual(output.getvalue().splitlines(), ['release=v0.4.3', 'kind=changelog', 'v0.3.16'])
+            self.assertEqual(output.getvalue().splitlines(), ['release=v0.4.3', 'kind=changelog'])
 
 
 if __name__ == '__main__':
