@@ -26,5 +26,8 @@ case ${w}x$h in
   1080x1920) echo 2.5 ;;
   # iPhone X to 16 and their Max, Pro and mini models.
   1125x2436 | 1242x2688 | 1080x2340 | 1170x2532 | 1284x2778 | 1179x2556 | 1290x2796 | 1206x2622 | 1320x2868) echo 3 ;;
+  # The iPhone X's screen as Linux finds it today: 90 rows short of its panel,
+  # the depth of the notch (wlr-randr on a d221, 2026-12-02).
+  1125x2346) echo 3 ;;
   *) exit 1 ;;
 esac
