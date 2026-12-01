@@ -14,11 +14,19 @@ QtObject {
   signal changed()
 
   function register(id, component, metadata) {
+    setEntry(id, { component: component, metadata: metadata || {} })
+  }
+
+  function registerDeferred(id, resolve, metadata) {
+    setEntry(id, { get component() { return resolve() }, metadata: metadata })
+  }
+
+  function setEntry(id, entry) {
     var key = String(id)
     if (!key) return
     var next = {}
     for (var k in widgets) next[k] = widgets[k]
-    next[key] = { component: component, metadata: metadata || {} }
+    next[key] = entry
     widgets = next
     revision++
     changed()

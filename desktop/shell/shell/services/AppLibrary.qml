@@ -150,7 +150,7 @@ Item {
     property string request
     command: ["python3", root.omarchyPath + "/shell/services/raster-icons.py"]
     stdinEnabled: true
-    onStarted: write(request + "\n")
+    onStarted: { write(request + "\n"); request = "" }
     stdout: StdioCollector { id: rasterResult }
     onExited: function(code, status) {
       if (!code && !status && rasterResult.text) root.rasterIndex = JSON.parse(rasterResult.text)
@@ -368,7 +368,10 @@ Item {
     command: ["bash", "-c", root.desktopEntryScanCommand()]
     stdout: SplitParser { onRead: function(line) { desktopEntryOutput.text += line + "\n" } }
     onStarted: desktopEntryOutput.text = ""
-    onExited: root.loadDesktopEntryScan(desktopEntryOutput.text)
+    onExited: {
+      root.loadDesktopEntryScan(desktopEntryOutput.text)
+      desktopEntryOutput.text = ""
+    }
   }
 
   Process {

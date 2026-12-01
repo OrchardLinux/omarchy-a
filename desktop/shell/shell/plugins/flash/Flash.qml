@@ -23,7 +23,7 @@ Item {
     function ping(): string { return "ok" }
   }
 
-  OnDemandLoader { id: flashWindow; sourceComponent: windowComponent }
+  OnDemandLoader { id: flashWindow; requested: root.opened; sourceComponent: windowComponent }
   property Component windowComponent: OverlayWindow {
     id: panel
     function play() {

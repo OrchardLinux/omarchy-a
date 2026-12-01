@@ -73,7 +73,6 @@ Item {
   property int failedAttempts: 0
   property string backgroundPath: ""
   property string videoPosterPath: ""
-  property int backgroundVersion: 0
   // The wallpaper file's mtime and size. The lock caches its wallpaper by
   // version, so a file overwritten in place must bump the version too.
   property string backgroundSignature: ""
@@ -544,7 +543,8 @@ Item {
         anchors.fill: parent
         backgroundPath: root.backgroundPath
         videoPosterPath: root.videoPosterPath
-        backgroundVersion: root.backgroundVersion
+        backgroundVersion: Wallpaper.revision
+        nativeWallpaperSize: root.lockWallpaperSize
         fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
         fingerprintUnavailable: root.fingerprintUnavailable
         authenticatingPassword: root.authenticatingPassword
@@ -593,7 +593,8 @@ Item {
       anchors.fill: parent
       backgroundPath: root.backgroundPath
       videoPosterPath: root.videoPosterPath
-      backgroundVersion: root.backgroundVersion
+      backgroundVersion: Wallpaper.revision
+      nativeWallpaperSize: root.lockWallpaperSize
       fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
       fingerprintUnavailable: root.fingerprintUnavailable
       authenticatingPassword: false
@@ -660,8 +661,11 @@ Item {
   // time, as the lock view requests it (same URL, the screen's physical size,
   // PreserveAspectCrop), so the lock draws it on its first frame.
   readonly property string lockWallpaperPath: videoBackground ? videoPosterPath : backgroundPath
+  readonly property var backgroundService: shell ? shell.firstPartyServiceFor("omarchy.background") : null
+  readonly property var lockWallpaperSize: backgroundService && backgroundService.nativeSizes
+    ? backgroundService.nativeSizes[lockWallpaperPath] : null
   readonly property string lockWallpaperUrl: lockWallpaperPath && !Util.isVideoPath(lockWallpaperPath)
-    ? Util.fileUrl(lockWallpaperPath) + (backgroundVersion ? "?v=" + backgroundVersion : "")
+    ? Util.fileUrl(lockWallpaperPath) + (Wallpaper.revision ? "?v=" + Wallpaper.revision : "")
     : ""
 
   Variants {
@@ -671,8 +675,8 @@ Item {
       required property var modelData
       visible: false
       source: root.lockWallpaperUrl
-      sourceSize.width: Math.ceil(modelData.width * modelData.devicePixelRatio)
-      sourceSize.height: Math.ceil(modelData.height * modelData.devicePixelRatio)
+      sourceSize: Wallpaper.decodeSize(root.lockWallpaperSize, Math.ceil(modelData.width * modelData.devicePixelRatio),
+                                       Math.ceil(modelData.height * modelData.devicePixelRatio))
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
       cache: true
@@ -746,10 +750,10 @@ Item {
           root.videoPosterPath = ""
           root.backgroundPath = next
           root.backgroundSignature = signature
-          root.backgroundVersion += 1
+          Wallpaper.revision++
         } else if (signature !== root.backgroundSignature) {
           root.backgroundSignature = signature
-          root.backgroundVersion += 1
+          Wallpaper.revision++
         }
         root.refreshPoster()
       }
