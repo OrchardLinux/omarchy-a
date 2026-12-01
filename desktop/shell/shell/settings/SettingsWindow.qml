@@ -5,6 +5,7 @@ import qs.Commons as Commons
 FloatingWindow {
   id: window
   required property var host
+  readonly property bool contentReady: body.status === Loader.Ready
   title: Commons.I18n.t("settings.title")
   color: Commons.Color.background
   implicitWidth: 980
@@ -30,7 +31,14 @@ FloatingWindow {
     focus: true
   }
   FrameAnimation {
-    running: window.visible && body.source.toString() === ""
-    onTriggered: if (currentFrame >= 2) body.setSource(Qt.resolvedUrl("SettingsContent.qml"), { host: window.host })
+    property bool requested: false
+    running: window.visible && !requested
+    onTriggered: {
+      if (currentFrame < 2) return
+      // An already-compiled component may only emit sourceChanged after
+      // incubation finishes. Disarm before setSource can start that work.
+      requested = true
+      body.setSource(Qt.resolvedUrl("SettingsContent.qml"), { host: window.host })
+    }
   }
 }

@@ -149,6 +149,7 @@ Item {
     function open(page: string): void { root.open(page) }
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
+    function contentReady(): bool { return !!windowLoader.item && windowLoader.item.contentReady }
   }
 
   Loader {

@@ -10,4 +10,6 @@
 runtime="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 overview=0
 [[ -e $runtime/omarchy-overview-open ]] && overview=1
-exec omarchy-shell shell home "$overview" "$(( ${EPOCHREALTIME/[.,]/} / 1000 ))"
+# Reuse the packaged transport in this Bash process, including powerd's
+# display recovery. Its native socket, timeout and fallback match the CLI.
+source "${OMARCHY_PATH:?}/bin/omarchy-shell" shell home "$overview" "$(( ${EPOCHREALTIME/[.,]/} / 1000 ))"

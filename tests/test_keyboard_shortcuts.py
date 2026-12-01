@@ -69,7 +69,7 @@ class KeyboardShortcutTests(unittest.TestCase):
         self.assertIn('omarchy-keyboard hide', changed)
         self.assertIn('mode == "hide"', (PROJECT / 'desktop/shell/bin/omarchy-keyboard').read_text())
         home = (PROJECT / 'desktop/shell/bin/omarchy-home-button').read_text()
-        self.assertIn('exec omarchy-shell shell home', home)
+        self.assertIn('source "${OMARCHY_PATH:?}/bin/omarchy-shell" shell home', home)
         self.assertIn('omarchy-overview-open', home)
         self.assertIn('Quickshell.execDetached(["labwc", "--overview"])', shell)
         self.assertIn('interval: 300', shell)
