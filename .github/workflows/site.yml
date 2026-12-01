@@ -1,0 +1,22 @@
+# Tells orchardlinux.org to check for new data (releases, the device catalog) after a run
+# that may have published some. The site rebuilds only when something it shows changed.
+name: Signal the website
+
+on:
+  workflow_run:
+    workflows: ['Build Omarchy A', 'Publish verified assets']
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Send data-changed to OrchardLinux/orchardlinux.org
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+        run: gh api repos/OrchardLinux/orchardlinux.org/dispatches -X POST -f event_type=data-changed
