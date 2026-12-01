@@ -23,20 +23,18 @@ class PackageStagingTests(unittest.TestCase):
         # The package writes into no home: the tablet user's defaults are /etc/skel's.
         self.assertFalse((target / 'home').exists())
 
-    def test_the_pinned_omarchy_version_ships_for_omafox(self):
-        # Omafox needs `omarchy version` to read Quattro (4) or newer.
-        self.assertEqual((tree() / 'usr/share/omarchy/version').read_text(), '4.0.0.alpha\n')
+    def test_omarchy_version_is_the_release_the_pin_belongs_to(self):
+        # Omafox needs `omarchy version` to read Quattro (4) or newer; it is
+        # recorded with the pin, not upstream's stale version file.
+        lock = dict(line.split('=', 1) for line in (HERE / 'upstream.lock').read_text().splitlines() if '=' in line)
+        self.assertRegex(lock['omarchy_version'], r'^4\.[0-9]+\.')
+        self.assertEqual((tree() / 'usr/share/omarchy/version').read_text(), lock['omarchy_version'] + '\n')
 
-    def test_a_missing_upstream_version_stops_the_install(self):
-        with tempfile.TemporaryDirectory(prefix='omarchy-a-noversion-') as directory:
-            base = Path(directory)
-            build, upstream, wheel = inputs(base)
-            (upstream / 'version').unlink()
-            result = subprocess.run(['bash', str(INSTALL), str(base / 'root'), str(build), str(upstream), str(wheel)],
-                                    capture_output=True, text=True, timeout=120)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Missing input', result.stderr)
-        self.assertIn('version', result.stderr)
+    def test_a_failed_firefox_theme_never_ends_the_login(self):
+        first_theme = (HERE / 'configuration/first-theme').read_text()
+        omafox = first_theme[first_theme.index('command -v omafox'):]
+        self.assertIn("omafox setup || echo", omafox)
+        self.assertNotIn('exit 1', omafox)
 
     def test_upstream_commands_ship_except_the_held_ones(self):
         target = tree()

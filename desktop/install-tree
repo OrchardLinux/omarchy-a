@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$upstream/themes" "$upstream/bin" "$upstream/version" \
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/jade-horse/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" "$dbus_next/dbus_next/__init__.py"; do
   [[ -e $input ]] || { echo "Missing input: $input" >&2; exit 1; }
 done
@@ -47,12 +47,16 @@ for script in "$upstream"/bin/*; do
   cp -P "$script" "$omarchy/bin/"
 done
 cp -R "$shell/." "$omarchy/"
-# The pinned Omarchy's version, which `omarchy version` prints: Omafox refuses
-# to set up (and the login session then ends) unless it reads Quattro (4) or newer.
-# Taken from the pinned upstream, not a copy in this repository, so it cannot
-# drift from desktop/upstream.lock (release/package.py enforces that pin).
-# About and fastfetch show omarchy-version, the omarchy-a package's own.
-put "$upstream/version" "$omarchy/version"
+# The upstream release the pin belongs to, which `omarchy version` prints for
+# programs that check what Omarchy they run on (Omafox needs 4 or newer).
+# Recorded with the pin: upstream's own version file reads 4.0.0.alpha even at
+# its 4.6 release candidates. About and fastfetch show omarchy-version, the
+# omarchy-a package's own.
+base=$(sed -n 's/^omarchy_version=//p' "$here/upstream.lock")
+[[ -n $base ]] || { echo 'desktop/upstream.lock names no omarchy_version' >&2; exit 1; }
+mkdir -p "$omarchy"
+printf '%s\n' "$base" > "$omarchy/version"
+chmod 0644 "$omarchy/version"
 find "$omarchy" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} +
 
 # Upstream's themes at the pin. Jade Horse, upstream's default, is the tablet's
