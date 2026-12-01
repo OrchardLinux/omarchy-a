@@ -2,6 +2,7 @@
 #include <systemd/sd-bus.h>
 #include <systemd/sd-event.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +33,25 @@ void rotation_init(void);
 void rotation_observe(const char *value);
 void rotation_update(void);
 void rotation_lost(void);
+struct light_profile {
+    const char *board, *backlight;
+    int maximum;
+    double interval, up_threshold, down_threshold;
+    unsigned samples;
+    const struct knot *curve, *up_duration;
+    size_t points, durations;
+    double down_secs, fast_window, fast_interval, fast_threshold, fast_large_delta, fast_secs;
+    double min_nits, max_nits, max_lux;
+    int nits_at_reference, linear_q16, quadratic_q16;
+    const uint16_t *low_dac, *high_dac;
+    size_t low_count, high_count;
+    int split_ma, max_ma;
+};
+const struct light_profile *light_profile_find(const char *panel, int maximum);
+int light_profile_target(const struct light_profile *profile, double lux);
+double light_profile_duration(const struct light_profile *profile, double delta);
+double light_profile_nits(const struct light_profile *profile, int raw);
+int light_profile_dac(const struct light_profile *profile, double nits);
 void light_init(void);
 void light_config(void);
 void light_update(void);

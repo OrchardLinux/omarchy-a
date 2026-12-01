@@ -37,6 +37,8 @@ class AutoBrightness(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.conf = a.load_conf()
+        self.requests = []
+        self.reply = 'lit'
 
     def set_raw(self, value):
         (self.panel/'brightness').write_text(str(value)+'\n')
@@ -56,6 +58,40 @@ class AutoBrightness(unittest.TestCase):
             smoothed = float(send(f'feed {t} {lux}'))
         self.assertAlmostEqual(smoothed, 20)
 
+    def n42_panel(self):
+        compatible = self.root/'compatible'
+        compatible.write_bytes(b'apple,n42ap\0apple,s5l8950x\0apple,arm\0')
+        os.environ['IPAD_ALS_COMPATIBLE_FILE'] = str(compatible)
+        panel = self.panel.with_name('apple-lm3534')
+        self.panel.rename(panel)
+        self.panel = panel
+        (panel/'max_brightness').write_text('2047')
+        return compatible
+
+    def test_n42_factory_curve_and_fade(self):
+        compatible = self.n42_panel()
+        send = replay(self, 'light')
+        for lux, dac in [(0, 471), (5, 863), (30, 1378), (450, 1494), (2000, 1747), (5000, 1966)]:
+            self.assertEqual(round(float(send(f'curve {lux}')) * 2047 / 100), dac)
+        self.assertEqual(float(send('ramp 2047 471 1494')), 2.5)
+        self.assertEqual(int(send('step 2.5')), 1494)
+        self.assertEqual(float(send('ramp 2047 1494 471')), 60)
+        compatible.write_bytes(b'apple,n41ap\0apple,s5l8950x\0')
+        self.assertEqual(float(replay(self, 'light')('curve 80')), 58)
+
+    def test_n42_median_and_deadband(self):
+        self.n42_panel()
+        send = replay(self, 'light')
+        for i in range(8):
+            send(f'feed {i/4} 0')
+        for i in range(3):
+            self.assertEqual(float(send(f'feed {2+i/4} 450')), 0)
+        self.assertAlmostEqual(float(send('feed 2.75 450')), 450)
+        send(f'ref {math.log1p(30)} 10')
+        pct = 1378 * 100 / 2047
+        self.assertTrue(math.isnan(float(send(f'decide 10.1 {math.log1p(80)} {pct}'))))
+        self.assertTrue(math.isfinite(float(send(f'decide 10.1 {math.log1p(2000)} {pct}'))))
+
     def test_brightening_is_fast_and_darkening_slow(self):
         up, down = replay(self, 'light'), replay(self, 'light')
         for t in (0, .25, .5):
@@ -70,12 +106,10 @@ class AutoBrightness(unittest.TestCase):
         down(f'ref {math.log1p(1000)} 10')
         self.assertTrue(math.isnan(float(down(f'decide 10.3 {math.log1p(.5)} 90'))))
 
-    def start(self):
-        self.requests = []
-        self.reply = 'lit'
+    def start(self, lux=1500):
         sensor = self.root/'iio/iio:device0'
         sensor.mkdir(parents=True)
-        (sensor/'in_illuminance_input').write_text('1500')
+        (sensor/'in_illuminance_input').write_text(str(lux))
         a.set_state('auto_brightness', 'on')
         child = subprocess.Popen([binary(), '--source', 'iio'])
         def stop():
@@ -95,7 +129,7 @@ class AutoBrightness(unittest.TestCase):
                     _, panel, new, old = request.split()
                     current = (case.panel/'brightness').read_text().strip()
                     reply = 'held'
-                    if case.reply == 'lit' and panel == 'panel' and old == current and int(old) > 0:
+                    if case.reply == 'lit' and panel == case.panel.name and old == current and int(old) > 0:
                         case.set_raw(new)
                         reply = 'ok'
                 self.wfile.write((reply+'\n').encode())
@@ -118,6 +152,19 @@ class AutoBrightness(unittest.TestCase):
                     return data
             time.sleep(.02)
         self.fail(f'status deadline: {data}')
+
+    def test_n42_writes_calibrated_dac_through_powerd(self):
+        self.n42_panel()
+        self.serve()
+        self.start(0)
+        self.status(lambda d: d['moves'] > 0)
+        self.assertEqual((self.panel/'brightness').read_text().strip(), '471')
+        (self.root/'iio/iio:device0/in_illuminance_input').write_text('450')
+        self.status(lambda d: (self.panel/'brightness').read_text().strip() == '1494')
+        writes = [r.split() for r in self.requests if r.startswith('brightness ')]
+        self.assertGreater(len(writes), 10)
+        levels = [int(request[2]) for request in writes[1:]]
+        self.assertEqual(levels, sorted(levels))
 
     def test_powerd_missing_or_dark_is_a_hold(self):
         self.start()

@@ -15,6 +15,8 @@ static const struct point defaults[] = {{0, 15},   {5, 25},   {20, 38},   {80, 5
                                         {250, 78}, {700, 94}, {1500, 100}};
 static struct point *curve;
 static size_t points;
+static const struct light_profile *profile;
+static bool custom_timing;
 static struct settings {
     double min_pct, max_pct, lux_scale, smooth_secs, smooth_up_secs, hysteresis, min_pct_step;
     double min_interval, min_interval_up, ramp_pct_per_s, override_secs, poll_hz;
@@ -25,8 +27,9 @@ static char panel[256], panel_dir[PATH_MAX], sensor[PATH_MAX], status_file[PATH_
 static int maximum, goal, last_written, ramp_from, moves;
 static double ramp_start, ramp_secs, override_until, settle_until, next_iio, next_sample;
 static double policy_due = INFINITY;
-static double readings[3], level = NAN, latest = NAN, ref = NAN, fed, moved = -INFINITY;
+static double readings[8], level = NAN, latest = NAN, ref = NAN, fed, moved = -INFINITY;
 static unsigned count;
+static double ramp_from_nits, ramp_to_nits, fast_until;
 static bool has_light, claimed, need_level, was_held, enabled;
 static const char *hold, *source;
 static sd_event_source *deadline;
@@ -92,20 +95,23 @@ static void setting(char *key, char *value)
         struct {
             const char *name;
             double *slot;
+            bool timing;
         } keys[] = {
-#define KEY(name) {#name, &cfg.name}
+#define KEY(name) {#name, &cfg.name, false}
+#define TIMING(name) {#name, &cfg.name, true}
             KEY(min_pct),
             KEY(max_pct),
             KEY(lux_scale),
-            KEY(smooth_secs),
-            KEY(smooth_up_secs),
-            KEY(hysteresis),
-            KEY(min_pct_step),
-            KEY(min_interval),
-            KEY(min_interval_up),
-            KEY(ramp_pct_per_s),
+            TIMING(smooth_secs),
+            TIMING(smooth_up_secs),
+            TIMING(hysteresis),
+            TIMING(min_pct_step),
+            TIMING(min_interval),
+            TIMING(min_interval_up),
+            TIMING(ramp_pct_per_s),
             KEY(override_secs),
-            KEY(poll_hz)
+            TIMING(poll_hz)
+#undef TIMING
 #undef KEY
         };
         char *end;
@@ -113,8 +119,11 @@ static void setting(char *key, char *value)
         if (*end || end == value || !isfinite(x))
             return;
         for (size_t i = 0; i < sizeof keys / sizeof *keys; i++)
-            if (!strcmp(key, keys[i].name))
+            if (!strcmp(key, keys[i].name)) {
                 *keys[i].slot = x;
+                custom_timing |= keys[i].timing;
+                return;
+            }
     }
 }
 
@@ -160,6 +169,7 @@ void light_config(void)
                             .ramp_pct_per_s = 40,
                             .override_secs = 30,
                             .poll_hz = 4};
+    custom_timing = false;
     free(curve);
     curve = NULL;
     points = 0;
@@ -169,6 +179,12 @@ void light_config(void)
     enabled = cfg.enabled;
     read_settings(state, "display", true);
     enabled |= probe_light;
+    if (profile) {
+        count = 0;
+        level = NAN;
+        goal = 0;
+        fast_until = 0;
+    }
     ref = NAN;
     next_sample = 0;
 }
@@ -195,13 +211,26 @@ static void discover(void)
         join(dir, sizeof dir, root, cfg.backlight);
     else
         find_attr(dir, sizeof dir, root, "*/max_brightness");
-    if (strcmp(dir, panel_dir)) {
+    bool changed = strcmp(dir, panel_dir) != 0;
+    if (changed) {
         snprintf(panel_dir, sizeof panel_dir, "%s", dir);
         snprintf(panel, sizeof panel, "%s", *dir ? strrchr(dir, '/') + 1 : "");
         last_written = goal = 0;
         ref = NAN;
     }
-    maximum = *dir ? number(dir, "max_brightness", 0) : 0;
+    static const struct light_profile *detected;
+    int new_maximum = *dir ? number(dir, "max_brightness", 0) : 0;
+    if (changed || new_maximum != maximum)
+        detected = light_profile_find(panel, new_maximum);
+    maximum = new_maximum;
+    const struct light_profile *selected = curve ? NULL : detected;
+    if (selected != profile) {
+        fast_until = 0;
+        profile = selected;
+        count = 0;
+        level = ref = NAN;
+        last_written = goal = 0;
+    }
     const char *iio = env_or("IPAD_ALS_IIO_ROOT", "/sys/bus/iio/devices");
     sensor[0] = 0;
     if (!find_attr(sensor, sizeof sensor, iio, "iio:device*/in_illuminance_input"))
@@ -293,6 +322,10 @@ static bool power(const char *request, const char *want)
 
 static double target_pct(double lux)
 {
+    if (profile) {
+        double pct = 100. * light_profile_target(profile, lux) / profile->maximum;
+        return fmax(cfg.min_pct, fmin(cfg.max_pct, pct));
+    }
     const struct point *p = curve ? curve : defaults;
     size_t n = curve ? points : sizeof defaults / sizeof *defaults;
     double pct = p[n - 1].pct;
@@ -308,13 +341,47 @@ static double target_pct(double lux)
     return fmax(cfg.min_pct, fmin(cfg.max_pct, pct));
 }
 
+static bool panel_timing(void) { return profile && !custom_timing; }
+
+static unsigned sample_window(void)
+{
+    if (!panel_timing())
+        return 3;
+    return fast_until ? 1 : profile->samples;
+}
+
+static double panel_interval(void) { return fast_until ? profile->fast_interval : profile->interval; }
+
+static int compare_reading(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static bool needs_samples(double target)
+{
+    if (count < sample_window())
+        return true;
+    for (unsigned i = 0; i < count; i++)
+        if (readings[i] != target)
+            return true;
+    return !panel_timing() && fabs(log1p(target) - level) > .001;
+}
+
 static void feed(double lux, double t)
 {
-    if (count == 3) {
-        memmove(readings, readings + 1, 2 * sizeof *readings);
+    if (count >= sample_window()) {
+        memmove(readings, readings + 1, (count - 1) * sizeof *readings);
         count--;
     }
     readings[count++] = fmax(0, lux);
+    if (panel_timing()) {
+        double sorted[sizeof readings / sizeof *readings];
+        memcpy(sorted, readings, count * sizeof *readings);
+        qsort(sorted, count, sizeof *sorted, compare_reading);
+        level = log1p(sorted[count / 2]);
+        return;
+    }
     double a = readings[0], b = readings[1], c = readings[2];
     double med = count == 1 ? a : count == 2 ? (a + b) / 2 : fmax(fmin(a, b), fmin(fmax(a, b), c));
     double target = log1p(med), tau = target > level ? cfg.smooth_up_secs : cfg.smooth_secs;
@@ -325,9 +392,37 @@ static void feed(double lux, double t)
     fed = t;
 }
 
+static double perceptual_delta(int from, int to)
+{
+    double a = light_profile_nits(profile, from), b = light_profile_nits(profile, to);
+    return log(b / a) / log(profile->max_nits / profile->min_nits);
+}
+
 static double decide(double pct, double t, double *next)
 {
     double goal_pct = target_pct(expm1(level));
+    if (panel_timing()) {
+        int raw = lrint(pct * maximum / 100), target = lrint(goal_pct * maximum / 100);
+        int previous = goal ? goal : raw;
+        if (!isnan(ref)) {
+            if (level == ref || target == previous)
+                return NAN;
+            // CoreBrightness tests the previous accepted target, including during a fade.
+            double delta = perceptual_delta(previous, target);
+            bool near_max = delta > 0 && light_profile_nits(profile, target) >=
+                profile->max_nits * pow(profile->max_nits / profile->min_nits, -.03);
+            if (!near_max) {
+                double up = fast_until ? profile->fast_threshold : profile->up_threshold;
+                if (delta <= up && (fast_until || delta >= -profile->down_threshold))
+                    return NAN;
+                double lux = expm1(level), old_lux = expm1(ref);
+                if (goal && lux > .85 * old_lux && lux < 1.15 * old_lux)
+                    return NAN;
+            }
+        }
+        ref = level;
+        return target == raw && !goal ? NAN : goal_pct;
+    }
     if (isnan(ref)) {
         if (fabs(goal_pct - pct) < 1) {
             ref = level;
@@ -354,6 +449,15 @@ static void start_ramp(int raw, int target, double t)
     goal = target;
     ramp_from = raw;
     ramp_start = t;
+    if (panel_timing()) {
+        ramp_from_nits = light_profile_nits(profile, raw);
+        ramp_to_nits = light_profile_nits(profile, target);
+        double delta = log(ramp_to_nits / ramp_from_nits) / log(profile->max_nits / profile->min_nits);
+        ramp_secs = light_profile_duration(profile, delta);
+        if (fast_until)
+            ramp_secs = delta >= profile->fast_large_delta ? profile->fast_secs : ramp_secs / 5;
+        return;
+    }
     ramp_secs = fmin(3, fmax(.3, 100 * fabs(perceived(goal) - perceived(raw)) / fmax(1, cfg.ramp_pct_per_s)));
 }
 
@@ -362,6 +466,10 @@ static int ramp_value(double t)
     double f = fmax(0, (t - ramp_start) / ramp_secs);
     if (f >= 1)
         return goal;
+    if (panel_timing()) {
+        double nits = ramp_from_nits * pow(ramp_to_nits / ramp_from_nits, f);
+        return light_profile_dac(profile, nits);
+    }
     double p = perceived(ramp_from) + (perceived(goal) - perceived(ramp_from)) * f * f * (3 - 2 * f);
     return fmax(1, lrint(maximum * pow(p, 2.2)));
 }
@@ -436,17 +544,32 @@ void light_update(void)
         hold = "\"powerd\"";
     else if (enabled && raw <= 0)
         hold = "\"backlight\"";
-    if (was_held && !hold && enabled)
+    if (was_held && !hold && enabled) {
         settle_until = t + 1;
+        if (panel_timing())
+            fast_until = settle_until + profile->fast_window;
+    }
+    if (fast_until && t >= fast_until) {
+        fast_until = 0;
+        count = 0;
+    }
     was_held = hold != NULL;
     if (!enabled || hold || t < settle_until) {
         release_light();
+        if (panel_timing()) {
+            count = 0;
+            level = NAN;
+            next_sample = next_iio = 0;
+        }
         ref = NAN;
         goal = last_written = 0;
         if (enabled && !hold && t < settle_until)
             next = settle_until;
         goto done;
     }
+    // A stable proxy sends no events. Refill the normal median when fast mode ends.
+    if (fast_until)
+        next = fast_until;
     if (last_written && abs(raw - last_written) > fmax(2, nearbyint(maximum * .01))) {
         override_until = t + cfg.override_secs;
         goal = 0;
@@ -480,7 +603,7 @@ void light_update(void)
         source = "iio";
         if (t >= next_iio) {
             latest = iio_lux();
-            next_iio = t + fmax(2, cfg.poll_hz > 0 ? 1 / cfg.poll_hz : 2);
+            next_iio = t + (panel_timing() ? panel_interval() : fmax(2, cfg.poll_hz > 0 ? 1 / cfg.poll_hz : 2));
         }
         next = fmin(next, next_iio);
     }
@@ -491,19 +614,22 @@ void light_update(void)
     if (isfinite(latest)) {
         double target = fmax(0, latest * cfg.lux_scale);
         if (t >= next_sample) {
-            next_sample = t + 1 / fmax(.5, cfg.poll_hz);
+            bool first = panel_timing() && isnan(level);
+            next_sample = t + (panel_timing() ? panel_interval() : 1 / fmax(.5, cfg.poll_hz));
             feed(target, t);
             policy_due = INFINITY;
             double pct = decide(100. * raw / maximum, t, &policy_due);
-            if (isfinite(pct))
+            if (isfinite(pct)) {
                 start_ramp(raw, fmax(1, fmin(maximum, lrint(pct * maximum / 100))), t);
+                if (first)
+                    ramp_start = t - ramp_secs; // The first valid iOS sample applies immediately.
+            }
             if (debug_light)
                 fprintf(stderr, "lux %.1f smoothed %.1f target %.1f\n", latest, expm1(level), pct);
         }
         if (isfinite(policy_due))
             next = fmin(next, fmax(policy_due, next_sample));
-        if (count < 3 || readings[0] != target || readings[1] != target || readings[2] != target ||
-            fabs(log1p(target) - level) > .001)
+        if (needs_samples(target))
             next = fmin(next, next_sample);
     }
     if (goal) {
@@ -556,6 +682,7 @@ int replay_light(void)
     char buf[128];
     double x, t;
     light_config();
+    discover();
     while (fgets(buf, sizeof buf, stdin)) {
         int raw, target;
         double result = NAN;
