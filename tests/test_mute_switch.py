@@ -127,11 +127,27 @@ class Following(unittest.TestCase):
         self.assertIsNotNone(follower.wait(10.0))
 
     def test_a_failure_is_tried_again(self):
-        follower = m.Follower(retry=2.0)
+        follower = m.Follower(retry=2.0, max_retry=16.0)
         self.assertEqual(follower.decide(True), (True, True))
         follower.failed(5.0)
         self.assertEqual(follower.wait(5.0), 2.0)
         self.assertEqual(follower.decide(True), (True, True))  # still quiet: nothing was set yet
+        follower.failed(7.0)
+        self.assertEqual(follower.wait(7.0), 4.0)
+        follower.failed(11.0)
+        self.assertEqual(follower.wait(11.0), 8.0)
+        follower.failed(19.0)
+        self.assertEqual(follower.wait(19.0), 16.0)
+        follower.failed(35.0)
+        self.assertEqual(follower.wait(35.0), 16.0)  # capped at max_retry
+        # A physical switch move or a successful set resets the backoff.
+        follower.feed(key(0) + SYN, 40.0)
+        self.assertAlmostEqual(follower.wait(40.0), follower.settle)
+        follower.failed(41.0)
+        self.assertEqual(follower.wait(41.0), 2.0)
+        follower.done(False)
+        follower.failed(42.0)
+        self.assertEqual(follower.wait(42.0), 2.0)
 
     def test_a_partial_read_is_ignored(self):
         follower = m.Follower()
@@ -160,6 +176,21 @@ class Setting(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(calls, [['omarchy-volume', 'mute-on'], ['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', '1']])
         self.assertFalse(self.run_with([1, 1], True, False)[0])
+
+    def test_repeated_identical_stderr_is_logged_once(self):
+        m._last_mute_error = None
+        logged = []
+
+        def run(argv, **_):
+            return subprocess.CompletedProcess(argv, 1, stderr="Translate ID error: '-1'\n")
+
+        with patch.object(m.subprocess, 'run', side_effect=run), \
+                patch.object(m, 'log', side_effect=lambda *a: logged.append(' '.join(a))):
+            self.assertFalse(m.set_mute(True, True))
+            self.assertFalse(m.set_mute(True, True))
+            self.assertFalse(m.set_mute(True, True))
+        self.assertEqual(len(logged), 1)
+        self.assertIn("Translate ID error: '-1'", logged[0])
 
 
 class KeyboardMute(unittest.TestCase):

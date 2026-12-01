@@ -42,6 +42,9 @@ KEY_BYTES = 96  # KEY_CNT / 8
 EVIOCGKEY = 2 << 30 | KEY_BYTES << 16 | ord('E') << 8 | 0x18  # _IOC(_IOC_READ, 'E', 0x18, len)
 SETTLE = 0.3  # seconds after the last change before the switch is read back
 RETRY = 2.0
+MAX_RETRY = 60.0  # cap failure backoff (e.g. boards with no audio sink yet)
+KEYS_SCAN = 10.0  # seconds between scans for newly connected keyboards
+IDLE_WAIT = 5.0  # seconds between compositor-liveness checks when idle
 
 
 def log(*args):
@@ -112,10 +115,11 @@ class Follower:
     are no change of position.
     """
 
-    def __init__(self, settle=SETTLE, retry=RETRY):
-        self.settle, self.retry = settle, retry
+    def __init__(self, settle=SETTLE, retry=RETRY, max_retry=MAX_RETRY):
+        self.settle, self.retry, self.max_retry = settle, retry, max_retry
         self.applied = None  # the mute last set; None before the first
         self.due = 0.0  # when to read the switch: at once at the start
+        self.failures = 0
 
     def feed(self, data, now):
         """The events in evdev bytes."""
@@ -123,6 +127,7 @@ class Follower:
         for _, _, kind, code, value in EVENT.iter_unpack(data[:whole]):
             if (kind == EV_KEY and code == KEY_MUTE and value in (0, 1)) or (kind == EV_SYN and code == SYN_DROPPED):
                 self.due = now + self.settle
+                self.failures = 0
 
     def wait(self, now):
         """Seconds until the switch is to be read, or None."""
@@ -137,9 +142,12 @@ class Follower:
 
     def done(self, muted):
         self.applied = muted
+        self.failures = 0
 
     def failed(self, now):
-        self.due = now + self.retry
+        delay = min(self.max_retry, self.retry * (2 ** self.failures))
+        self.failures += 1
+        self.due = now + delay
 
 
 def presses(data):
@@ -160,16 +168,33 @@ def toggle_mute():
     return False
 
 
+_last_mute_error = None
+
+
 def set_mute(muted, quiet):
     """Mute or unmute the default output; with the OSD unless QUIET."""
+    global _last_mute_error
     plain = ['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', '1' if muted else '0']
     tries = [plain] if quiet else [['omarchy-volume', 'mute-on' if muted else 'mute-off'], plain]
+    last_err = None
     for argv in tries:
         try:
-            if subprocess.run(argv, stdin=subprocess.DEVNULL, timeout=10).returncode == 0:
+            result = subprocess.run(
+                argv, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                text=True, timeout=10,
+            )
+            if result.returncode == 0:
+                _last_mute_error = None
                 return True
+            msg = (result.stderr or '').strip()
+            if msg:
+                last_err = f'{argv[0]}: {msg}'
         except (OSError, subprocess.SubprocessError) as error:
-            log(f'{argv[0]}: {error}')
+            last_err = f'{argv[0]}: {error}'
+    if last_err and last_err != _last_mute_error:
+        log(last_err)
+        _last_mute_error = last_err
     return False
 
 
@@ -266,9 +291,9 @@ def main():
                     next_scan = now + RETRY
             if devices and now >= next_keys:
                 follow_keyboards()
-                next_keys = now + RETRY
+                next_keys = now + KEYS_SCAN
             wait = follower.wait(now) if devices else None
-            timeout = 1.0 if wait is None else min(1.0, wait)
+            timeout = IDLE_WAIT if wait is None else min(IDLE_WAIT, wait)
             if not devices:
                 time.sleep(timeout)
                 continue
