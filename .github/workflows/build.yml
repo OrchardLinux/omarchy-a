@@ -505,6 +505,7 @@ jobs:
           # A public build is attested (the assets job); its bundle is among the assets.
           if [[ -f assets/omarchy-a-build.sigstore.jsonl ]]; then gh attestation verify assets/SHA256SUMS --repo "$GH_REPO"; fi
       - name: Publish the release
+        id: publish
         run: |
           (cd source && ci/release notes --tag "$TAG" --orchard "$ORCHARD_TAG") > notes.md
           if [[ "$KIND" == tag ]]; then
@@ -518,6 +519,25 @@ jobs:
             gh release create "$TAG" assets/* --target "$GITHUB_SHA" --latest --title "$TAG" --notes-file notes.md
           fi
           echo "Released $TAG: https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+      # The package repository moves the omarchy-a package to this release at
+      # once (its Follow sources; without this, its next scheduled run does), and
+      # installed tablets get it with their next update. After publishing, so it
+      # can never hold back or undo the release: a missing secret or a failed
+      # start only warns. ORCHARD_DISPATCH_TOKEN is the organisation's one token
+      # for cross-repository starts (docs/releasing.md).
+      - name: Move the omarchy-a package to this release
+        if: steps.publish.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.ORCHARD_DISPATCH_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::Secret ORCHARD_DISPATCH_TOKEN is not set: the omarchy-a package moves to $TAG on Follow sources' next scheduled run"
+            exit 0
+          fi
+          gh api repos/OrchardLinux/packages/dispatches -f event_type=source-updated \
+            -f "client_payload[repo]=$GH_REPO" -f "client_payload[tag]=$TAG" ||
+            echo "::warning::source-updated was not sent: the omarchy-a package moves to $TAG on Follow sources' next scheduled run"
   nightly:
     # Every nightly is its own pre-release, nightly-YYYYMMDD-<commit>, with
     # everything a release has; the release `nightly` points at the newest
