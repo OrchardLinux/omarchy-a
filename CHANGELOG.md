@@ -29,6 +29,10 @@ next patch version by itself.
 - In the control center, a tap on the arrow beside a tile or a slider opens
   its page; a tap elsewhere still does what it did, and a long press still
   opens the page.
+- The Agents panel signs in to Claude, Codex and Grok, and its terminal
+  buttons open each agent in foot. Terminal apps opened through omarchy-
+  launch-tui start again, and agent usage refreshes two collectors at a time
+  on devices with under 2 GB.
 
 ## [0.4.4] - 2026-12-01
 
