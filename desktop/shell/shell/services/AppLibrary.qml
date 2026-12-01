@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import "../launcher/LauncherModel.js" as LauncherModel
 import "AppSearch.js" as AppSearch
 
 // Shared desktop-application library: the sorted entry list with hidden-entry
@@ -101,6 +102,60 @@ Item {
     var themed = Quickshell.iconPath(value, true)
     if (themed.length > 0) return themed
     return Quickshell.iconPath("application-x-executable", true)
+  }
+
+  // Prepare only sizes actually used on the attached screens. The launcher
+  // and dock may be unmapped here, so there is no Qt Quick item to grab.
+  readonly property var rasterSizes: {
+    var sizes = new Set()
+    for (var screen of Quickshell.screens) {
+      var launcherSize = LauncherModel.iconSize(screen.width, screen.height, Style)
+      for (var size of [launcherSize, Style.space(36), Math.round(36 * Style.fontScale), Math.round(56 * Style.fontScale)]) {
+        var pixels = Math.round(size * screen.devicePixelRatio)
+        if (pixels > 0) sizes.add(pixels)
+      }
+    }
+    return Array.from(sizes)
+  }
+  property string dockIconNames: "[]"
+  property var rasterIndex: ({})
+  property bool rasterPending: false
+  property bool iconsScanned: false
+
+  function rasterSource(icon, pixels) {
+    var source = iconSource(icon)
+    var sizes = rasterIndex[source]
+    return (sizes && sizes[pixels]) || source
+  }
+
+  function prepareRasters() {
+    if (!iconsScanned) return
+    if (rasterScan.running) { rasterPending = true; return }
+    rasterPending = false
+    var sources = new Set()
+    var names = JSON.parse(dockIconNames).concat(entries.map(entry => entry.icon))
+    for (var name of names) {
+      var source = iconSource(name)
+      if (/^file:.*\.svg(?:\?|$)/i.test(source)) sources.add(source)
+    }
+    rasterScan.request = JSON.stringify({ sources: Array.from(sources), sizes: rasterSizes })
+    rasterScan.running = true
+  }
+  onRasterSizesChanged: Qt.callLater(prepareRasters)
+  onDockIconNamesChanged: Qt.callLater(prepareRasters)
+  onEntriesChanged: if (iconsScanned) Qt.callLater(prepareRasters)
+
+  Process {
+    id: rasterScan
+    property string request
+    command: ["python3", root.omarchyPath + "/shell/services/raster-icons.py"]
+    stdinEnabled: true
+    onStarted: write(request + "\n")
+    stdout: StdioCollector { id: rasterResult }
+    onExited: function(code, status) {
+      if (!code && !status && rasterResult.text) root.rasterIndex = JSON.parse(rasterResult.text)
+      if (root.rasterPending) Qt.callLater(root.prepareRasters)
+    }
   }
 
   // A request during a scan queues one more, since the running scan may have
@@ -325,6 +380,8 @@ Item {
     // newly found icons appear without rebuilding the list.
     onExited: {
       root.iconIndex = root.pendingIconIndex
+      root.iconsScanned = true
+      Qt.callLater(root.prepareRasters)
       if (root.iconRescanQueued) {
         root.iconRescanQueued = false
         running = true
