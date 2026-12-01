@@ -16,6 +16,8 @@ next patch version by itself.
 
 ## [0.4.4] - 2026-12-01
 
+## [0.4.4] - 2026-12-01
+
 ### Install
 
 - One install command: the graphical installer by default, the terminal
