@@ -665,7 +665,7 @@ Item {
     : ""
 
   Variants {
-    model: Quickshell.screens
+    model: !root.startLocked || root.startupLifted ? Quickshell.screens : []
 
     Image {
       required property var modelData
@@ -949,6 +949,12 @@ Item {
 
   // The lock is on screen: lift Labwc's startup cover, and record for the
   // installer that the PIN screen is on (omarchy-desktop-ready pin-screen).
+  Binding {
+    target: Startup
+    property: "drawingLock"
+    value: root.startLocked && root.lockRequested && !root.startupLifted
+  }
+
   function liftStartup() {
     if (startupLifted) return
     startupLifted = true

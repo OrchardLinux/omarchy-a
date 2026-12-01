@@ -220,10 +220,10 @@ Panel {
 
   onBatteryPresentChanged: {
     if (!batteryPresent && !hosted) close()
-    else Qt.callLater(root.refresh)
+    else if (Startup.ready || opened) Qt.callLater(root.refresh)
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   visible: batteryPresent
   implicitWidth: batteryPresent ? button.implicitWidth : 0
@@ -241,12 +241,11 @@ Panel {
   }
 
   Timer {
-    interval: 1000
-    // The battery reading is Status.qml's own; open, the profiles too.
+    interval: 5000
+    // Status polls the battery independently.
     running: root.opened
     repeat: true
-    triggeredOnStart: true
-    onTriggered: root.refresh()
+    onTriggered: if (!profilesProc.running) profilesProc.running = true
   }
 
   // Rotate the status phrase while the panel is open and we're in a

@@ -276,7 +276,7 @@ Item {
 
   Component.onCompleted: {
     checked = true
-    if (!startupBackgroundPath && !startupPending) startupBackground.running = true
+    if (cover && !startupBackgroundPath && !startupPending) startupBackground.running = true
     // Orchard: without the cover there is no intro to play or wait for.
     if (cover) introProc.running = true
   }
