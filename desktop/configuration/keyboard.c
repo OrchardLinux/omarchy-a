@@ -1354,6 +1354,8 @@ static int run_test_phone(void)
 	return result ? 0 : 1;
 }
 
+static int run_mode(const char *mode);
+
 int main(int argc, char **argv)
 {
 	if (argc > 0 && argv[0])
@@ -1365,6 +1367,24 @@ int main(int argc, char **argv)
 		return run_test_policy();
 	if (strcmp(mode, "--test-phone") == 0)
 		return run_test_phone();
+
+	return run_mode(mode);
+}
+
+static int run_mode(const char *mode)
+{
+	/* The shell's KeyboardSession: show or hold the keyboard while the
+	 * caller keeps this process's input open, and hide or release it when
+	 * the input closes, even if the caller went away first. */
+	if (strcmp(mode, "hold-while-open") == 0 || strcmp(mode, "show-while-open") == 0) {
+		bool hold = mode[0] == 'h';
+		int status = run_mode(hold ? "hold" : "show");
+		char byte;
+		while (read(STDIN_FILENO, &byte, 1) < 0 && errno == EINTR)
+			;
+		int closing = run_mode(hold ? "release" : "hide");
+		return status ? status : closing;
+	}
 
 	if (strcmp(mode, "toggle") == 0)
 		mode = visible(NULL) ? "hide" : "show";
@@ -1400,7 +1420,7 @@ int main(int argc, char **argv)
 		run_keyboard();
 	} else {
 		fprintf(stderr,
-			"Usage: omarchy-keyboard [show|hide|toggle|quiet|hold|release|listen|restart|run]\n");
+			"Usage: omarchy-keyboard [show|hide|toggle|quiet|hold|release|hold-while-open|show-while-open|listen|restart|run]\n");
 		return 1;
 	}
 

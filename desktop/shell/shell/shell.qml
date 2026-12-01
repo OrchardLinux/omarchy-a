@@ -63,20 +63,17 @@ ShellRoot {
     function pullTo(distance) { if (item) item.pullTo(distance) }
     function endPull(velocity) { if (item) item.endPull(velocity) }
 
-    // Clear a stale Home-button marker on shell restart. Serialize writes
-    // so an open arriving during that initial removal wins.
-    readonly property string openNote: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/" + noteName
-    property bool noteWritten: true
-    function writeOpenNote() {
-      if (noteWriter.running || noteWritten === opened) return
-      noteWriter.writing = opened
-      noteWriter.command = opened ? ["touch", openNote] : ["rm", "-f", openNote]
-      noteWriter.running = true
+    // Home and the bottom swipe read a nonempty marker while this center is open.
+    FileView {
+      id: note
+      path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/" + center.noteName
+      blockAllReads: true
+      blockWrites: true
+      printErrors: false
     }
-    Process {
-      id: noteWriter
-      property bool writing: false
-      onExited: { center.noteWritten = writing; center.writeOpenNote() }
+    function writeOpenNote() {
+      var value = opened ? "1" : ""
+      if (note.text() !== value) note.setText(value)
     }
     Component.onCompleted: writeOpenNote()
     onOpenedChanged: writeOpenNote()
