@@ -87,6 +87,7 @@ BarIndicator {
     id: statusProc
     onExited: function(exitCode) {
       root.recording = exitCode === 0
+      if (root.bar && "screenRecording" in root.bar) root.bar.screenRecording = root.recording
     }
   }
 

@@ -11,10 +11,10 @@ import "AppSearch.js" as AppSearch
 Item {
   id: root
 
+  readonly property LauncherBackdrop backdrop: LauncherBackdrop {}
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
 
-  property bool indexRequested: false
-  readonly property bool indexActive: Startup.ready || indexRequested
+  readonly property bool indexActive: Startup.ready
   property var configuredHiddenEntryIds: ({})
   property var desktopHiddenEntryIds: ({})
   // Desktop id -> X-Omarchy-Dock-Click, which Quickshell doesn't parse.
@@ -37,10 +37,12 @@ Item {
   readonly property string userIconsPath: (Quickshell.env("XDG_DATA_HOME") || home + "/.local/share") + "/icons/"
   property int themeRevision: 0
 
-  // Maps a desktop id to the version of the package that owns it. Rescanned
-  // each time the app grid opens, since upgrades leave desktop entries alone.
+  // The Orchard grid currently hides package versions. If enabled, populate
+  // them after startup and on package transactions, even with the grid closed.
+  readonly property bool showVersions: false
   property var versions: ({})
   property var pendingVersions: ({})
+  property bool versionRescanQueued: false
 
   property int launchSerial: 0
   property int launchToplevelCount: 0
@@ -54,6 +56,7 @@ Item {
   // Emitted whenever the visible application set may have changed: desktop
   // entries appeared or vanished, or the hidden-entry filters reloaded.
   signal appsChanged()
+  signal packagesChanged()
 
   // Emitted when removing an entry has to open a terminal (a package
   // uninstall asking for a password), so an open launcher can step aside.
@@ -73,8 +76,14 @@ Item {
     return root.configuredHiddenEntryIds[id] === true || root.desktopHiddenEntryIds[id] === true
   }
 
+  readonly property var allRows: indexActive ? searchEntries("") : []
+  readonly property var entries: allRows.map(function(row) { return row.entry })
+
   function sortedEntries(query) {
-    indexRequested = true
+    return query ? searchEntries(query) : allRows
+  }
+
+  function searchEntries(query) {
     var values = DesktopEntries.applications.values || []
     return AppSearch.sortedEntries(values, query, function(entry) { return root.isHiddenEntry(entry) })
   }
@@ -94,22 +103,22 @@ Item {
     return Quickshell.iconPath("application-x-executable", true)
   }
 
-  // The shell may start before first-install packages have finished placing
-  // their icons; consumers call this when they open so icons appear live.
-  // Once the index is populated, skip re-walking /usr/share/icons on every
-  // open unless forced (theme change); app installs still rescan through
-  // DesktopEntries.applications.onValuesChanged. A request during a scan
-  // queues one more, since the running scan may have listed icons before they
-  // changed. Before the shell has finished starting, a request starts the index.
+  // Consumers call this when they open. Once the index is populated it skips
+  // re-walking /usr/share/icons unless forced (a theme change, an app install
+  // or a package transaction, through iconIndexDebounce). A request during a
+  // scan queues one more, since the running scan may have listed icons before
+  // they changed.
   function refreshIcons(force) {
-    if (!indexActive) { indexRequested = true; return }
+    if (!indexActive) return
     if (!force && Object.keys(root.iconIndex).length > 0) return
     if (iconIndexScan.running) root.iconRescanQueued = true
     else iconIndexScan.running = true
   }
 
   function refreshVersions() {
-    if (!versionScan.running) versionScan.running = true
+    if (!showVersions || !indexActive) return
+    if (versionScan.running) versionRescanQueued = true
+    else versionScan.running = true
   }
 
   function version(entry) {
@@ -337,7 +346,13 @@ Item {
       }
     }
     onStarted: root.pendingVersions = ({})
-    onExited: root.versions = root.pendingVersions
+    onExited: {
+      root.versions = root.pendingVersions
+      if (root.versionRescanQueued) {
+        root.versionRescanQueued = false
+        Qt.callLater(root.refreshVersions)
+      }
+    }
   }
 
   // Coalesces bursts of app-list changes (a package install touches many
@@ -345,7 +360,22 @@ Item {
   Timer {
     id: iconIndexDebounce
     interval: 750
-    onTriggered: if (!iconIndexScan.running) iconIndexScan.running = true
+    onTriggered: root.refreshIcons(true)
+  }
+
+  FileView {
+    property bool transactionChanged: false
+    path: root.indexActive ? (Quickshell.env("OMARCHY_PACMAN_DB_PATH") || "/var/lib/pacman") + "/db.lck" : ""
+    watchChanges: true
+    printErrors: false
+    onFileChanged: { transactionChanged = true; reload() }
+    onLoadFailed: {
+      if (!transactionChanged) return
+      transactionChanged = false
+      root.packagesChanged()
+      iconIndexDebounce.restart()
+      root.refreshVersions()
+    }
   }
 
   FileView {
@@ -408,6 +438,7 @@ Item {
     onTriggered: {
       desktopEntryScan.running = true
       iconIndexScan.running = true
+      root.refreshVersions()
     }
   }
 }
