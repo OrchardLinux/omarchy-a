@@ -145,10 +145,10 @@ def address_uri(text):
     return "https://html.duckduckgo.com/html/?q=" + quote_plus(text)
 
 
-def make_view():
+def make_view(profile=None):
     manager = WebKit2.WebsiteDataManager(
-        base_cache_directory=str(CACHE_DIR),
-        base_data_directory=str(Path(GLib.get_user_data_dir()) / "omarchy-web"),
+        base_cache_directory=str(profile / "cache" if profile else CACHE_DIR),
+        base_data_directory=str(profile / "data" if profile else Path(GLib.get_user_data_dir()) / "omarchy-web"),
     )
     # WebKitGTK 2.26+ controls its own process model. Keep a single context and view.
     context = WebKit2.WebContext.new_with_website_data_manager(manager)
@@ -182,10 +182,10 @@ def button(icon, label, action):
 
 
 class Browser(Gtk.Window):
-    def __init__(self):
+    def __init__(self, profile=None):
         super().__init__(title="Web")
         self.set_default_size(320, 400)
-        self.view = make_view()
+        self.view = make_view(profile)
         self.content_filter = ContentFilter(self.view)
         try:
             self.js_off = read_hosts(JS_OFF_FILE)
@@ -325,6 +325,9 @@ class Browser(Gtk.Window):
 def main():
     GLib.set_prgname("omarchy-web")
     GLib.set_application_name("Web")
+    if sys.argv[1:2] == ["--bench"]:
+        from runpy import run_path
+        return run_path(str(DATA_DIR / "bench.py"))["run"](Browser, sys.argv[2:])
     window = Browser()
     window.connect("destroy", Gtk.main_quit)
     window.maximize()
@@ -340,4 +343,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
