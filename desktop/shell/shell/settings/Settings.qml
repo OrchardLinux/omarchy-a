@@ -59,7 +59,17 @@ Item {
   // as the window opens so the page shows them whole. A line the system
   // cannot answer is left out.
   property var aboutFacts: []
-  onOpenedChanged: if (opened) readAbout()
+  onOpenedChanged: {
+    if (opened) {
+      readAbout()
+      windowLoader.setSource(Qt.resolvedUrl("SettingsWindow.qml"), {
+        host: root, menu: Qt.binding(function() { return root.menu })
+      })
+    } else {
+      windowLoader.source = ""
+      Qt.callLater(function() { gc() })
+    }
+  }
   function readAbout() { if (!aboutReader.running) { aboutReader.collected = ""; aboutReader.running = true } }
   Process {
     id: aboutReader
@@ -145,14 +155,6 @@ Item {
 
   Loader {
     id: windowLoader
-    active: root.opened
     asynchronous: false
-    sourceComponent: SettingsWindow {
-      host: root
-      menu: root.menu
-    }
-    // A window torn down frees what it held; the engine collects it on its
-    // own time otherwise, which on a small device is memory held for nothing.
-    onActiveChanged: if (!active) Qt.callLater(function() { gc() })
   }
 }

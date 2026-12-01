@@ -1,10 +1,18 @@
 import QtQuick
 
-// Keep the first instance so closing a window preserves its state and animations.
+// Keep rapid reopens warm. Controllers and IPC live outside their visual trees.
 Loader {
+  id: loader
   active: false
+  property bool keepAlive: false
   property bool requested: false
   onRequestedChanged: if (requested) active = true
+
+  Timer {
+    interval: 1500
+    running: loader.active && !loader.requested && !loader.keepAlive
+    onTriggered: loader.active = false
+  }
 
   function load() {
     active = true

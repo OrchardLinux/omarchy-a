@@ -21,6 +21,7 @@ OnDemandLoader {
   function fittedContentWidth(width, cap) { return item ? item.fittedContentWidth(width, cap) : width }
   function fittedContentHeight(height, cap) { return item ? item.fittedContentHeight(height, cap) : height }
 
+  keepAlive: !!item && item.visible
   requested: open
   sourceComponent: KeyboardPanel {
     anchorItem: loader.anchorItem

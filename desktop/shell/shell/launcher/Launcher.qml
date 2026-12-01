@@ -1441,12 +1441,26 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
             Repeater {
               model: root.pages
               Loader {
+                id: pageSlot
                 required property var modelData
                 required property int index
+                // Keep the landing page warm. While swiping, instantiate both
+                // visible pages and the destination of a keyboard/tab jump.
+                active: index === 0 || (root.mapped && (index === root.pageIndex
+                  || (index >= Math.floor(pager.pageFloat) && index <= Math.ceil(pager.pageFloat))))
                 width: pager.width
                 height: pager.height
                 sourceComponent: modelData.tab === "apps" ? (root.phone ? phoneAppsPage : padAppsPage) : groupsPage
-                onLoaded: item.pageData = modelData
+                property real scrollY: 0
+                onLoaded: {
+                  item.pageData = modelData
+                  if ("contentY" in item) item.contentY = scrollY
+                }
+                Connections {
+                  target: pageSlot.item
+                  ignoreUnknownSignals: true
+                  function onContentYChanged() { if (target) pageSlot.scrollY = target.contentY }
+                }
               }
             }
           }
@@ -1556,7 +1570,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
                   text: recentColumn.index === 0 ? Commons.I18n.t("launcher.recentApps") : Commons.I18n.t("launcher.recentFiles")
                 }
                 Repeater {
-                  model: recentColumn.rows
+                  model: recentFlick.visible ? recentColumn.rows : []
                   ResultRow {
                     required property var modelData
                     required property int index
@@ -1679,7 +1693,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         layoutDirection: Qt.LeftToRight
 
         Repeater {
-          model: root.sessionEntries
+          model: root.phone ? [] : root.sessionEntries
           // The shell's button: [controls] fills, borders and focus ring;
           // Shutdown in the theme's urgent colour.
           Button {

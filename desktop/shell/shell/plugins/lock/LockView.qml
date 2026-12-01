@@ -11,6 +11,7 @@ Item {
 
   property string backgroundPath: ""
   property string videoPosterPath: ""
+  property var nativeWallpaperSize: null
   property int backgroundVersion: 0
   property bool fingerprintConfigured: false
   property bool fingerprintUnavailable: false
@@ -189,7 +190,8 @@ Item {
       cached: true
       constrainDecode: true
       asynchronous: false
-      decodeSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+      decodeSize: Wallpaper.decodeSize(root.nativeWallpaperSize, Math.ceil(width * Screen.devicePixelRatio),
+                                       Math.ceil(height * Screen.devicePixelRatio))
     }
 
     // One even scrim over the whole wallpaper: the theme's lock.scrim (its

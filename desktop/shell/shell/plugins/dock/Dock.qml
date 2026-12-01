@@ -431,6 +431,7 @@ Item {
 
   OnDemandLoader {
     id: appGrid
+    keepAlive: true
     sourceComponent: AppGrid { appLibrary: root.appLibrary; dock: root }
   }
 }
