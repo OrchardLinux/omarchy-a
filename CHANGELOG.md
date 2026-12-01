@@ -14,6 +14,13 @@ next patch version by itself.
 
 ## Unreleased
 
+## [0.4.4] - 2026-12-01
+
+### Install
+
+- One install command: the graphical installer by default, the terminal
+  installer with `-s -- --cli`. It also installs `orchard`, the command line.
+
 ## [0.4.3] - 2026-12-01
 
 ### Desktop
