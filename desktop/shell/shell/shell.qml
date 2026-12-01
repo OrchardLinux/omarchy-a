@@ -1880,8 +1880,13 @@ ShellRoot {
   // to the user like qs ipc's own. Like qs ipc, it belongs to one shell: the
   // one running this config on this display. omarchy-shell derives the same
   // name from the same two values.
-  readonly property string ipcSocketPath: Quickshell.env("XDG_RUNTIME_DIR") + "/omarchy-shell-"
-    + Qt.md5(shell.omarchyPath + "/shell\n" + Quickshell.env("WAYLAND_DISPLAY")).slice(0, 16) + ".sock"
+  readonly property string ipcSocketPath: {
+    var display = Quickshell.env("WAYLAND_DISPLAY") || ""
+    var id = shell.omarchyPath === "/usr/share/omarchy" && /^wayland-[0-9]+$/.test(display)
+      ? "display-" + display
+      : Qt.md5(shell.omarchyPath + "/shell\n" + display).slice(0, 16)
+    return Quickshell.env("XDG_RUNTIME_DIR") + "/omarchy-shell-" + id + ".sock"
+  }
 
   SocketServer {
     active: shell.omarchyPath !== ""

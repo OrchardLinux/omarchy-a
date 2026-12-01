@@ -1,10 +1,12 @@
 """Measure a settled, unlocked N42 session from a staged file under /var/tmp."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
 import runpy
 import select
+import shutil
 import signal
 import subprocess as sp
 import sys
@@ -17,11 +19,30 @@ stat = Path(f"/proc/{pid}/stat")
 env = dict(session.env, OMARCHY_SHELL_IPC_TIMEOUT="40s")
 clock = time.monotonic
 tag = sys.argv[1]
+hz = os.sysconf("SC_CLK_TCK")
 
 
-def cpu():
+def cpu_ticks():
     fields = stat.read_text().rsplit(")", 1)[1].split()
-    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    return int(fields[11]) + int(fields[12])
+
+
+def idle_ticks(label):
+    start, ticks = clock(), cpu_ticks()
+    time.sleep(10)
+    used, elapsed = cpu_ticks() - ticks, clock() - start
+    print(label, f"qs {used} ticks in {elapsed:.3f} s ({100 * used / hz / elapsed:.2f}% of one core)", flush=True)
+
+
+def timed_call(command, cmd_env):
+    start = clock()
+    result = sp.run(command, env=dict(cmd_env, OMARCHY_SHELL_IPC_TRACE="1"), **session.creds,
+                    stdin=sp.DEVNULL, capture_output=True, text=True, timeout=45)
+    elapsed = round((clock() - start) * 1000)
+    if result.stderr.strip():
+        print(result.stderr.strip(), flush=True)
+    result.check_returncode()
+    return elapsed
 
 
 def pixels():
@@ -37,19 +58,15 @@ def pixels():
 def visible(command):
     base = pixels()
     start = previous = clock()
-    with sp.Popen([command], env=env, **session.creds, stdin=sp.DEVNULL) as client:
-        ack = None
+    with ThreadPoolExecutor(1) as waiter:
+        client = waiter.submit(timed_call, [command], env)
         while clock() - start < 45:
             before = clock()
-            if ack is None and client.poll() is not None:
-                ack = before
             frame = pixels()
             end = clock()
             if sum(abs(a - b) > 12 for a, b in zip(base, frame)) > len(base) * .02:
-                if client.wait(timeout=45):
-                    raise RuntimeError(f"{command} failed")
-                print(command, "visible ms", round((previous-start)*1000), round((end-start)*1000),
-                      "client completed by ms", round(((ack or clock())-start)*1000), flush=True)
+                print(command, "visible interval ms", round((previous-start)*1000), round((end-start)*1000),
+                      "client elapsed ms", client.result(), flush=True)
                 return
             previous = before
     raise RuntimeError(f"No visible change for {command}")
@@ -68,12 +85,12 @@ def record(label, command=None):
             os.write(ctl_w, b"enable\n")
             if not select.select([ack_r], [], [], 10)[0] or not os.read(ack_r, 32).startswith(b"ack"):
                 raise RuntimeError("perf did not enable sched_process_exec")
-            before = cpu()
+            before = cpu_ticks()
             start = clock()
             if command:
                 session.command(command)
             time.sleep(max(0, 22 - (clock() - start)))
-            elapsed, used = clock() - start, cpu() - before
+            elapsed, used = clock() - start, (cpu_ticks() - before) / hz
         finally:
             if perf.poll() is None:
                 perf.send_signal(signal.SIGINT)
@@ -91,6 +108,15 @@ with bench["stay_awake"](session):
     session.ipc("omarchy.dock", "closeApps")
     time.sleep(20)
     record("idle")
+    idle_ticks("settings closed")
+    power_env = dict(env, PATH="/usr/local/bin:/usr/bin")
+    power_env.pop("WAYLAND_DISPLAY", None)
+    for name in ("omarchy-home-button", "omarchy-shell"):
+        path = shutil.which(name, path=power_env["PATH"])
+        if not path:
+            raise RuntimeError(f"{name} missing from powerd PATH")
+        print("powerd PATH", name, Path(path).resolve(), flush=True)
+    print("shell ping (no capture) ms", timed_call(["omarchy-shell", "shell", "ping"], power_env), flush=True)
     for cycle in range(1, 4):
         for command, target, close in [("omarchy-settings", "omarchy.settings", "close"),
                                        ("omarchy-home-button", "omarchy.dock", "closeApps")]:
@@ -100,9 +126,22 @@ with bench["stay_awake"](session):
             finally:
                 session.ipc(target, close)
                 time.sleep(4)
+    try:
+        # Match the physical button daemon's PATH and missing WAYLAND_DISPLAY.
+        print("powerd Home (no capture) ms", timed_call(["omarchy-home-button"], power_env), flush=True)
+        time.sleep(2)
+    finally:
+        session.ipc("omarchy.dock", "closeApps")
+        time.sleep(4)
     for i in range(3):
         try:
             record(f"settings-{i+1}", "omarchy-settings")
+            try:
+                ready = session.ipc("omarchy.settings", "contentReady")
+            except sp.CalledProcessError:
+                ready = "unavailable on this revision"
+            print("settings body ready", ready, flush=True)
+            idle_ticks(f"settings-{i+1} open")
         finally:
             session.ipc("omarchy.settings", "close")
             time.sleep(4)

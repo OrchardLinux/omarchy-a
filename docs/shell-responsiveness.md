@@ -16,7 +16,9 @@ The measured baseline is `3de0a60`. On the phone, Settings first changed the scr
 | Bar | UPower events and the minute timer read sysfs power-supply uevent files. FileView watches bar visibility. Keyboard devices, workspace layout and glass synchronization query Hyprland only in that session. Optional update (6 h or reconnect), recording, reminder, sudo and contrast readers are gated on installed commands. User-configured exec widgets retain their own commands and intervals. |
 | Lock | A watched wallpaper directory and target refresh the resolved path/signature with readlink and stat. Video poster generation runs for video backgrounds. The fingerprint configuration file gates the fprintd enrollment check and retry. Input/wake/idle power operations preserve the daemon protocol. The Hyprland stranded-lock check is gated on Hyprland. The woke handler re-arms blanking and resumes fingerprint retries. |
 
-The native client uses the shell's existing per-display, per-config Unix socket and passes empty arguments intact. The wrapper keeps quiet mode, the timeout, and the stock qs response for unhandled requests. A partial reply or timeout after dispatch fails the call without repeating it. With the new client and a valid session environment, a default Settings open should execute five programs along the caller path (omarchy-settings, omarchy-shell, md5sum, timeout, omarchy-shell-ipc) and zero from Settings. Device timing and the background share of the system-wide count require a flight.
+The native client uses the shell's per-display Unix socket and passes empty arguments intact. The packaged config names its socket after the Wayland display. Other configs and older shells use the existing hashed address. Home runs the same CLI code inside the button's Bash process, including display discovery when launched by powerd. Set `OMARCHY_SHELL_IPC_TRACE=1` to print the transport to stderr. A partial reply or timeout after dispatch fails the call without repeating it.
+
+The N42 flight of `569c08a` recorded 16–19 system-wide execs per Settings open, including the native IPC client each time. The shell still consumed 21.76–21.82 CPU seconds in each 22 s recording. With an already-compiled body and slow incubation, the frame handler could request the body again before the loader notified its source change. A Qt host reproduction made 260 requests in four seconds. The window now disarms that handler before it starts incubation. The same reproduction completed one request and loaded the body. The window requests 980 × 700 with a 320 × 420 minimum. The reported maximized 0 × 0 configure comes from the Wayland compositor and the loop also reproduces offscreen.
 
 ## Install and measure
 
@@ -24,17 +26,19 @@ Run in Bash from the linux-a9 checkout. For comparable cold sessions, restart ea
 
 ```bash
 trial=build/omarchy-a-qsmem/tools/n42-shell-trial
-scripts/a6/n42-shell-ab.sh qs-mem-before
+scripts/a6/n42-shell-ab.sh qs-responsive-before-idle-fix
 # Unlock to the desktop.
-"$trial" measure qs-mem-before
-"$trial" install qs-responsive
+"$trial" measure qs-responsive-before-idle-fix
+"$trial" install qs-responsive-idle-fix
 # Unlock to the same desktop.
-"$trial" measure qs-responsive
+"$trial" measure qs-responsive-idle-fix
 ```
 
 Install copies the client and both CLI scripts before invoking n42-shell-ab.sh with the candidate checkout. It prints the device directory with the previous CLI files. The QML-only A/B installer by itself does not install these files. The staged measurement runs from a file with stdin closed. Raw perf data and decoded traces stay in the printed directory under /var/tmp. Each summary is saved under build/a6-n42-flights/open-TAG.txt on the Mac.
 
-The measurement records three open-to-visible intervals for Settings and Home using scaled grim PPM frames, excluding the status bar and requiring a change in more than 2% of sampled channels. Home starts at the button script and includes the double-press window. Compare first opens separately from repeat opens. Then three separate 22 s captures with no screenshots record sched_process_exec system-wide and the change in the shell's own user plus system CPU ticks. A same-length idle control estimates unrelated work. Inspect the executable names as well as the raw count. The latency target is under 1 s and the attributable launch target is fewer than ten. The first frame measures the window title and background; check that page rows and controls finish populating too.
+The trial reports a first-visible interval spanning the last unchanged capture and the first changed capture. Both bounds are relative to command start. Screen samples exclude the bar and require a change in more than 2% of sampled channels. Client time is recorded by a separate waiter. The earlier trial sampled client completion between screenshots, so its roughly 0.9 s readings were upper bounds. A separate ping and Home invocation with powerd's PATH and no WAYLAND_DISPLAY report elapsed time and the selected transport without concurrent screenshots. Home's first-visible interval includes the 300 ms double-press window.
+
+Three 22 s captures with no screenshots record system-wide sched_process_exec and the change in the shell's own user plus system CPU ticks. A same-length idle control estimates unrelated work. After each capture the trial checks whether the Settings body has loaded and measures qs ticks over another 10 s with the window open. Compare these with the 10 s closed-window sample. A passing result has a ready body, idle CPU near the closed-window reading, and native IPC reported for Home. The latency target is under 1 s and the attributable launch target is fewer than ten.
 
 The trial binaries are local build outputs. To rebuild both on the linux-a9 build host:
 
