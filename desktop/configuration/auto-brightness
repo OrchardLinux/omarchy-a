@@ -29,7 +29,7 @@ import time
 
 IIO_ROOT = "/sys/bus/iio/devices"
 BACKLIGHT_ROOT = "/sys/class/backlight"
-TICK = 0.1
+STATE_INTERVAL = 2.0  # powerd's als-state is request/reply, without change notifications
 RAMP_TICK = 1.0 / 30  # loop period while a ramp runs: small, frequent steps look like a fade
 RAMP_GAMMA = 2.2  # ramp in perceived brightness (raw ~ perceived ** gamma), not raw PWM
 RAMP_MIN_SECS, RAMP_MAX_SECS = 0.3, 3.0
@@ -326,15 +326,15 @@ class IioSource:
 
     def __init__(self, root, hz):
         self.root = root
-        self.interval = 1.0 / max(hz, 0.5)
+        self.interval = max(STATE_INTERVAL, 1.0 / hz) if hz > 0 else STATE_INTERVAL
         self.due = 0.0
         self.warned = False
 
     def poll(self, timeout):
-        wait = max(0.0, min(timeout, self.due - time.monotonic()))
-        time.sleep(wait)
-        if time.monotonic() < self.due:
-            return []
+        remaining = self.due - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(timeout, remaining))
+            return []  # recheck the panel before touching the sensor
         self.due = time.monotonic() + self.interval
         dev = find_iio_light(self.root)
         lux = read_iio_lux(dev) if dev else None
@@ -423,6 +423,7 @@ class ProxySource:
         self.master = None
         self.buf = b""
         self.retry_at = 0.0
+        self.cmd = None
 
     @staticmethod
     def command():
@@ -439,13 +440,19 @@ class ProxySource:
         return cmd
 
     def start(self):
-        cmd = self.command()
+        if self.cmd is None:
+            self.cmd = self.command()
         master, slave = pty.openpty()
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, close_fds=True)
-        os.close(slave)
+        try:
+            self.proc = subprocess.Popen(self.cmd, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, close_fds=True)
+        except OSError:
+            os.close(master)
+            raise
+        finally:
+            os.close(slave)
         self.master = master
         self.buf = b""
-        log("started", " ".join(cmd))
+        log("started", " ".join(self.cmd))
 
     def stop(self):
         if self.proc:
@@ -454,6 +461,7 @@ class ProxySource:
                 self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait()
         if self.master is not None:
             os.close(self.master)
         self.proc = self.master = None
@@ -603,6 +611,7 @@ class Daemon:
         self.moves = 0
         self.stop = False
         self.shown = None
+        self.last_status = None
 
     # -- helpers
     def tolerance(self):
@@ -623,8 +632,11 @@ class Daemon:
         if not is_enabled(conf):
             self.pause("off")
             self.write_status(now, enabled=False)
-            return
+            return False
+        raw = self.backlight.read()
         hold = [] if self.dry else holds()
+        if raw is None or raw <= 0:
+            hold = hold or ["backlight"]
         if hold != self.hold:
             if hold:
                 log("holding for", ", ".join(hold))
@@ -634,10 +646,7 @@ class Daemon:
         if hold or now < self.settle_until:
             self.pause("hold")
             self.write_status(now, enabled=True)
-            return
-        raw = self.backlight.read()
-        if raw is None:
-            return
+            return False
         # A change we didn't make: a brightness key, the menu.
         if self.last_written is not None and abs(raw - self.last_written) > self.tolerance():
             self.override_until = now + conf["override_secs"]
@@ -646,7 +655,7 @@ class Daemon:
             self.pause("manual change")
         if now < self.override_until:
             self.write_status(now, enabled=True, override=self.override_until - now)
-            return
+            return True
         if not self.active:
             self.active = True
             log("auto-brightness on")
@@ -668,6 +677,7 @@ class Daemon:
         if self.goal_raw is not None:
             self.step(raw, now)
         self.write_status(now, enabled=True)
+        return True
 
     # Perceived brightness in [0, 1]: equal steps here look equal on the panel.
     def perceived(self, raw):
@@ -728,13 +738,15 @@ class Daemon:
             "hold": self.hold,
             "override_secs_left": round(override, 1),
             "moves": self.moves,
-            "time": time.time(),
         }
+        if data == self.last_status:
+            return
         tmp = status_path() + ".tmp"
         try:
             with open(tmp, "w") as f:
-                json.dump(data, f)
+                json.dump(dict(data, time=time.time()), f)
             os.replace(tmp, status_path())
+            self.last_status = data
         except OSError:
             pass
 
@@ -749,13 +761,27 @@ class Daemon:
                     os.kill(int(compositor), 0)
                 except (OSError, ValueError):
                     break
-            if not is_enabled(self.conf):
-                self.tick(time.monotonic())
-                time.sleep(1)  # off means no 10Hz backlight/status work
+            now = time.monotonic()
+            wait = STATE_INTERVAL if end is None else min(STATE_INTERVAL, max(0, end - now))
+            if not self.tick(now):
+                if isinstance(self.source, ProxySource):
+                    self.source.stop()  # dropping monitor-sensor releases its ClaimLight
+                self.latest = None
+                if now < self.settle_until:
+                    wait = min(wait, self.settle_until - now)
+                time.sleep(wait)
                 continue
-            for lux in self.source.poll(RAMP_TICK if self.ramping() else TICK):
+            # Reuse the last signalled lux while the median and low-pass filter
+            # settle. Stable light needs no intermediate policy ticks.
+            if self.latest is not None and now >= self.override_until:
+                target = max(0.0, self.latest * self.conf["lux_scale"])
+                if (self.smoother.level is None or self.smoother.readings != [target] * self.smoother.window
+                        or abs(math.log1p(target) - self.smoother.level) > 0.001):
+                    wait = min(wait, max(0.0, self.next_sample - now))
+            if self.ramping():
+                wait = min(wait, RAMP_TICK)
+            for lux in self.source.poll(wait):
                 self.latest = lux
-            self.tick(time.monotonic())
         self.source.close()
         try:
             os.unlink(status_path())
@@ -843,7 +869,7 @@ def main():
                     os.kill(int(compositor), 0)
                 except (OSError, ValueError):
                     return 0
-            time.sleep(1)
+            time.sleep(STATE_INTERVAL)
             name = find_backlight(conf["backlight"])
     source = make_source(args, conf)
     daemon = Daemon(conf, source, Backlight(name), args.dry_run, args.debug)
