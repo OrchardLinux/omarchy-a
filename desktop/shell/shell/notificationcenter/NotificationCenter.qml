@@ -414,19 +414,14 @@ Item {
   // finger) lies over the center then, and goes with the reply.
   property bool typing: false
   property bool replyKeyboard: false
+  KeyboardSession { action: "show"; active: root.replyKeyboard }
   function beginReply(byTouch) {
     root.typing = true
-    if (byTouch && !root.replyKeyboard) {
-      root.replyKeyboard = true
-      Quickshell.execDetached([(Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy") + "/bin/omarchy-keyboard", "show"])
-    }
+    if (byTouch) root.replyKeyboard = true
   }
   function endReply() {
     root.typing = false
-    if (root.replyKeyboard) {
-      root.replyKeyboard = false
-      Quickshell.execDetached([(Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy") + "/bin/omarchy-keyboard", "hide"])
-    }
+    root.replyKeyboard = false
     keyCatcher.forceActiveFocus()
   }
 
