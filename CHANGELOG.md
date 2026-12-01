@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### Desktop
+
+- iPhone X: the desktop starts at the size it has under iOS, instead of
+  everything drawn at a third of it.
+
 ## [0.4.6] - 2026-12-02
 
 Built on orchard 0.3.20.
