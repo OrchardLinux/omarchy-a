@@ -48,8 +48,11 @@ if [[ -n $gpu ]]; then
       display=/dev/dri/${card##*/}
     fi
   done
+  # GTK draws with Vulkan: GTK 4 takes its Vulkan renderer by itself only when the driver offers a dma-buf
+  # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which
+  # drew text twice and WebKit's pages not at all (Web showed an empty window); Vulkan draws them right.
   gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}"
-    MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1)
+    MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
   if [[ -n $display ]]; then
     gpu_desktop+=("WLR_DRM_DEVICES=$display")
     # simpledrm cannot scan out a buffer the GPU drew (it takes no dma-buf), so
