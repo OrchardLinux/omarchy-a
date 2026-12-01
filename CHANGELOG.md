@@ -16,11 +16,29 @@ next patch version by itself.
 
 ### Desktop
 
+- 32-bit tablets: the Power and Home buttons work again (the power daemon
+  crashed on every press).
+- The password prompt brings up the on-screen keyboard.
+- Settings keeps the field you're typing in above the on-screen keyboard.
+- Tapping Sign in for a Wi-Fi network in the control center closes it, so
+  the sign-in window is no longer hidden behind it.
+
+## [0.4.4] - 2026-12-01
+
+### Install
+
+- One install command: the graphical installer by default, the terminal
+  installer with `-s -- --cli`. It also installs `orchard`, the command line.
+
+## [0.4.3] - 2026-12-01
+
+### Desktop
+
+- The desktop starts again on a fresh install (since 0.4.2 the session could
+  end at login).
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
-- Tapping Sign in for a Wi-Fi network in the control center closes it, so
-  the sign-in window is no longer hidden behind it.
 
 ### Releases
 
