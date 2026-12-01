@@ -19,9 +19,9 @@ next patch version by itself.
 - Bluetooth uses a private address that changes over time, so the device
   can't be tracked by its fixed Bluetooth address. Paired accessories keep
   working.
-- In the control center, a tap on the arrow beside Wi-Fi or Bluetooth
-  opens its page; a tap elsewhere still switches it on or off, and a long
-  press still opens the page.
+- In the control center, a tap on the arrow beside a tile or a slider opens
+  its page; a tap elsewhere still does what it did, and a long press still
+  opens the page.
 
 ### Releases
 
