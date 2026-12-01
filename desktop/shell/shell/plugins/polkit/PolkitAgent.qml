@@ -41,6 +41,11 @@ Item {
   property int shakeOffset: 0
 
   readonly property bool dialogVisible: polkitAgent.isActive || closing
+  // In touch mode the on-screen keyboard is the only way to type the
+  // password: it comes up with the prompt, as for a notification reply, and
+  // goes away with it.
+  onDialogVisibleChanged: if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1")
+    Util.execArgv(["omarchy-keyboard", dialogVisible ? "show" : "hide"])
   // We show one method at a time. Fingerprint owns the dialog while PAM is
   // waiting on the reader (lid open, sensor enrolled); the moment PAM asks for
   // a password — including immediately when the lid is shut and the clamshell
