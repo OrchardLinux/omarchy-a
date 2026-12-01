@@ -553,7 +553,7 @@ class Integration(unittest.TestCase):
         client = '/usr/libexec/omarchy-powerctl'
         lock = (PROJECT / 'desktop/shell/shell/plugins/lock/Service.qml').read_text()
         idle = (PROJECT / 'desktop/shell/shell/plugins/services/idle/Service.qml').read_text()
-        self.assertIn(f'{client} idle', lock)
+        self.assertIn(f'["{client}", "idle"]', lock)
         self.assertIn(f'{client} idle', idle)
         self.assertIn('"1" ? 30000 : 5000', lock)
         self.assertEqual(powerd.SETTLE_SECONDS, 10.0)
