@@ -1,20 +1,72 @@
 #!/usr/bin/env python3
 """A single-page touch browser for Omarchy-A."""
 
-import fcntl
 import os
-import time
 import sys
+import time
+
+import gi
+from gi.repository import Gio, GLib
+
+
+def process_start():
+    # /proc starttime includes interpreter and shebang startup. Translate the
+    # boot clock to the monotonic clock used for all navigation timestamps.
+    with open("/proc/self/stat", "rb") as stat:
+        ticks = int(stat.read().rsplit(b") ", 1)[1].split()[19])
+    age = time.clock_gettime(time.CLOCK_BOOTTIME) - ticks / os.sysconf("SC_CLK_TCK")
+    return time.monotonic() - age
+
+
+APP_ID = "org.omarchy.Web"
+
+def try_remote_forward(argv):
+    """Forward a launch to a running primary instance before importing GTK/WebKit."""
+    args = {arg.partition("=")[0] for arg in argv[1:]}
+    if any(flag in args for flag in ("--bench", "--bench-warm", "-h", "--help")):
+        return None
+    launcher = Gio.Application(
+        application_id=APP_ID,
+        flags=Gio.ApplicationFlags.IS_LAUNCHER | Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+    )
+    try:
+        launcher.register(None)
+        remote = launcher.get_is_remote()
+    except GLib.Error:
+        remote = False
+    if not remote:
+        if "--quit" in args:
+            return 0
+        if "--ping" in args:
+            return 1
+        if "--bench-open" in args:
+            print("omarchy-web: no running instance for --bench-open", file=sys.stderr)
+            return 1
+        return None
+    forwarded = list(argv)
+    if "--bench-open" in args and "--client-t0" not in args:
+        forwarded.extend(["--client-t0", f"{process_start():.6f}"])
+    return launcher.run(forwarded)
+
+
+if __name__ == "__main__":
+    _remote_rc = try_remote_forward(sys.argv)
+    if _remote_rc is not None:
+        sys.exit(_remote_rc)
+
+# Only the primary and isolated benchmarks need the UI and URL parser.
+import argparse
+import fcntl
+import json
 from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
 
 os.environ.setdefault("GDK_GL", "gles")
-
-import gi
-
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gio, GLib, Gtk, WebKit2
+from gi.repository import Gtk, WebKit2
+
+GUI_IMPORT_DONE = time.monotonic()
 
 
 MOBILE_UA = (
@@ -27,6 +79,82 @@ MOBILE_UA = (
 DATA_DIR = Path("/usr/share/omarchy/omarchy-web")
 CONFIG_DIR = Path(GLib.get_user_config_dir()) / "omarchy-web"
 CACHE_DIR = Path(GLib.get_user_cache_dir()) / "omarchy-web"
+
+DEFAULT_IDLE_TRIM_MINUTES = 5
+
+
+class _ParserError(Exception):
+    pass
+
+
+class _SafeArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise _ParserError(message)
+
+
+def trim_minutes(value):
+    minutes = float(value)
+    if not 0 <= minutes <= (2**32 - 1) / 60:
+        raise ValueError("idle timeout is outside the supported range")
+    return minutes
+
+
+def build_cli_parser():
+    parser = _SafeArgumentParser(prog="omarchy-web", add_help=False)
+    parser.add_argument("-h", "--help", action="store_true")
+    parser.add_argument("--resident", action="store_true")
+    parser.add_argument("--hidden", action="store_true")
+    parser.add_argument("--daemon", action="store_true")
+    parser.add_argument("--idle-trim-minutes", type=trim_minutes, default=None)
+    parser.add_argument("--new-window", action="store_true")
+    parser.add_argument("--ping", action="store_true")
+    parser.add_argument("--quit", action="store_true")
+    parser.add_argument("--bench-open", metavar="URL", default=None)
+    parser.add_argument("--no-filter", action="store_true")
+    parser.add_argument("--hide-after", action="store_true")
+    parser.add_argument("--client-t0", type=float, default=None)
+    parser.add_argument("target", nargs="*")
+    return parser
+
+
+def print_help():
+    print(
+        "usage: omarchy-web [options] [URL | search terms]\n"
+        "\n"
+        "options:\n"
+        "  --resident               Keep the browser hidden on close; reuse processes\n"
+        "  --daemon                 Start hidden in resident mode and prewarm about:blank\n"
+        "  --hidden                 Start hidden (implies --resident)\n"
+        "  --idle-trim-minutes N    Trim idle hidden web process after N minutes (0=off, default 5)\n"
+        "  --new-window             Open a new window in the running instance\n"
+        "  --ping                   Exit 0 when a primary instance is ready, 1 otherwise\n"
+        "  --quit                   Stop a running resident instance\n"
+        "  --bench URL [--no-filter]\n"
+        "                           Time one cold-site page load in an isolated profile\n"
+        "  --bench-warm URL [URL2 ...] [--no-filter] [--no-repeat]\n"
+        "                           Separate startup from warm page navigations\n"
+        "  --bench-open URL [--no-filter] [--hide-after]\n"
+        "                           Time opening URL in a running resident instance"
+    )
+
+
+def default_resident_enabled():
+    env = os.environ.get("OMARCHY_WEB_RESIDENT", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    if env in ("0", "false", "no", "off"):
+        return False
+    return (CONFIG_DIR / "resident").exists()
+
+
+def default_idle_trim_minutes():
+    raw = os.environ.get("OMARCHY_WEB_IDLE_TRIM_MINUTES", "").strip()
+    if raw:
+        try:
+            return trim_minutes(raw)
+        except ValueError:
+            pass
+    return float(DEFAULT_IDLE_TRIM_MINUTES)
 
 
 def site_host(uri):
@@ -64,11 +192,25 @@ class ContentFilter:
         self.manager = view.get_user_content_manager()
         self.compiled = None
         self.attached = False
+        self.suspended = False
         self.host = ""
         self.allowlist = set()
+        self.started_flag = False
+        self.done = False
+        self.status = None
+        self.elapsed_ms = 0
+        self.waiters = []
 
     def start(self, ready=None):
-        self.ready = ready
+        if self.done:
+            if ready:
+                ready(self.status, self.elapsed_ms)
+            return
+        if ready:
+            self.waiters.append(ready)
+        if self.started_flag:
+            return
+        self.started_flag = True
         self.started = time.monotonic()
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -103,18 +245,25 @@ class ContentFilter:
         self.finish("compiled")
 
     def finish(self, status, error=None):
-        elapsed_ms = round((time.monotonic() - self.started) * 1000)
+        self.elapsed_ms = round((time.monotonic() - self.started) * 1000)
+        self.status = status
+        self.done = True
         if error:
             print(f"omarchy-web: filter unavailable: {error}", file=sys.stderr)
         self.set_host(self.host)
-        if self.ready:
-            self.ready(status, elapsed_ms)
+        waiters, self.waiters = self.waiters, []
+        for callback in waiters:
+            callback(status, self.elapsed_ms)
+
+    def set_suspended(self, suspended):
+        self.suspended = bool(suspended)
+        self.set_host(self.host)
 
     def set_host(self, host):
         self.host = host
         if self.compiled is None:
             return
-        enabled = host not in self.allowlist
+        enabled = (not self.suspended) and (host not in self.allowlist)
         if enabled != self.attached:
             if enabled:
                 self.manager.add_filter(self.compiled)
@@ -145,14 +294,19 @@ def address_uri(text):
     return "https://html.duckduckgo.com/html/?q=" + quote_plus(text)
 
 
-def make_view(profile=None):
+def make_context(profile=None):
     manager = WebKit2.WebsiteDataManager(
         base_cache_directory=str(profile / "cache" if profile else CACHE_DIR),
         base_data_directory=str(profile / "data" if profile else Path(GLib.get_user_data_dir()) / "omarchy-web"),
     )
-    # WebKitGTK 2.26+ controls its own process model. Keep a single context and view.
     context = WebKit2.WebContext.new_with_website_data_manager(manager)
     context.set_cache_model(WebKit2.CacheModel.DOCUMENT_BROWSER)
+    return context
+
+
+def make_view(profile=None, context=None):
+    if context is None:
+        context = make_context(profile)
     policies = WebKit2.WebsitePolicies(autoplay=WebKit2.AutoplayPolicy.DENY)
     view = WebKit2.WebView(web_context=context, website_policies=policies)
     settings = view.get_settings()
@@ -182,11 +336,14 @@ def button(icon, label, action):
 
 
 class Browser(Gtk.Window):
-    def __init__(self, profile=None):
+    def __init__(self, profile=None, context=None):
         super().__init__(title="Web")
         self.set_default_size(320, 400)
-        self.view = make_view(profile)
+        self.view = make_view(profile, context=context)
         self.content_filter = ContentFilter(self.view)
+        self.trimmed = False
+        self.trimmed_uri = None
+        self.prewarm_done = False
         try:
             self.js_off = read_hosts(JS_OFF_FILE)
         except (OSError, UnicodeError) as error:
@@ -233,6 +390,7 @@ class Browser(Gtk.Window):
         self.view.connect("notify::title", self.title_changed)
         self.view.connect("notify::is-loading", self.loading_changed)
         self.view.connect("notify::estimated-load-progress", self.progress_changed)
+        self.view.connect("web-process-terminated", self.web_process_terminated)
         self.view.get_back_forward_list().connect("changed", self.history_changed)
         self.view.connect("create", self.open_here)
         self.history_changed()
@@ -250,6 +408,26 @@ class Browser(Gtk.Window):
         if event == WebKit2.LoadEvent.COMMITTED:
             # Back/forward-cache restores can commit without a network response.
             self.content_filter.set_host(site_host(view.get_uri()))
+        elif event == WebKit2.LoadEvent.FINISHED:
+            self.prewarm_done = True
+
+    def web_process_terminated(self, _view, _reason):
+        self.prewarm_done = False
+        self.trimmed = True
+
+    def trim_web_process(self):
+        if self.trimmed:
+            return
+        self.trimmed_uri = self.view.get_uri()
+        self.view.stop_loading()
+        self.view.terminate_web_process()
+        self.trimmed = True
+
+    def open_uri(self, uri):
+        self.trimmed = False
+        self.trimmed_uri = None
+        self.view.grab_focus()
+        self.view.load_uri(uri)
 
     def apply_page_cache(self):
         # A back/forward-cache restore skips the main-response policy callback.
@@ -282,8 +460,7 @@ class Browser(Gtk.Window):
     def submit(self, entry):
         uri = address_uri(entry.get_text())
         if uri:
-            self.view.grab_focus()
-            self.view.load_uri(uri)
+            self.open_uri(uri)
 
     def uri_changed(self, view, _property):
         self.address.set_text(view.get_uri() or "")
@@ -322,24 +499,223 @@ class Browser(Gtk.Window):
         return None
 
 
+class WebApplication(Gtk.Application):
+    def __init__(self):
+        flags = Gio.ApplicationFlags.HANDLES_OPEN | Gio.ApplicationFlags.HANDLES_COMMAND_LINE
+        super().__init__(application_id=APP_ID, flags=flags)
+        self.context = None
+        self.main_window = None
+        self.resident = default_resident_enabled()
+        self.idle_trim_minutes = default_idle_trim_minutes()
+        self._held = False
+        self._idle_trim_id = 0
+        self._memory_monitor = None
+        self._bench_active = False
+        self._bench_mod = None
+        self._cli_parser = build_cli_parser()
+
+    def _ensure_held(self):
+        if not self._held:
+            self.hold()
+            self._held = True
+
+    def _release_held(self):
+        if self._held:
+            self._held = False
+            self.release()
+
+    def _cancel_idle_trim(self):
+        if self._idle_trim_id:
+            GLib.source_remove(self._idle_trim_id)
+            self._idle_trim_id = 0
+
+    def _schedule_idle_trim(self):
+        self._cancel_idle_trim()
+        if self.idle_trim_minutes > 0 and self._all_hidden():
+            seconds = max(1, round(self.idle_trim_minutes * 60))
+            self._idle_trim_id = GLib.timeout_add_seconds(seconds, self._on_idle_trim)
+
+    def _all_hidden(self):
+        return self.main_window is not None and not any(w.get_visible() for w in self.get_windows())
+
+    def _on_idle_trim(self):
+        self._idle_trim_id = 0
+        if self._all_hidden():
+            self.main_window.trim_web_process()
+        return False
+
+    def _on_low_memory(self, _monitor, _level):
+        if self._all_hidden():
+            self._cancel_idle_trim()
+            self.main_window.trim_web_process()
+
+    def _on_main_delete(self, window, _event):
+        if self.resident:
+            window.view.stop_loading()
+            window.hide()
+            self._schedule_idle_trim()
+            return True
+        return False
+
+    def _on_main_destroy(self, _window):
+        self._cancel_idle_trim()
+        self.main_window = None
+
+    def _ensure_main_window(self, *, prewarm_blank=False):
+        if self.main_window is None:
+            win = Browser(context=self.context)
+            win.connect("delete-event", self._on_main_delete)
+            win.connect("destroy", self._on_main_destroy)
+            self.add_window(win)
+            self.main_window = win
+            win.content_filter.start()
+            if prewarm_blank:
+                win.view.load_uri("about:blank")
+        return self.main_window
+
+    def _present_window(self, win):
+        self._cancel_idle_trim()
+        win.maximize()
+        win.show_all()
+        win.present()
+
+    def _open_in_main(self, uri=None):
+        win = self._ensure_main_window(prewarm_blank=False)
+        self._present_window(win)
+        if uri:
+            win.open_uri(uri)
+        elif win.trimmed:
+            target = win.trimmed_uri or win.view.get_uri() or "about:blank"
+            win.trimmed = False
+            win.trimmed_uri = None
+            win.view.load_uri(target)
+            if target == "about:blank":
+                win.address.grab_focus()
+        elif not win.view.get_uri() or win.view.get_uri() == "about:blank":
+            win.address.grab_focus()
+
+    def _open_new_window(self, uri=None):
+        if self.main_window is None:
+            self._open_in_main(uri)
+            return
+        win = Browser(context=self.context)
+        self.add_window(win)
+        win.connect("destroy", lambda *_: GLib.idle_add(self._schedule_idle_trim))
+        win.content_filter.start()
+        self._present_window(win)
+        if uri:
+            win.open_uri(uri)
+        else:
+            win.address.grab_focus()
+
+    def _quit_all(self):
+        self._cancel_idle_trim()
+        self.resident = False
+        self._release_held()
+        for win in list(self.get_windows()):
+            win.destroy()
+        self.quit()
+
+    def _handle_bench_open(self, cmdline, opts):
+        url = opts.bench_open
+        if urlsplit(url).scheme not in {"https", "http"}:
+            cmdline.printerr_literal(f"omarchy-web: expected an HTTP(S) URL: {url}\n")
+            return 2
+        if self._bench_active or (self.main_window and self.main_window.view.is_loading()):
+            cmdline.printerr_literal("omarchy-web: a navigation is already running\n")
+            return 1
+        self._bench_active = True
+        win = self._ensure_main_window(prewarm_blank=False)
+        win.trimmed = False
+        win.trimmed_uri = None
+        self._present_window(win)
+        if self._bench_mod is None:
+            from runpy import run_path
+            self._bench_mod = run_path(str(DATA_DIR / "bench.py"))
+
+        def on_done(record, rc):
+            self._bench_active = False
+            cmdline.print_literal(json.dumps(record) + "\n")
+            cmdline.set_exit_status(rc)
+            cmdline.done()
+            if opts.hide_after and self.resident and win is self.main_window and record["status"] != "closed":
+                win.hide()
+                self._schedule_idle_trim()
+
+        self._bench_mod["measure_navigation"](
+            win,
+            url,
+            no_filter=opts.no_filter,
+            client_t0=opts.client_t0,
+            on_done=on_done,
+        )
+        return 0
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.context = make_context()
+        if hasattr(Gio, "MemoryMonitor"):
+            self._memory_monitor = Gio.MemoryMonitor.dup_default()
+            self._memory_monitor.connect("low-memory-warning", self._on_low_memory)
+        if self.resident:
+            self._ensure_held()
+
+    def do_activate(self):
+        self._open_in_main(None)
+
+    def do_open(self, files, _n_files, _hint):
+        uri = files[0].get_uri() if files else None
+        self._open_in_main(uri)
+
+    def do_command_line(self, cmdline):
+        argv = cmdline.get_arguments()[1:]
+        try:
+            opts = self._cli_parser.parse_args(argv)
+        except _ParserError as error:
+            cmdline.printerr_literal(f"omarchy-web: {error}\n")
+            return 2
+
+        if opts.quit:
+            self._quit_all()
+            return 0
+        if opts.idle_trim_minutes is not None:
+            self.idle_trim_minutes = opts.idle_trim_minutes
+        if opts.resident or opts.daemon or opts.hidden:
+            self.resident = True
+            self._ensure_held()
+        if opts.ping:
+            win = self.main_window
+            return 0 if win and win.prewarm_done and win.content_filter.done and not win.view.is_loading() else 1
+        if opts.bench_open is not None:
+            return self._handle_bench_open(cmdline, opts)
+
+        raw_target = " ".join(opts.target).strip() if opts.target else ""
+        uri = address_uri(raw_target) if raw_target else None
+        if opts.new_window:
+            self._open_new_window(uri)
+        elif (opts.daemon or opts.hidden) and not uri:
+            self._ensure_main_window(prewarm_blank=True)
+            self._schedule_idle_trim()
+        else:
+            self._open_in_main(uri)
+        return 0
+
+
 def main():
     GLib.set_prgname("omarchy-web")
     GLib.set_application_name("Web")
-    if sys.argv[1:2] == ["--bench"]:
+    args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
+        print_help()
+        return 0
+    if args[:1] in (["--bench"], ["--bench-warm"]):
         from runpy import run_path
-        return run_path(str(DATA_DIR / "bench.py"))["run"](Browser, sys.argv[2:])
-    window = Browser()
-    window.connect("destroy", Gtk.main_quit)
-    window.maximize()
-    window.show_all()
-    window.content_filter.start()
-    uri = address_uri(sys.argv[1]) if len(sys.argv) > 1 else None
-    if uri:
-        window.view.grab_focus()
-        window.view.load_uri(uri)
-    else:
-        window.address.grab_focus()
-    Gtk.main()
+        timing = {"process_start": process_start(), "gui_import_done": GUI_IMPORT_DONE}
+        entry = "run_warm" if args[0] == "--bench-warm" else "run"
+        return run_path(str(DATA_DIR / "bench.py"))[entry](Browser, args[1:], timing=timing)
+
+    app = WebApplication()
+    return app.run(sys.argv)
 
 
 if __name__ == "__main__":
