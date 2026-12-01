@@ -22,6 +22,8 @@ next patch version by itself.
 - Settings keeps the field you're typing in above the on-screen keyboard.
 - Tapping Sign in for a Wi-Fi network in the control center closes it, so
   the sign-in window is no longer hidden behind it.
+- The on-screen keyboard has a handle on top: pull it down or tap it to put
+  the keyboard away.
 
 ## [0.4.4] - 2026-12-01
 
