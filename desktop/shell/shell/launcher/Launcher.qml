@@ -574,7 +574,6 @@ Item {
     }
   }
 
-  Component.onCompleted: { wallpaperProc.running = true; opaqueProc.running = true }
 
   // Orchard: on the theme's plain background by default (no blurred copy
   // is made then); Trigger > Toggle > Frosted Launcher puts it on the frosted
@@ -1061,7 +1060,8 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         height: panel.height
         visible: root.backdropReady
         source: root.backdropReady ? Util.fileUrl(root.backdropPath) : ""
-        asynchronous: false
+        sourceSize: Qt.size(root.backdropWidth, root.backdropHeight)
+        asynchronous: true
         cache: false
         smooth: false
       }

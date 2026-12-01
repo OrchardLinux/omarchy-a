@@ -126,7 +126,7 @@ Item {
 
   Timer {
     interval: 30000
-    running: true
+    running: Startup.ready
     repeat: true
     triggeredOnStart: true
     onTriggered: root.checkBattery()
@@ -141,5 +141,5 @@ Item {
     }
   }
 
-  Component.onCompleted: root.refreshPowerProfile()
+  AfterStartup { onTriggered: root.refreshPowerProfile() }
 }

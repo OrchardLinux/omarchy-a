@@ -391,7 +391,12 @@ Item {
     }
   }
 
-  Component.onCompleted: refreshBackground()
+  Component.onCompleted: {
+    if (Quickshell.env("OMARCHY_START_LOCKED") !== "1") refreshBackground()
+  }
+  AfterStartup {
+    onTriggered: if (Quickshell.env("OMARCHY_START_LOCKED") === "1" && !root.currentBackground) root.refreshBackground()
+  }
 
   Variants {
     id: backgrounds
@@ -450,17 +455,8 @@ Item {
       // decoded at native size first, and a wallpaper smaller than the screen
       // is decoded at its own size rather than scaled up to cover the screen.
       readonly property bool sized: width > 0 && height > 0
-      // On a tablet, swapping width/height must not clear and asynchronously
-      // decode the wallpaper again. Keep one orientation-independent decode.
-      // A high-water mark also ignores intermediate geometry during rotation.
-      readonly property bool tabletRotation: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
-      readonly property int requestedDecodeEdge: sized ? Math.ceil(Math.max(width, height) * screen.devicePixelRatio) : 0
-      property int stableDecodeEdge: 0
-      onRequestedDecodeEdgeChanged: {
-        if (requestedDecodeEdge > stableDecodeEdge) stableDecodeEdge = requestedDecodeEdge
-      }
-      readonly property int decodeWidth: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(width * screen.devicePixelRatio)) : 0
-      readonly property int decodeHeight: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(height * screen.devicePixelRatio)) : 0
+      readonly property int decodeWidth: sized ? Math.ceil(width * screen.devicePixelRatio) : 0
+      readonly property int decodeHeight: sized ? Math.ceil(height * screen.devicePixelRatio) : 0
 
       function decodeSize(path) {
         if (!sized || !path) return Qt.size(0, 0)
@@ -593,7 +589,7 @@ Item {
   // under it while a video plays. A clear layer above the video and below
   // every window keeps the desktop's double-clicks working meanwhile.
   Variants {
-    model: Quickshell.screens
+    model: root.suspended ? Quickshell.screens : []
 
     PanelWindow {
       required property var modelData

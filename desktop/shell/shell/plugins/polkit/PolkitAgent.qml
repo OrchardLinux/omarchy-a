@@ -46,10 +46,10 @@ Item {
   // a password — including immediately when the lid is shut and the clamshell
   // gate skips pam_fprintd — we switch to the password field instead.
   readonly property bool fingerprintMode: fingerprintConfigured && !laptopClosed && dialogVisible && !responseRequired && !submitted && !errorFlash
-  readonly property int cardHeight: panel.height > 0 ? Math.min(fieldHeight + contentMargin * 2, panel.height - Style.gapsOut * 2) : fieldHeight + contentMargin * 2
+  readonly property int cardHeight: !panel ? 0 : panel.height > 0 ? Math.min(fieldHeight + contentMargin * 2, panel.height - Style.gapsOut * 2) : fieldHeight + contentMargin * 2
   // Password mode is a wide field; fingerprint mode collapses to a square that
   // just frames the centered sensor icon.
-  readonly property int cardWidth: fingerprintMode ? cardHeight : Math.min(Style.space(312), Math.max(Style.space(260), panel.width - Style.gapsOut * 2))
+  readonly property int cardWidth: !panel ? 0 : fingerprintMode ? cardHeight : Math.min(Style.space(312), Math.max(Style.space(260), panel.width - Style.gapsOut * 2))
 
   function authorizationLabel(message) {
     return message ? PolkitModel.authorizationLabel(message, I18n.t) : I18n.t("polkit.authenticationNeeded")
@@ -72,7 +72,7 @@ Item {
     failed = false
     errorFlash = false
     submitted = false
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
   }
 
   function syncFromFlow() {
@@ -90,10 +90,11 @@ Item {
   }
 
   function beginFlow() {
+    windowLoader.load()
     closeTimer.stop()
     closing = false
     submitted = false
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     refreshLidState()
     syncFromFlow()
     Qt.callLater(refocus)
@@ -113,13 +114,13 @@ Item {
     submitted = true
     errorFlash = false
     flow.submit(passwordInput.text)
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     keyCatcher.forceActiveFocus()
   }
 
   function cancelRequest() {
     var flow = polkitAgent.flow
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     submitted = false
     closing = true
     closeTimer.restart()
@@ -129,7 +130,7 @@ Item {
   function triggerFailureFeedback() {
     submitted = false
     errorFlash = true
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     errorTimer.restart()
     shakeAnimation.restart()
     Qt.callLater(refocus)
@@ -194,7 +195,7 @@ Item {
 
     function onIsResponseRequiredChanged() {
       root.syncFromFlow()
-      if (!polkitAgent.flow || !polkitAgent.flow.isResponseRequired) passwordInput.text = ""
+      if (passwordInput && (!polkitAgent.flow || !polkitAgent.flow.isResponseRequired)) passwordInput.text = ""
       Qt.callLater(root.refocus)
     }
 
@@ -219,8 +220,14 @@ Item {
     }
   }
 
-  PanelWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var keyCatcher: panel ? panel.keyCatcher : null
+  readonly property var passwordInput: panel ? panel.passwordInput : null
+  OnDemandLoader { id: windowLoader; requested: root.dialogVisible; sourceComponent: windowComponent }
+  property Component windowComponent: PanelWindow {
     id: panel
+    property alias keyCatcher: keyCatcher
+    property alias passwordInput: passwordInput
     // Right-to-left languages read this window mirrored.
     Binding { target: panel.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
     Binding { target: panel.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
