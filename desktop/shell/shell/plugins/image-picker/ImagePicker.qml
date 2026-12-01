@@ -61,19 +61,21 @@ Item {
   // Orchard: on a phone-wide screen the selected card takes what is left
   // after 16-point margins and a slim slice of each neighbour, so it shows
   // whole and the carousel still reads as one.
-  readonly property bool narrow: panel.width > 0 && panel.width < 600
+  readonly property int windowWidth: panel ? panel.width : 0
+  readonly property int windowHeight: panel ? panel.height : 0
+  readonly property bool narrow: windowWidth > 0 && windowWidth < 600
   readonly property int narrowMargin: 16
   property int expandedWidth: narrow
-    ? Math.max(160, panel.width - 2 * narrowMargin - 2 * (sliceWidth + sliceSpacing))
-    : Math.min(768, Math.max(320, Math.floor((panel.width - 32) * 0.60)))
-  property int expandedHeight: Math.min(475, Math.round(expandedWidth * 475 / 768), Math.max(200, panel.height - 64 - bottomChromeHeight))
+    ? Math.max(160, windowWidth - 2 * narrowMargin - 2 * (sliceWidth + sliceSpacing))
+    : Math.min(768, Math.max(320, Math.floor((windowWidth - 32) * 0.60)))
+  property int expandedHeight: Math.min(475, Math.round(expandedWidth * 475 / 768), Math.max(200, windowHeight - 64 - bottomChromeHeight))
   property int sliceWidth: narrow ? 44 : Math.min(108, Math.max(72, Math.round(expandedWidth * 108 / 768)))
   property int sliceHeight: Math.min(432, Math.round(expandedHeight * 432 / 475))
   property int sliceSpacing: -Math.round(sliceWidth * 0.28)
   property int skewOffset: 28
   property int bottomChromeHeight: showLabels ? (filterable ? 104 : 74) : (filterable ? 60 : 30)
   // Render only what fits on this display, plus one prefetch slice per side.
-  readonly property int previewRadius: Math.max(1, Math.min(16, Math.ceil((panel.width - expandedWidth) / (2 * (sliceWidth + sliceSpacing))) + 1))
+  readonly property int previewRadius: Math.max(1, Math.min(16, Math.ceil((windowWidth - expandedWidth) / (2 * (sliceWidth + sliceSpacing))) + 1))
   onPreviewRadiusChanged: updateVisibleItems()
 
   onOpenedChanged: if (!opened) { layoutSettled = false; renderedFrames = 0; deleteConfirmOpen = false; pendingDeleteTheme = ""; deleteSelectionPath = ""; awaitingDeleteRefresh = false }
@@ -90,7 +92,7 @@ Item {
   }
 
   function focusPicker() {
-    if (root.opened && root.imagesLoaded && root.layoutSettled)
+    if (carousel && root.opened && root.imagesLoaded && root.layoutSettled)
       carousel.forceActiveFocus()
   }
 
@@ -105,7 +107,7 @@ Item {
   // complete frame instead of flashing its images in as each asynchronous
   // decode and layer upload finishes.
   function allPreviewsSettled() {
-    if (!opened || !imagesLoaded || layoutSettled || imageArray.length === 0 || imageCards.count === 0) return false
+    if (!opened || !imagesLoaded || layoutSettled || imageArray.length === 0 || !imageCards || imageCards.count === 0) return false
     for (var i = 0; i < imageCards.count; i++) {
       var item = imageCards.itemAt(i)
       if (!item || !item.previewSettled) return false
@@ -367,6 +369,7 @@ Item {
   }
 
   function enableNeighborsWhenReady() {
+    if (!imageCards) return
     for (var i = 0; i < imageCards.count; i++) {
       var item = imageCards.itemAt(i)
       if (item && item.selected && item.previewReady) neighborImagesEnabled = true
@@ -645,9 +648,17 @@ Item {
     onExited: root.releaseNextDoneFile()
   }
 
-  OverlayWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var carousel: panel ? panel.carousel : null
+  readonly property var imageCards: panel ? panel.imageCards : null
+  readonly property var deleteConfirm: panel ? panel.deleteConfirm : null
+  OnDemandLoader { id: windowLoader; requested: root.opened; sourceComponent: root.windowComponent }
+  property Component windowComponent: OverlayWindow {
     id: panel
-    shown: root.opened
+    property alias carousel: carousel
+    property alias imageCards: imageCards
+    property alias deleteConfirm: deleteConfirm
+    shown: !!windowLoader.item && root.opened
     shownKeyboardFocus: root.imagesLoaded ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     WlrLayershell.namespace: "omarchy-image-selector"
 

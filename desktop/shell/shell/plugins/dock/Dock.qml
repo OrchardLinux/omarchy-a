@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import qs.Ui
 import qs.Commons
 import "DockModel.js" as DockModel
 
@@ -221,7 +222,7 @@ Item {
   }
 
   function openApps() {
-    appGrid.open()
+    appGrid.load().open()
   }
 
   readonly property var pinnedKeys: root.pendingPins || DockModel.pinnedIds(root.dockConfig, root.defaultDockConfig)
@@ -360,9 +361,9 @@ Item {
 
     // The layout commands call this after changing a workspace's mode.
     function refresh(): void { root.refresh() }
-    function apps(): void { appGrid.toggle() }
-    function closeApps(): void { if (appGrid.opened) appGrid.close() }
-    function openApps(): void { if (!appGrid.opened) appGrid.open() }
+    function apps(): void { appGrid.load().toggle() }
+    function closeApps(): void { if (appGrid.item && appGrid.item.opened) appGrid.item.close() }
+    function openApps(): void { if (!appGrid.item || !appGrid.item.opened) appGrid.load().open() }
   }
 
   // An app dragged out of the app grid: the grid holds the pointer and
@@ -408,9 +409,8 @@ Item {
     }
   }
 
-  AppGrid {
+  OnDemandLoader {
     id: appGrid
-    appLibrary: root.appLibrary
-    dock: root
+    sourceComponent: AppGrid { appLibrary: root.appLibrary; dock: root }
   }
 }

@@ -531,7 +531,7 @@ Panel {
     function edit(): void { root.openFromHotkey(); root.startEditingLocation() }
   }
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
     owner: root.barIdentity

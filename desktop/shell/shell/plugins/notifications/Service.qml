@@ -260,10 +260,12 @@ Item {
   property int refsRevision: 0
   property int keySeed: 0
 
+  property bool bannerRequested: false
   ListModel {
     id: toasts
     onCountChanged: {
-      if (count === 0) service.deckDisplayName = ""
+      if (count > 0) service.bannerRequested = true
+      else service.deckDisplayName = ""
       if (service.keyboardMode) Qt.callLater(function() { service.keepSelection(0) })
     }
   }
@@ -1798,7 +1800,7 @@ Item {
   // layout's viewport), except where it steps aside for a fullscreen window.
   Variants {
     id: surfaceVariants
-    model: Quickshell.screens
+    model: service.bannerRequested ? Quickshell.screens : []
 
     PanelWindow {
       id: surface

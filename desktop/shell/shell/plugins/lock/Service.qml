@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Ui
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pam
@@ -573,7 +574,8 @@ Item {
     }
   }
 
-  PanelWindow {
+  OnDemandLoader { id: windowLoader; requested: root.previewVisible; sourceComponent: windowComponent }
+  property Component windowComponent: PanelWindow {
     id: previewWindow
     // Right-to-left languages read this window mirrored.
     Binding { target: previewWindow.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
