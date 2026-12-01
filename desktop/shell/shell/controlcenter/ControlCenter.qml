@@ -152,9 +152,6 @@ Item {
     function switchPanelFrom(panel, direction) { return false }
     function showPage(panel) { root.showPage(panel) }
     function leavePage(panel) { root.leavePage(panel) }
-    // Closes the whole control center, for a page whose action opens a
-    // window of its own (the Wi-Fi sign-in) that it would otherwise cover.
-    function dismiss() { root.close() }
     // How tall a page can be (pageLoader's cap), for content that fills it.
     readonly property real pageRoom: pageLoader.maxHeight
   }
@@ -976,15 +973,12 @@ Item {
     property string title: ""
     property string subtitle: ""
     height: root.phone ? Style.space(64) : Style.space(56)
-    // The page arrow's touch target: the shell's touch minimum.
-    readonly property real arrowWidth: root.touchMin
     readonly property color ink: on && available ? root.onText : root.text
     Row {
       x: Style.space(12)
       anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(10)
       Text {
-        id: tileGlyph
         anchors.verticalCenter: parent.verticalCenter
         text: tile.glyph
         color: tile.ink
@@ -993,7 +987,7 @@ Item {
       }
       Column {
         anchors.verticalCenter: parent.verticalCenter
-        width: tile.width - Style.space(12) - tileGlyph.width - Style.space(10) - (tile.page !== "" && !root.phone ? tile.arrowWidth + Style.space(4) : Style.space(12))
+        width: tile.width - Style.space(12) * 2 - Style.space(10) - Style.font.title - (tile.page !== "" && !root.phone ? Style.space(20) : 0)
         Text {
           width: parent.width
           textFormat: Text.PlainText
@@ -1018,8 +1012,8 @@ Item {
     }
     // Tap toggles; a right click opens the page. Held still (0.4 s), the
     // touch arms the page as on a slider: the tile shows it is held, lifting
-    // opens the page, sliding off cancels. The arrow at the tile's right end
-    // (not on a phone, which has none) is the one place a tap opens it.
+    // opens the page, sliding off cancels. One rule for every control: a tap
+    // never opens another level.
     MouseArea {
       id: tileMouse
       anchors.fill: parent
@@ -1056,37 +1050,20 @@ Item {
         else tile.activate()
       }
     }
-    // The arrow is its own touch target, the whole right end of the tile: a
-    // tap on it opens the page; a tap anywhere else toggles. Its glyph alone
-    // (the old 32-unit hint) was too small to hit by finger.
     Item {
-      id: pageArrow
       visible: tile.page !== "" && !root.phone
       anchors.right: parent.right
-      width: tile.arrowWidth
+      width: Style.space(32)
       height: parent.height
-      Rectangle {
-        // The edge between the toggle and the page.
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        width: Math.max(1, Style.space(1))
-        height: parent.height * 0.5
-        color: tile.ink
-        opacity: 0.25
-      }
       Text {
         anchors.centerIn: parent
         text: "󰅂"
-        color: tileMouse.holding || arrowMouse.pressed ? Commons.Color.accent : tile.ink
+        color: tileMouse.holding ? Commons.Color.accent : tile.ink
         font.family: Style.font.family
         font.pixelSize: Style.font.heading
       }
-      MouseArea {
-        id: arrowMouse
-        anchors.fill: parent
-        preventStealing: true
-        onClicked: root.openPage(tile.page)
-      }
+      // A hint only: a tap toggles anywhere on the tile, a long press (or a
+      // right click) opens the page.
     }
   }
 
@@ -1134,17 +1111,8 @@ Item {
     property string glyph: ""
     property real value: 0
     property string note: ""
-    // The arrow at the right end: the slider has a page. A tap on it opens
-    // the page; it is its own touch target, outside the track, so a drag never
-    // starts on it.
+    // The arrow at the right end: the slider has a page.
     property bool pageArrow: false
-    // The arrow's touch target (the shell's touch minimum), and the track's
-    // size and place without it: a horizontal slider gives it the right end,
-    // a vertical one the top.
-    readonly property real arrowZone: pageArrow ? root.touchMin : 0
-    readonly property real trackWidth: vertical ? width : width - arrowZone
-    readonly property real trackHeight: vertical ? height - arrowZone : height
-    readonly property real trackY: vertical ? arrowZone : 0
     signal moved(real value)
     signal longPressed()
     // Left and right move it; Enter opens its page.
@@ -1154,13 +1122,9 @@ Item {
     scale: drag.holding ? 0.96 : 1
     Behavior on scale { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
 
-    // The level, clipped to the track (the focus ring lies outside the cell).
+    // The level, clipped to the cell (the focus ring lies outside it).
     Item {
-      id: track
-      x: 0
-      y: slider.trackY
-      width: slider.trackWidth
-      height: slider.trackHeight
+      anchors.fill: parent
       clip: true
       Rectangle {
         x: 0
@@ -1192,25 +1156,21 @@ Item {
       visible: slider.note !== ""
       // Left of the arrow, which takes the right end; a long name gives way.
       x: slider.vertical ? Style.space(12)
-        : slider.trackWidth - width - Style.space(12)
-      y: slider.vertical ? slider.trackY + Style.space(12) : slider.inkCentre(noteText, capInk.tightBoundingRect)
-      width: Math.min(implicitWidth, slider.trackWidth * 0.5)
+        : parent.width - width - Style.space(12) - (arrow.visible ? arrow.width + Style.space(8) : 0)
+      y: slider.vertical ? Style.space(12) : slider.inkCentre(noteText, capInk.tightBoundingRect)
+      width: Math.min(implicitWidth, parent.width * 0.5)
       elide: Text.ElideRight
       textFormat: Text.PlainText
       text: slider.note
       // Dark on the fill, light beside it, as the arrow.
-      color: !slider.vertical && (x + width / 2) / slider.trackWidth < slider.value ? Commons.Color.background : root.text
+      color: !slider.vertical && (x + width / 2) / slider.width < slider.value ? Commons.Color.background : root.text
       opacity: 0.7
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
     }
     MouseArea {
       id: drag
-      // The track only: the arrow's zone is not part of it.
-      x: 0
-      y: slider.trackY
-      width: slider.trackWidth
-      height: slider.trackHeight
+      anchors.fill: parent
       // One that can't be used still opens its page, as a cell does: the
       // page says why (no backlight driver, no sound device).
       enabled: slider.available || slider.page !== ""
@@ -1235,7 +1195,7 @@ Item {
         onTriggered: if (drag.holding) { drag.held = false; drag.used = true; root.touchSpent = true; slider.longPressed() }
       }
       function valueAt(mouse) {
-        return Math.max(0, Math.min(1, slider.vertical ? 1 - mouse.y / drag.height : mouse.x / drag.width))
+        return Math.max(0, Math.min(1, slider.vertical ? 1 - mouse.y / slider.height : mouse.x / slider.width))
       }
       onPressed: function(mouse) {
         pressedAt = Qt.point(mouse.x, mouse.y)
@@ -1267,40 +1227,23 @@ Item {
       onCanceled: { held = false; used = false; sliderHoldOpen.stop() }
       onPressAndHold: if (!moving) { held = true; sliderHoldOpen.restart() }
     }
-    // The way to the slider's page, always in sight, in a touch target of its
-    // own beside the track, behind a thin divider: a tap opens the page. While a
-    // long press holds the slider it lights up: lifting goes there. A tap on the
-    // track sets the level like anywhere else on it.
-    Rectangle {
-      visible: slider.pageArrow
-      x: slider.vertical ? parent.width * 0.25 : slider.trackWidth
-      y: slider.vertical ? slider.arrowZone : (parent.height - height) / 2
-      width: slider.vertical ? parent.width * 0.5 : Math.max(1, Style.space(1))
-      height: slider.vertical ? Math.max(1, Style.space(1)) : parent.height * 0.5
-      color: root.text
-      opacity: 0.25
-    }
     Text {
       id: arrow
+      // The way to the slider's page, always in sight: only a glyph in the
+      // slider's own ink, dark on the fill and light beside it. While a long
+      // press holds the slider it lights up: lifting goes there. A tap here
+      // sets the level like anywhere else on the slider.
       visible: slider.pageArrow
-      x: slider.vertical ? (parent.width - width) / 2 : slider.trackWidth + (slider.arrowZone - width) / 2
-      y: slider.vertical ? (slider.arrowZone - height) / 2 : slider.inkCentre(arrow, arrowInk.tightBoundingRect)
+      x: parent.width - width - Style.space(14)
+      y: slider.vertical ? Style.space(10) : slider.inkCentre(arrow, arrowInk.tightBoundingRect)
+      readonly property bool onFillPart: slider.vertical
+        ? (1 - (y + height / 2) / slider.height) < slider.value
+        : (x + width / 2) / slider.width < slider.value
       text: "󰅂"
-      color: drag.holding || arrowMouse.pressed ? Commons.Color.accent : root.text
-      opacity: drag.holding || arrowMouse.pressed ? 1 : 0.7
+      color: drag.holding ? Commons.Color.accent : (onFillPart ? Commons.Color.background : root.text)
+      opacity: drag.holding ? 1 : 0.7
       font.family: Style.font.family
       font.pixelSize: Style.font.heading
-    }
-    MouseArea {
-      id: arrowMouse
-      visible: slider.pageArrow
-      enabled: slider.pageArrow
-      x: slider.vertical ? 0 : slider.trackWidth
-      y: 0
-      width: slider.vertical ? parent.width : slider.arrowZone
-      height: slider.vertical ? slider.arrowZone : parent.height
-      preventStealing: true
-      onClicked: slider.longPressed()
     }
   }
 }
