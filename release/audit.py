@@ -81,8 +81,8 @@ def audit(manifest, orchard=None):
     if architecture == 'aarch64' and not ({'pongo', 'm1n1'} <= record['loaders'].keys() and record['logo']):
         raise ValueError('An arm64 release boots with orchard\'s Pongo and m1n1, and has a logo')
     if architecture == 'armv7h' and (record['boot_method'] != 'recovery-autogo' or record['logo'] or
-                                     not all(name.startswith('cascadia ') for name in record['loaders'])):
-        raise ValueError('A 32-bit release boots with each board\'s Cascadia loader, and has no logo')
+                                     not all(name.startswith(('cascadia ', 'm1n1_armv7 ')) for name in record['loaders'])):
+        raise ValueError('A 32-bit release supplies board loaders and has no logo')
     for role, item in (('root image', record['root']), ('root map', record['root']['map']),
                        *((('logo', record['logo']),) if record['logo'] else ()),
                        *record['loaders'].items(), ('install tools', record['install_tools'])):
