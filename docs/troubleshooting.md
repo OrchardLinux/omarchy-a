@@ -1,10 +1,14 @@
 # Troubleshooting
 
-## Apple logo stuck during bootstrap
+## The device restarts into iOS after "Checkmate"
 
-Follow the CLI's cable-reconnect instruction: briefly disconnect the cable at the device, then reconnect it.
+Apple's USB-C to Lightning cable isn't supported: with it, the device often
+doesn't come back in download mode after checkm8, and iOS starts about 20
+seconds later. Use any other USB-C to Lightning cable, or a USB-A to Lightning
+cable; with those the start goes through without touching the cable.
 
-Do it within about 20 seconds of the logo appearing. After that, palera1n gives up (`Timed out waiting for download mode` in the palera1n log under `~/.local/share/orchard/private/devices/`), and the device needs a fresh DFU entry.
+If it still happens, send the run log: `~/Library/Caches/orchard/logs/` on a
+Mac, `~/.cache/orchard/logs/` on Linux.
 
 ## `Expected dfu at the selected port; found pongo`
 
