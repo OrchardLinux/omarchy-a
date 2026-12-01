@@ -153,11 +153,17 @@ def make_view():
     # WebKitGTK 2.26+ controls its own process model. Keep a single context and view.
     context = WebKit2.WebContext.new_with_website_data_manager(manager)
     context.set_cache_model(WebKit2.CacheModel.DOCUMENT_BROWSER)
-    view = WebKit2.WebView.new_with_context(context)
+    policies = WebKit2.WebsitePolicies(autoplay=WebKit2.AutoplayPolicy.DENY)
+    view = WebKit2.WebView(web_context=context, website_policies=policies)
     settings = view.get_settings()
     settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
     settings.set_enable_smooth_scrolling(False)
     settings.set_enable_back_forward_navigation_gestures(True)
+    # Do not keep whole documents and JS heaps alive in history on low-RAM devices.
+    ram_bytes = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    if 0 < ram_bytes <= 1024 ** 3:
+        settings.set_enable_page_cache(False)
+    settings.set_media_playback_requires_user_gesture(True)
     settings.set_enable_media(True)
     settings.set_media_playback_allows_inline(True)
     settings.set_user_agent(MOBILE_UA)
@@ -222,6 +228,7 @@ class Browser(Gtk.Window):
         self.add(body)
 
         self.view.connect("decide-policy", self.decide_policy)
+        self.view.connect("load-changed", self.load_changed)
         self.view.connect("notify::uri", self.uri_changed)
         self.view.connect("notify::title", self.title_changed)
         self.view.connect("notify::is-loading", self.loading_changed)
@@ -238,6 +245,11 @@ class Browser(Gtk.Window):
             self.view.get_settings().set_enable_javascript(host not in self.js_off)
             self.content_filter.set_host(host)
         return False
+
+    def load_changed(self, view, event):
+        if event == WebKit2.LoadEvent.COMMITTED:
+            # Back/forward-cache restores can commit without a network response.
+            self.content_filter.set_host(site_host(view.get_uri()))
 
     def apply_page_cache(self):
         # A back/forward-cache restore skips the main-response policy callback.
