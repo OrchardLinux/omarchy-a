@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from package_tree import INSTALL, PROJECT, mode, tree
+from package_tree import INSTALL, PROJECT, inputs, mode, tree
 
 HERE = PROJECT / 'desktop'
 
@@ -22,6 +22,19 @@ class PackageStagingTests(unittest.TestCase):
                 self.assertEqual(mode(directory), expected, directory)
         # The package writes into no home: the tablet user's defaults are /etc/skel's.
         self.assertFalse((target / 'home').exists())
+
+    def test_omarchy_version_is_the_release_the_pin_belongs_to(self):
+        # Omafox needs `omarchy version` to read Quattro (4) or newer; it is
+        # recorded with the pin, not upstream's stale version file.
+        lock = dict(line.split('=', 1) for line in (HERE / 'upstream.lock').read_text().splitlines() if '=' in line)
+        self.assertRegex(lock['omarchy_version'], r'^4\.[0-9]+\.')
+        self.assertEqual((tree() / 'usr/share/omarchy/version').read_text(), lock['omarchy_version'] + '\n')
+
+    def test_a_failed_firefox_theme_never_ends_the_login(self):
+        first_theme = (HERE / 'configuration/first-theme').read_text()
+        omafox = first_theme[first_theme.index('command -v omafox'):]
+        self.assertIn("omafox setup || echo", omafox)
+        self.assertNotIn('exit 1', omafox)
 
     def test_upstream_commands_ship_except_the_held_ones(self):
         target = tree()
