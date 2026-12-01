@@ -1,4 +1,5 @@
 omarchy_url=https://github.com/omacom/omarchy.git
 omarchy_commit=e6aec9716dbb8748e0d4e66ff927cb7b04a2e17a
+omarchy_version=4.6.0-rc1
 keyboard_source=https://git.sr.ht/~proycon/wvkbd
 keyboard_version=0.20

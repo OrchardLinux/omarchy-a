@@ -536,6 +536,9 @@ Panel {
     // sign-in completes.
     Quickshell.execDetached(["omarchy-network-captive-portal", Model.captivePortalUrl])
     close()
+    // Out of the sign-in window's way: in the control center, leaving the
+    // page alone would leave the control center over it.
+    if (root.hosted && typeof root.host.dismiss === "function") root.host.dismiss()
   }
 
   // Keep checking while login is needed, even with the panel closed in favour
