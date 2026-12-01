@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A single-page touch browser for Omarchy-A."""
 
+import fcntl
 import os
 import time
 import sys
@@ -39,6 +40,23 @@ def read_hosts(path):
     except FileNotFoundError:
         return set()
     return {host for line in lines if (host := line.partition("#")[0].strip().lower().rstrip("."))}
+
+
+JS_OFF_FILE = CONFIG_DIR / "javascript-off"
+
+
+def set_site_javascript(host, enabled):
+    # More than one launcher window may be open. Merge edits under a common lock.
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with (CONFIG_DIR / ".javascript-lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        hosts = read_hosts(JS_OFF_FILE)
+        if enabled:
+            hosts.discard(host)
+        else:
+            hosts.add(host)
+        GLib.file_set_contents(str(JS_OFF_FILE), "".join(h + "\n" for h in sorted(hosts)).encode())
+        return hosts
 
 
 class ContentFilter:
@@ -163,6 +181,18 @@ class Browser(Gtk.Window):
         self.set_default_size(320, 400)
         self.view = make_view()
         self.content_filter = ContentFilter(self.view)
+        try:
+            self.js_off = read_hosts(JS_OFF_FILE)
+        except (OSError, UnicodeError) as error:
+            print(f"omarchy-web: reading JavaScript preferences: {error}", file=sys.stderr)
+            self.js_off = set()
+        self.page_cache_default = self.view.get_settings().get_enable_page_cache()
+        self.apply_page_cache()
+        self.js_button = Gtk.Button(label="JS")
+        self.js_button.set_size_request(44, 44)
+        self.js_button.set_relief(Gtk.ReliefStyle.NONE)
+        self.js_button.connect("clicked", self.toggle_javascript)
+        self.update_js_button()
         self.address = Gtk.Entry()
         self.address.set_width_chars(1)
         self.address.set_max_width_chars(20)
@@ -180,6 +210,7 @@ class Browser(Gtk.Window):
         bar.pack_start(self.back, False, False, 0)
         bar.pack_start(self.forward, False, False, 0)
         bar.pack_start(self.address, True, True, 0)
+        bar.pack_start(self.js_button, False, False, 0)
         bar.pack_start(self.reload, False, False, 0)
 
         self.progress = Gtk.ProgressBar()
@@ -203,8 +234,38 @@ class Browser(Gtk.Window):
         if (kind == WebKit2.PolicyDecisionType.RESPONSE
                 and decision.is_main_frame_main_resource() and decision.is_mime_type_supported()):
             # Includes HTTP redirects. Set policy before the document parses subresources.
-            self.content_filter.set_host(site_host(decision.get_response().get_uri()))
+            host = site_host(decision.get_response().get_uri())
+            self.view.get_settings().set_enable_javascript(host not in self.js_off)
+            self.content_filter.set_host(host)
         return False
+
+    def apply_page_cache(self):
+        # A back/forward-cache restore skips the main-response policy callback.
+        self.view.get_settings().set_enable_page_cache(self.page_cache_default and not self.js_off)
+
+    def update_js_button(self):
+        host = site_host(self.view.get_uri())
+        enabled = host not in self.js_off
+        self.js_button.set_sensitive(bool(host))
+        self.js_button.set_label("JS" if enabled else "JS ×")
+        label = f"{'Disable' if enabled else 'Enable'} JavaScript on {host}" if host else "Site JavaScript"
+        self.js_button.set_tooltip_text(label)
+        self.js_button.get_accessible().set_name(label)
+
+    def toggle_javascript(self, _button):
+        host = site_host(self.view.get_uri())
+        if not host:
+            return
+        enabled = host in self.js_off
+        try:
+            self.js_off = set_site_javascript(host, enabled)
+        except (OSError, UnicodeError, GLib.Error) as error:
+            print(f"omarchy-web: saving JavaScript preferences: {error}", file=sys.stderr)
+            return
+        self.apply_page_cache()
+        self.view.get_settings().set_enable_javascript(enabled)
+        self.update_js_button()
+        self.view.reload()
 
     def submit(self, entry):
         uri = address_uri(entry.get_text())
@@ -215,6 +276,7 @@ class Browser(Gtk.Window):
     def uri_changed(self, view, _property):
         self.address.set_text(view.get_uri() or "")
         self.address.set_position(0)
+        self.update_js_button()
 
     def title_changed(self, view, _property):
         self.set_title(view.get_title() or "Web")
