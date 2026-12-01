@@ -15,6 +15,7 @@ Dropdown 1.0 Dropdown.qml
 FilterInput 1.0 FilterInput.qml
 IconContentBounds 1.0 IconContentBounds.qml
 KeyboardPanel 1.0 KeyboardPanel.qml
+KeyboardSession 1.0 KeyboardSession.qml
 LazyKeyboardPanel 1.0 LazyKeyboardPanel.qml
 MultiSelect 1.0 MultiSelect.qml
 NumberField 1.0 NumberField.qml
