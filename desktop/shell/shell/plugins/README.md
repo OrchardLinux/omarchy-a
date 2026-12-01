@@ -39,6 +39,9 @@ User-installed plugins live alongside these conceptually but on disk under
 | OSD           | `omarchy.osd`             | `panel`                 | `osd/Osd.qml`                         |
 | Polkit agent  | `omarchy.polkit`          | `service`               | `polkit/PolkitAgent.qml`              |
 | Dock          | `omarchy.dock`            | `service`               | `dock/Dock.qml`                       |
+| Edge Back     | `omarchy.edge-back`       | `service`               | `edge-back/EdgeBack.qml`              |
+| Keyboard handle | `omarchy.keyboard-handle` | `service` | `keyboard-handle/Handle.qml` |
+| Home screen   | `omarchy.home`            | `service`               | `home/Home.qml`                       |
 
 First-party bar-only widgets also carry manifests next to their QML files,
 e.g. `bar/widgets/Workspaces.manifest.json`. Rich popup widgets live in their
@@ -128,3 +131,22 @@ keybind → IPC → visible path costs ~30ms cold.
 ## Coming soon
 
 - `omarchy.theme-switcher` — folds theme switching into the shell.
+
+## Edge Back
+
+A swipe right from the left screen edge presses Escape, the touch way out of
+menus, dialogs, pickers and terminal apps. The edge is a 14 px input-only
+strip over 17–59% of the screen's height, ending above the on-screen keyboard
+while it is up; it never takes keyboard focus, so Escape reaches whatever had
+it. The key goes through `/usr/libexec/omarchy-wtype` (the package's wtype,
+the compositor's virtual-keyboard protocol). It is mounted in the touch
+session only (`OMARCHY_TOUCH_MODE=1`): a mouse and a keyboard have Escape
+already, and would only lose clicks on the strip.
+
+## Home screen
+
+A phone's home screen, on the Bottom layer above the wallpaper: a home page with a dock of a few apps, pages of app icons to its right, and Today to its left (cards of the Agents, Weather and calendar panels' content, or the panels in `home.today`, hosted as the control center hosts its pages and loaded only while Today shows). Tapping an app that has a window brings that window back instead of starting the app again. A pull down or the Search pill opens the launcher's search. A double tap on the home page picks a wallpaper, as on the bare background.
+
+It shows on a screen only in touch mode (`OMARCHY_TOUCH_MODE=1`) and when the screen's shorter side is under 600 logical pixels, a phone's, as the launcher counts it: there apps run full screen one at a time, and the screen behind them is where they are found. Tablets and desktops keep their desktop. `disabledPlugins` turns it off.
+
+Its settings live in the `home:` subtree of `shell.json`: `dock` (up to four desktop ids) and optionally `pages` (lists of desktop ids, one per page); without `pages` every app the launcher shows is laid out by name. `omarchy-shell omarchy.home goHome` closes what is over it, minimises every window and shows the home page (the Home button's single press, `omarchy-home-button`, where a home screen shows); `omarchy-shell omarchy.home active` says whether it shows anywhere.

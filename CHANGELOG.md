@@ -16,6 +16,9 @@ next patch version by itself.
 
 ### Desktop
 
+- In the control center, a tap on the arrow beside a tile or a slider opens
+  its page; a tap elsewhere still does what it did, and a long press still
+  opens the page.
 - 32-bit tablets: the Power and Home buttons work again (the power daemon
   crashed on every press).
 
