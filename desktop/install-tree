@@ -76,7 +76,8 @@ for set in "$omarchy"/icons/*/; do
   if [[ -f $set/btop.svg.tpl && ! -e $set/omactivity.svg.tpl ]]; then ln -s btop.svg.tpl "$set/omactivity.svg.tpl"; fi
 done
 
-# The keyboard and the startup cursor helper.
+# The keyboard, and wtype: the startup cursor helper and the edge swipe's
+# Escape (omarchy.edge-back).
 put "$build/wvkbd-mobintl" "$omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"

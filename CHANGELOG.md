@@ -24,6 +24,8 @@ next patch version by itself.
   the sign-in window is no longer hidden behind it.
 - The on-screen keyboard has a handle on top: pull it down or tap it to put
   the keyboard away.
+- Swipe right from the left edge of the screen to go back: it presses
+  Escape, which closes menus, dialogs and pickers and leaves terminal apps.
 
 ## [0.4.4] - 2026-12-01
 
