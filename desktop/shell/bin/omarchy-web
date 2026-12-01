@@ -40,7 +40,8 @@ def address_uri(text):
                 return f"{scheme}://{text}"
         except ValueError:
             pass
-    return "https://duckduckgo.com/?q=" + quote_plus(text)
+    # The HTML results page: no script-heavy app, results in seconds on a weak phone.
+    return "https://html.duckduckgo.com/html/?q=" + quote_plus(text)
 
 
 def make_view():
