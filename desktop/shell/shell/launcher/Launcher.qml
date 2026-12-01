@@ -1907,19 +1907,16 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       holds: true
     }
 
-    Image {
+    AppIconImage {
       id: appIcon
       scale: cellSqueeze.value
       anchors.horizontalCenter: parent.horizontalCenter
       y: Style.space(10)
       width: root.iconSize
       height: root.iconSize
-      sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
-      source: cell.app && root.appLibrary ? root.appLibrary.iconSource(cell.app.icon) : ""
-      fillMode: Image.PreserveAspectFit
+      outputScale: root.layoutScreen ? root.layoutScreen.devicePixelRatio : 1
+      source: cell.app && root.appLibrary ? root.appLibrary.rasterSource(cell.app.icon, pixelSize) : ""
       asynchronous: false
-      smooth: true
-      mipmap: true
     }
 
     Text {
@@ -2089,6 +2086,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       else release()
     }
     function release() {
+      if (!root.gpu) return
       press.stop()
       out.restart()
     }
@@ -2238,15 +2236,12 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         font.family: root.glyphFont(resultRow.menuEntry)
         font.pixelSize: Style.font.heading
       }
-      Image {
+      AppIconImage {
         visible: !resultRow.menuEntry
         anchors.fill: parent
-        sourceSize: Qt.size(width * 2, height * 2)
+        outputScale: root.layoutScreen ? root.layoutScreen.devicePixelRatio : 1
         source: resultRow.menuEntry || !root.appLibrary ? ""
-          : (resultRow.app ? root.appLibrary.iconSource(resultRow.app.icon) : Quickshell.iconPath("text-x-generic", true))
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true
+          : (resultRow.app ? root.appLibrary.rasterSource(resultRow.app.icon, pixelSize) : Quickshell.iconPath("text-x-generic", true))
       }
     }
 
