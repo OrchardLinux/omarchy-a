@@ -35,9 +35,12 @@ ShellRoot {
   // Orchard: the launcher answers the stock Apps menu action
   // (`omarchy-shell omarchy.dock apps`), so Home, Super, Super+Space and the
   // bar's logo open it, without mapping Hyprland's dock.
+  // Lazy panels get the root through their loader: inside the component, `shell`
+  // names the panel's own (still null) shell property, not this object.
   OnDemandLoader {
     id: appGrid
-    sourceComponent: Launcher { shell: shell; appLibrary: shell.appLibrary }
+    readonly property var rootShell: shell
+    sourceComponent: Launcher { shell: appGrid.rootShell; appLibrary: appGrid.rootShell.appLibrary }
   }
   readonly property var launcher: appGrid.item
   ShellIpc {
@@ -80,9 +83,11 @@ ShellRoot {
   }
 
   readonly property CenterLoader controlCenter: CenterLoader {
+    id: controlCenterLoader
     noteName: "omarchy-control-center-open"
+    readonly property var rootShell: shell
     readonly property bool popupStyle: !!item && item.popupStyle
-    sourceComponent: ControlCenter { shell: shell }
+    sourceComponent: ControlCenter { shell: controlCenterLoader.rootShell }
   }
   ShellIpc {
     target: "omarchy.controlcenter"
@@ -92,8 +97,10 @@ ShellRoot {
     function page(module: string): void { shell.controlCenter.load().openPage(module) }
   }
   readonly property CenterLoader notificationCenter: CenterLoader {
+    id: notificationCenterLoader
     noteName: "omarchy-notification-center-open"
-    sourceComponent: NotificationCenter { shell: shell }
+    readonly property var rootShell: shell
+    sourceComponent: NotificationCenter { shell: notificationCenterLoader.rootShell }
   }
   ShellIpc {
     target: "omarchy.notificationcenter"
