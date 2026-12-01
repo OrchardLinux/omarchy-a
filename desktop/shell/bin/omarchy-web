@@ -2,6 +2,7 @@
 """A single-page touch browser for Omarchy-A."""
 
 import os
+import time
 import sys
 from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
@@ -12,7 +13,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import GLib, Gtk, WebKit2
+from gi.repository import Gio, GLib, Gtk, WebKit2
 
 
 MOBILE_UA = (
@@ -20,6 +21,88 @@ MOBILE_UA = (
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
     "Mobile/15E148 Safari/604.1"
 )
+
+
+DATA_DIR = Path("/usr/share/omarchy/omarchy-web")
+CONFIG_DIR = Path(GLib.get_user_config_dir()) / "omarchy-web"
+CACHE_DIR = Path(GLib.get_user_cache_dir()) / "omarchy-web"
+
+
+def site_host(uri):
+    url = urlsplit(uri or "")
+    return (url.hostname or "").rstrip(".").lower() if url.scheme in ("https", "http") else ""
+
+
+def read_hosts(path):
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return set()
+    return {host for line in lines if (host := line.partition("#")[0].strip().lower().rstrip("."))}
+
+
+class ContentFilter:
+    def __init__(self, view):
+        self.manager = view.get_user_content_manager()
+        self.compiled = None
+        self.attached = False
+        self.host = ""
+        self.allowlist = set()
+
+    def start(self, ready=None):
+        self.ready = ready
+        self.started = time.monotonic()
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            allowlist = CONFIG_DIR / "filter-allowlist"
+            try:
+                with allowlist.open("x") as f:
+                    f.write("# Turn off content blocking on these exact page hosts, one per line.\n")
+            except FileExistsError:
+                pass
+            self.allowlist = read_hosts(allowlist)
+            self.identifier = (DATA_DIR / "rules.version").read_text().strip()
+            self.store = WebKit2.UserContentFilterStore.new(str(CACHE_DIR / "filters"))
+            self.store.load(self.identifier, None, self.loaded)
+        except (OSError, UnicodeError, GLib.Error) as error:
+            self.finish("failed", error)
+
+    def loaded(self, store, result):
+        try:
+            self.compiled = store.load_finish(result)
+        except GLib.Error:
+            source = Gio.File.new_for_path(str(DATA_DIR / "rules.json"))
+            store.save_from_file(self.identifier, source, None, self.saved)
+            return
+        self.finish("cached")
+
+    def saved(self, store, result):
+        try:
+            self.compiled = store.save_from_file_finish(result)
+        except GLib.Error as error:
+            self.finish("failed", error)
+            return
+        self.finish("compiled")
+
+    def finish(self, status, error=None):
+        elapsed_ms = round((time.monotonic() - self.started) * 1000)
+        if error:
+            print(f"omarchy-web: filter unavailable: {error}", file=sys.stderr)
+        self.set_host(self.host)
+        if self.ready:
+            self.ready(status, elapsed_ms)
+
+    def set_host(self, host):
+        self.host = host
+        if self.compiled is None:
+            return
+        enabled = host not in self.allowlist
+        if enabled != self.attached:
+            if enabled:
+                self.manager.add_filter(self.compiled)
+            else:
+                self.manager.remove_filter(self.compiled)
+            self.attached = enabled
 
 
 def address_uri(text):
@@ -46,7 +129,7 @@ def address_uri(text):
 
 def make_view():
     manager = WebKit2.WebsiteDataManager(
-        base_cache_directory=str(Path(GLib.get_user_cache_dir()) / "omarchy-web"),
+        base_cache_directory=str(CACHE_DIR),
         base_data_directory=str(Path(GLib.get_user_data_dir()) / "omarchy-web"),
     )
     # WebKitGTK 2.26+ controls its own process model. Keep a single context and view.
@@ -79,6 +162,7 @@ class Browser(Gtk.Window):
         super().__init__(title="Web")
         self.set_default_size(320, 400)
         self.view = make_view()
+        self.content_filter = ContentFilter(self.view)
         self.address = Gtk.Entry()
         self.address.set_width_chars(1)
         self.address.set_max_width_chars(20)
@@ -106,6 +190,7 @@ class Browser(Gtk.Window):
         body.pack_start(self.view, True, True, 0)
         self.add(body)
 
+        self.view.connect("decide-policy", self.decide_policy)
         self.view.connect("notify::uri", self.uri_changed)
         self.view.connect("notify::title", self.title_changed)
         self.view.connect("notify::is-loading", self.loading_changed)
@@ -113,6 +198,13 @@ class Browser(Gtk.Window):
         self.view.get_back_forward_list().connect("changed", self.history_changed)
         self.view.connect("create", self.open_here)
         self.history_changed()
+
+    def decide_policy(self, _view, decision, kind):
+        if (kind == WebKit2.PolicyDecisionType.RESPONSE
+                and decision.is_main_frame_main_resource() and decision.is_mime_type_supported()):
+            # Includes HTTP redirects. Set policy before the document parses subresources.
+            self.content_filter.set_host(site_host(decision.get_response().get_uri()))
+        return False
 
     def submit(self, entry):
         uri = address_uri(entry.get_text())
@@ -163,6 +255,7 @@ def main():
     window.connect("destroy", Gtk.main_quit)
     window.maximize()
     window.show_all()
+    window.content_filter.start()
     uri = address_uri(sys.argv[1]) if len(sys.argv) > 1 else None
     if uri:
         window.view.grab_focus()
