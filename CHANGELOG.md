@@ -14,6 +14,11 @@ next patch version by itself.
 
 ## Unreleased
 
+### Desktop
+
+- 32-bit tablets: the Power and Home buttons work again (the power daemon
+  crashed on every press).
+
 ## [0.4.4] - 2026-12-01
 
 ### Install
