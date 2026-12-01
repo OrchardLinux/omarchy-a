@@ -17,3 +17,5 @@ python3 tools/update-web-filter.py /tmp/adaway-hosts.txt
 ```
 
 As a size check, macOS 27 WebKit on an M4 Pro compiled the 1,044,566-byte JSON in 53 ms in a fresh rule store and produced 1,183,970 bytes. A lookup took under 1 ms. The phone uses a different CPU and WebKit build. Measure its first compile separately from page loads.
+
+Tap **JS** in the toolbar to turn off JavaScript on the current hostname and reload. **JS ×** turns it back on. JavaScript starts enabled everywhere else. Preferences live in `~/.config/omarchy-web/javascript-off`. WebKit applies the destination's setting to the whole page, including its frames, before parsing the main response.
