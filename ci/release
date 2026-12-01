@@ -3,19 +3,14 @@
 
 The version lives in one place: the newest `## [X] - DATE` heading of
 CHANGELOG.md. A build of main whose newest version has no tag vX yet is the
-release vX: it is tagged and published from that build's own files. A new
-orchard release cuts the next patch release by itself, built on it, without a
-change here (main takes pull requests only, so it is a tag, not a commit). A
-hand-pushed tag vX stays a release of that tag.
+release vX: it is tagged and published from that build's own files. A
+hand-pushed tag vX stays a release of that tag. Nothing else releases: a new
+orchard release never does by itself, since it may need changes here first.
 
   ci/release plan --event EVENT --ref REF --tags FILE [--changelog FILE]
-                  [--orchard-latest TAG --orchard-released TAG] [--orchard-wake]
-      prints release=vX|'' and kind=tag|changelog|orchard|'' (GitHub step outputs)
+      prints release=vX|'' and kind=tag|changelog|'' (GitHub step outputs)
   ci/release notes --tag vX --orchard TAG [--changelog FILE]
-      prints the release notes: the version's CHANGELOG section, or for an
-      orchard release the line naming it and what is under Unreleased
-  ci/release built-on RELEASE_TOML
-      prints the orchard release a published release.toml links its files from
+      prints the release notes: the version's CHANGELOG section
 """
 import argparse
 from pathlib import Path
@@ -25,7 +20,6 @@ import sys
 TAG = re.compile(r'v[A-Za-z0-9][A-Za-z0-9._-]*')
 NUMBERED = re.compile(r'[0-9]+(?:\.[0-9]+)*')
 HEADING = re.compile(r'## \[([^\]]+)\]')
-ORCHARD_URL = re.compile(r'https://github\.com/OrchardLinux/orchard/releases/download/(v[^/"]+)/')
 
 
 def sections(changelog):
@@ -64,13 +58,6 @@ def section(changelog, version):
     return ''
 
 
-def unreleased(changelog):
-    for heading, body in sections(changelog):
-        if heading.strip() == '## Unreleased':
-            return text(body)
-    return ''
-
-
 def key(version):
     return tuple(int(part) for part in version.split('.'))
 
@@ -78,14 +65,6 @@ def key(version):
 def released(tags):
     """The numbered versions among TAGS (v0.4.2 -> 0.4.2)."""
     return [tag[1:] for tag in tags if tag.startswith('v') and NUMBERED.fullmatch(tag[1:])]
-
-
-def bump(versions):
-    """The patch release after the highest of VERSIONS (0.4.2 -> 0.4.3)."""
-    highest = max(versions, key=key)
-    parts = list(key(highest))
-    parts[-1] += 1
-    return '.'.join(map(str, parts))
 
 
 def check_next(changelog, tags):
@@ -100,13 +79,13 @@ def check_next(changelog, tags):
     known = released(tags)
     if known and key(version) <= key(max(known, key=key)):
         raise ValueError(f'CHANGELOG.md names {version}, but v{max(known, key=key)} is released already: '
-                         f'name a newer version (an orchard release may have taken this one)')
+                         f'name a newer version')
     if not section(changelog, version):
         raise ValueError(f'CHANGELOG.md has no notes under ## [{version}]')
     return 'v' + version
 
 
-def plan(event, ref, tags, changelog, orchard_latest='', orchard_released='', wake=False):
+def plan(event, ref, tags, changelog):
     """(release tag or '', kind, reason)."""
     if ref.startswith('refs/tags/'):
         tag = ref[len('refs/tags/'):]
@@ -122,16 +101,7 @@ def plan(event, ref, tags, changelog, orchard_latest='', orchard_released='', wa
         return '', '', 'only main releases'
     if following:
         return following, 'changelog', f'CHANGELOG.md names {following[1:]}, which has no tag yet'
-    if not (wake or event == 'schedule'):
-        return '', '', 'every version CHANGELOG.md names is released'
-    if not orchard_latest or not orchard_released:
-        return '', '', 'the newest orchard release or the one the last release is built on is unknown'
-    if orchard_latest == orchard_released:
-        return '', '', f'the last release is built on the newest orchard release, {orchard_latest}'
-    versions = released(tags) + ([newest(changelog)] if newest(changelog) and NUMBERED.fullmatch(newest(changelog)) else [])
-    if not versions:
-        return '', '', 'no earlier release to follow'
-    return 'v' + bump(versions), 'orchard', f'orchard {orchard_latest} is newer than {orchard_released}'
+    return '', '', 'every version CHANGELOG.md names is released'
 
 
 def notes(changelog, tag, orchard):
@@ -140,19 +110,10 @@ def notes(changelog, tag, orchard):
     body = section(changelog, version)
     line = f'Built on orchard {orchard.removeprefix("v")}.'
     if not body:
-        # An orchard release: main as it is, so what is under Unreleased ships too.
-        body = line + ('\n\n' + unreleased(changelog) if unreleased(changelog) else '')
-    elif 'Built on orchard' not in body:
+        raise ValueError(f'CHANGELOG.md has no notes under ## [{version}]')
+    if 'Built on orchard' not in body:
         body = line + '\n\n' + body
     return body
-
-
-def built_on(release_toml):
-    """The orchard release a published release.toml takes its files from ('' when it names none)."""
-    found = sorted(set(ORCHARD_URL.findall(Path(release_toml).read_text())))
-    if len(found) > 1:
-        raise ValueError('release.toml names more than one orchard release: ' + ', '.join(found))
-    return found[0] if found else ''
 
 
 def main(argv=None):
@@ -162,27 +123,18 @@ def main(argv=None):
     planned.add_argument('--event', required=True)
     planned.add_argument('--ref', required=True)
     planned.add_argument('--tags', type=Path, required=True, help='a file listing the existing tags')
-    planned.add_argument('--orchard-latest', default='')
-    planned.add_argument('--orchard-released', default='')
-    planned.add_argument('--orchard-wake', action='store_true', help='started by an orchard release')
     written = actions.add_parser('notes')
     written.add_argument('--tag', required=True)
     written.add_argument('--orchard', required=True)
     for action in (planned, written):
         action.add_argument('--changelog', type=Path, default=Path('CHANGELOG.md'))
-    origin = actions.add_parser('built-on')
-    origin.add_argument('release_toml', type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.action == 'built-on':
-            print(built_on(args.release_toml))
-            return 0
         if args.action == 'notes':
             print(notes(args.changelog, args.tag, args.orchard))
             return 0
         tags = set(args.tags.read_text().split())
-        tag, kind, reason = plan(args.event, args.ref, tags, args.changelog,
-                                 args.orchard_latest, args.orchard_released, args.orchard_wake)
+        tag, kind, reason = plan(args.event, args.ref, tags, args.changelog)
     except ValueError as error:
         print('error: ' + str(error), file=sys.stderr)
         return 1
