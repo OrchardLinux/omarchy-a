@@ -21,7 +21,16 @@ systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESS
 export OMARCHY_PATH=/usr/share/omarchy
 printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
 "$OMARCHY_PATH/bin/omarchy-keyboard" run > "$XDG_RUNTIME_DIR/omarchy-keyboard.log" 2>&1 &
-qs -p "$OMARCHY_PATH/shell/shell.qml" > "$XDG_RUNTIME_DIR/omarchy-shell.log" 2>&1 &
+# On <= 1 GB boards, Qt Quick over Zink/PowerVR pins ~103 MiB of unevictable
+# GPU memory plus ~60 MiB of Zink/Mesa heap in qs alone (and uses ~2.8x more
+# CPU on swipes due to Zink translation overhead). Keep labwc and apps on the
+# GPU desktop, but run the shell itself on Qt's software backend.
+qs_env=()
+_mem_kb=$(awk '/^MemTotal:/ { print $2; exit }' "${OMARCHY_MEMINFO_PATH:-/proc/meminfo}" 2>/dev/null || echo 0)
+if [[ $_mem_kb -gt 0 && $_mem_kb -lt 1572864 ]]; then
+  qs_env=(-u MESA_LOADER_DRIVER_OVERRIDE -u QSG_NO_DEPTH_BUFFER -u QSG_NO_STENCIL_BUFFER QT_QUICK_BACKEND=software)
+fi
+env "${qs_env[@]}" qs -p "$OMARCHY_PATH/shell/shell.qml" > "$XDG_RUNTIME_DIR/omarchy-shell.log" 2>&1 &
 
 # Removable storage mounts for the user through udisks (no programs run from
 # it; omarchy-powerd keeps new USB devices off while the screen is locked).
