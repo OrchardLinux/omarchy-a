@@ -331,9 +331,10 @@ Panel {
     return Model.formatTemp(value, useImperial, Commons.I18n.formatNumber)
   }
 
-  function dayName(dateString) {
+  function dayName(dateString, shortName) {
     var locale = Qt.locale(Commons.I18n.formatLocale)
-    return Model.dayName(dateString, function(date) { return locale.standaloneDayName(date.getDay(), Locale.LongFormat) })
+    var format = shortName ? Locale.ShortFormat : Locale.LongFormat
+    return Model.dayName(dateString, function(date) { return locale.standaloneDayName(date.getDay(), format) })
   }
 
   // Bare degree value (no unit letter), used in the forecast row.
@@ -521,7 +522,8 @@ Panel {
   }
 
   ShellIpc {
-    target: root.ipcTarget
+    // Hosted (the home screen's Today), the target stays the bar's panel's.
+    target: root.hosted ? "" : root.ipcTarget
 
     function open(): void { root.openFromHotkey() }
     function close(): void { root.close() }
@@ -531,12 +533,153 @@ Panel {
     function edit(): void { root.openFromHotkey(); root.startEditingLocation() }
   }
 
+  // A card for a host that shows the panel as a page (the home screen's
+  // Today on a phone): the reading and the next days, sized for a narrow
+  // width. The popup's content stays as it is.
+  readonly property Component pageContent: Component {
+    Column {
+      id: card
+      readonly property color dim: Qt.darker(root.bar.foreground, 1.4)
+      spacing: Style.space(10)
+      topPadding: Style.space(4)
+      bottomPadding: Style.space(6)
+
+      Item {
+        width: card.width
+        height: Math.max(now.height, place.height)
+
+        Row {
+          id: now
+          x: Style.space(10)
+          spacing: Style.space(12)
+          LayoutMirroring.enabled: false
+
+          Text {
+            textFormat: Text.PlainText
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!root.current && text !== ""
+            text: root.label
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: 36
+          }
+          Text {
+            textFormat: Text.PlainText
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.current ? root.reportTempNum + "°" : "—"
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: 40
+            font.bold: true
+          }
+        }
+
+        Column {
+          id: place
+          anchors.right: parent.right
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.max(0, card.width - now.width - Style.space(36))
+          spacing: Style.space(4)
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            text: root.reportLocation
+            visible: text !== ""
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.title
+            font.bold: true
+          }
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            text: root.current
+              ? Commons.I18n.t("weather.feels") + " " + root.reportFeels + "  ·  " + root.reportHumidity
+              : Commons.I18n.t("weather.fetching")
+            color: card.dim
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
+      }
+
+      Rectangle {
+        visible: root.forecastDays.length > 0
+        x: Style.space(10)
+        width: card.width - 2 * x
+        height: 1
+        color: root.bar.foreground
+        opacity: 0.12
+      }
+
+      // The next days, side by side in equal columns.
+      Row {
+        visible: root.forecastDays.length > 0
+        width: card.width
+
+        Repeater {
+          model: root.forecastDays
+
+          Column {
+            required property var modelData
+            width: card.width / Math.max(1, root.forecastDays.length)
+            spacing: Style.space(4)
+
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.dayName(modelData.date, true).toUpperCase()
+              color: card.dim
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              font.letterSpacing: 1
+            }
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.dayIcon(modelData)
+              color: root.bar.foreground
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.display
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: Style.space(6)
+              Text {
+                textFormat: Text.PlainText
+                text: root.bareTempForDay(modelData, "max")
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: root.bareTempForDay(modelData, "min")
+                color: Qt.darker(root.bar.foreground, 1.5)
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   KeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
     owner: root.barIdentity
     bar: root.bar
-    open: root.opened
+    open: root.popupOpen
     // Anchor under the widget rather than the middle of the bar, so the
     // popup follows wherever the widget is placed.
     centerOnBar: false

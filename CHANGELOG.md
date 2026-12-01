@@ -33,6 +33,13 @@ next patch version by itself.
   buttons open each agent in foot. Terminal apps opened through omarchy-
   launch-tui start again, and agent usage refreshes two collectors at a time
   on devices with under 2 GB.
+- Phones get a home screen: a dock and pages of app icons over the
+  wallpaper, Today with the Agents, Weather and calendar panels to its left,
+  and search with a pull down or the Search pill. Tapping a running app
+  brings its window back.
+- On a phone, one press of Home goes back to the home screen: apps are
+  minimised and whatever was open over the home screen closes. Two presses
+  still open the overview, and tablets keep opening the launcher.
 
 ## [0.4.4] - 2026-12-01
 
