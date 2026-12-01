@@ -16,9 +16,23 @@ next patch version by itself.
 
 ### Desktop
 
-- Bluetooth uses a private address that changes over time, so the device
-  can't be tracked by its fixed Bluetooth address. Paired accessories keep
-  working.
+- 32-bit tablets: the Power and Home buttons work again (the power daemon
+  crashed on every press).
+- The password prompt brings up the on-screen keyboard.
+- Settings keeps the field you're typing in above the on-screen keyboard.
+- Tapping Sign in for a Wi-Fi network in the control center closes it, so
+  the sign-in window is no longer hidden behind it.
+- The on-screen keyboard has a handle on top: pull it down or tap it to put
+  the keyboard away.
+- Swipe right from the left edge of the screen to go back: it presses
+  Escape, which closes menus, dialogs and pickers and leaves terminal apps.
+- In the control center, a tap on the arrow beside a tile or a slider opens
+  its page; a tap elsewhere still does what it did, and a long press still
+  opens the page.
+- The Agents panel signs in to Claude, Codex and Grok, and its terminal
+  buttons open each agent in foot. Terminal apps opened through omarchy-
+  launch-tui start again, and agent usage refreshes two collectors at a time
+  on devices with under 2 GB.
 - Phones get a home screen: a dock and pages of app icons over the
   wallpaper, Today with the Agents, Weather and calendar panels to its left,
   and search with a pull down or the Search pill. Tapping a running app
@@ -26,6 +40,23 @@ next patch version by itself.
 - On a phone, one press of Home goes back to the home screen: apps are
   minimised and whatever was open over the home screen closes. Two presses
   still open the overview, and tablets keep opening the launcher.
+
+## [0.4.4] - 2026-12-01
+
+### Install
+
+- One install command: the graphical installer by default, the terminal
+  installer with `-s -- --cli`. It also installs `orchard`, the command line.
+
+## [0.4.3] - 2026-12-01
+
+### Desktop
+
+- The desktop starts again on a fresh install (since 0.4.2 the session could
+  end at login).
+- Bluetooth uses a private address that changes over time, so the device
+  can't be tracked by its fixed Bluetooth address. Paired accessories keep
+  working.
 
 ### Releases
 

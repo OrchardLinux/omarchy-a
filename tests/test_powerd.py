@@ -352,7 +352,7 @@ class Parsing(unittest.TestCase):
         data = (event(10, 500000, 1, 116, 1) + event(10, 600000, 1, 116, 0) + event(11, 0, 1, 172, 1) +
                 event(11, 0, 1, 115, 1) + event(12, 0, 0, 0, 0) + event(13, 0, 1, 116, 2))
         self.assertEqual(powerd.key_edges(data), [('power', True, 10.5), ('power', False, 10.6), ('home', True, 11.0)])
-        self.assertEqual(powerd.INPUT_EVENT.size, 24)
+        self.assertEqual(powerd.INPUT_EVENT.size, 2 * struct.calcsize('l') + 8)
 
 
 class SmartCover(unittest.TestCase):

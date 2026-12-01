@@ -1,15 +1,32 @@
 #!/usr/bin/env bash
 # Install orchard (main for tests, the published release for builds) and its verified component bundles.
 set -euo pipefail
-# Downloads under 10 KiB/s for 60 s count as failed, and --retry starts them again.
-fetch() { curl -fL --retry 3 --speed-limit 10240 --speed-time 60 "$@"; }
+# Downloads under 10 KiB/s for 60 s count as failed, and --retry starts them again,
+# after any error: GitHub's download servers now and then answer with an odd
+# HTTP error (618) that curl would otherwise not retry.
+fetch() { curl -fL --retry 4 --retry-all-errors --retry-delay 3 --speed-limit 10240 --speed-time 60 "$@"; }
+# A command that fails now and then for the network: four tries, 5, 10 and 20 s apart.
+retry() {
+  local try delay=5
+  for try in 1 2 3; do
+    "$@" && return 0
+    echo "Failed (try $try of 4), again in ${delay}s: $*" >&2
+    sleep "$delay"
+    delay=$((delay * 2))
+  done
+  "$@"
+}
 : "${HARDWARE_TAG:?Set HARDWARE_TAG to the immutable orchard release with the components}"
 # A release (vMAJOR.MINOR.PATCH), a nightly (nightly-YYYYMMDD-COMMIT), or
 # nightly: the newest one, resolved once here so that orchard's tools and its
 # components come from the same nightly for the whole build.
 if [[ "$HARDWARE_TAG" == nightly ]]; then
-  HARDWARE_TAG=$(fetch -sS https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
-    python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+  # Retried whole: a reply cut short reads as no JSON.
+  newest_nightly() {
+    fetch -sS https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
+      python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'
+  }
+  HARDWARE_TAG=$(retry newest_nightly)
   echo "nightly is $HARDWARE_TAG"
 fi
 [[ "$HARDWARE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$HARDWARE_TAG" =~ ^nightly-[0-9]{8}-[0-9a-f]{12}$ ]] || {
@@ -27,7 +44,8 @@ mkdir -p out/downloads
 if [[ -f .orchard/pyproject.toml ]]; then
   echo "orchard: the snapshot already in .orchard"
 elif [[ -n "${ORCHARD_REF:-}" || -n "${HARDWARE_ARTIFACT_DIR:-}" ]]; then
-  git clone --quiet --depth 1 --branch "${ORCHARD_REF:-$HARDWARE_TAG}" https://github.com/OrchardLinux/orchard.git .orchard
+  # git removes what a failed clone left, so a try starts clean.
+  retry git clone --quiet --depth 1 --branch "${ORCHARD_REF:-$HARDWARE_TAG}" https://github.com/OrchardLinux/orchard.git .orchard
   echo "orchard $(git -C .orchard rev-parse HEAD)"
 else
   fetch "$base/SHA256SUMS" -o out/downloads/SHA256SUMS
@@ -42,7 +60,7 @@ else
 fi
 python3 -m venv .venv
 # validate: the JSON schemas, which release CI checks every manifest against.
-.venv/bin/python -m pip install -e './.orchard[validate]'
+retry .venv/bin/python -m pip install -e './.orchard[validate]'
 .venv/bin/python -m pip check
 if [[ "${1:-}" == --tools-only ]]; then exit 0; fi
 [[ $# == 0 ]] || { echo 'Usage: ci/dependencies [--tools-only]' >&2; exit 2; }
