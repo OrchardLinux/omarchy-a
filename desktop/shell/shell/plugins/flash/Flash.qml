@@ -49,7 +49,7 @@ Item {
     SequentialAnimation {
       id: flashAnimation
       PropertyAction { target: white; property: "opacity"; value: 0.95 }
-      NumberAnimation { target: white; property: "opacity"; to: 0; duration: 500; easing.type: Easing.InOutSine }
+      NumberAnimation { target: white; property: "opacity"; to: 0; duration: Lite.duration(500); easing.type: Easing.InOutSine }
       onFinished: root.opened = false
     }
   }

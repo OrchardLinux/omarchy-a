@@ -511,7 +511,7 @@ PanelWindow {
     // With animations off it holds still rather than spinning through
     // zero-length steps.
     SequentialAnimation {
-      running: appSlot.launching && !Style.reduceMotion
+      running: appSlot.launching && Style.animateLoops
       loops: Animation.Infinite
       onRunningChanged: if (!running) appSlot.pulse = 1
 

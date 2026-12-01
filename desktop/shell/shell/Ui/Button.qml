@@ -196,7 +196,7 @@ BorderSurface {
         to: 360
         duration: Style.duration(900)
         loops: Animation.Infinite
-        running: root.iconSpinning && !Style.reduceMotion
+        running: root.iconSpinning && Style.animateLoops
       }
     }
 

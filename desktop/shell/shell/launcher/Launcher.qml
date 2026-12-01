@@ -693,7 +693,7 @@ Item {
     if (root.menu) root.menu.evaluateGuards()
     // A wallpaper changed since: the next open shows it.
     wallpaperProc.running = true
-    opaqueProc.running = true
+    if (!Lite.enabled) opaqueProc.running = true
     root.endSearch()
     root.pageIndex = 0
     root.zone = ""

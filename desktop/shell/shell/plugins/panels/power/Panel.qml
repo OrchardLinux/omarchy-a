@@ -457,7 +457,7 @@ Panel {
 
               // Subtle pulse while charging — visible signal that energy is flowing in.
               SequentialAnimation on opacity {
-                running: root.charging && !root.fullyCharged && root.opened && !Style.reduceMotion
+                running: root.charging && !root.fullyCharged && root.opened && Style.animateLoops
                 loops: Animation.Infinite
                 alwaysRunToEnd: true
                 NumberAnimation { from: 1.0; to: 0.55; duration: Style.duration(950); easing.type: Easing.InOutSine }
