@@ -105,7 +105,7 @@ Item {
   // shell restarts.
   property bool bluetoothScan: false
   property bool owesDiscoveryStop: false
-  readonly property var adapter: Bluetooth.defaultAdapter
+  readonly property var adapter: bluetoothScan || owesDiscoveryStop ? Bluetooth.defaultAdapter : null
   Timer {
     interval: 1000
     repeat: true

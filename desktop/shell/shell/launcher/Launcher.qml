@@ -574,7 +574,6 @@ Item {
     }
   }
 
-  Component.onCompleted: { wallpaperProc.running = true; opaqueProc.running = true }
 
   // Orchard: on the theme's plain background by default (no blurred copy
   // is made then); Trigger > Toggle > Frosted Launcher puts it on the frosted
