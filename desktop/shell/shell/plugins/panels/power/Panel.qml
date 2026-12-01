@@ -14,11 +14,8 @@ Panel {
   // manageIpc: false so this panel can own the single IpcHandler the target
   // permits — needed for the togglePercentage method below.
   manageIpc: false
-  // Orchard: the battery state lives in Status.qml, which the status cluster
-  // and the lock share; these names stay the panel's.
-  Status { id: status }
-  readonly property var batteryInfo: status.batteryInfo
-  readonly property bool externalPower: status.externalPower
+  readonly property var batteryInfo: Commons.BatteryStatus.batteryInfo
+  readonly property bool externalPower: Commons.BatteryStatus.externalPower
   property var profiles: []
   property string activeProfile: ""
   property int profileIndex: 0
@@ -28,9 +25,9 @@ Panel {
   // icon, so the open-panel mark takes the painted width instead of the
   // icon-sized fraction of the slot the fallback assumes.
   readonly property real openPanelIndicatorWidth: showPercentage && !button.vertical ? button.glyphPaintedWidth : 0
-  readonly property var batteryDevice: status.batteryDevice
-  readonly property bool batteryPresent: status.batteryPresent
-  readonly property var displayedPercentage: status.displayedPercentage
+  readonly property var batteryDevice: Commons.BatteryStatus.batteryDevice
+  readonly property bool batteryPresent: Commons.BatteryStatus.batteryPresent
+  readonly property var displayedPercentage: Commons.BatteryStatus.displayedPercentage
 
   function upowerStates() {
     return {
@@ -157,7 +154,7 @@ Panel {
     : Commons.I18n.t("power.noBattery", "No battery found")
 
   function refresh() {
-    status.refresh()
+    Commons.BatteryStatus.refresh()
     if (!profilesProc.running) profilesProc.running = true
   }
 
@@ -242,7 +239,6 @@ Panel {
 
   Timer {
     interval: 5000
-    // Status polls the battery independently.
     running: root.opened
     repeat: true
     onTriggered: if (!profilesProc.running) profilesProc.running = true
