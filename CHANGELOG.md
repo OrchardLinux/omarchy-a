@@ -20,12 +20,12 @@ Built on orchard 0.3.20.
 
 ### Devices
 
-- From orchard 0.3.20: touch on the iPhone 8 and iPhone 8 Plus (GSM); Wi-Fi
-  on the A11 iPhones that lacked their module's firmware name, and the power
-  coprocessor's firmware for every A11 iPhone; the iPad 8's touchscreen,
-  Wi-Fi, Bluetooth and motion sensors, and the iPad 8, iPad mini 5 and iPad
-  Air 3 start; the iPhone XR's SmartIO; Wi-Fi and Bluetooth on the iPhone
-  SE; and more boards in the kernel.
+- From orchard 0.3.20: Wi-Fi on the iPhone 8 Plus (GSM) and the other A11
+  iPhones that lacked their Wi-Fi module's name, and the power coprocessor's
+  firmware for every A11 iPhone; storage starts reliably on the iPhone 8
+  Plus; the iPad 8's touchscreen, Wi-Fi, Bluetooth and motion sensors, and
+  the iPad 8, iPad mini 5 and iPad Air 3 start; the iPad mini 3's touch
+  firmware.
 
 ## [0.4.5] - 2026-12-01
 
