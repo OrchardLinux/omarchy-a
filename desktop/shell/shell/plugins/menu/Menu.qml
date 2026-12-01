@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
+import Qt.labs.folderlistmodel
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -1167,6 +1168,7 @@ Item {
 
   Connections {
     target: root.appLibrary
+    function onPackagesChanged() { guardInputsChanged.restart() }
     function onAppsChanged() {
       if (root.providersLoaded["apps"]) root.mergeAppRows()
     }
@@ -1232,6 +1234,36 @@ Item {
   property var checkedResults: ({})    // id → true|false (show ✓)
   property var disabledResults: ({})   // id → true|false (dim, skip cursor)
   property bool guardsPending: false
+
+  // The launcher shares these answers. Refresh when their inputs change,
+  // including changes made outside Settings, without tying work to a window.
+  Timer {
+    id: guardInputsChanged
+    interval: 600
+    onTriggered: if (root.defaultMenuSettled && root.userMenuSettled) root.scheduleGuards()
+  }
+  FolderListModel {
+    id: toggles
+    folder: Util.fileUrl(Quickshell.env("HOME") + "/.local/state/omarchy/toggles")
+    showDirs: false
+  }
+  Connections {
+    target: toggles
+    function onDataChanged() { guardInputsChanged.restart() }
+    function onRowCountChanged() { guardInputsChanged.restart() }
+  }
+  Connections {
+    target: root.shell ? root.shell.bar : null
+    ignoreUnknownSignals: true
+    function onBarConfigChanged() { guardInputsChanged.restart() }
+    function onScreenRecordingChanged() { guardInputsChanged.restart() }
+  }
+  FileView {
+    path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/mimeapps.list"
+    preload: false
+    watchChanges: true
+    onFileChanged: guardInputsChanged.restart()
+  }
 
   property bool guardsDeferred: false
   function scheduleGuards() {

@@ -30,7 +30,7 @@ ShellRoot {
   // own empty copies.
   property PluginRegistry pluginRegistry: PluginRegistry { }
   property BarWidgetRegistry barWidgetRegistry: BarWidgetRegistry { }
-  property AppLibrary appLibrary: AppLibrary { }
+  property AppLibrary appLibrary: AppLibrary { backdrop.backgroundService: shell.bootIntro ? shell.bootIntro.backgroundService : null }
 
   // Orchard: the launcher answers the stock Apps menu action
   // (`omarchy-shell omarchy.dock apps`), so Home, Super, Super+Space and the
