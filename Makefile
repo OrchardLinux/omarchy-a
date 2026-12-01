@@ -5,15 +5,20 @@
 #   make WVKBD=<wvkbd 0.20 source> WTYPE=<wtype 0.4 source>
 #   make install DESTDIR=<root> OMARCHY=<upstream Omarchy at desktop/upstream.lock> DBUS_NEXT=<unpacked dbus-next 0.2.3 wheel>
 #
-# Build the on-screen keyboard, startup cursor helper and shell IPC client.
-# desktop/install-tree puts every file in place.
+# desktop/install-tree installs these native binaries with their session entry points.
 
 BUILD ?= build
 CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-shell-ipc
+SESSION_SRC := $(wildcard desktop/session/*.c)
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-session-helper $(BUILD)/omarchy-shell-ipc
+
+$(BUILD)/omarchy-session-helper: $(SESSION_SRC) desktop/session/session.h
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		$(SESSION_SRC) $$($(PKG_CONFIG) --cflags --libs libsystemd) -lm $(LDFLAGS) -o $@
 
 $(BUILD)/omarchy-shell-ipc: desktop/ipc/client.c
 	mkdir -p $(BUILD)

@@ -353,7 +353,7 @@ class Audit(unittest.TestCase):
                     audit.verify_package_setup(self.ENTRIES, hashes)
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
-        self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
+        self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype', 'usr/libexec/omarchy-session-helper',
                                               'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'})
         from release.architecture import check_elf
         check_elf(elf('aarch64'), 'aarch64')
