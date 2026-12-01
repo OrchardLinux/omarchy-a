@@ -38,9 +38,8 @@ export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # card that is both its display controller and its GPU, and Mesa's sgx driver
 # draws OpenGL ES 2 on it: there Labwc draws on wlroots' GLES2 renderer on that
 # card and applications get the GPU's OpenGL ES, once gpu-probe has drawn a frame
-# that way in this boot. The shell keeps Qt's software renderer: the SGX has
-# OpenGL ES 2 only, and Qt Quick on it is untested. The lite shell avoids
-# offscreen passes for masks and shadows on this tile-based GPU.
+# that way in this boot. Qt Quick also uses the SGX's OpenGL ES 2 renderer.
+# The lite shell avoids offscreen passes for masks and shadows on this GPU.
 gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
   driver=$(basename "$(readlink -f "$node/device/driver")")
@@ -106,7 +105,7 @@ if [[ -n $gpu ]]; then
       export "${gpu_desktop[@]}" MESA_DISK_CACHE_SINGLE_FILE=1
       unset LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND
       export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
-      if [[ $gpu_driver == apple-sgx ]]; then export QT_QUICK_BACKEND=software OMARCHY_SHELL_LITE=1; fi
+      if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl OMARCHY_SHELL_LITE=1; fi
     else
       # The probe runs with the environment the desktop would get. The login
       # waits for it 10 s at most and does not depend on it ending: a probe
@@ -130,7 +129,7 @@ if [[ -n $gpu ]]; then
             # keeps a full-size depth/stencil buffer in memory that the UI never
             # reads (on the iPod touch 6 that is about 50 MB in the shell alone).
             export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
-            if [[ $gpu_driver == apple-sgx ]]; then export QT_QUICK_BACKEND=software OMARCHY_SHELL_LITE=1; fi
+            if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl OMARCHY_SHELL_LITE=1; fi
             if [[ -n $gpu_cache ]]; then
               mkdir -p "$(dirname "$gpu_cache")" 2>/dev/null || true
               printf '%s\n%s\n' "$gpu_key" "$gpu_detail" >"$gpu_cache.tmp" 2>/dev/null &&
