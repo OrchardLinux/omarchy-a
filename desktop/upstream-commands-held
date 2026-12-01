@@ -3,8 +3,6 @@
 # running desktop does, not only what a tap does. Each is to be checked on
 # the tablet and taken off this list. One a line: the command, then where
 # it is called.
-omarchy-agent	plugins/agents/Agent.qml
-omarchy-agent-account-add	plugins/agents/Panel.qml
 omarchy-agent-account-mode	plugins/agents/Panel.qml
 omarchy-agent-account-rename	plugins/agents/Panel.qml
 omarchy-agent-account-use	plugins/agents/Panel.qml
@@ -12,7 +10,6 @@ omarchy-agent-local	plugins/agents/Main.qml plugins/agents/Panel.qml
 omarchy-agent-local-launchers	plugins/agents/Main.qml
 omarchy-agent-logo	plugins/agents/Main.qml
 omarchy-agent-make	plugins/agents/Panel.qml
-omarchy-agent-usage-update	plugins/agents/Agent.qml plugins/agents/collectors.py
 omarchy-audio-input-set-default	plugins/panels/audio/Panel.qml
 omarchy-audio-output-set-default	plugins/panels/audio/Panel.qml plugins/panels/bluetooth/Panel.qml
 omarchy-audio-output-sink	plugins/panels/audio/Panel.qml
