@@ -31,7 +31,7 @@ Item {
   // Over an app it takes the keyboard: the app's text field going off must
   // not put the on-screen keyboard away, which stays, under the control
   // center (omarchy-keyboard hold … release).
-  onMappedChanged: run([omarchy("omarchy-keyboard"), mapped ? "hold" : "release"])
+  KeyboardSession { action: "hold"; active: root.mapped }
   property real reveal: 0
 
   readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
