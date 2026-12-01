@@ -19,6 +19,7 @@
       ]
     }
   },
+  "home": { "dock": ["firefox", "foot", "folio", "org.omarchy.settings"] },
   "disabledPlugins": [
     "omarchy.dock", "omarchy.polkit",
     "omarchy.media",
