@@ -137,7 +137,17 @@ done | sort)
     grep -E '^(orchard|omarchy-a-build)/' <<< "$planned" >&2; exit 1; }
 grep -qx 'omarchy-a-build/omarchy-a' <<< "$planned" ||
   { echo 'Expected omarchy-a built from this checkout' >&2; exit 1; }
-pacman --config "$config" --root "$root" --gpgdir "$gpgdir" -S --noconfirm "${requested[@]}"
+# The offline root has no mounted procfs. Run these two systemd hooks on the
+# finished tree with an explicit root, after every catalog source is installed.
+hooks="$build_pacman/offline-hooks"
+mkdir "$hooks"
+ln -s /dev/null "$hooks/21-systemd-tmpfiles.hook"
+ln -s /dev/null "$hooks/25-systemd-catalog.hook"
+pacman --config "$config" --root "$root" --gpgdir "$gpgdir" --hookdir "$hooks" -S --noconfirm "${requested[@]}"
+systemd-tmpfiles --root="$root" --create --boot --exclude-prefix=/dev --exclude-prefix=/proc \
+  --exclude-prefix=/sys --exclude-prefix=/run
+journalctl --root="$root" --update-catalog
+test -s "$root/var/lib/systemd/catalog/database"
 repositories "$root/etc/pacman.conf" "$root/etc/pacman.conf"
 # A nightly or preview image (its release is not a version) takes updates from
 # the nightly channel, as `omarchy-channel nightly` sets it up: every merged
