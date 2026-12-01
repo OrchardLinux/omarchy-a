@@ -709,7 +709,7 @@ Panel {
                 font.pixelSize: Style.font.bodySmall
 
                 RotationAnimator on rotation {
-                  running: root.savingLocation && !Style.reduceMotion
+                  running: root.savingLocation && Style.animateLoops
                   from: 0; to: 360
                   duration: Style.duration(800)
                   loops: Animation.Infinite

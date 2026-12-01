@@ -126,7 +126,7 @@ Item {
   // short, and the new still may still be decoding then.
   function finishTheme(token, cut) {
     if (token !== themeToken) return
-    themeCut = !!cut
+    themeCut = !Lite.enabled && !!cut
     if (backgroundReady || !backgroundService) revealTheme()
     else themeFinishing = true
   }

@@ -421,7 +421,7 @@ Item {
 
     Rectangle {
       id: bannerShadow
-      visible: card.banner && card.gpu
+      visible: !Lite.enabled && card.banner && card.gpu
       anchors.fill: bannerBox
       color: "black"
       layer.enabled: visible
@@ -811,7 +811,8 @@ Item {
           // rounded like the card, only when the theme rounds at all.
           readonly property bool rounded: thumb.photo && Style.cornerRadius > 0
           opacity: thumb.mono ? 0.85 : 1
-          layer.enabled: visible && (thumb.mono || rounded)
+          clip: Lite.enabled && thumb.photo
+          layer.enabled: !Lite.enabled && visible && (thumb.mono || rounded)
           layer.effect: MultiEffect {
             maskEnabled: picture.rounded
             maskSource: mask
@@ -825,7 +826,7 @@ Item {
           id: mask
           anchors.fill: parent
           visible: false
-          layer.enabled: true
+          layer.enabled: !Lite.enabled
           radius: Style.cornerRadius
           color: "black"
         }

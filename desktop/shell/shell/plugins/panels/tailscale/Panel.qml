@@ -1211,7 +1211,7 @@ Panel {
         opacity: accountRow.switchingAccount || accountRow.renameInFlight ? 0.45 : 1.0
 
         SequentialAnimation on opacity {
-          running: (accountRow.switchingAccount || accountRow.renameInFlight) && !Style.reduceMotion
+          running: (accountRow.switchingAccount || accountRow.renameInFlight) && Style.animateLoops
           NumberAnimation { to: 1.0; duration: Style.duration(420); easing.type: Easing.InOutQuad }
           NumberAnimation { to: 0.45; duration: Style.duration(420); easing.type: Easing.InOutQuad }
           loops: Animation.Infinite
@@ -1455,7 +1455,7 @@ Panel {
         anchors.verticalCenter: parent.verticalCenter
 
         NumberAnimation on rotation {
-          running: exitNodeRow.settingExitNode && !Style.reduceMotion
+          running: exitNodeRow.settingExitNode && Style.animateLoops
           from: 0
           to: 360
           duration: Style.duration(900)

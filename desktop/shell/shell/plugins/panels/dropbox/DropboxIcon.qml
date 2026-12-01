@@ -19,7 +19,7 @@ Item {
   Shape {
     anchors.fill: parent
     antialiasing: true
-    layer.enabled: true
+    layer.enabled: !Lite.enabled
     layer.samples: 4
     scale: root.artworkScale
 
