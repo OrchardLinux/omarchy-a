@@ -19,6 +19,7 @@ next patch version by itself.
 - 32-bit tablets: the Power and Home buttons work again (the power daemon
   crashed on every press).
 - The password prompt brings up the on-screen keyboard.
+- Settings keeps the field you're typing in above the on-screen keyboard.
 
 ## [0.4.4] - 2026-12-01
 
