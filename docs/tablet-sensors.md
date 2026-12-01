@@ -23,6 +23,12 @@ Both fresh desktop staging and the public-root builder include the helper and it
 Host checks cover the retained light policy, switch state, missing power daemon, stale-value/dark-panel refusal, manual pause, actual socket writes, rotation debounce/lock/unlock and compositor exit, plus staging and public-root inclusion. Physical lux response, all four orientation directions, touch mapping and power-button/idle/sleep coexistence still need a device run.
 
 
+## Native session helper
+
+The packaged labwc session runs one unprivileged `omarchy-session-helper`. It claims sensors directly on the system bus; old autostarts can still launch either sensor helper. Labwc hands its facts pipe to the same process via `omarchy-keyboard listen`. The user commands, status JSON, rotation lock and themed wvkbd process keep their existing interfaces.
+
+Powerd updates its socket timestamp when its ALS hold changes. The session helper watches that event, rechecks `als-state` before reading light, and supplies the expected old value on automatic writes. With stable proxy readings the helper arms no periodic policy timer. Direct IIO fallback samples at most once every two seconds while enabled and lit. The following profile describes the earlier Python implementation. For the native comparison see [the N42 trial instructions](native-session-trial.md).
+
 ## Background helper cost
 
 On 2026-12-01, a 60-second shell profile on the iPhone 5 attributed 4.2% of samples to the battery helper and 3.4% to `awk`. At idle, auto-brightness used about 2% CPU and iio-sensor-proxy 1.4%. Process RSS was 15 MB for auto-brightness, 12 MB each for rotation and the keyboard listener, and 21 MB for the separate power daemon.

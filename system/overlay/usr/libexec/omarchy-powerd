@@ -1137,6 +1137,9 @@ class Daemon:
                 monitor.stdout.close()
 
     # --- control socket -----------------------------------------------------
+    def als_lit(self):
+        return self.machine.state == ON and self.fade is None and self.dim_saved is None
+
     def control(self, server):
         connection, _ = server.accept()
         with connection:
@@ -1168,7 +1171,7 @@ class Daemon:
                             reply = b'ok\n'
                     connection.sendall(reply)
                 elif request == 'als-state':
-                    connection.sendall(b'lit\n' if self.machine.state == ON and self.fade is None and self.dim_saved is None else b'dark\n')
+                    connection.sendall(b'lit\n' if self.als_lit() else b'dark\n')
                 elif request == 'dim':
                     panel = self.backlight()
                     if self.machine.state == ON and self.dim_saved is None and panel:
@@ -1309,7 +1312,13 @@ class Daemon:
         self.start_uevents()
         threading.Thread(target=self.session_worker, daemon=True).start()
         log('ready: ON')
+        als_lit = self.als_lit()
         while not self.stopping:
+            # Notify inotify clients when their als-state answer changes. The
+            # control request remains authoritative, including after a restart.
+            if als_lit != self.als_lit():
+                als_lit = self.als_lit()
+                os.utime(SOCKET, None)
             delay = self.timeout()
             watched = [*self.keys, *self.covers, server, self.wake_read, self.monitor.stdout]
             if self.uevents:

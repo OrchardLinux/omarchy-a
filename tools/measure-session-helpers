@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Measure the old three policy processes or the native owner for one idle minute."""
+import os
+from pathlib import Path
+import sys
+import time
+
+mode, = sys.argv[1:]
+if mode not in ('old', 'native'):
+    sys.exit('usage: measure-session-helpers old|native')
+
+targets = []
+for path in Path('/proc').glob('[0-9]*'):
+    try:
+        args = [os.fsdecode(s) for s in (path/'cmdline').read_bytes().split(b'\0') if s]
+        if mode == 'native':
+            match = (path/'exe').resolve() == Path('/usr/libexec/omarchy-session-helper')
+        else:
+            match = any(Path(s).name in ('arch-ipad-auto-brightness', 'arch-ipad-rotate-output')
+                        or (Path(s).name == 'omarchy-keyboard' and args[i+1:i+2] == ['listen'])
+                        for i, s in enumerate(args))
+        if match:
+            targets.append(path)
+    except (OSError, ValueError):
+        continue
+if len(targets) != (3 if mode == 'old' else 1):
+    sys.exit(f'{mode}: unexpected policy PIDs {[p.name for p in targets]}; check the session')
+
+def ticks(path):
+    stat = (path/'stat').read_text().rsplit(')', 1)[1].split()
+    return int(stat[19]), int(stat[11]) + int(stat[12])
+
+start = {p: ticks(p) for p in targets}
+then = time.monotonic()
+time.sleep(60)
+elapsed = time.monotonic() - then
+rss = pss = cpu = 0
+for p, (birth, before) in start.items():
+    current, after = ticks(p)
+    if current != birth:
+        sys.exit(f'PID {p.name} changed during sample')
+    memory = {s.split(':')[0]: int(s.split()[1]) for s in (p/'smaps_rollup').read_text().splitlines()
+              if s.startswith(('Rss:', 'Pss:'))}
+    print(f'pid={p.name} rss={memory["Rss"]} KiB pss={memory["Pss"]} KiB')
+    rss += memory['Rss']
+    pss += memory['Pss']
+    cpu += after - before
+print(f'{mode} sum RSS={rss} KiB PSS={pss} KiB CPU={100*cpu/os.sysconf("SC_CLK_TCK")/elapsed:.3f}% '
+      f'of one core over {elapsed:.1f} s')
