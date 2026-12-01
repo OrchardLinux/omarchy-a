@@ -159,10 +159,23 @@ Item {
     return item ? DesktopEntries.byId(item.key) : null
   }
 
-  function iconFor(item) {
+  function iconName(item) {
     var entry = entryFor(item)
-    var icon = entry && entry.icon ? entry.icon : (item ? item.key : "")
-    return root.appLibrary ? root.appLibrary.iconSource(icon) : Quickshell.iconPath(icon, true)
+    return entry && entry.icon ? entry.icon : (item ? item.key : "")
+  }
+
+  // Include pinned and running apps without a matching desktop entry in the
+  // background raster pass. A window count change keeps the same name list.
+  Binding {
+    target: root.appLibrary
+    when: !!root.appLibrary
+    property: "dockIconNames"
+    value: JSON.stringify(root.items.map(root.iconName).sort())
+  }
+
+  function iconFor(item, pixels) {
+    var icon = iconName(item)
+    return root.appLibrary ? root.appLibrary.rasterSource(icon, pixels) : Quickshell.iconPath(icon, true)
   }
 
   function launch(item) {
