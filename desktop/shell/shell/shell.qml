@@ -39,6 +39,7 @@ ShellRoot {
   // names the panel's own (still null) shell property, not this object.
   OnDemandLoader {
     id: appGrid
+    keepAlive: true
     readonly property var rootShell: shell
     sourceComponent: Launcher { shell: appGrid.rootShell; appLibrary: appGrid.rootShell.appLibrary }
   }
@@ -55,6 +56,7 @@ ShellRoot {
     required property string noteName
     readonly property bool opened: !!item && item.opened
     readonly property bool mapped: !!item && item.mapped
+    requested: mapped
     function open() { if (!opened) load().open() }
     function close() { if (item) item.close() }
     function toggle() { load().toggle() }
@@ -81,10 +83,12 @@ ShellRoot {
 
   readonly property CenterLoader controlCenter: CenterLoader {
     id: controlCenterLoader
+    keepAlive: !!item && item.writingBrightness
     noteName: "omarchy-control-center-open"
     readonly property var rootShell: shell
     readonly property bool popupStyle: !!item && item.popupStyle
-    sourceComponent: ControlCenter { shell: controlCenterLoader.rootShell }
+    property ControlCenterModules modules: ControlCenterModules { shell: controlCenterLoader.rootShell; center: controlCenterLoader.item }
+    sourceComponent: ControlCenter { shell: controlCenterLoader.rootShell; modules: controlCenterLoader.modules }
   }
   ShellIpc {
     target: "omarchy.controlcenter"
@@ -97,7 +101,13 @@ ShellRoot {
     id: notificationCenterLoader
     noteName: "omarchy-notification-center-open"
     readonly property var rootShell: shell
-    sourceComponent: NotificationCenter { shell: notificationCenterLoader.rootShell }
+    OnDemandLoader {
+      id: weatherLoader
+      requested: notificationCenterLoader.mapped
+      keepAlive: true
+      sourceComponent: NotificationWeather { shell: notificationCenterLoader.rootShell }
+    }
+    sourceComponent: NotificationCenter { shell: notificationCenterLoader.rootShell; weather: weatherLoader.item }
   }
   ShellIpc {
     target: "omarchy.notificationcenter"
@@ -106,7 +116,8 @@ ShellRoot {
     function close(): void { shell.notificationCenter.close() }
   }
 
-  readonly property Settings settings: Settings { shell: shell }
+  readonly property var settingsHost: shell
+  readonly property Settings settings: Settings { shell: settingsHost }
 
   // labwc's long bottom swipe (bottomSwipeFarSocket): lines "p 0.42" while
   // the finger moves past where the overview turns back, then "end 1" (let
@@ -1621,6 +1632,18 @@ ShellRoot {
         firstParty: !!manifest.__isFirstParty
       }
 
+      // Settings lists every enabled widget, even though the default bar
+      // uses only a few. Publish their metadata without compiling the panels.
+      // Custom bars still get a real Component when they read the entry.
+      if ((!existing || existing.url !== url) && !shell.pluginRegistry.inBar(pluginId)) {
+        existing = { url: url, resolve: shell.deferredWidget(registryKey, url) }
+        setPluginWidgetComponent(registryKey, existing)
+      }
+      if (existing && existing.url === url && existing.resolve) {
+        shell.barWidgetRegistry.registerDeferred(registryKey, existing.resolve, meta)
+        continue
+      }
+
       // A load already in flight for this URL registers itself when it
       // finishes. Starting a second one produces a second Component for the
       // same widget, and swapping a slot's component rebuilds its item —
@@ -1744,6 +1767,18 @@ ShellRoot {
     pluginWidgetComponents = next
   }
 
+  function deferredWidget(id, url) {
+    var component = null
+    return function() {
+      if (!component) {
+        component = Qt.createComponent(url, Component.PreferSynchronous)
+        if (component.status === Component.Error)
+          shell.pluginRegistry.pluginLoadFailed(id, component.errorString())
+      }
+      return component.status === Component.Error ? null : component
+    }
+  }
+
   function loadPluginWidget(registryKey, url, meta) {
     // Claim the key before the component exists. Qt.createComponent is
     // asynchronous and syncPluginWidgets runs several times while the shell
@@ -1845,8 +1880,13 @@ ShellRoot {
   // to the user like qs ipc's own. Like qs ipc, it belongs to one shell: the
   // one running this config on this display. omarchy-shell derives the same
   // name from the same two values.
-  readonly property string ipcSocketPath: Quickshell.env("XDG_RUNTIME_DIR") + "/omarchy-shell-"
-    + Qt.md5(shell.omarchyPath + "/shell\n" + Quickshell.env("WAYLAND_DISPLAY")).slice(0, 16) + ".sock"
+  readonly property string ipcSocketPath: {
+    var display = Quickshell.env("WAYLAND_DISPLAY") || ""
+    var id = shell.omarchyPath === "/usr/share/omarchy" && /^wayland-[0-9]+$/.test(display)
+      ? "display-" + display
+      : Qt.md5(shell.omarchyPath + "/shell\n" + display).slice(0, 16)
+    return Quickshell.env("XDG_RUNTIME_DIR") + "/omarchy-shell-" + id + ".sock"
+  }
 
   SocketServer {
     active: shell.omarchyPath !== ""
@@ -1922,8 +1962,42 @@ ShellRoot {
 
   // ---------------------------------------------------------- shell IPC
 
+  // Hold a single press for the double-press window. Check the lock again
+  // on expiry since a lock request can arrive while the timer is armed.
+  function homeLocked() {
+    var state = IpcRegistry.call("lock", "isLocked", [])
+    return state.ran ? state.output !== "false" : Quickshell.env("OMARCHY_START_LOCKED") === "1"
+  }
+  Timer {
+    id: homePress
+    property double stamp: 0
+    property bool dismissedCenter: false
+    interval: 300
+    onTriggered: {
+      if (!dismissedCenter && !shell.homeLocked()) appGrid.load().toggle()
+      stamp = 0
+    }
+  }
+
   ShellIpc {
     target: "shell"
+
+    function home(overview: string, timestamp: string): void {
+      if (shell.homeLocked()) { homePress.stop(); homePress.stamp = 0; return }
+      var dismissed = shell.controlCenter.opened || shell.notificationCenter.opened
+      shell.controlCenter.close()
+      shell.notificationCenter.close()
+      var stamp = Number(timestamp)
+      if (overview === "1" || (homePress.running && stamp >= homePress.stamp && stamp - homePress.stamp < 300)) {
+        homePress.stop()
+        homePress.stamp = 0
+        Quickshell.execDetached(["labwc", "--overview"])
+      } else {
+        homePress.stamp = stamp
+        homePress.dismissedCenter = dismissed
+        homePress.restart()
+      }
+    }
 
     function prepareThemeIntro(fromPath: string, token: string, colorsB64: string, shellB64: string): void {
       shell.bootIntro.prepareTheme(fromPath, token, colorsB64, shellB64)

@@ -261,6 +261,11 @@ Item {
   property int keySeed: 0
 
   property bool bannerRequested: false
+  Timer {
+    interval: 1500
+    running: service.bannerRequested && toasts.count === 0
+    onTriggered: service.bannerRequested = false
+  }
   ListModel {
     id: toasts
     onCountChanged: {
@@ -1797,8 +1802,8 @@ Item {
   //
   // One fixed-size layer per output, so the compositor never scales a stale
   // buffer; the mask makes everything outside the deck click-through. It stays
-  // mapped while idle (remapping re-evaluates focus and drags a scrolling
-  // layout's viewport), except where it steps aside for a fullscreen window.
+  // mapped across a burst so remapping cannot disturb a scrolling viewport.
+  // Once the last toast has left, give back the surface and its buffers.
   Variants {
     id: surfaceVariants
     model: service.bannerRequested ? Quickshell.screens : []

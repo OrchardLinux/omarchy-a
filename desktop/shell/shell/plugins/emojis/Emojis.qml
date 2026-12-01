@@ -162,7 +162,16 @@ Item {
   readonly property var panel: windowLoader.item
   readonly property var keyCatcher: panel ? panel.keyCatcher : null
   readonly property var resultGrid: panel ? panel.resultGrid : null
-  OnDemandLoader { id: windowLoader; requested: root.opened; sourceComponent: root.windowComponent }
+  OnDemandLoader {
+    id: windowLoader
+    requested: root.opened
+    sourceComponent: root.windowComponent
+    onActiveChanged: if (!active) {
+      root.emojis = []
+      root.filteredEmojis = []
+      displayModel.clear()
+    }
+  }
   property Component windowComponent: OverlayWindow {
     id: panel
     property alias keyCatcher: keyCatcher
