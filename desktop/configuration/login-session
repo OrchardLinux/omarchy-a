@@ -24,6 +24,12 @@ export QT_QPA_PLATFORMTHEME=gtk3
 # it is then updated when the mouse moves, not when content moves under it.
 export QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL=-1
 export OMARCHY_TOUCH_MODE=1
+# Curb per-process memory overhead on low-RAM boards: suppress the AT-SPI
+# accessibility D-Bus daemon (~19 MiB idle, pulled in by GTK3/QT_QPA_PLATFORMTHEME)
+# and cap glibc malloc arenas so threaded daemons (qs, labwc, portals, wireplumber)
+# do not retain stacks of 2 MiB anonymous arena chunks.
+export NO_AT_BRIDGE=1
+export MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=65536
 export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # A board with a GPU this image has a Vulkan driver for (kernel driver powervr,
 # the A10's and the A9's): Labwc draws on wlroots' GLES2 renderer and
@@ -144,7 +150,7 @@ export PATH=/usr/local/bin:/usr/bin
 OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate 2>&1 | logger -t omarchy-migrate || true
 # Services such as PipeWire and WirePlumber use the same user manager/bus as
 # Quickshell. Do not spawn a separate dbus-run-session instance.
-systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL
+systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL NO_AT_BRIDGE MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_
 if [[ -n ${LIBVA_DRIVER_NAME:-} ]]; then systemctl --user import-environment LIBVA_DRIVER_NAME; fi
 if [[ -n ${QT_QPA_PLATFORMTHEME:-} ]]; then systemctl --user import-environment QT_QPA_PLATFORMTHEME; fi
 /usr/libexec/arch-ipad-first-theme
