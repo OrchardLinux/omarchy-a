@@ -94,7 +94,7 @@ https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml
 
 Only that entry point follows latest. Its manifest and image references point to specific release tags, preventing cross-release mixing.
 
-Every public release carries its `install.sh` (written for the release's URLs by orchard's `producers/install_script.py`): it installs the `orchard` command of [OrchardLinux/tools](https://github.com/OrchardLinux/tools), or brings it up to date, and runs `orchard install` for that release's index. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions. Publish the pinned [orchard release](https://github.com/OrchardLinux/orchard/blob/main/docs/releases.md) first: its tag provides the components and the loaders. Change the README's install command only once a release with `install.sh` is published.
+Every public release carries its `install.sh`, stamped for the release by tools' `stamp.py --script-only` (from the latest tools release): it installs the `orchard` command of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with that command's own install script (which also offers usbmuxd on Linux, asking first), then opens the installer's window from the `installer` release, or with `-s -- --cli` (or without a display) runs `orchard install` for that release's index in the terminal. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions. Publish the pinned [orchard release](https://github.com/OrchardLinux/orchard/blob/main/docs/releases.md) first: its tag provides the components and the loaders. Change the README's install command only once a release with `install.sh` is published.
 
 Before announcing a release:
 
@@ -104,6 +104,6 @@ Before announcing a release:
 
 ## Updates
 
-`install.sh` leaves the `orchard` command on the user's computer (`install`, `launch`, `devices`, `update`, and the rest); `orchard update` replaces it with its newest build, and running an `install.sh` again does the same.
+`install.sh` leaves the `orchard` command on the user's computer (`install`, `launch`, `devices`, `update`, and the rest); `orchard update` replaces it with its latest release (an as-new or newer one stays), and running an `install.sh` again does the same.
 
 Running the README command again installs the latest release. Cached images are verified and reused by hash. This updates available installation data; upgrading an existing desktop installation is a separate, currently unimplemented workflow.

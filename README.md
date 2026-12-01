@@ -19,7 +19,7 @@ Every device and feature: [Does my device work?](https://github.com/OrchardLinux
 As with installing any system, back up anything on the device you want to keep. Then, on a Mac or Linux computer, run:
 
 ```sh
-curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/installer/install.sh | sh
+curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/latest/download/install.sh | sh
 ```
 
 **Install Omarchy A** opens and guides you through the rest. Apple's USB-C to Lightning cable isn't supported; use any other USB-C to Lightning cable or a USB-A to Lightning cable. It works with these [devices](https://github.com/OrchardLinux/orchard/blob/main/docs/compatibility.md).
@@ -48,7 +48,7 @@ the `orchard` command in [tools](https://github.com/OrchardLinux/tools); install
 the command once:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OrchardLinux/tools/main/install.sh | sh
+curl -fsSL https://github.com/OrchardLinux/tools/releases/latest/download/install.sh | sh
 ```
 
 Here, `orchard` builds from orchard's newest nightly, whose kernels, m1n1, Pongo
