@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import orchard_source  # noqa: F401 (makes orchard importable outside CI)
 from orchard.hardware import ROOT
 
 PROJECT = Path(__file__).resolve().parents[1]

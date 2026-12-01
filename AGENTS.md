@@ -11,6 +11,16 @@ above all: every build goes through `orchard build`, never a producer or a
 build script run by hand. Where this file says more, both apply.
 
 
+## Tests
+
+Run the tests with `python3 -m unittest discover -s tests` (Python 3.11 or
+newer with `jsonschema`; on the Mac `/opt/glustore/bin/python3.14`). They test
+against orchard: CI installs orchard main, and elsewhere they take orchard's
+`src/` from `ORCHARD_SRC` or from an orchard checkout beside this one (or
+beside the main checkout of a worktree). The suite is green on main, on Linux
+and macOS: a failing test is yours to fix. Don't compare against main. A test
+that needs what a Mac lacks (a Linux-only tool) skips with its reason.
+
 ## Everything benefits every device
 
 **Every change benefits every device it can.** A desktop, audio, power or

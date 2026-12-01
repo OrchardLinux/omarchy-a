@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+import orchard_source  # noqa: F401 (makes orchard importable outside CI)
 import orchard
 
 from release import manifests
