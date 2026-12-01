@@ -155,7 +155,8 @@ Item {
   ListModel { id: displayModel }
 
   FileView {
-    path: root.omarchyPath + "/shell/plugins/emojis/emojis.json"
+    path: windowLoader.active ? root.omarchyPath + "/shell/plugins/emojis/emojis.json" : ""
+    blockLoading: true
     onLoaded: root.loadEmojis(text())
   }
   readonly property var panel: windowLoader.item

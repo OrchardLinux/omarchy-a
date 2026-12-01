@@ -35,8 +35,7 @@ Item {
   property string doneFile: ""
   property string filterText: ""
   property var doneFilesToRelease: []
-  // Themes open from rows the shell already holds, so the picker shows without
-  // waiting on omarchy-theme-switcher; each open refreshes them behind it.
+  // Keep the rows after the first theme request. Later opens refresh them behind the picker.
   property string themeRows: ""
   property bool themeMode: false
   property bool themeOpenPending: false
@@ -392,7 +391,7 @@ Item {
     if (themeRows) {
       openThemeRows()
     } else {
-      // First open before the startup refresh has landed.
+      // A cold picker opens as soon as the theme listing arrives.
       themeOpenPending = true
     }
     refreshThemeRows()
@@ -531,12 +530,6 @@ Item {
       root.refreshExtraThemes()
       root.refreshThemeRows()
     }
-  }
-
-  Component.onCompleted: {
-    refreshThemeRows()
-    refreshExtraThemes()
-    refreshStockThemes()
   }
 
   function startImageScan(serial, dirs) {

@@ -12,7 +12,7 @@ Item {
   visible: false
 
   // The battery script's readings (omarchy-battery-status --shell), read
-  // every second: discovery must not depend on a charger event or on UPower.
+  // periodically: discovery must not depend on a charger event or on UPower.
   property var batteryInfo: ({})
   readonly property bool externalPower: batteryInfo.external_power === "connected"
   readonly property var batteryDevice: {
@@ -57,8 +57,13 @@ Item {
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateKeyValue(text) }
   }
 
+  Connections {
+    target: UPower
+    function onOnBatteryChanged() { root.refresh() }
+  }
+
   Timer {
-    interval: 1000
+    interval: 5000
     running: true
     repeat: true
     triggeredOnStart: true

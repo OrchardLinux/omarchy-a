@@ -3292,7 +3292,7 @@ Item {
 
     Timer {
       interval: Math.max(1, Number(customRoot.setting("interval", 5))) * 1000
-      running: String(customRoot.setting("exec", "")) !== ""
+      running: Startup.ready && String(customRoot.setting("exec", "")) !== ""
       repeat: true
       triggeredOnStart: true
       onTriggered: root.runProcess(customProc)
