@@ -812,8 +812,8 @@ Item {
     // A bar going clear waits for its text color before dropping its
     // background, so a glassy one stays glassy until then rather than
     // flashing opaque. Once clear, transparent wins over a stale glassy.
-    if (look !== "none") glassy = look === "glassy"
-    if (look !== glassSyncedLook) {
+    if (look !== "none") glassy = !Lite.enabled && look === "glassy"
+    if (!Lite.enabled && look !== glassSyncedLook) {
       glassSyncedLook = look
       Util.execDetached("omarchy-bar sync-glass")
     }
@@ -1214,7 +1214,7 @@ Item {
   // whole room in 120ms.
   // Armed for removal, there is no target: every place gives its room up.
   function fadeDragRoom(seconds) {
-    var duration = Style.duration(120)
+    var duration = Style.reduceMotion ? 0 : 120
     var step = duration > 0 ? seconds * 1000 / duration : 1
     var target = barDragRemoveArmed ? "" : dragShareKey(barDragRoom)
     barDragShares = BarModel.fadeShares(barDragShares, target, step)
@@ -2211,7 +2211,7 @@ Item {
         // Built with the ghost's surface rather than at the release, which
         // would cost the poof its first frames while the effect sets up.
         // Until the poof plays the cloud holds nothing to draw.
-        layer.enabled: ghostWindow.visible
+        layer.enabled: !Lite.enabled && ghostWindow.visible
         layer.effect: MultiEffect {
           blurEnabled: true
           blur: 0.6

@@ -131,7 +131,7 @@ Item {
 
     // Video frames are not fed through the image-only reveal stack. Switching
     // instantly also avoids decoding two full videos during a transition.
-    if (instant || Quickshell.env("QT_QUICK_BACKEND") === "software" || !displayedBackground || isVideo(path) || isVideo(displayedBackground)) {
+    if (instant || Lite.enabled || Quickshell.env("QT_QUICK_BACKEND") === "software" || !displayedBackground || isVideo(path) || isVideo(displayedBackground)) {
       oldBackground = ""
       incomingBackground = ""
       preparedBackground = ""
@@ -549,7 +549,7 @@ Item {
         id: revealMask
         anchors.fill: parent
         visible: false
-        layer.enabled: true
+        layer.enabled: !Lite.enabled
 
         readonly property real slant: -0.18
         readonly property real centerTop: width / 2 - slant * height / 2

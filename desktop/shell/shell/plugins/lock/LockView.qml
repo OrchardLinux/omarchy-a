@@ -72,7 +72,7 @@ Item {
   // A soft shadow in the theme's background under the clock, the slots and
   // the failure: readable on any wallpaper without darkening all of it. The
   // GPU draws it; software rendering goes without.
-  readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
+  readonly property bool drawShadows: !Lite.enabled && Quickshell.env("QT_QUICK_BACKEND") !== "software"
   // A soft dark shadow (the theme background at 80 %, about 8 px of blur,
   // 1 px down): text stays readable over busy parts of the wallpaper.
   component Shade: MultiEffect {
@@ -249,7 +249,7 @@ Item {
         // ------------------------------------------------------ clock
         Column {
           id: clockBlock
-          layer.enabled: root.gpu
+          layer.enabled: root.drawShadows
           layer.effect: Shade {}
           spacing: Style.space(6)
           // x, not an anchor: an anchor let go on rotation keeps its place.
@@ -415,7 +415,7 @@ Item {
           Grid {
             id: keypad
             visible: root.touchPin
-            layer.enabled: root.gpu
+            layer.enabled: root.drawShadows
             layer.effect: Shade {}
             columns: 3
             rowSpacing: root.pt("keyGap")
@@ -477,7 +477,7 @@ Item {
           visible: root.touchPin
           width: parent.width
           height: root.pt("slotRow")
-          layer.enabled: root.gpu
+          layer.enabled: root.drawShadows
           layer.effect: Shade {}
           Row {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -507,7 +507,7 @@ Item {
         Text {
           id: failureLine
           objectName: "lockFailure"
-          layer.enabled: root.gpu && text.length > 0
+          layer.enabled: root.drawShadows && text.length > 0
           layer.effect: Shade {}
           width: parent.width
           // Above the keys, the line is the gap to them: as wide as the one

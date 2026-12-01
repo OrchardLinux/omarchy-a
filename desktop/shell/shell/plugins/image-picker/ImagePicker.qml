@@ -779,7 +779,7 @@ Item {
               y: selected ? 0 : (root.expandedHeight - root.sliceHeight) / 2
               z: selected ? 100 : 50 - Math.min(Math.abs(relativeIndex), 40)
 
-              readonly property real skAbs: Math.abs(root.skewOffset)
+              readonly property real skAbs: Lite.enabled ? 0 : Math.abs(root.skewOffset)
               readonly property real topLeft: root.skewOffset >= 0 ? skAbs : 0
               readonly property real topRight: root.skewOffset >= 0 ? width : width - skAbs
               readonly property real bottomRight: root.skewOffset >= 0 ? width - skAbs : width
@@ -789,7 +789,7 @@ Item {
                 id: maskShape
                 anchors.fill: parent
                 visible: false
-                layer.enabled: true
+                layer.enabled: !Lite.enabled
 
                 Shape {
                   anchors.fill: parent
@@ -809,7 +809,8 @@ Item {
 
               Item {
                 anchors.fill: parent
-                layer.enabled: true
+                layer.enabled: !Lite.enabled
+                clip: Lite.enabled
                 layer.smooth: true
                 layer.effect: MultiEffect {
                   maskEnabled: true

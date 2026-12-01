@@ -329,7 +329,7 @@ BarWidget {
               x: root.fixedAtStart ? root.sectionExtent : 0
               anchors.verticalCenter: parent.verticalCenter
               spacing: root.trayItemGap
-              layer.enabled: true
+              layer.enabled: !Lite.enabled
 
               Repeater {
                 model: root.drawerItems
@@ -420,7 +420,7 @@ BarWidget {
               y: root.fixedAtStart ? root.sectionExtent : 0
               anchors.horizontalCenter: parent.horizontalCenter
               spacing: root.trayItemGap
-              layer.enabled: true
+              layer.enabled: !Lite.enabled
 
               Repeater {
                 model: root.drawerItems
@@ -838,7 +838,7 @@ BarWidget {
   component TrayIcon: Item {
     id: trayIconRoot
     required property var icon
-    readonly property bool symbolic: root.iconIsSymbolic(icon)
+    readonly property bool symbolic: !Lite.enabled && root.iconIsSymbolic(icon)
 
     Image {
       id: trayIconImage
