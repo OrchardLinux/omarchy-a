@@ -1028,8 +1028,8 @@ Item {
               anchors.fill: parent
               visible: card.iconUrl !== ""
               source: card.iconUrl
-              sourceSize.width: width * 2
-              sourceSize.height: height * 2
+              sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+              sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
               fillMode: Image.PreserveAspectFit
               asynchronous: true
             }

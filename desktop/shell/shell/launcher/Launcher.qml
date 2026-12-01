@@ -1060,7 +1060,8 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         height: panel.height
         visible: root.backdropReady
         source: root.backdropReady ? Util.fileUrl(root.backdropPath) : ""
-        asynchronous: false
+        sourceSize: Qt.size(root.backdropWidth, root.backdropHeight)
+        asynchronous: true
         cache: false
         smooth: false
       }
