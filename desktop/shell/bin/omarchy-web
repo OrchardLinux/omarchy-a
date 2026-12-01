@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""A single-page touch browser for Omarchy-A."""
+
+import os
+import sys
+from pathlib import Path
+from urllib.parse import quote_plus, urlsplit
+
+os.environ.setdefault("GDK_GL", "gles")
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import GLib, Gtk, WebKit2
+
+
+MOBILE_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
+    "Mobile/15E148 Safari/604.1"
+)
+
+
+def address_uri(text):
+    text = text.strip()
+    if not text:
+        return None
+    if text.startswith("/"):
+        return Path(text).as_uri()
+    if text.lower().startswith(("https://", "http://", "file://", "about:")):
+        return text
+    if not any(char.isspace() for char in text):
+        try:
+            address = urlsplit("//" + text)
+            host = address.hostname or ""
+            port = address.port  # Also validates a typed port.
+            if host and ("." in host or ":" in host or host == "localhost" or port is not None):
+                scheme = "http" if host in ("localhost", "127.0.0.1", "::1") else "https"
+                return f"{scheme}://{text}"
+        except ValueError:
+            pass
+    return "https://duckduckgo.com/?q=" + quote_plus(text)
+
+
+def make_view():
+    manager = WebKit2.WebsiteDataManager(
+        base_cache_directory=str(Path(GLib.get_user_cache_dir()) / "omarchy-web"),
+        base_data_directory=str(Path(GLib.get_user_data_dir()) / "omarchy-web"),
+    )
+    # WebKitGTK 2.26+ controls its own process model. Keep a single context and view.
+    context = WebKit2.WebContext.new_with_website_data_manager(manager)
+    context.set_cache_model(WebKit2.CacheModel.DOCUMENT_BROWSER)
+    view = WebKit2.WebView.new_with_context(context)
+    settings = view.get_settings()
+    settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
+    settings.set_enable_smooth_scrolling(False)
+    settings.set_enable_back_forward_navigation_gestures(True)
+    settings.set_enable_media(True)
+    settings.set_media_playback_allows_inline(True)
+    settings.set_user_agent(MOBILE_UA)
+    view.set_zoom_level(1.0)
+    return view
+
+
+def button(icon, label, action):
+    widget = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+    widget.set_relief(Gtk.ReliefStyle.NONE)
+    widget.set_size_request(44, 44)
+    widget.set_tooltip_text(label)
+    widget.get_accessible().set_name(label)
+    widget.connect("clicked", action)
+    return widget
+
+
+class Browser(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Web")
+        self.set_default_size(320, 400)
+        self.view = make_view()
+        self.address = Gtk.Entry()
+        self.address.set_width_chars(1)
+        self.address.set_max_width_chars(20)
+        self.address.set_placeholder_text("Search or enter address")
+        self.address.set_input_purpose(Gtk.InputPurpose.URL)
+        self.address.get_accessible().set_name("Address or search")
+        self.address.connect("activate", self.submit)
+
+        self.back = button("go-previous-symbolic", "Back", lambda *_: self.view.go_back())
+        self.forward = button("go-next-symbolic", "Forward", lambda *_: self.view.go_forward())
+        self.forward.set_no_show_all(True)
+        self.reload = button("view-refresh-symbolic", "Reload", self.reload_or_stop)
+
+        bar = Gtk.Box()
+        bar.pack_start(self.back, False, False, 0)
+        bar.pack_start(self.forward, False, False, 0)
+        bar.pack_start(self.address, True, True, 0)
+        bar.pack_start(self.reload, False, False, 0)
+
+        self.progress = Gtk.ProgressBar()
+        self.progress.set_no_show_all(True)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.pack_start(bar, False, False, 0)
+        body.pack_start(self.progress, False, False, 0)
+        body.pack_start(self.view, True, True, 0)
+        self.add(body)
+
+        self.view.connect("notify::uri", self.uri_changed)
+        self.view.connect("notify::title", self.title_changed)
+        self.view.connect("notify::is-loading", self.loading_changed)
+        self.view.connect("notify::estimated-load-progress", self.progress_changed)
+        self.view.get_back_forward_list().connect("changed", self.history_changed)
+        self.view.connect("create", self.open_here)
+        self.history_changed()
+
+    def submit(self, entry):
+        uri = address_uri(entry.get_text())
+        if uri:
+            self.view.grab_focus()
+            self.view.load_uri(uri)
+
+    def uri_changed(self, view, _property):
+        self.address.set_text(view.get_uri() or "")
+        self.address.set_position(0)
+
+    def title_changed(self, view, _property):
+        self.set_title(view.get_title() or "Web")
+
+    def history_changed(self, *_):
+        self.back.set_sensitive(self.view.can_go_back())
+        self.forward.set_visible(self.view.can_go_forward())
+
+    def loading_changed(self, view, _property):
+        loading = view.is_loading()
+        icon, label = ("process-stop-symbolic", "Stop") if loading else ("view-refresh-symbolic", "Reload")
+        self.reload.get_image().set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        self.reload.set_tooltip_text(label)
+        self.reload.get_accessible().set_name(label)
+        self.progress.set_visible(loading)
+
+    def progress_changed(self, view, _property):
+        self.progress.set_fraction(view.get_estimated_load_progress())
+
+    def reload_or_stop(self, _button):
+        if self.view.is_loading():
+            self.view.stop_loading()
+        else:
+            self.view.reload()
+
+    def open_here(self, view, action):
+        request = action.get_request()
+        # Only replay web links as browser-initiated requests.
+        if request.get_uri().lower().startswith(("https://", "http://")):
+            view.load_request(request)
+        return None
+
+
+def main():
+    GLib.set_prgname("omarchy-web")
+    GLib.set_application_name("Web")
+    window = Browser()
+    window.connect("destroy", Gtk.main_quit)
+    window.maximize()
+    window.show_all()
+    uri = address_uri(sys.argv[1]) if len(sys.argv) > 1 else None
+    if uri:
+        window.view.grab_focus()
+        window.view.load_uri(uri)
+    else:
+        window.address.grab_focus()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()
