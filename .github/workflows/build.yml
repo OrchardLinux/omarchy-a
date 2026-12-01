@@ -110,9 +110,11 @@ jobs:
           # orchard removes nightlies after 14 days, and the release links its files.
           if [[ -n "$RELEASE" && ( -z "$CHOSEN" || "$CHOSEN" == nightly ) ]]; then
             # With the job's token: the anonymous API is rate-limited on runners.
-            tag=$(gh api repos/OrchardLinux/orchard/releases/latest --jq .tag_name)
+            # GitHub's API fails now and then for a moment (HTTP 618): try again.
+            for try in 1 2 3 4; do tag=$(gh api repos/OrchardLinux/orchard/releases/latest --jq .tag_name) && break; sleep 5; done
+            [[ -n "$tag" ]] || { echo "orchard's latest release could not be read" >&2; exit 1; }
           elif [[ "$tag" == nightly ]]; then
-            tag=$(curl -fsSL --retry 3 https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
+            tag=$(curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
               python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
           fi
           echo "orchard $tag"
@@ -123,7 +125,7 @@ jobs:
       - id: packages
         run: |
           # Into a file first: a failed download must fail the step, not be hashed as nothing.
-          curl -fsSL --retry 3 -o orchard.db https://github.com/OrchardLinux/packages/releases/download/repo-aarch64/orchard.db
+          curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o orchard.db https://github.com/OrchardLinux/packages/releases/download/repo-aarch64/orchard.db
           index=$(sha256sum orchard.db | cut -d' ' -f1)
           echo "Orchard packages $index"
           echo "index=$index" >> "$GITHUB_OUTPUT"
@@ -434,9 +436,9 @@ jobs:
           installer="https://github.com/$GITHUB_REPOSITORY/releases/download/installer"
           tools=https://github.com/OrchardLinux/tools/releases/latest/download
           mkdir -p out/stamp
-          timeout 60 curl -fsSL --retry 3 -o out/stamp/stamp.py "$tools/stamp.py"
-          timeout 60 curl -fsSL --retry 3 -o out/stamp/install-template.sh "$tools/install-template.sh"
-          launcher=$(timeout 60 curl -fsSL --retry 3 "$installer/install.sh" | sed -n 's/^LAUNCHER_VERSION=//p')
+          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/stamp.py "$tools/stamp.py"
+          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/install-template.sh "$tools/install-template.sh"
+          launcher=$(timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 "$installer/install.sh" | sed -n 's/^LAUNCHER_VERSION=//p')
           [[ -n "$launcher" ]] || { echo "The installer release names no launcher version" >&2; exit 1; }
           python3 -I out/stamp/stamp.py --script-only --out out/publication --name 'Omarchy A' \
             --release "$installer" --launcher-version "$launcher" \
