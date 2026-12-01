@@ -1694,7 +1694,7 @@ Item {
   }
 
   Variants {
-    model: Quickshell.screens
+    model: root.barDragSource || root.barPoof ? Quickshell.screens : []
 
     delegate: Component {
       DragGhostPanel {
@@ -1707,7 +1707,7 @@ Item {
   }
 
   Variants {
-    model: Quickshell.screens
+    model: root.barMoveActive ? Quickshell.screens : []
 
     delegate: Component {
       BarMoveGhostPanel {
@@ -1901,10 +1901,14 @@ Item {
       }
     }
 
-    PopupWindow {
+    OnDemandLoader {
+      id: tooltipLoader
+      requested: root.tooltipShown && root.tooltipTarget !== null && root.tooltipText !== "" && root.targetBelongsToWindow(root.tooltipTarget, barWindow)
+      sourceComponent: barWindow.tooltipComponent
+    }
+    property Component tooltipComponent: PopupWindow {
       id: tooltipWindow
-
-      visible: root.tooltipShown && root.tooltipTarget !== null && root.tooltipText !== "" && root.targetBelongsToWindow(root.tooltipTarget, barWindow)
+      visible: tooltipLoader.requested
       color: "transparent"
       implicitWidth: Math.ceil(tooltipBubble.implicitWidth)
       implicitHeight: Math.ceil(tooltipBubble.implicitHeight)

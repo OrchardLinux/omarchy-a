@@ -36,8 +36,8 @@ Item {
   property int contentMargin: Style.spacing.panelPadding
   property int headerHeight: Math.max(Style.space(34), Style.font.title + Style.spacing.controlPaddingY * 2)
   property int contentSpacing: Style.spacing.md
-  property int cardWidth: Math.min(Style.space(400), panel.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(Style.space(500), panel.height - Style.gapsOut * 2)
+  property int cardWidth: !panel ? 0 : Math.min(Style.space(400), panel.width - Style.gapsOut * 2)
+  property int cardHeight: !panel ? 0 : Math.min(Style.space(500), panel.height - Style.gapsOut * 2)
 
   property int cellWidth: Math.max(Style.space(44), Style.font.display + Style.spacing.md)
   property int cellHeight: Math.max(Style.space(44), Style.font.display + Style.spacing.md)
@@ -158,9 +158,15 @@ Item {
     path: root.omarchyPath + "/shell/plugins/emojis/emojis.json"
     onLoaded: root.loadEmojis(text())
   }
-  OverlayWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var keyCatcher: panel ? panel.keyCatcher : null
+  readonly property var resultGrid: panel ? panel.resultGrid : null
+  OnDemandLoader { id: windowLoader; requested: root.opened; sourceComponent: root.windowComponent }
+  property Component windowComponent: OverlayWindow {
     id: panel
-    shown: root.opened
+    property alias keyCatcher: keyCatcher
+    property alias resultGrid: resultGrid
+    shown: !!windowLoader.item && root.opened
     WlrLayershell.namespace: "omarchy-emojis"
 
     Rectangle {
