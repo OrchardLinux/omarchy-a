@@ -25,6 +25,19 @@ class CIEfficiency(unittest.TestCase):
         # The release goes through the assembly, and every job before it must have succeeded.
         self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace, assets]', job(self.workflow, 'release'))
 
+    def test_a_release_moves_its_package_after_publishing_and_never_fails_for_it(self):
+        release = job(self.workflow, 'release')
+        self.assertIn('gh api repos/OrchardLinux/packages/dispatches -f event_type=source-updated', release)
+        self.assertIn('-f "client_payload[repo]=$GH_REPO" -f "client_payload[tag]=$TAG" ||', release)
+        self.assertIn("if: steps.publish.outputs.published == 'true'", release)
+        self.assertLess(release.index('gh release create'), release.index('secrets.ORCHARD_DISPATCH_TOKEN'))
+        self.assertNotIn('OMARCHY_A_DISPATCH_TOKEN', self.workflow)
+
+    def test_orchards_downloads_are_retried(self):
+        dependencies = (ROOT / 'ci/dependencies').read_text()
+        self.assertIn('--retry-all-errors', dependencies)
+        self.assertIn('HARDWARE_TAG=$(retry newest_nightly)', dependencies)
+
     def test_artwork_needs_a_mac_only_when_boot_changed(self):
         key = "key: boot-artwork-v1-${{ hashFiles('boot/**') }}"
         check, artwork = job(self.workflow, 'artwork-check'), job(self.workflow, 'artwork')

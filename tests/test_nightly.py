@@ -177,7 +177,8 @@ class Workflow(unittest.TestCase):
         self.assertIn('"$base/orchard-source.tar.gz"', dependencies)
         # Only the tests, which follow orchard main, and a build from a not yet published orchard run clone it.
         self.assertEqual(dependencies.count('git clone'), 1)
-        self.assertIn('elif [[ -n "${ORCHARD_REF:-}" || -n "${HARDWARE_ARTIFACT_DIR:-}" ]]; then\n  git clone', dependencies)
+        self.assertIn('elif [[ -n "${ORCHARD_REF:-}" || -n "${HARDWARE_ARTIFACT_DIR:-}" ]]; then\n'
+                      '  # git removes what a failed clone left, so a try starts clean.\n  retry git clone', dependencies)
         self.assertEqual(self.text.count('ORCHARD_REF'), 1)
         self.assertIn('ORCHARD_REF: main', self.job('test'))
 
