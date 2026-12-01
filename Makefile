@@ -5,16 +5,20 @@
 #   make WVKBD=<wvkbd 0.20 source> WTYPE=<wtype 0.4 source>
 #   make install DESTDIR=<root> OMARCHY=<upstream Omarchy at desktop/upstream.lock> DBUS_NEXT=<unpacked dbus-next 0.2.3 wheel>
 #
-# The only compiles are the on-screen keyboard (wvkbd with this repository's
-# patches) and the startup cursor helper (wtype); desktop/install-tree puts
-# every file in place.
+# desktop/install-tree installs these native binaries with their session entry points.
 
 BUILD ?= build
 CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype
+SESSION_SRC := $(wildcard desktop/session/*.c)
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-session-helper
+
+$(BUILD)/omarchy-session-helper: $(SESSION_SRC) desktop/session/session.h
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+		$(SESSION_SRC) $$($(PKG_CONFIG) --cflags --libs libsystemd) -lm $(LDFLAGS) -o $@
 
 $(BUILD)/wvkbd-mobintl:
 	@test -d "$(WVKBD)" || { echo 'Set WVKBD to the wvkbd v0.20 source' >&2; exit 1; }

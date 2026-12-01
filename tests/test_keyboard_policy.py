@@ -2,6 +2,7 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 import unittest
+from session_replay import replay
 
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / 'desktop/shell/bin/omarchy-keyboard'
@@ -34,23 +35,25 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.shown = False
         self.calls = []
 
-        def show():
-            self.shown = True
-            self.calls.append('show')
+        self.send = replay(self, 'keyboard')
 
-        def hide():
-            self.shown = False
-            self.calls.append('hide')
+    def event(self, line):
+        action, hardware = self.send(f'{self.clock()} {int(self.shown)} {line}').split()
+        self.hardware = bool(int(hardware))
+        if action != '-':
+            self.calls.append(action)
+            self.shown = action == 'show'
 
-        self.policy = load().Policy(show, hide, lambda: self.shown, now=self.clock)
+    def person(self, action):
+        self.event('person ' + action)
 
     def facts(self, *lines):
         for line in lines:
-            self.policy.fact(line)
+            self.event(line)
 
     def wait(self, seconds):
         self.clock.t += seconds
-        self.policy.tick()
+        self.event('tick')
 
     # Programs moving focus
 
@@ -73,20 +76,20 @@ class KeyboardPolicyTests(unittest.TestCase):
 
     def test_the_control_center_opening_over_a_typing_app_keeps_the_keyboard(self):
         self.facts('field on 2', 'press', TAP, 'show')   # typing in foot
-        self.policy.person('hold')                       # the control center takes the keyboard
+        self.person('hold')                       # the control center takes the keyboard
         self.facts('field off')
         self.wait(1)
         self.assertEqual(self.calls, ['show'])
-        self.policy.person('release')                    # closed: the app's field comes back
+        self.person('release')                    # closed: the app's field comes back
         self.facts('field on 2')
         self.wait(1)
         self.assertEqual(self.calls, ['show'])
 
     def test_closing_the_control_center_with_no_field_back_puts_it_away(self):
         self.facts('field on 2', 'press', TAP, 'show')
-        self.policy.person('hold')
+        self.person('hold')
         self.facts('field off')
-        self.policy.person('release')
+        self.person('release')
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide'])
 
@@ -125,7 +128,7 @@ class KeyboardPolicyTests(unittest.TestCase):
     def test_a_window_opened_to_read_after_a_tap_does_not_open_it(self):
         # About: the menu tap starts a terminal whose text input comes on at once.
         self.facts('press', TAP)
-        self.policy.person('quiet')
+        self.person('quiet')
         self.facts('field on 1')
         self.assertEqual(self.calls, [])
         # A tap in that window still opens it.
@@ -173,7 +176,7 @@ class KeyboardPolicyTests(unittest.TestCase):
     def test_a_tap_after_the_person_put_it_away_opens_it_again(self):
         # Qt is not told of the swipe; the field asks hide-then-show to be heard.
         self.facts('field on 2', 'press', 'show')
-        self.policy.person('hide')
+        self.person('hide')
         self.shown = False  # the swipe put it away
         self.calls.clear()
         self.wait(1)
@@ -217,7 +220,7 @@ class KeyboardPolicyTests(unittest.TestCase):
 
     def test_one_the_person_opened_stays_when_the_field_goes(self):
         self.facts('field on 2')
-        self.policy.person('show')
+        self.person('show')
         self.facts('field off')
         self.wait(1)
         self.facts('hide')
@@ -225,7 +228,7 @@ class KeyboardPolicyTests(unittest.TestCase):
 
     def test_one_the_person_put_away_stays_away_until_the_next_tap(self):
         self.facts('field on 2', 'press', 'show')
-        self.policy.person('hide')
+        self.person('hide')
         self.shown = False  # the swipe put it away
         self.wait(1)
         self.facts('show', 'field off', 'field on 2')
@@ -249,10 +252,10 @@ class KeyboardPolicyTests(unittest.TestCase):
 
     def test_opening_it_by_hand_ends_physical_typing(self):
         self.facts('keyboards 1', 'field on 2', 'key')
-        self.policy.person('show')
+        self.person('show')
         self.facts('press', 'show')
         self.assertEqual(self.calls, ['show'])
-        self.assertFalse(self.policy.hardware)
+        self.assertFalse(self.hardware)
 
     def test_no_physical_keyboard_left_ends_physical_typing(self):
         self.facts('keyboards 1', 'field on 2', 'key', 'keyboards 0', 'press', 'show')
