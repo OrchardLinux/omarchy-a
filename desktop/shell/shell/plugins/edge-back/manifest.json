@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.edge-back",
+  "name": "Edge swipe Back",
+  "version": "1.0.0",
+  "author": "Omarchy",
+  "description": "Swipe right from the left screen edge to press Escape: a way out of menus, dialogs and terminal apps without a keyboard.",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "EdgeBack.qml"
+  }
+}

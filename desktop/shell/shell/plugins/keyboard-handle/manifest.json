@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.keyboard-handle",
+  "name": "Keyboard handle",
+  "version": "1.0.0",
+  "author": "Omarchy",
+  "description": "A handle on top of the on-screen keyboard: pull it down or tap it to put the keyboard away.",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Handle.qml"
+  }
+}
