@@ -73,7 +73,7 @@ Panel {
   property var detectedLocationState: ({ name: "", latitude: null, longitude: null })
   property bool detectingLocation: false
   readonly property bool autoLocation: Model.isAutoLocation(configuredLocationState)
-  onAutoLocationChanged: if (autoLocation) detectLocation()
+  onAutoLocationChanged: if (autoLocation && (Startup.ready || opened)) detectLocation()
 
   // The query is the wttr.in path segment (coordinates when known, else the
   // encoded name); empty means wttr.in's own IP auto-detect, used only when
@@ -90,7 +90,7 @@ Panel {
     dailyForecastRetries = 0
     forecastProc.running = false
     dailyForecastProc.running = false
-    Qt.callLater(refresh)
+    if (Startup.ready || opened) Qt.callLater(refresh)
   }
 
   property FileView locationFile: FileView {
@@ -108,7 +108,7 @@ Panel {
   // state doesn't change locationQuery and so triggers no refetch.
   Timer {
     interval: 1500
-    running: true
+    running: Startup.ready
     onTriggered: locationFile.reload()
   }
 
@@ -506,12 +506,12 @@ Panel {
   // scheduled refresh. Restarting the timer fetches at once (triggeredOnStart)
   // and counts the next scheduled refresh from there.
   readonly property bool online: Networking.connectivity === NetworkConnectivity.Full
-  onOnlineChanged: if (online) refreshTimer.restart()
+  onOnlineChanged: if (online && Startup.ready) refreshTimer.restart()
 
   Timer {
     id: refreshTimer
     interval: root.refreshMinutes * 60 * 1000
-    running: true
+    running: Startup.ready
     repeat: true
     triggeredOnStart: true
     onTriggered: {
@@ -531,7 +531,7 @@ Panel {
     function edit(): void { root.openFromHotkey(); root.startEditingLocation() }
   }
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
     owner: root.barIdentity
@@ -709,7 +709,7 @@ Panel {
                 font.pixelSize: Style.font.bodySmall
 
                 RotationAnimator on rotation {
-                  running: root.savingLocation && !Style.reduceMotion
+                  running: root.savingLocation && Style.animateLoops
                   from: 0; to: 360
                   duration: Style.duration(800)
                   loops: Animation.Infinite

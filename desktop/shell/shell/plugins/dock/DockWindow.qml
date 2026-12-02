@@ -496,7 +496,7 @@ PanelWindow {
       y: window.iconInset
       width: window.iconSize
       height: window.iconSize
-      source: window.dock && appSlot.modelData ? window.dock.iconFor(appSlot.modelData) : ""
+      source: window.dock && appSlot.modelData ? window.dock.iconFor(appSlot.modelData, Math.round(width * window.devicePixelRatio)) : ""
       opacity: appSlot.launching ? appSlot.pulse : 1
       transform: Translate {
         x: window.vertical ? 0 : appSlot.displayedShift
@@ -511,7 +511,7 @@ PanelWindow {
     // With animations off it holds still rather than spinning through
     // zero-length steps.
     SequentialAnimation {
-      running: appSlot.launching && !Style.reduceMotion
+      running: appSlot.launching && Style.animateLoops
       loops: Animation.Infinite
       onRunningChanged: if (!running) appSlot.pulse = 1
 
@@ -543,24 +543,16 @@ PanelWindow {
     }
     Component.onCompleted: current.source = appIcon.source
 
-    Image {
+    AppIconImage {
       id: previous
       anchors.fill: parent
-      sourceSize: current.sourceSize
-      fillMode: Image.PreserveAspectFit
       asynchronous: true
-      smooth: true
-      mipmap: true
     }
 
-    Image {
+    AppIconImage {
       id: current
       anchors.fill: parent
-      sourceSize: Qt.size(window.iconSize * 2, window.iconSize * 2)
-      fillMode: Image.PreserveAspectFit
       asynchronous: true
-      smooth: true
-      mipmap: true
       onStatusChanged: appIcon.reveal()
     }
 

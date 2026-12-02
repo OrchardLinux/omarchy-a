@@ -472,7 +472,7 @@ Item {
                   font.pixelSize: Style.font.body
 
                   RotationAnimator on rotation {
-                    running: root.loadingOptions && !Style.reduceMotion
+                    running: root.loadingOptions && Style.animateLoops
                     from: 0; to: 360
                     duration: Style.duration(800)
                     loops: Animation.Infinite

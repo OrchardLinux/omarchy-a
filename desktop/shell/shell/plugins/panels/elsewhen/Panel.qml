@@ -724,7 +724,7 @@ Panel {
       spinPending = false; spinFallback.stop()
     }
   }
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   Process {
     id: probeProc
@@ -922,7 +922,7 @@ Panel {
   }
 
   Timer {
-    interval: 1000
+    interval: 60000 - (root.nowMs % 60000)
     running: root.opened
     repeat: true
     onTriggered: root.tick()
@@ -993,7 +993,7 @@ Panel {
     }
   }
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root
