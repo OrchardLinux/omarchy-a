@@ -1,0 +1,170 @@
+#!/bin/bash
+
+# omarchy:summary=Dictate into the focused text field with a speech-to-text provider
+# omarchy:args=[toggle|cancel]
+# omarchy:examples=omarchy-dictation | omarchy-dictation cancel
+
+# The on-screen keyboard's microphone key sends XF86Dictate, which labwc's
+# rc.xml binds to this. The first press records from the microphone; the
+# next one stops, sends the recording to the speech-to-text provider set up
+# in ~/.config/omarchy/dictation.conf (any OpenAI-compatible transcription
+# API, docs/dictation.md) and types the text where the cursor is, followed
+# by a space. While it records, the key shows a moving wave; nothing pops up
+# unless something fails. Local models (Voxtype, Whisper) are too heavy for
+# 1-2 GB boards, which is why the transcription is a provider's.
+#
+# dictation.conf, one key=value per line:
+#   url          the transcription endpoint (…/v1/audio/transcriptions)
+#   model        the provider's model name
+#   api_key      the key (keep the file private: chmod 600), or
+#   api_key_env  the name of an environment variable that holds it
+#   language     optional: an ISO-639-1 code, such as en
+# Nothing is recorded or sent before it exists.
+set -uo pipefail
+
+config=${OMARCHY_DICTATION_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/dictation.conf}
+state=${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-dictation
+# The keyboard draws the wave while this file exists (friendly-layout.py).
+recording=$state/recording
+recorder_pid=$state/recorder.pid
+wav=$state/recording.wav
+busy=$state/busy
+wtype=${OMARCHY_WTYPE:-/usr/libexec/omarchy-wtype}
+
+notify() {
+  omarchy-notification-send --app-name Dictation -g 󰍬 -u normal "$@" >/dev/null 2>&1 || true
+}
+
+redraw() {
+  omarchy-keyboard redraw >/dev/null 2>&1 || true
+}
+
+recorder_running() {
+  [[ -s $recorder_pid ]] && kill -0 "$(<"$recorder_pid")" 2>/dev/null
+}
+
+url="" model="" api_key="" api_key_env="" language=""
+load_config() {
+  [[ -r $config ]] || return 1
+  local key value
+  while IFS='=' read -r key value || [[ -n $key ]]; do
+    key=${key//[[:space:]]/}
+    [[ -z $key || $key == \#* ]] && continue
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    [[ $value == \"*\" ]] && value=${value:1:-1}
+    case $key in
+      url) url=$value ;;
+      model) model=$value ;;
+      api_key) api_key=$value ;;
+      api_key_env) api_key_env=$value ;;
+      language) language=$value ;;
+    esac
+  done < "$config"
+  if [[ -n $api_key_env ]]; then
+    [[ $api_key_env =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && api_key=${!api_key_env:-}
+  fi
+  [[ -n $url && -n $model ]]
+}
+
+start() {
+  if ! load_config; then
+    notify "Dictation is not set up" "Add a speech-to-text provider in ~/.config/omarchy/dictation.conf (docs/dictation.md)"
+    return 1
+  fi
+  # A key in the file is for this user's eyes only.
+  if grep -q '^[[:space:]]*api_key[[:space:]]*=' "$config" && [[ -n $(find "$config" -perm /077 2>/dev/null) ]]; then
+    notify "Dictation is not started" "dictation.conf holds a key and others can read it: chmod 600 $config"
+    return 1
+  fi
+  mkdir -p "$state"
+  rm -f "$wav"
+  pw-record --rate 16000 --channels 1 --format s16 "$wav" >/dev/null 2>&1 &
+  echo $! > "$recorder_pid"
+  sleep 0.2
+  if ! recorder_running; then
+    rm -f "$recorder_pid"
+    notify "Dictation could not record" "No microphone answered (pw-record)"
+    return 1
+  fi
+  touch "$recording"
+  redraw
+}
+
+stop_recorder() {
+  local pid
+  pid=$(<"$recorder_pid")
+  kill -INT "$pid" 2>/dev/null
+  rm -f "$recorder_pid" "$recording"
+  # The key goes back to normal at once; the text follows when it is ready.
+  redraw
+  for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.02; done
+  # pw-record finishes the file on either signal.
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "$pid" 2>/dev/null
+    for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.02; done
+  fi
+}
+
+transcribe() {
+  load_config || { notify "Dictation is not set up" "$config"; return 1; }
+  [[ -s $wav ]] || { notify "Dictation heard nothing" "The recording is empty"; return 1; }
+  # A-series microphones are quiet: even the level out before sending.
+  if command -v ffmpeg >/dev/null; then
+    ffmpeg -nostdin -loglevel error -y -i "$wav" -af "highpass=f=80,dynaudnorm=f=150:g=15" \
+      -ar 16000 -ac 1 "$wav.level.wav" && mv -f "$wav.level.wav" "$wav"
+  fi
+  local args=(--silent --show-error --fail-with-body --max-time 90
+              --form-string "model=$model" --form "file=@$wav;type=audio/wav")
+  [[ -n $language ]] && args+=(--form-string "language=$language")
+  local response status
+  # The key goes on curl's stdin, never on a command line.
+  if [[ -n $api_key ]]; then
+    local escaped=${api_key//\\/\\\\}
+    escaped=${escaped//\"/\\\"}
+    response=$(printf 'header = "Authorization: Bearer %s"\n' "$escaped" | curl --config - "${args[@]}" -- "$url")
+  else
+    response=$(curl "${args[@]}" -- "$url" < /dev/null)
+  fi
+  status=$?
+  rm -f "$wav"
+  if (( status != 0 )); then
+    local reason
+    reason=$(jq -r '.error.message? // .error? // .detail? // empty' <<<"$response" 2>/dev/null | head -c 200)
+    notify "Dictation failed" "${reason:-The provider did not answer (curl $status)}"
+    return 1
+  fi
+  local text
+  text=$(jq -r '.text // empty' <<<"$response" 2>/dev/null)
+  text=${text#"${text%%[![:space:]]*}"}
+  text=${text%"${text##*[![:space:]]}"}
+  [[ -n $text ]] || return 0
+  "$wtype" -- "$text "
+}
+
+case ${1:-toggle} in
+  toggle)
+    # A second press while the text is on its way does nothing.
+    [[ -e $busy ]] && exit 0
+    if recorder_running; then
+      mkdir -p "$state"
+      touch "$busy"
+      trap 'rm -f "$busy"' EXIT
+      stop_recorder
+      transcribe
+    else
+      start
+    fi
+    ;;
+  cancel)
+    if recorder_running; then
+      stop_recorder
+    fi
+    rm -f "$wav" "$recording"
+    redraw
+    ;;
+  *)
+    echo "Usage: omarchy-dictation [toggle|cancel]" >&2
+    exit 2
+    ;;
+esac

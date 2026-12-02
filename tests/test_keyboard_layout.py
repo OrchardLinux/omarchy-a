@@ -29,6 +29,29 @@ class LayoutPatch(unittest.TestCase):
                            stdin=(KEYBOARD / 'wvkbd-0.20-layout.patch').open(), check=True)
             self.assertEqual(subprocess.run(['diff', '-r', str(root / 'generated'), str(root / 'applied')]).returncode, 0)
 
+    def test_the_microphone_key_dictates(self):
+        # F24 is XF86Dictate in the latin keymap (labwc runs omarchy-dictation),
+        # every letters layout and the phone's short row have it, and the
+        # keyboard draws the wave while omarchy-dictation records.
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary) / 'tree'
+            shutil.copytree(SOURCE, tree)
+            subprocess.run(['patch', '-s', '--batch', '--fuzz=0', '-d', str(tree), '-p1'],
+                           stdin=(KEYBOARD / 'wvkbd-0.20.patch').open(), check=True)
+            subprocess.run([sys.executable, str(KEYBOARD / 'friendly-layout.py'), str(tree)], check=True)
+            keymap = (tree / 'keymap.mobintl.h').read_text()
+            first = keymap.index('"xkb_keymap {')
+            latin = keymap[first:keymap.index('"xkb_keymap {', first + 1)]
+            self.assertRegex(latin, r'key <FK24>\s*\{\s*\[\s*XF86Dictate\s*\]')
+            layout = (tree / 'layout.mobintl.h').read_text()
+            for name in ('keys_full', 'keys_landscape', 'keys_phone', 'keys_phone_num', 'keys_phone_sym'):
+                block = layout[layout.index('static struct key %s[] = {' % name):]
+                self.assertIn('KEY_F24', block[:block.index('\n};')], name)
+            main = (tree / 'main.c').read_text()
+            self.assertIn('dictation_draw(&keyboard);', main)
+            self.assertIn('sigaddset(&signal_mask, SIGRTMIN + 1);', main)
+            self.assertIn('omarchy-dictation/recording', (tree / 'keyboard.c').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()
