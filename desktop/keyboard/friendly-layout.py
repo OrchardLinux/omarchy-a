@@ -52,6 +52,9 @@ enter = key("Enter", "KEY_ENTER", 2.5, special=True)
 shift = mod("Shift", "Shift", 2)
 arrows = [key(label, "KEY_" + code, special=True)
           for label, code in [("←", "LEFT"), ("↓", "DOWN"), ("→", "RIGHT")]]
+# Dictation (omarchy-dictation): F24, which the latin keymap turns into
+# XF86Dictate (apply-dictation.py). A Nerd Font microphone.
+mic = key("", "KEY_F24", special=True)
 
 # One shared letter/digit pitch, with compact physical-style offsets.
 # Reuse the former Caps gutter for brackets, not an empty spacer. The extra
@@ -65,7 +68,7 @@ portrait = [
     letters("asdfghjkl") + symbols("'") + [enter],
     [shift] + letters("zxcvbnm") + symbols(",./`") + [key("↑", "KEY_UP", 1.25, special=True)],
     [action("Fn", "NextLayer"), mod("Ctrl", "Ctrl"), mod("Alt", "Alt"), mod("Super", "Super"),
-     key("space", "KEY_SPACE", 7.25)] + arrows,
+     key("space", "KEY_SPACE", 6.25), mic] + arrows,
 ]
 
 landscape = [
@@ -77,7 +80,7 @@ landscape = [
     [mod("Shift", "Shift", 2.25)] + letters("zxcvbnm") + symbols(",./") +
     [key("↑", "KEY_UP", special=True), mod("Shift", "Shift", 1.75)],
     [esc, action("Fn", "NextLayer"), mod("Ctrl", "Ctrl", 1.25), mod("Super", "Super", 1.25),
-     mod("Alt", "Alt", 1.25), key("space", "KEY_SPACE", 6)] + arrows,
+     mod("Alt", "Alt", 1.25), key("space", "KEY_SPACE", 5), mic] + arrows,
 ]
 
 
@@ -131,11 +134,15 @@ def go(label, target, width):
     return key(label, "0", width, kind="Layout", special=True, target=target)
 
 
-phone_tools = [key(label, "KEY_" + code, 1.25, special=True) for label, code in
+# Nine keys share the short row; the microphone ends it, as the bottom row
+# has no room left beside the space bar.
+TOOL = PHONE_WIDTH / 9
+phone_tools = [key(label, "KEY_" + code, TOOL, special=True) for label, code in
                [("Esc", "ESC"), ("Tab", "TAB")]] + \
-    [mod("Ctrl", "Ctrl", 1.25), mod("Alt", "Alt", 1.25)] + \
-    [key(label, "KEY_" + code, 1.25, special=True) for label, code in
-     [("←", "LEFT"), ("↓", "DOWN"), ("↑", "UP"), ("→", "RIGHT")]]
+    [mod("Ctrl", "Ctrl", TOOL), mod("Alt", "Alt", TOOL)] + \
+    [key(label, "KEY_" + code, TOOL, special=True) for label, code in
+     [("←", "LEFT"), ("↓", "DOWN"), ("↑", "UP"), ("→", "RIGHT")]] + \
+    [key("", "KEY_F24", TOOL, special=True)]
 phone_backspace = key("⌫", "KEY_BACKSPACE", 1.5, special=True)
 phone_enter = key("Enter", "KEY_ENTER", 2, special=True)
 pad = key("", "0", .5, kind="Pad")
@@ -206,7 +213,7 @@ def validate():
         assert {"KEY_ESC", "KEY_TAB", "KEY_SPACE", "KEY_BACKSPACE", "KEY_ENTER",
                 "KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_MINUS", "KEY_EQUAL",
                 "KEY_GRAVE", "KEY_LEFTBRACE", "KEY_RIGHTBRACE", "KEY_SEMICOLON", "KEY_APOSTROPHE",
-                "KEY_BACKSLASH", "KEY_COMMA", "KEY_DOT", "KEY_SLASH",
+                "KEY_BACKSLASH", "KEY_COMMA", "KEY_DOT", "KEY_SLASH", "KEY_F24",
                 "Ctrl", "Alt", "Super", "Shift"} <= codes
 
 
@@ -223,6 +230,8 @@ def validate_phone():
     assert {"KEY_" + c.upper() for c in "abcdefghijklmnopqrstuvwxyz0123456789"} <= codes
     assert {"KEY_ESC", "KEY_TAB", "Ctrl", "Alt", "Super", "Shift", "KEY_BACKSPACE", "KEY_ENTER",
             "KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT"} <= codes
+    # Dictation is on every phone layer, in the short row.
+    assert "KEY_F24" in {k[4] for k in phone_tools}
 
 
 def render(name, rows):
@@ -364,6 +373,11 @@ def apply(source):
     shift_patch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(shift_patch)
     shift_patch.apply(source)
+    # The microphone key's keysym and recording wave.
+    spec = importlib.util.spec_from_file_location("orchard_dictation_patch", Path(__file__).with_name("apply-dictation.py"))
+    dictation_patch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dictation_patch)
+    dictation_patch.apply(source)
 
 
 if __name__ == "__main__":

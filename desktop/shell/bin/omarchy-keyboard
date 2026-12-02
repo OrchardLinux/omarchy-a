@@ -320,6 +320,11 @@ def main(mode):
         tell_policy(mode)
     elif mode == "listen":
         listen()
+    elif mode == "redraw":
+        # omarchy-dictation started or stopped recording: the microphone key's
+        # wave (desktop/keyboard/apply-dictation.py) follows.
+        if pid := live_pid():
+            os.kill(pid, signal.SIGRTMIN + 1)
     elif mode == "restart":
         if pid := live_pid():
             os.kill(pid, signal.SIGTERM)
@@ -333,7 +338,7 @@ def main(mode):
     elif mode == "run":
         run()
     else:
-        raise SystemExit("Usage: omarchy-keyboard [show|hide|toggle|quiet|hold|release|listen|restart|run]")
+        raise SystemExit("Usage: omarchy-keyboard [show|hide|toggle|quiet|hold|release|listen|redraw|restart|run]")
 
 
 if __name__ == "__main__":

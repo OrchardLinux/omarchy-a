@@ -48,6 +48,7 @@ var COMMANDS = [
   [/omarchy\.menu .*"system"/, "shell", "shortcuts.systemMenu"],
   [/omarchy\.menu .*"root"/, "shell", "shortcuts.menu"],
   [/omarchy-toggle-bar\b/, "shell", "shortcuts.bar"],
+  [/omarchy-dictation\b/, "shell", "shortcuts.dictation"],
   [/\bfoot\b|omarchy-launch-terminal/, "apps", "shortcuts.terminal"],
   [/\bfirefox\b|omarchy-launch-browser/, "apps", "shortcuts.browser"],
   [/omactivity|\bbtop\b/, "apps", "shortcuts.activity"],
@@ -129,7 +130,8 @@ var KEYS = {
   Super_L: "Super", Super_R: "Super", Return: "Return", space: "Space", Escape: "Esc",
   Tab: "Tab", slash: "/", Print: "Print", Up: "↑", Down: "↓", Left: "←", Right: "→",
   XF86AudioRaiseVolume: "Volume Up", XF86AudioLowerVolume: "Volume Down", XF86AudioMute: "Mute",
-  XF86MonBrightnessUp: "Brightness Up", XF86MonBrightnessDown: "Brightness Down", XF86HomePage: "Home"
+  XF86MonBrightnessUp: "Brightness Up", XF86MonBrightnessDown: "Brightness Down", XF86HomePage: "Home",
+  XF86Dictate: "Dictation"
 }
 function keyLabel(key) {
   var parts = String(key).split("-")

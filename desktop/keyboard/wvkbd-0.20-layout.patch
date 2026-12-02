@@ -29,7 +29,85 @@ diff -ruN a/config.mobintl.h b/config.mobintl.h
 diff -ruN a/keyboard.c b/keyboard.c
 --- a/keyboard.c
 +++ b/keyboard.c
-@@ -70,7 +70,7 @@
+@@ -20,6 +20,77 @@
+ #endif
+ #include KEYMAP
+ 
++/* Orchard: the microphone key's wave while omarchy-dictation records. */
++#include <math.h>
++#include <time.h>
++#include <unistd.h>
++
++bool
++dictation_recording(void)
++{
++    static char path[512];
++    if (!path[0]) {
++        const char *run = getenv("XDG_RUNTIME_DIR");
++        snprintf(path, sizeof(path), "%s/omarchy-dictation/recording", run ? run : "/tmp");
++    }
++    return access(path, F_OK) == 0;
++}
++
++void
++dictation_draw(struct kbd *kb)
++{
++    if (!kb->layout || !kb->surf)
++        return;
++    struct key *k = kb->layout->keys;
++    while (k->type != Last && !(k->type == Code && k->code == KEY_F24))
++        k++;
++    if (k->type == Last || k->w < 8 || k->h < 8)
++        return;
++    struct clr_scheme *scheme = &kb->schemes[k->scheme];
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    double t = ts.tv_sec % 100000 + ts.tv_nsec / 1e9;
++    /* The key as it always looks, then the wave inside it. */
++    draw_inset(kb->surf, k->x, k->y, k->w, k->h, KBD_KEY_BORDER, scheme->fg, scheme->rounding);
++    /* Fractional coordinates in the already scaled context, anti-aliased:
++     * whole logical pixels made the bars jump 2-4 device pixels at a time. */
++    const int bars = 5;
++    double s = kb->surf->scale > 0 ? kb->surf->scale : 1.0;
++    double icon_w = k->w * 0.46, gap_ratio = 0.85;
++    double bw = round(icon_w / (bars + (bars - 1) * gap_ratio) * s) / s;
++    if (bw < 2.0 / s)
++        bw = 2.0 / s;
++    double gap = round(bw * gap_ratio * s) / s;
++    double maxh = k->h * 0.40;
++    double x0 = round((k->x + (k->w - (bars * bw + (bars - 1) * gap)) / 2.0) * s) / s;
++    double cy = round((k->y + k->h / 2.0) * s) / s;
++    cairo_t *cr = kb->surf->back_buffer->cairo;
++    cairo_save(cr);
++    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
++    cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
++    Color c = scheme->high;
++    cairo_set_source_rgba(cr, c.bgra[2] / 255.0, c.bgra[1] / 255.0, c.bgra[0] / 255.0, c.bgra[3] / 255.0);
++    double r = bw / 2.0;
++    for (int i = 0; i < bars; i++) {
++        double mid = (bars - 1) / 2.0;
++        double shape = 1.0 - 0.45 * fabs(i - mid) / mid;
++        double wave = 0.5 + 0.5 * sin(t * 6.0 - i * 0.95);
++        double drift = 0.5 + 0.5 * sin(t * 2.3 + i * 1.9);
++        double level = shape * (0.28 + 0.72 * (0.7 * wave + 0.3 * drift));
++        double h = maxh * level;
++        if (h < bw)
++            h = bw;
++        /* A pill centred on a fixed line: both ends move together. */
++        double x = x0 + i * (bw + gap), top = cy - h / 2.0, bottom = cy + h / 2.0;
++        cairo_new_sub_path(cr);
++        cairo_arc(cr, x + r, top + r, r, M_PI, 2 * M_PI);
++        cairo_arc(cr, x + r, bottom - r, r, 0, M_PI);
++        cairo_close_path(cr);
++    }
++    cairo_fill(cr);
++    cairo_restore(cr);
++}
++
+ void
+ kbd_switch_layout(struct kbd *kb, struct layout *l, size_t layer_index)
+ {
+@@ -70,7 +141,7 @@
              }
              layer_index = layercount - 1;
          }
@@ -38,7 +116,7 @@ diff -ruN a/keyboard.c b/keyboard.c
              kb->mods ^= Shift;
      } else {
          // normal behaviour: switch to the next layout in the layer sequence
-@@ -207,14 +207,18 @@
+@@ -207,14 +278,18 @@
      uint32_t x = 0, y = 0;
      uint8_t rows = kbd_get_rows(l);
  
@@ -59,7 +137,7 @@ diff -ruN a/keyboard.c b/keyboard.c
              x = 0;
              rowwidth = 0.0;
              rowlength = kbd_get_row_length(k + 1);
-@@ -229,7 +233,7 @@
+@@ -229,7 +304,7 @@
                  x++;
              }
          }
@@ -68,7 +146,7 @@ diff -ruN a/keyboard.c b/keyboard.c
          k++;
      }
  }
-@@ -406,6 +410,9 @@
+@@ -406,6 +481,9 @@
  void
  kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
  {
@@ -78,7 +156,7 @@ diff -ruN a/keyboard.c b/keyboard.c
      if ((kb->compose == 1) && (k->type != Compose) && (k->type != Mod)) {
          if ((k->type == NextLayer) || (k->type == BackLayer) ||
              ((k->type == Code) && (k->code == KEY_SPACE))) {
-@@ -461,6 +468,19 @@
+@@ -461,6 +539,19 @@
          }
          break;
      case Mod:
@@ -98,7 +176,7 @@ diff -ruN a/keyboard.c b/keyboard.c
          kb->mods ^= k->code;
          if (kb->mods & k->code) {
              if (kb->debug)
-@@ -631,6 +651,8 @@
+@@ -631,6 +722,8 @@
  {
      const char *label = ((kb->mods & Shift)||((kb->mods & CapsLock) && 
          strlen(k->label) == 1 && isalpha(k->label[0]))) ? k->shift_label : k->label;
@@ -107,7 +185,7 @@ diff -ruN a/keyboard.c b/keyboard.c
      if (kb->debug)
          fprintf(stderr, "Draw key +%d+%d %dx%d -> %s\n", k->x, k->y, k->w, k->h,
                  label);
-@@ -702,6 +724,7 @@
+@@ -702,6 +795,7 @@
              continue;
          }
          if ((next_key->type == Mod && kb->mods & next_key->code) ||
@@ -142,6 +220,17 @@ diff -ruN a/keyboard.h b/keyboard.h
  	uint8_t compose;
  	struct key *last_press;
  	struct key *last_swipe;
+diff -ruN a/keymap.mobintl.h b/keymap.mobintl.h
+--- a/keymap.mobintl.h
++++ b/keymap.mobintl.h
+@@ -1415,6 +1415,7 @@
+         key <FK21>               {	[ XF86TouchpadToggle ] };\
+         key <FK22>               {	[  XF86TouchpadOn ] };\
+         key <FK23>               {	[ XF86TouchpadOff ] };\
++        key <FK24>               {	[     XF86Dictate ] };\
+         key <MDSW>               {	[     Mode_switch ] };\
+         key <ALT>                {	[        NoSymbol,           Alt_L ] };\
+         key <META>               {	[        NoSymbol,          Meta_L ] };\
 diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 --- a/layout.mobintl.h
 +++ b/layout.mobintl.h
@@ -183,7 +272,7 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
    [ComposeA] = {keys_compose_a, "latin"},
    [ComposeE] = {keys_compose_e, "latin"},
    [ComposeY] = {keys_compose_y, "latin"},
-@@ -173,75 +179,72 @@
+@@ -173,75 +179,73 @@
   * - layout: layout to switch to when key is pressed
   */
  static struct key keys_full[] = {
@@ -317,7 +406,8 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 +  {"Ctrl", "Ctrl", 1, Mod, Ctrl, .scheme = 1},
 +  {"Alt", "Alt", 1, Mod, Alt, .scheme = 1},
 +  {"", "", 1, Mod, Super, .scheme = 2},
-+  {"space", "space", 7.25, Code, KEY_SPACE, .scheme = 3},
++  {"space", "space", 6.25, Code, KEY_SPACE, .scheme = 3},
++  {"", "", 1, Code, KEY_F24, .scheme = 1},
 +  {"←", "←", 1, Code, KEY_LEFT, .scheme = 4},
 +  {"↓", "↓", 1, Code, KEY_DOWN, .scheme = 4},
 +  {"→", "→", 1, Code, KEY_RIGHT, .scheme = 4},
@@ -325,7 +415,7 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
  };
  
  static struct key keys_full_wide[] = {
-@@ -319,62 +322,58 @@
+@@ -319,62 +323,58 @@
  };
  
  static struct key keys_special[] = {
@@ -440,7 +530,7 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
  };
  
  static struct key keys_specialpad[] = {
-@@ -1102,122 +1101,279 @@
+@@ -1102,122 +1102,283 @@
  };
  
  static struct key keys_landscape[] = {
@@ -563,7 +653,8 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 +  {"Ctrl", "Ctrl", 1.25, Mod, Ctrl, .scheme = 1},
 +  {"", "", 1.25, Mod, Super, .scheme = 2},
 +  {"Alt", "Alt", 1.25, Mod, Alt, .scheme = 1},
-+  {"space", "space", 6, Code, KEY_SPACE, .scheme = 3},
++  {"space", "space", 5, Code, KEY_SPACE, .scheme = 3},
++  {"", "", 1, Code, KEY_F24, .scheme = 1},
 +  {"←", "←", 1, Code, KEY_LEFT, .scheme = 4},
 +  {"↓", "↓", 1, Code, KEY_DOWN, .scheme = 4},
 +  {"→", "→", 1, Code, KEY_RIGHT, .scheme = 4},
@@ -671,14 +762,15 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 +};
 +
 +static struct key keys_phone[] = {
-+  {"Esc", "Esc", 1.25, Code, KEY_ESC, .scheme = 1},
-+  {"Tab", "Tab", 1.25, Code, KEY_TAB, .scheme = 1},
-+  {"Ctrl", "Ctrl", 1.25, Mod, Ctrl, .scheme = 1},
-+  {"Alt", "Alt", 1.25, Mod, Alt, .scheme = 1},
-+  {"←", "←", 1.25, Code, KEY_LEFT, .scheme = 4},
-+  {"↓", "↓", 1.25, Code, KEY_DOWN, .scheme = 4},
-+  {"↑", "↑", 1.25, Code, KEY_UP, .scheme = 4},
-+  {"→", "→", 1.25, Code, KEY_RIGHT, .scheme = 4},
++  {"Esc", "Esc", 1.1111111111111112, Code, KEY_ESC, .scheme = 1},
++  {"Tab", "Tab", 1.1111111111111112, Code, KEY_TAB, .scheme = 1},
++  {"Ctrl", "Ctrl", 1.1111111111111112, Mod, Ctrl, .scheme = 1},
++  {"Alt", "Alt", 1.1111111111111112, Mod, Alt, .scheme = 1},
++  {"←", "←", 1.1111111111111112, Code, KEY_LEFT, .scheme = 4},
++  {"↓", "↓", 1.1111111111111112, Code, KEY_DOWN, .scheme = 4},
++  {"↑", "↑", 1.1111111111111112, Code, KEY_UP, .scheme = 4},
++  {"→", "→", 1.1111111111111112, Code, KEY_RIGHT, .scheme = 4},
++  {"", "", 1.1111111111111112, Code, KEY_F24, .scheme = 1},
 +  {"", "", 0, EndRow},
 +  {"q", "Q", 1, Code, KEY_Q},
 +  {"w", "W", 1, Code, KEY_W},
@@ -731,14 +823,15 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 -  {"AGr", "AGr", 1.0, Mod, AltGr, .scheme = 1},
 -  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
 +static struct key keys_phone_num[] = {
-+  {"Esc", "Esc", 1.25, Code, KEY_ESC, .scheme = 1},
-+  {"Tab", "Tab", 1.25, Code, KEY_TAB, .scheme = 1},
-+  {"Ctrl", "Ctrl", 1.25, Mod, Ctrl, .scheme = 1},
-+  {"Alt", "Alt", 1.25, Mod, Alt, .scheme = 1},
-+  {"←", "←", 1.25, Code, KEY_LEFT, .scheme = 4},
-+  {"↓", "↓", 1.25, Code, KEY_DOWN, .scheme = 4},
-+  {"↑", "↑", 1.25, Code, KEY_UP, .scheme = 4},
-+  {"→", "→", 1.25, Code, KEY_RIGHT, .scheme = 4},
++  {"Esc", "Esc", 1.1111111111111112, Code, KEY_ESC, .scheme = 1},
++  {"Tab", "Tab", 1.1111111111111112, Code, KEY_TAB, .scheme = 1},
++  {"Ctrl", "Ctrl", 1.1111111111111112, Mod, Ctrl, .scheme = 1},
++  {"Alt", "Alt", 1.1111111111111112, Mod, Alt, .scheme = 1},
++  {"←", "←", 1.1111111111111112, Code, KEY_LEFT, .scheme = 4},
++  {"↓", "↓", 1.1111111111111112, Code, KEY_DOWN, .scheme = 4},
++  {"↑", "↑", 1.1111111111111112, Code, KEY_UP, .scheme = 4},
++  {"→", "→", 1.1111111111111112, Code, KEY_RIGHT, .scheme = 4},
++  {"", "", 1.1111111111111112, Code, KEY_F24, .scheme = 1},
 +  {"", "", 0, EndRow},
 +  {"1", "1", 1, Code, KEY_1},
 +  {"2", "2", 1, Code, KEY_2},
@@ -782,14 +875,15 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 -  /* end of layout */
 -  {"", "", 0.0, Last},
 +static struct key keys_phone_sym[] = {
-+  {"Esc", "Esc", 1.25, Code, KEY_ESC, .scheme = 1},
-+  {"Tab", "Tab", 1.25, Code, KEY_TAB, .scheme = 1},
-+  {"Ctrl", "Ctrl", 1.25, Mod, Ctrl, .scheme = 1},
-+  {"Alt", "Alt", 1.25, Mod, Alt, .scheme = 1},
-+  {"←", "←", 1.25, Code, KEY_LEFT, .scheme = 4},
-+  {"↓", "↓", 1.25, Code, KEY_DOWN, .scheme = 4},
-+  {"↑", "↑", 1.25, Code, KEY_UP, .scheme = 4},
-+  {"→", "→", 1.25, Code, KEY_RIGHT, .scheme = 4},
++  {"Esc", "Esc", 1.1111111111111112, Code, KEY_ESC, .scheme = 1},
++  {"Tab", "Tab", 1.1111111111111112, Code, KEY_TAB, .scheme = 1},
++  {"Ctrl", "Ctrl", 1.1111111111111112, Mod, Ctrl, .scheme = 1},
++  {"Alt", "Alt", 1.1111111111111112, Mod, Alt, .scheme = 1},
++  {"←", "←", 1.1111111111111112, Code, KEY_LEFT, .scheme = 4},
++  {"↓", "↓", 1.1111111111111112, Code, KEY_DOWN, .scheme = 4},
++  {"↑", "↑", 1.1111111111111112, Code, KEY_UP, .scheme = 4},
++  {"→", "→", 1.1111111111111112, Code, KEY_RIGHT, .scheme = 4},
++  {"", "", 1.1111111111111112, Code, KEY_F24, .scheme = 1},
 +  {"", "", 0, EndRow},
 +  {"[", "[", 1, Code, KEY_LEFTBRACE},
 +  {"]", "]", 1, Code, KEY_RIGHTBRACE},
@@ -834,7 +928,16 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 diff -ruN a/main.c b/main.c
 --- a/main.c
 +++ b/main.c
-@@ -1407,6 +1407,14 @@
+@@ -71,6 +71,8 @@
+ static int cur_x = -1, cur_y = -1;
+ static bool cur_press = false;
+ static struct kbd keyboard;
++bool dictation_recording(void);
++void dictation_draw(struct kbd *kb);
+ static uint32_t height, normal_height, landscape_height;
+ static int rounding = DEFAULT_ROUNDING;
+ static bool hidden = false;
+@@ -1407,6 +1409,14 @@
          zwp_input_method_v2_add_listener(input_method, &input_method_listener, NULL);
      }
  
@@ -849,6 +952,38 @@ diff -ruN a/main.c b/main.c
      for (i = 0; i < countof(schemes); i++) {
          schemes[i].font_description =
              pango_font_description_from_string(schemes[i].font);
+@@ -1431,6 +1441,7 @@
+     sigaddset(&signal_mask, SIGUSR1);
+     sigaddset(&signal_mask, SIGUSR2);
+     sigaddset(&signal_mask, SIGRTMIN);
++    sigaddset(&signal_mask, SIGRTMIN + 1);
+     sigaddset(&signal_mask, SIGPIPE);
+     if (sigprocmask(SIG_BLOCK, &signal_mask, NULL) == -1) {
+         die("Failed to disable handled signals: %d\n", errno);
+@@ -1443,8 +1454,11 @@
+ 
+     while (run_display) {
+         wl_display_flush(display);
+-        poll(fds, 2, (animating || pending_source != DRAG_NONE) ? 16 : -1);
++        bool dictating = !hidden && dictation_recording();
++        poll(fds, 2, (animating || pending_source != DRAG_NONE || dictating) ? 16 : -1);
+         animation_tick();
++        if (!hidden && dictation_recording())
++            dictation_draw(&keyboard);
+         if (pending_source != DRAG_NONE && monotonic_ms() - pending_started >= 300)
+             pending_commit();
+ 
+@@ -1466,6 +1480,10 @@
+                 request_hide();
+             else if (si.ssi_signo == SIGUSR2)
+                 show();
++            else if (si.ssi_signo == SIGRTMIN + 1) {
++                if (!hidden && keyboard.layout)
++                    kbd_draw_layout(&keyboard);
++            }
+             else if (si.ssi_signo == SIGRTMIN)
+                 toggle_visibility();
+             else if (si.ssi_signo == SIGPIPE)
 diff -ruN a/orchard-shift.h b/orchard-shift.h
 --- a/orchard-shift.h
 +++ b/orchard-shift.h

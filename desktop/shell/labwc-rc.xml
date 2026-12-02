@@ -187,6 +187,11 @@
     <keybind key="W-S-space">
       <action name="Execute" command="omarchy-toggle-bar" />
     </keybind>
+    <!-- Dictation: the on-screen keyboard's microphone key (or a keyboard's
+         dictation key) records, then types what was said (docs/dictation.md). -->
+    <keybind key="XF86Dictate">
+      <action name="Execute" command="omarchy-dictation" />
+    </keybind>
   </keyboard>
   <!-- The bottom-edge swipe: over the notification center or the control
        center their own drag, which follows the finger (labwc/0009 takes a
