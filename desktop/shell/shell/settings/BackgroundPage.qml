@@ -91,8 +91,8 @@ Item {
             anchors.fill: parent
             anchors.margins: parent.border.width
             visible: !tile.modelData.video
-            source: tile.modelData.video ? "" : Util.fileUrl(tile.modelData.path)
-            sourceSize.width: Math.round(page.cell * 1.5)
+            source: width <= 0 || height <= 0 || tile.modelData.video ? "" : Util.fileUrl(tile.modelData.path)
+            sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: false

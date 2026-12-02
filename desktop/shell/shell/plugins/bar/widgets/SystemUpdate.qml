@@ -56,11 +56,11 @@ BarWidget {
   // Recheck as soon as NetworkManager reports full internet connectivity, so a
   // check that ran before Wi-Fi came up doesn't hide the icon for six hours.
   readonly property bool online: Networking.connectivity === NetworkConnectivity.Full
-  onOnlineChanged: if (online) root.refresh()
+  onOnlineChanged: if (online && Startup.ready) root.refresh()
 
   Timer {
     interval: 21600000
-    running: true
+    running: Startup.ready
     repeat: true
     triggeredOnStart: true
     onTriggered: root.refresh()

@@ -185,7 +185,7 @@ Item {
     id: refreshTimer
     interval: root.refreshIntervalSec * 1000
     repeat: true
-    running: true
+    running: Startup.ready
     triggeredOnStart: true
     onTriggered: root.refresh()
   }
@@ -199,7 +199,7 @@ Item {
     property int ticks: 0
     interval: 2000
     repeat: true
-    running: true
+    running: Startup.ready
     onTriggered: {
       ticks += 1
       if (root.running || ticks >= 15) startupRamp.running = false

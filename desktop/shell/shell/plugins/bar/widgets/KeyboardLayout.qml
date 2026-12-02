@@ -109,7 +109,7 @@ BarWidget {
     refreshTimer.restart()
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   Connections {
     target: Hyprland

@@ -22,7 +22,7 @@ Item {
 
   FileView {
     id: localModelFile
-    path: root.home + "/.local/state/omarchy/agent-local/status.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/status.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -40,7 +40,7 @@ Item {
 
   FileView {
     id: localRecipesFile
-    path: root.home + "/.local/state/omarchy/agent-local/list.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/list.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -83,7 +83,7 @@ Item {
 
   FileView {
     id: networkFile
-    path: root.home + "/.local/state/omarchy/agent-local/network.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/network.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -97,7 +97,7 @@ Item {
 
   FileView {
     id: clientsFile
-    path: root.home + "/.local/state/omarchy/agent-local/clients.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/clients.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -452,9 +452,11 @@ Item {
     else limitsRetry.stop()
   }
 
-  Component.onCompleted: {
-    rescanAgents()
-    if (syncConfigured()) scheduleSync()
+  AfterStartup {
+    onTriggered: {
+      root.rescanAgents()
+      if (root.syncConfigured()) root.scheduleSync()
+    }
   }
 
   // -------------------------------------------------------------- refresh
@@ -484,7 +486,7 @@ Item {
 
   Timer {
     interval: root.nearLimit ? Math.min(180, root.refreshIntervalSec) * 1000 : root.refreshIntervalSec * 1000
-    running: true
+    running: Startup.ready
     repeat: true
     triggeredOnStart: true
     onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")
@@ -660,7 +662,7 @@ Item {
 
   FileView {
     id: orderFile
-    path: root.orderPath
+    path: Startup.ready ? root.orderPath : ""
     watchChanges: true
     atomicWrites: true
     printErrors: false
@@ -840,7 +842,7 @@ Item {
 
   FileView {
     id: syncSnapshotFile
-    path: root.syncSnapshotPath
+    path: Startup.ready ? root.syncSnapshotPath : ""
     watchChanges: false
     atomicWrites: true
     printErrors: false
@@ -848,7 +850,7 @@ Item {
 
   FileView {
     id: hostnameFile
-    path: "/etc/hostname"
+    path: Startup.ready ? "/etc/hostname" : ""
     watchChanges: false
     printErrors: false
     onLoaded: root.detectedHostname = String(text() || "").trim()
@@ -881,6 +883,7 @@ Item {
   }
 
   function scheduleSync() {
+    if (!Startup.ready) return
     if (!syncConfigured()) return
     syncDebounce.restart()
   }
