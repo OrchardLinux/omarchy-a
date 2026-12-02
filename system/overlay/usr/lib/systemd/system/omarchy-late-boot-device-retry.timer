@@ -1,0 +1,10 @@
+[Unit]
+Description=Check late boot devices after multi-user startup
+
+[Timer]
+OnActiveSec=2s
+AccuracySec=1s
+Unit=omarchy-late-boot-device-retry.service
+
+[Install]
+WantedBy=multi-user.target

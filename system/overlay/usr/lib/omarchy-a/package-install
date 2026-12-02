@@ -23,6 +23,10 @@ restart_services() {
   [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
   ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
   systemctl daemon-reload || echo "omarchy-a: systemd did not reload its units" >&2
+  # New installs get the timer link in the image. Existing tablets need the
+  # package hook to enable it; it also repairs this boot if devices arrived late.
+  systemctl enable --now omarchy-late-boot-device-retry.timer ||
+    echo "omarchy-a: enable omarchy-late-boot-device-retry.timer by hand" >&2
   # try-restart: a stopped or disabled service stays as it is. --no-block: the
   # transaction never waits on it.
   systemctl --no-block try-restart "${SERVICES[@]}" ||

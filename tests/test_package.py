@@ -275,10 +275,11 @@ class Install(unittest.TestCase):
                                 env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
         return calls.read_text().splitlines(), result
 
-    def test_an_update_restarts_the_running_power_daemon_only_on_a_running_system(self):
+    def test_an_update_enables_late_device_recovery_and_restarts_powerd_only_when_running(self):
         # A logout restarts the session, not its system services: an old
         # omarchy-powerd's lock requests fail against the new shell (#101).
-        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service']
+        restart = ['daemon-reload', 'enable --now omarchy-late-boot-device-retry.timer',
+                   '--no-block try-restart omarchy-powerd.service']
         for argv in (('post-install', '1-1'), ('post-upgrade', '2-1', '1-1')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -290,6 +291,7 @@ class Install(unittest.TestCase):
                 calls, result = self.run_hook(root, *argv, systemctl_fails=True)
                 self.assertEqual(calls, restart)
                 self.assertIn('omarchy-powerd.service', result.stderr)
+                self.assertIn('omarchy-late-boot-device-retry.timer', result.stderr)
 
     def test_the_restarted_services_are_the_long_running_ones_the_package_ships(self):
         units = PROJECT / 'system/overlay/usr/lib/systemd/system'

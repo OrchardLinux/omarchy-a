@@ -1,0 +1,8 @@
+[Unit]
+Description=Retry generated boot mount and compressed swap after delayed devices
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/omarchy-late-boot-device-retry
+TimeoutStartSec=35s
