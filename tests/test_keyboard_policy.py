@@ -1,21 +1,32 @@
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
+import atexit
+import functools
+import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
-SCRIPT = PROJECT / 'desktop/shell/bin/omarchy-keyboard'
+SOURCE = PROJECT / 'desktop/configuration/keyboard.c'
 
 TAP = 'release 80 2'
 DRAG = 'release 600 140'
 LONG_PRESS = 'release 900 3'
 
 
-def load():
-    loader = SourceFileLoader('omarchy_keyboard', str(SCRIPT))
-    module = module_from_spec(spec_from_loader('omarchy_keyboard', loader))
-    loader.exec_module(module)
-    return module
+@functools.lru_cache(maxsize=1)
+def compiled_binary():
+    tmp = Path(tempfile.mkdtemp(prefix='omarchy-keyboard-test-'))
+    atexit.register(shutil.rmtree, tmp, True)
+    binary = tmp / 'omarchy-keyboard'
+    cc = os.environ.get('CC', 'cc')
+    subprocess.run(
+        [cc, '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE), '-o', str(binary)],
+        check=True,
+    )
+    return binary
 
 
 class Clock:
@@ -26,6 +37,70 @@ class Clock:
         return self.t
 
 
+class CPolicy:
+    def __init__(self, test):
+        self._test = test
+        self._proc = subprocess.Popen(
+            [str(compiled_binary()), '--test-policy'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+
+    def _send(self, line):
+        self._proc.stdin.write(line + '\n')
+        self._proc.stdin.flush()
+        out = []
+        while True:
+            reply = self._proc.stdout.readline()
+            if not reply:
+                raise AssertionError('omarchy-keyboard --test-policy exited unexpectedly')
+            reply = reply.rstrip('\n')
+            if reply == 'OK':
+                return out
+            if reply == 'CALL show':
+                self._test.shown = True
+                self._test.calls.append('show')
+            elif reply == 'CALL hide':
+                self._test.shown = False
+                self._test.calls.append('hide')
+            else:
+                out.append(reply)
+
+    def _sync(self):
+        self._send(f'clock {self._test.clock.t:.9f}')
+        self._send(f'visible {1 if self._test.shown else 0}')
+
+    def fact(self, line):
+        self._sync()
+        self._send('fact ' + line if line else 'fact')
+
+    def person(self, action):
+        self._sync()
+        self._send('person ' + action)
+
+    def tick(self):
+        self._sync()
+        self._send('tick')
+
+    @property
+    def hardware(self):
+        lines = self._send('state')
+        for line in lines:
+            if line.startswith('STATE '):
+                for part in line.split()[1:]:
+                    if part.startswith('hardware='):
+                        return part.split('=', 1)[1] == '1'
+        raise AssertionError(f'Missing STATE line: {lines!r}')
+
+    def close(self):
+        if self._proc.stdin:
+            self._proc.stdin.close()
+        if self._proc.stdout:
+            self._proc.stdout.close()
+        self._proc.wait(timeout=5)
+
+
 class KeyboardPolicyTests(unittest.TestCase):
     """When the on-screen keyboard opens and closes on its own (omarchy-keyboard listen)."""
 
@@ -33,16 +108,10 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.clock = Clock()
         self.shown = False
         self.calls = []
+        self.policy = CPolicy(self)
 
-        def show():
-            self.shown = True
-            self.calls.append('show')
-
-        def hide():
-            self.shown = False
-            self.calls.append('hide')
-
-        self.policy = load().Policy(show, hide, lambda: self.shown, now=self.clock)
+    def tearDown(self):
+        self.policy.close()
 
     def facts(self, *lines):
         for line in lines:
@@ -271,15 +340,16 @@ class PhoneLayoutTests(unittest.TestCase):
     """A phone-width screen starts the keyboard with the phone layers."""
 
     def phone(self, width, height, scale):
-        module = load()
-        import json
-        import subprocess
         output = [{'name': 'DSI-1', 'enabled': True, 'scale': scale,
                    'modes': [{'width': width, 'height': height, 'current': True}]}]
-        from unittest import mock
-        result = subprocess.CompletedProcess([], 0, stdout=json.dumps(output))
-        with mock.patch.object(module.subprocess, 'run', return_value=result):
-            return module.phone()
+        result = subprocess.run(
+            [str(compiled_binary()), '--test-phone'],
+            input=json.dumps(output),
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        return result.returncode == 0
 
     def test_phone_width_screens_are_phones(self):
         self.assertTrue(self.phone(640, 1136, 2))    # iPod touch 6
@@ -292,7 +362,104 @@ class PhoneLayoutTests(unittest.TestCase):
         layout = (PROJECT / 'desktop/keyboard/wvkbd-0.20-layout.patch').read_text()
         for name in ('phone', 'phonenum', 'phonesym'):
             self.assertIn('"latin", "%s"' % name, layout)
-        self.assertIn('"-l", "phone,phonenum,phonesym"', SCRIPT.read_text())
+        source = SOURCE.read_text()
+        self.assertIn('"-l"', source)
+        self.assertIn('"phone,phonenum,phonesym"', source)
+
+
+class ControllerIntegrationTests(unittest.TestCase):
+    """End-to-end checks for colors.toml parsing, wvkbd exec, and listen IPC."""
+
+    def test_run_parses_colors_and_execs_wvkbd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / 'home'
+            runtime = tmp_path / 'runtime'
+            omarchy = tmp_path / 'omarchy'
+            runtime.mkdir()
+            theme_dir = home / '.local/state/omarchy/current/theme'
+            theme_dir.mkdir(parents=True)
+            (theme_dir / 'colors.toml').write_text(
+                'background = "#112233"\n'
+                'lighter_background = "#223344"\n'
+                'selection = "#334455"\n'
+                'accent = "#445566"\n'
+                'foreground = "#aabbcc"\n'
+            )
+            fake_wvkbd = omarchy / 'trials/wvkbd-mobintl-v0.20-font18-special15-state'
+            fake_wvkbd.parent.mkdir(parents=True)
+            out_file = tmp_path / 'args.txt'
+            fake_wvkbd.write_text(
+                '#!/bin/sh\n'
+                f'printf "%s\\n" "$WVKBD_STATE_FILE" "$@" > "{out_file}"\n'
+            )
+            fake_wvkbd.chmod(0o755)
+            env = {
+                'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                'HOME': str(home),
+                'XDG_RUNTIME_DIR': str(runtime),
+                'OMARCHY_PATH': str(omarchy),
+            }
+            result = subprocess.run(
+                [str(compiled_binary()), 'run'],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = out_file.read_text().splitlines()
+            self.assertEqual(lines[0], str(runtime / 'omarchy-keyboard-visible'))
+            args = lines[1:]
+            self.assertEqual(args[:6], ['--hidden', '--no-popup', '-H', '270', '-L', '220'])
+            pairs = dict(zip(args[6::2], args[7::2]))
+            self.assertEqual(pairs['--bg'], '112233')
+            self.assertEqual(pairs['--fg'], '223344')
+            self.assertEqual(pairs['--fg-sp'], '334455')
+            self.assertEqual(pairs['--press'], '445566')
+            self.assertEqual(pairs['--press-sp'], '445566')
+            self.assertEqual(pairs['--text'], 'aabbcc')
+            self.assertEqual(pairs['--text-sp'], 'aabbcc')  # fallback to foreground
+            self.assertEqual((runtime / 'omarchy-keyboard-visible').read_text().strip(), '0')
+            self.assertTrue((runtime / 'omarchy-keyboard.pid').read_text().strip().isdigit())
+
+    def test_listen_handles_ipc_and_exits_on_stdin_eof(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            env = {
+                'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                'XDG_RUNTIME_DIR': str(runtime),
+                'OMARCHY_PATH': str(runtime),
+            }
+            proc = subprocess.Popen(
+                [str(compiled_binary()), 'listen'],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+            )
+            try:
+                sock_path = runtime / 'omarchy-keyboard.sock'
+                for _ in range(50):
+                    if sock_path.exists():
+                        break
+                    time.sleep(0.02)
+                self.assertTrue(sock_path.exists())
+                for cmd in ('quiet', 'hold', 'release'):
+                    res = subprocess.run([str(compiled_binary()), cmd], env=env, timeout=5)
+                    self.assertEqual(res.returncode, 0)
+                proc.stdin.write(b'press\nrelease 80 2\n')
+                proc.stdin.flush()
+                proc.stdin.close()
+                self.assertEqual(proc.wait(timeout=5), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream and not stream.closed:
+                        stream.close()
 
 
 if __name__ == '__main__':
