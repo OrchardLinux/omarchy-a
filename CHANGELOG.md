@@ -19,6 +19,8 @@ release is checked here and released on by hand.
 - On 1 GB devices, the shell renders with Qt's software backend while the
   compositor and apps stay on the GPU, freeing over 100 MiB of pinned GPU
   memory and reducing swipe CPU usage.
+- iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
+
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 
