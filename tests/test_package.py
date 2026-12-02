@@ -266,6 +266,25 @@ class EtcOverrides(unittest.TestCase):
                              template.read_text())
 
 
+    @unittest.skipUnless(shutil.which('bash'), 'bash is required')
+    def test_greetd_login_guard_accepts_the_selected_account(self):
+        session = (PROJECT / 'desktop/configuration/login-session').read_text()
+        guard = next(line for line in session.splitlines() if line.startswith('[[ ${XDG_VTNR'))
+        for user, vt, ssh, expected in (
+            ('tablet', '1', '', 0),
+            ('owner', '1', '', 0),
+            ('owner', '2', '', 1),
+            ('owner', '1', 'remote', 1),
+        ):
+            with self.subTest(user=user, vt=vt, ssh=bool(ssh)):
+                result = subprocess.run(
+                    ['bash', '-c', guard], capture_output=True, text=True,
+                    env={**os.environ, 'USER': user, 'XDG_VTNR': vt,
+                         'SSH_CONNECTION': ssh},
+                )
+                self.assertEqual(result.returncode, expected)
+
+
 @unittest.skipUnless(shutil.which('bash'), 'bash is required')
 class Install(unittest.TestCase):
     def test_first_install_clears_only_what_an_image_before_the_package_left(self):
