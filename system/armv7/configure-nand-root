@@ -37,17 +37,3 @@ for gtk in gtk-3.0 gtk-4.0; do
         printf '[Settings]\ngtk-enable-animations=false\n' > "$file"
     fi
 done
-# Use libvips from the installed root so the release builds on Linux and macOS.
-for file in "$root"/usr/share/omarchy/themes/*/backgrounds/*; do
-    [[ -f $file && ! -L $file ]] || continue
-    path=${file#"$root"}
-    height=$(chroot "$root" vipsheader -f height "$path")
-    (( height > 1136 )) || continue
-    width=$(chroot "$root" vipsheader -f width "$path")
-    temp="${path%.*}.resized.${path##*.}"
-    output=$temp
-    case ${path##*.} in webp|jpg|jpeg) output="$temp[Q=90]";; esac
-    chroot "$root" vips thumbnail "$path" "$output" "$width" --height 1136 --size down
-    chmod --reference="$file" "$root$temp"
-    mv "$root$temp" "$file"
-done

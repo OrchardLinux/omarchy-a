@@ -62,6 +62,9 @@ find "$omarchy" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} 
 # Upstream's themes at the pin. Jade Horse, upstream's default, is the tablet's
 # first theme.
 cp -RP "$upstream/themes" "$omarchy/themes"
+if [[ ${CARCH:-${OMARCHY_CARCH:-}} == armv7h ]]; then
+  "$here/armv7/resize-wallpapers" "$omarchy/themes"
+fi
 # Upstream's app icon sets (Papercraft, the default; Arcade; Original).
 cp -RP "$upstream/icons" "$omarchy/icons"
 # Upstream's glassy-bar toggle: labwc never reads it, but omarchy-bar puts it

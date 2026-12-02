@@ -189,6 +189,15 @@ def build(output, architecture='aarch64', builder_image=None, recipe_source=None
     work_parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='package-', dir=work_parent) as temporary:
         work = Path(temporary)
+        if architecture == 'armv7h' and not buildenv.native():
+            # A user-supplied ARMv7 builder may predate the package's Pillow build dependency.
+            context = work / 'builder'
+            context.mkdir()
+            containerfile = context / 'Containerfile'
+            image_id = buildenv.identity(image)
+            containerfile.write_text(f'FROM {image_id}\nRUN pacman -S --noconfirm --needed python-pillow\n')
+            image = 'localhost/omarchy-a-armv7-wallpaper-builder:' + image_id.removeprefix('sha256:')[:16]
+            buildenv.build(image, containerfile, context, arch=podman_arch(architecture))
         pkgbuild = recipe(work / 'recipe', recipe_source)
         text = pkgbuild.read_text()
         # The recipe fetches upstream Omarchy at the commit this checkout's port follows.

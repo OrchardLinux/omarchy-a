@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Resize package-owned backgrounds before makepkg records their digests."""
+import sys
+from pathlib import Path
+from PIL import Image
+
+for path in sorted(Path(sys.argv[1]).glob('*/backgrounds/*')):
+    if path.is_symlink() or not path.is_file():
+        continue
+    with Image.open(path) as src:
+        if src.height <= 1136:
+            continue
+        codec = src.format
+        resized = src.resize((max(1, round(src.width * 1136 / src.height)), 1136), Image.Resampling.LANCZOS)
+    resized.save(path, format=codec, **({'quality': 90} if codec in ('JPEG', 'WEBP') else {}))

@@ -14,9 +14,11 @@ def check(condition, message):
         raise SystemExit(message)
 
 
-def member(bundle, name):
+def member(bundle, name, executable=True):
     item = bundle.getmember(name)
-    check(item.isfile() and item.mode & 0o111, f'{name} must be an executable regular file')
+    check(item.isfile(), f'{name} must be a regular file')
+    if executable:
+        check(item.mode & 0o111, f'{name} must be executable')
     return bundle.extractfile(item).read()
 
 
@@ -51,7 +53,7 @@ def main():
     for name in ('install_ctl_write', 'install_ctl_read', 'install_ctl_fops'):
         check(name in symbols, f'missing linked symbol {name}')
     with tarfile.open(receipt(args.release, release['install_tools'])) as archive:
-        run = member(archive, 'run')
+        run = member(archive, 'run', executable=False)  # root/init sources /install/run
     for name, script in [('install-tools/run', run), (HOOK, hook)]:
         for fragment in (b'/sys/kernel/debug/n42_sftl', b'/install_ctl',
                          b'echo "pad $((start / 8))"', b'echo checkpoint', b'cat '):
