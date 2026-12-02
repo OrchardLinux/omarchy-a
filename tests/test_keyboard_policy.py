@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -27,6 +28,13 @@ def compiled_binary():
         check=True,
     )
     return binary
+
+
+def setUpModule():
+    # keyboard.c uses Linux socket flags (SOCK_NONBLOCK, SOCK_CLOEXEC) that
+    # macOS lacks, so the binary is tested on Linux only.
+    if not sys.platform.startswith('linux'):
+        raise unittest.SkipTest('keyboard.c needs Linux headers')
 
 
 class Clock:
