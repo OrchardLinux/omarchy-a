@@ -34,25 +34,41 @@ export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell and
 # its apps draw with Qt Quick on the GPU; on the software desktop with Qt's
 # software renderer.
-gpu=
+# A board with the A5's or A6's PowerVR SGX543 (kernel driver apple-sgx) has one
+# card that is both its display controller and its GPU, and Mesa's sgx driver
+# draws OpenGL ES 2 on it: there Labwc draws on wlroots' GLES2 renderer on that
+# card and applications get the GPU's OpenGL ES, once gpu-probe has drawn a frame
+# that way in this boot. Qt Quick also uses the SGX's OpenGL ES 2 renderer.
+# The lite shell avoids offscreen passes for masks and shadows on this GPU.
+gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
-  if [[ $(basename "$(readlink -f "$node/device/driver")") == powervr ]]; then gpu=$node; fi
+  driver=$(basename "$(readlink -f "$node/device/driver")")
+  if [[ $driver == powervr || $driver == apple-sgx ]]; then gpu=$node gpu_driver=$driver; fi
 done
 if [[ -n $gpu ]]; then
   gpu_probe=/usr/lib/omarchy-a/gpu-probe
   gpu_log=$XDG_RUNTIME_DIR/omarchy-gpu-probe.log
-  # The GPU has no display outputs: Labwc must open the display's card only.
+  # The PowerVR GPU has no display outputs: Labwc must open the display's card
+  # only. The SGX's card is the display.
   display=
   for card in /sys/class/drm/card*; do
-    if [[ ${card##*/} =~ ^card[0-9]+$ && $(readlink -f "$card/device") != "$(readlink -f "$gpu/device")" ]]; then
+    [[ ${card##*/} =~ ^card[0-9]+$ ]] || continue
+    if [[ $gpu_driver == apple-sgx ]]; then
+      if [[ $(readlink -f "$card/device") == "$(readlink -f "$gpu/device")" ]]; then display=/dev/dri/${card##*/}; fi
+    elif [[ $(readlink -f "$card/device") != "$(readlink -f "$gpu/device")" ]]; then
       display=/dev/dri/${card##*/}
     fi
   done
-  # GTK draws with Vulkan: GTK 4 takes its Vulkan renderer by itself only when the driver offers a dma-buf
-  # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which
-  # drew text twice and WebKit's pages not at all (Web showed an empty window); Vulkan draws them right.
-  gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}"
-    MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
+  if [[ $gpu_driver == apple-sgx ]]; then
+    # The display's own card renders: wlroots finds the GPU through it.
+    gpu_desktop=(WLR_RENDERER=gles2)
+  else
+    # GTK draws with Vulkan: GTK 4 takes its Vulkan renderer by itself only when the driver offers a dma-buf
+    # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which
+    # drew text twice and WebKit's pages not at all (Web showed an empty window); Vulkan draws them right.
+    gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}"
+      MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
+  fi
   if [[ -n $display ]]; then
     gpu_desktop+=("WLR_DRM_DEVICES=$display")
     # simpledrm cannot scan out a buffer the GPU drew (it takes no dma-buf), so
@@ -64,7 +80,9 @@ if [[ -n $gpu ]]; then
       gpu_desktop+=(WLR_SCENE_DISABLE_DIRECT_SCANOUT=1)
     fi
   fi
-  if [[ ! -e /usr/share/vulkan/icd.d/powervr_mesa_icd.json ]]; then
+  if [[ $gpu_driver == apple-sgx && ! -e /usr/lib/dri/apple_sgx_dri.so ]]; then
+    gpu_verdict='software desktop: this image has no OpenGL ES driver for the GPU'
+  elif [[ $gpu_driver == powervr && ! -e /usr/share/vulkan/icd.d/powervr_mesa_icd.json ]]; then
     gpu_verdict='software desktop: this image has no Vulkan driver for the GPU'
   elif [[ -z $display || ! -x $gpu_probe ]]; then
     gpu_verdict='software desktop: no display card or no gpu-probe to test the GPU with'
@@ -77,6 +95,7 @@ if [[ -n $gpu ]]; then
     gpu_key=
     if [[ -n $gpu_cache ]]; then
       gpu_icd_sig=$(stat -Lc '%Y:%s' /usr/share/vulkan/icd.d/powervr_mesa_icd.json 2>/dev/null || echo icd)
+      if [[ $gpu_driver == apple-sgx ]]; then gpu_icd_sig=$(stat -Lc '%Y:%s' /usr/lib/libgbm.so.1 2>/dev/null || echo gbm); fi
       gpu_probe_sig=$(stat -Lc '%Y:%s' "$gpu_probe" 2>/dev/null || echo probe)
       gpu_key="$(uname -r)|${display_driver:-none}|$gpu_icd_sig|$gpu_probe_sig"
     fi
@@ -86,6 +105,7 @@ if [[ -n $gpu ]]; then
       export "${gpu_desktop[@]}" MESA_DISK_CACHE_SINGLE_FILE=1
       unset LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND
       export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
+      if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl OMARCHY_SHELL_LITE=1; fi
     else
       # The probe runs with the environment the desktop would get. The login
       # waits for it 10 s at most and does not depend on it ending: a probe
@@ -109,6 +129,7 @@ if [[ -n $gpu ]]; then
             # keeps a full-size depth/stencil buffer in memory that the UI never
             # reads (on the iPod touch 6 that is about 50 MB in the shell alone).
             export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
+            if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl OMARCHY_SHELL_LITE=1; fi
             if [[ -n $gpu_cache ]]; then
               mkdir -p "$(dirname "$gpu_cache")" 2>/dev/null || true
               printf '%s\n%s\n' "$gpu_key" "$gpu_detail" >"$gpu_cache.tmp" 2>/dev/null &&

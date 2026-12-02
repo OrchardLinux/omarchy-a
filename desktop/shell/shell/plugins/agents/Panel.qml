@@ -1565,7 +1565,7 @@ Panel {
     }
   }
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root
