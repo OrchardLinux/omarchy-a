@@ -1,0 +1,16 @@
+[Unit]
+Description=Check the NAND root still answers reads
+After=local-fs.target
+ConditionPathExists=/dev/applesftl0
+FailureAction=reboot-force
+
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/usr/libexec/n42-rootcheck
+WatchdogSec=60s
+TimeoutStopSec=10s
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

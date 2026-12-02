@@ -1,0 +1,10 @@
+[Unit]
+Description=Reboot the phone after two minutes in rescue or emergency mode
+DefaultDependencies=no
+ConditionPathExists=/dev/applesftl0
+
+[Service]
+ExecStart=/bin/sh -c 'sleep 120 && exec systemctl reboot --force'
+
+[Install]
+WantedBy=emergency.target rescue.target

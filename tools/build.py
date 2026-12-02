@@ -45,7 +45,7 @@ INPUTS = {
     'package': ['Makefile', 'desktop', 'system/overlay', 'release/package.py', 'release/architecture.py'],
     'base': ['system/build-rootfs', 'system/assemble-rootfs', 'system/Containerfile',
              'system/install-toolchain', 'system/packages.txt', 'system/orchard-packages.txt', 'system/rank-mirrors',
-             'system/pacman-download', 'system/armv7/configure-nand-root', 'release/architecture.py'],
+             'system/pacman-download', 'system/armv7/configure-nand-root', 'system/armv7/nand', 'release/architecture.py'],
     'artwork': ['boot/build-artwork', 'boot/generate-logo.py', 'boot/splash.py', 'boot/artwork'],
 }
 

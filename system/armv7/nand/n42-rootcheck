@@ -1,0 +1,34 @@
+#!/bin/bash
+# n42-rootcheck (NAND root) -- feed systemd's watchdog for n42-rootcheck.service
+# only while the root's NAND still answers reads. PID 1 lives in RAM and keeps
+# petting the hardware watchdog (RuntimeWatchdogSec=60s) when the root is gone,
+# so its liveness proves nothing. Every 10 s this reads one 4 KiB block of the
+# root device past the page cache (O_DIRECT, or a flushed buffer cache where
+# the device refuses O_DIRECT) and then notifies WATCHDOG=1. A read stuck in D
+# state leaves the notify out and WatchdogSec fails the unit; an I/O error
+# (EIO after H2FMI stopped, or a command that can no longer be loaded from the
+# root) exits non-zero and fails it at once. FailureAction=reboot-force then
+# restarts the phone into iOS through systemd-shutdown (which writes the SFTL
+# checkpoint), and if PID 1 cannot get through that, it stops petting and the
+# hardware watchdog bites.
+# The NBD build (scripts/a6/omarchy/n42-rootcheck) also rewrote a stamp file
+# with O_DSYNC every 10 s. On NAND that is 8640 page programs a day and an
+# always-open SFTL block, so this one only reads: a wedged write path shows up
+# as tasks blocked 120 s, and kernel.hung_task_panic restarts the phone.
+set -u
+dev=$(findmnt -no SOURCE /) || exit 1
+[ -b "$dev" ] || { echo "n42-rootcheck: the root ($dev) is no block device"; exit 1; }
+blocks=$(($(blockdev --getsize64 "$dev") / 4096))
+[ "$blocks" -gt 0 ] || exit 1
+direct=iflag=direct
+dd if="$dev" of=/dev/null bs=4096 count=1 $direct status=none 2> /dev/null || direct=
+echo "n42-rootcheck: probing $dev ($blocks blocks of 4 KiB) every 10 s, ${direct:-buffered after flushbufs}"
+systemd-notify --ready
+while :; do
+	blk=$(((RANDOM * 32768 + RANDOM) % blocks))
+	[ -n "$direct" ] || blockdev --flushbufs "$dev" 2> /dev/null
+	dd if="$dev" of=/dev/null bs=4096 count=1 skip=$blk $direct status=none ||
+		{ echo "n42-rootcheck: reading block $blk of $dev failed"; exit 1; }
+	systemd-notify WATCHDOG=1
+	sleep 10
+done

@@ -2,6 +2,17 @@
 # Called when assembling the ARMv7 image, after installing the package set.
 set -euo pipefail
 root=$1
+defaults=$(dirname "$0")/nand
+install -Dm755 "$defaults/n42-rootcheck" "$root/usr/libexec/n42-rootcheck"
+for name in n42-rootcheck n42-emergency-reboot; do
+    install -Dm644 "$defaults/$name.service" "$root/usr/lib/systemd/system/$name.service"
+    systemctl --root="$root" enable "$name.service"
+done
+install -d "$root/etc/systemd/system.conf.d"
+printf '[Manager]\nRuntimeWatchdogSec=60s\nRebootWatchdogSec=60s\n' > "$root/etc/systemd/system.conf.d/50-n42-watchdog.conf"
+for unit in sleep suspend; do
+    ln -sfn /dev/null "$root/etc/systemd/system/$unit.target"
+done
 install -d "$root/etc/udev/rules.d" "$root/etc/sysctl.d" "$root/etc/systemd/system/tmp.mount.d"
 cat > "$root/etc/udev/rules.d/60-n42-sftl-queue.rules" <<'RULE'
 ACTION=="add|change", KERNEL=="applesftl0", ATTR{queue/read_ahead_kb}="512", ATTR{queue/scheduler}="none"
