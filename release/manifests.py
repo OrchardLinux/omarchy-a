@@ -71,7 +71,10 @@ def write(output, version, root, offered, orchard, *, architecture='aarch64'):
     manifest = output / 'release.toml'
     with manifest.open('x') as stream:
         stream.write(document)
-    index = 'schema = 2\nkind = "orchard.index"\ndistro = "omarchy-a"\n' + table('release', receipt(manifest))
+    manifest_receipt = receipt(manifest)
+    index = 'schema = 2\nkind = "orchard.index"\ndistro = "omarchy-a"\n' + table('release', manifest_receipt)
+    if architecture == 'armv7h':
+        index += table('releases.armv7', manifest_receipt)
     with (output / 'index.toml').open('x') as stream:
         stream.write(index)
     return manifest
