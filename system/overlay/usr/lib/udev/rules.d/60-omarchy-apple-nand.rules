@@ -1,0 +1,9 @@
+# Apple's raw NAND behind its flash translation layer (applesftl, the internal
+# storage of the 32-bit boards). The translation layer orders its own I/O, so
+# no scheduler sits in front of it, and a 512 KiB read-ahead keeps sequential
+# reads (app start, the package database) streaming. Writeback starts at 16 MiB
+# of dirty pages and writers wait at 64 MiB: short bursts the slow NAND
+# absorbs, instead of a percentage of RAM flushed at once that stalls the
+# desktop. Measured on the iPhone 5 (N42) with its root on the NAND.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="applesftl[0-9]", ATTR{queue/read_ahead_kb}="512", ATTR{queue/scheduler}="none"
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="applesftl[0-9]", RUN+="/usr/bin/sysctl -q -w vm.dirty_background_bytes=16777216 vm.dirty_bytes=67108864"
