@@ -28,7 +28,7 @@ Include = /etc/pacman.d/mirrorlist
 Include = /etc/pacman.d/mirrorlist
 '''
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'mesa', 'libva-v4l2-request'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omacalc']}
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'mesa', 'omacalc']}
 
 
 def section(start, end):
@@ -150,12 +150,14 @@ class Installation(unittest.TestCase):
         self.assertFalse([call for call in calls if re.search(r'(^| )-(R|U)', call)])
         self.assertNotIn('-U', ASSEMBLE.read_text())
 
-    def test_armv7_takes_files_and_omacalc_from_ours_and_keeps_archs_mesa(self):
+    def test_armv7_takes_files_omacalc_and_mesa_from_ours(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omacalc omarchy-a'
-        self.assertEqual(calls, [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
-                                 f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
+        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch mesa omacalc omarchy-a'
+        self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
+                                     f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
+        self.assertIn('/r/usr/lib/libgbm.so.1 /r/usr/lib/orchard/gpu-probe', calls[5])
+        self.assertNotIn('libvulkan_powervr_mesa.so', calls[5])
 
     def test_a_package_of_ours_taken_elsewhere_stops_before_anything_installs(self):
         for planned in ([name for name in ORCHARD['aarch64'] if name != 'mesa'],  # mesa would be Arch's

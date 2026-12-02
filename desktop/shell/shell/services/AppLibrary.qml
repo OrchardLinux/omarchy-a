@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import "../launcher/LauncherModel.js" as LauncherModel
 import "AppSearch.js" as AppSearch
 
 // Shared desktop-application library: the sorted entry list with hidden-entry
@@ -11,8 +12,10 @@ import "AppSearch.js" as AppSearch
 Item {
   id: root
 
+  readonly property LauncherBackdrop backdrop: LauncherBackdrop {}
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
 
+  readonly property bool indexActive: Startup.ready
   property var configuredHiddenEntryIds: ({})
   property var desktopHiddenEntryIds: ({})
   // Desktop id -> X-Omarchy-Dock-Click, which Quickshell doesn't parse.
@@ -35,10 +38,12 @@ Item {
   readonly property string userIconsPath: (Quickshell.env("XDG_DATA_HOME") || home + "/.local/share") + "/icons/"
   property int themeRevision: 0
 
-  // Maps a desktop id to the version of the package that owns it. Rescanned
-  // each time the app grid opens, since upgrades leave desktop entries alone.
+  // The Orchard grid currently hides package versions. If enabled, populate
+  // them after startup and on package transactions, even with the grid closed.
+  readonly property bool showVersions: false
   property var versions: ({})
   property var pendingVersions: ({})
+  property bool versionRescanQueued: false
 
   property int launchSerial: 0
   property int launchToplevelCount: 0
@@ -52,6 +57,7 @@ Item {
   // Emitted whenever the visible application set may have changed: desktop
   // entries appeared or vanished, or the hidden-entry filters reloaded.
   signal appsChanged()
+  signal packagesChanged()
 
   // Emitted when removing an entry has to open a terminal (a package
   // uninstall asking for a password), so an open launcher can step aside.
@@ -71,7 +77,14 @@ Item {
     return root.configuredHiddenEntryIds[id] === true || root.desktopHiddenEntryIds[id] === true
   }
 
+  readonly property var allRows: indexActive ? searchEntries("") : []
+  readonly property var entries: allRows.map(function(row) { return row.entry })
+
   function sortedEntries(query) {
+    return query ? searchEntries(query) : allRows
+  }
+
+  function searchEntries(query) {
     var values = DesktopEntries.applications.values || []
     return AppSearch.sortedEntries(values, query, function(entry) { return root.isHiddenEntry(entry) })
   }
@@ -91,17 +104,72 @@ Item {
     return Quickshell.iconPath("application-x-executable", true)
   }
 
-  // The shell may start before first-install packages have finished placing
-  // their icons; consumers call this when they open so icons appear live.
+  // Prepare only sizes actually used on the attached screens. The launcher
+  // and dock may be unmapped here, so there is no Qt Quick item to grab.
+  readonly property var rasterSizes: {
+    var sizes = new Set()
+    for (var screen of Quickshell.screens) {
+      var launcherSize = LauncherModel.iconSize(screen.width, screen.height, Style)
+      for (var size of [launcherSize, Style.space(36), Math.round(36 * Style.fontScale), Math.round(56 * Style.fontScale)]) {
+        var pixels = Math.round(size * screen.devicePixelRatio)
+        if (pixels > 0) sizes.add(pixels)
+      }
+    }
+    return Array.from(sizes)
+  }
+  property string dockIconNames: "[]"
+  property var rasterIndex: ({})
+  property bool rasterPending: false
+  property bool iconsScanned: false
+
+  function rasterSource(icon, pixels) {
+    var source = iconSource(icon)
+    var sizes = rasterIndex[source]
+    return (sizes && sizes[pixels]) || source
+  }
+
+  function prepareRasters() {
+    if (!iconsScanned) return
+    if (rasterScan.running) { rasterPending = true; return }
+    rasterPending = false
+    var sources = new Set()
+    var names = JSON.parse(dockIconNames).concat(entries.map(entry => entry.icon))
+    for (var name of names) {
+      var source = iconSource(name)
+      if (/^file:.*\.svg(?:\?|$)/i.test(source)) sources.add(source)
+    }
+    rasterScan.request = JSON.stringify({ sources: Array.from(sources), sizes: rasterSizes })
+    rasterScan.running = true
+  }
+  onRasterSizesChanged: Qt.callLater(prepareRasters)
+  onDockIconNamesChanged: Qt.callLater(prepareRasters)
+  onEntriesChanged: if (iconsScanned) Qt.callLater(prepareRasters)
+
+  Process {
+    id: rasterScan
+    property string request
+    command: ["python3", root.omarchyPath + "/shell/services/raster-icons.py"]
+    stdinEnabled: true
+    onStarted: { write(request + "\n"); request = "" }
+    stdout: StdioCollector { id: rasterResult }
+    onExited: function(code, status) {
+      if (!code && !status && rasterResult.text) root.rasterIndex = JSON.parse(rasterResult.text)
+      if (root.rasterPending) Qt.callLater(root.prepareRasters)
+    }
+  }
+
   // A request during a scan queues one more, since the running scan may have
   // listed icons before they changed.
   function refreshIcons() {
+    if (!indexActive) return
     if (iconIndexScan.running) root.iconRescanQueued = true
     else iconIndexScan.running = true
   }
 
   function refreshVersions() {
-    if (!versionScan.running) versionScan.running = true
+    if (!showVersions || !indexActive) return
+    if (versionScan.running) versionRescanQueued = true
+    else versionScan.running = true
   }
 
   function version(entry) {
@@ -300,7 +368,10 @@ Item {
     command: ["bash", "-c", root.desktopEntryScanCommand()]
     stdout: SplitParser { onRead: function(line) { desktopEntryOutput.text += line + "\n" } }
     onStarted: desktopEntryOutput.text = ""
-    onExited: root.loadDesktopEntryScan(desktopEntryOutput.text)
+    onExited: {
+      root.loadDesktopEntryScan(desktopEntryOutput.text)
+      desktopEntryOutput.text = ""
+    }
   }
 
   Process {
@@ -312,6 +383,8 @@ Item {
     // newly found icons appear without rebuilding the list.
     onExited: {
       root.iconIndex = root.pendingIconIndex
+      root.iconsScanned = true
+      Qt.callLater(root.prepareRasters)
       if (root.iconRescanQueued) {
         root.iconRescanQueued = false
         running = true
@@ -329,7 +402,13 @@ Item {
       }
     }
     onStarted: root.pendingVersions = ({})
-    onExited: root.versions = root.pendingVersions
+    onExited: {
+      root.versions = root.pendingVersions
+      if (root.versionRescanQueued) {
+        root.versionRescanQueued = false
+        Qt.callLater(root.refreshVersions)
+      }
+    }
   }
 
   // Coalesces bursts of app-list changes (a package install touches many
@@ -337,11 +416,26 @@ Item {
   Timer {
     id: iconIndexDebounce
     interval: 750
-    onTriggered: if (!iconIndexScan.running) iconIndexScan.running = true
+    onTriggered: root.refreshIcons()
   }
 
   FileView {
-    path: root.home + "/.local/state/omarchy/current/icons.revision"
+    property bool transactionChanged: false
+    path: root.indexActive ? (Quickshell.env("OMARCHY_PACMAN_DB_PATH") || "/var/lib/pacman") + "/db.lck" : ""
+    watchChanges: true
+    printErrors: false
+    onFileChanged: { transactionChanged = true; reload() }
+    onLoadFailed: {
+      if (!transactionChanged) return
+      transactionChanged = false
+      root.packagesChanged()
+      iconIndexDebounce.restart()
+      root.refreshVersions()
+    }
+  }
+
+  FileView {
+    path: root.indexActive ? root.home + "/.local/state/omarchy/current/icons.revision" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: {
@@ -386,7 +480,7 @@ Item {
   }
 
   Connections {
-    target: DesktopEntries.applications
+    target: root.indexActive ? DesktopEntries.applications : null
     function onValuesChanged() {
       desktopEntryScan.running = true
       iconIndexDebounce.restart()
@@ -394,8 +488,13 @@ Item {
     }
   }
 
-  Component.onCompleted: {
-    desktopEntryScan.running = true
-    iconIndexScan.running = true
+  Timer {
+    interval: 0
+    running: root.indexActive
+    onTriggered: {
+      desktopEntryScan.running = true
+      iconIndexScan.running = true
+      root.refreshVersions()
+    }
   }
 }

@@ -78,6 +78,7 @@ done
 
 # The keyboard and the startup cursor helper.
 put "$build/wvkbd-mobintl" "$omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state" 755
+put "$build/omarchy-shell-ipc" "$root/usr/libexec/omarchy-shell-ipc" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"
 

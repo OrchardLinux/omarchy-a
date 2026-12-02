@@ -5,16 +5,19 @@
 #   make WVKBD=<wvkbd 0.20 source> WTYPE=<wtype 0.4 source>
 #   make install DESTDIR=<root> OMARCHY=<upstream Omarchy at desktop/upstream.lock> DBUS_NEXT=<unpacked dbus-next 0.2.3 wheel>
 #
-# The only compiles are the on-screen keyboard (wvkbd with this repository's
-# patches) and the startup cursor helper (wtype); desktop/install-tree puts
-# every file in place.
+# Build the on-screen keyboard, startup cursor helper and shell IPC client.
+# desktop/install-tree puts every file in place.
 
 BUILD ?= build
 CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-shell-ipc
+
+$(BUILD)/omarchy-shell-ipc: desktop/ipc/client.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) -o $@
 
 $(BUILD)/wvkbd-mobintl:
 	@test -d "$(WVKBD)" || { echo 'Set WVKBD to the wvkbd v0.20 source' >&2; exit 1; }

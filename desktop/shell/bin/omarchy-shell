@@ -51,7 +51,10 @@ runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 display_socket=${WAYLAND_DISPLAY:-}
 [[ $display_socket == /* ]] || display_socket="$runtime_dir/$display_socket"
 if [[ -z ${WAYLAND_DISPLAY:-} || ! -e $display_socket ]]; then
-  socket=$(ls -t "$runtime_dir"/wayland-[0-9]* 2>/dev/null | grep -v '\.lock$' | head -n1)
+  socket=
+  for candidate in "$runtime_dir"/wayland-[0-9]*; do
+    [[ -S $candidate && ( -z $socket || $candidate -nt $socket ) ]] && socket=$candidate
+  done
   [[ -n $socket ]] && export WAYLAND_DISPLAY=${socket##*/}
 fi
 
@@ -68,10 +71,31 @@ fi
 # request is out is reported, not retried: the call may already have run.
 # Like qs ipc, the socket belongs to one shell, the one running this config on
 # this display, and the shell derives its name from the same two values.
-socket_id=$(printf '%s\n%s' "$OMARCHY_PATH/shell" "${WAYLAND_DISPLAY:-}" | md5sum)
-socket="${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-shell-${socket_id:0:16}.sock"
+# The packaged config has a short, display-specific address. Older shells and
+# alternate config paths use the hash. Both always select this config/display.
+socket=
+if [[ $OMARCHY_PATH == /usr/share/omarchy && ${WAYLAND_DISPLAY:-} =~ ^wayland-[0-9]+$ ]]; then
+  socket="$runtime_dir/omarchy-shell-display-$WAYLAND_DISPLAY.sock"
+fi
+if [[ ! -S $socket ]]; then
+  socket_id=$(printf '%s\n%s' "$OMARCHY_PATH/shell" "${WAYLAND_DISPLAY:-}" | md5sum)
+  socket="$runtime_dir/omarchy-shell-${socket_id:0:16}.sock"
+fi
+
+trace_ipc() {
+  if [[ ${OMARCHY_SHELL_IPC_TRACE:-} == 1 ]]; then
+    printf 'omarchy-shell transport=%s target=%s method=%s socket=%s\n' "$1" "$2" "$3" "$socket" >&2
+  fi
+}
 request="$*"
-if [[ -S $socket && $request != *$'\x1e'* && $request != *$'\x1f'* ]]; then
+if [[ -S $socket && -x /usr/libexec/omarchy-shell-ipc ]]; then
+  output=$(timeout --kill-after=1s "${OMARCHY_SHELL_IPC_TIMEOUT:-2s}" /usr/libexec/omarchy-shell-ipc "$socket" "$@")
+  case $? in
+    0) trace_ipc /usr/libexec/omarchy-shell-ipc "$1" "$2"; if (( !QUIET )) && [[ -n $output ]]; then printf '%s\n' "$output"; fi; exit 0 ;;
+    2) ;; # No request dispatched; let qs provide its normal response.
+    *) fail "omarchy-shell is not responding" ;;
+  esac
+elif [[ -S $socket && $request != *$'\x1e'* && $request != *$'\x1f'* ]] && command -v socat >/dev/null; then
   saved_ifs=$IFS
   IFS=$'\x1f'
   request="$*"
@@ -84,6 +108,7 @@ if [[ -S $socket && $request != *$'\x1e'* && $request != *$'\x1f'* ]]; then
   # An answer counts only once its record separator arrived: a reply cut off
   # partway must not pass for the whole of it.
   if [[ $reply == OK$'\x1f'*$'\x1e'* ]]; then
+    trace_ipc socat "$1" "$2"
     output=${reply#OK$'\x1f'}
     output=${output%$'\x1e'*}
     # Match qs ipc's path, whose $(...) drops trailing newlines.
@@ -106,6 +131,7 @@ fi
 # The -- keeps function names that shadow qs subcommands (e.g. show) as
 # positionals. qs reports connection failures with a nonzero exit, but IPC-level
 # failures (unknown target/function, bad arguments) go to stdout with exit 0.
+trace_ipc qs "$1" "$2"
 ipc_timeout=${OMARCHY_SHELL_IPC_TIMEOUT:-2s}
 output=$(timeout --kill-after=1s "$ipc_timeout" qs ipc -n -p "$OMARCHY_PATH/shell" call -- "$@" 2>/dev/null)
 ipc_status=$?

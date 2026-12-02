@@ -260,10 +260,17 @@ Item {
   property int refsRevision: 0
   property int keySeed: 0
 
+  property bool bannerRequested: false
+  Timer {
+    interval: 1500
+    running: service.bannerRequested && toasts.count === 0
+    onTriggered: service.bannerRequested = false
+  }
   ListModel {
     id: toasts
     onCountChanged: {
-      if (count === 0) service.deckDisplayName = ""
+      if (count > 0) service.bannerRequested = true
+      else service.deckDisplayName = ""
       if (service.keyboardMode) Qt.callLater(function() { service.keepSelection(0) })
     }
   }
@@ -1618,7 +1625,8 @@ Item {
     onExited: function(code) { service.storeReady = code === 0 }
   }
 
-  Component.onCompleted: { storePrepare.running = true; stackModeProc.running = true }
+  Component.onCompleted: storePrepare.running = true // quiet.json supplies the lock's Focus icon.
+  AfterStartup { onTriggered: stackModeProc.running = true }
   // A reload or a clean exit inside the save delay still writes.
   Component.onDestruction: flushStore()
 
@@ -1794,11 +1802,11 @@ Item {
   //
   // One fixed-size layer per output, so the compositor never scales a stale
   // buffer; the mask makes everything outside the deck click-through. It stays
-  // mapped while idle (remapping re-evaluates focus and drags a scrolling
-  // layout's viewport), except where it steps aside for a fullscreen window.
+  // mapped across a burst so remapping cannot disturb a scrolling viewport.
+  // Once the last toast has left, give back the surface and its buffers.
   Variants {
     id: surfaceVariants
-    model: Quickshell.screens
+    model: service.bannerRequested ? Quickshell.screens : []
 
     PanelWindow {
       id: surface

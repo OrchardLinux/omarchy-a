@@ -79,7 +79,7 @@ class PairingPackagingTests(unittest.TestCase):
                 # labwc only keeps the key from the focused app.
                 self.assertIsNone(bindings[0].get('onRelease'))
                 self.assertEqual(bindings[0].find('action').get('command'), '/usr/bin/true')
-                self.assertIn(command, (PROJECT / 'desktop/shell/bin/omarchy-home-button').read_text())
+                self.assertIn('source "${OMARCHY_PATH:?}/bin/omarchy-shell" shell home', (PROJECT / 'desktop/shell/bin/omarchy-home-button').read_text())
                 continue
             self.assertEqual(bindings[0].get('onRelease'), 'yes')
             self.assertEqual(bindings[0].find('action').get('command'), command)

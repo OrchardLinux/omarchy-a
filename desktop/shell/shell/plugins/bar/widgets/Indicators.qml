@@ -227,8 +227,8 @@ BarWidget {
 
   Component.onCompleted: {
     syncInactiveIndicatorModel()
-    root.refreshRequested()
   }
+  AfterStartup { onTriggered: root.refreshRequested() }
 
   // Instantiating both orientation trees and toggling `visible` doubled every
   // indicator per bar (and every process an indicator spawns, once per

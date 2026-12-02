@@ -206,6 +206,22 @@ def apply(value, speaker_transform=None):
     return True
 
 
+def watch_unlock(lock):
+    # Watch the existing inode, so removing the lock wakes a settled pose
+    # even when monitor-sensor has nothing more to say.
+    import ctypes
+    libc = ctypes.CDLL(None)
+    if not hasattr(libc, 'inotify_init1'):
+        return None
+    fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+    if fd < 0:
+        return None
+    if libc.inotify_add_watch(fd, os.fsencode(lock), 0x400 | 0x800) < 0:  # DELETE_SELF | MOVE_SELF
+        os.close(fd)
+        return None
+    return fd
+
+
 def main():
     lock = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config'))) / 'omarchy/rotation-lock'
     state = Orientation(float(os.environ.get('ROTATE_SETTLE', '.4')),
@@ -237,23 +253,63 @@ def main():
         process.stdout.close()
     monitor = start_monitor()
     restart_at = None
+    retry_apply_at = 0.0
+    lock_fd = parent_fd = None
     running = True
     def stop(*_):
-        nonlocal running
-        running = False
+        raise SystemExit(0)  # interrupt even an indefinite selector wait
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     buffered = b''
     eof = False
     try:
+        if parent and hasattr(os, 'pidfd_open'):
+            try:
+                parent_fd = os.pidfd_open(parent)
+            except ProcessLookupError:
+                return
+            except OSError:
+                pass  # older kernels: fall back to the liveness check
+            else:
+                selector.register(parent_fd, selectors.EVENT_READ, 'parent')
         while running:
-            if parent:
+            now = time.monotonic()
+            deadlines = []
+            if parent and parent_fd is None:
                 try:
                     os.kill(parent, 0)
                 except ProcessLookupError:
                     break
-            wait_s = 0.1 if (state.waiting() or eof) else 1.0
-            for key, _ in selector.select(wait_s):
+                deadlines.append(now + 2)
+            if not sensors and not saw_proxy and discovery_timeout > 0:
+                deadlines.append(started + discovery_timeout)
+            if restart_at is not None:
+                deadlines.append(restart_at)
+            if eof and not parent:
+                deadlines.append(state.since + state.settle + state.cooldown + 5)
+            if state.waiting():
+                if lock.exists():
+                    if lock_fd is None:
+                        lock_fd = watch_unlock(lock)
+                        if lock_fd is not None:
+                            selector.register(lock_fd, selectors.EVENT_READ, 'unlock')
+                    if lock_fd is None:
+                        deadlines.append(now + 2 if lock.exists() else now)
+                elif now < retry_apply_at:
+                    deadlines.append(retry_apply_at)
+                elif motion:
+                    deadlines.append(now + 0.1)  # gravity only while a turn is settling
+                else:
+                    deadlines.append(max(state.since + state.settle, state.last_apply + state.cooldown))
+            wait = max(0.0, min(deadlines) - now) if deadlines else None
+            for key, _ in selector.select(wait):
+                if key.data == 'parent':
+                    return
+                if key.data == 'unlock':
+                    selector.unregister(lock_fd)
+                    os.close(lock_fd)
+                    lock_fd = None
+                    continue
                 data = os.read(key.fd, 8192)
                 if not data:
                     eof = True
@@ -273,6 +329,8 @@ def main():
                     if value is not None:
                         saw_proxy = True
                         trace(f'sensor orientation={value}')
+                        if value != state.pending:
+                            retry_apply_at = 0.0
                         state.observe(value, time.monotonic())
             now = time.monotonic()
             if not running:
@@ -280,30 +338,32 @@ def main():
             if not sensors and not saw_proxy and discovery_timeout > 0 and now - started >= discovery_timeout:
                 print('rotation: no accelerometer or iio-sensor-proxy after discovery window; exiting', flush=True)
                 break
+            locked = lock.exists()
             if motion:
-                if state.waiting():
+                if state.waiting() and not locked and now >= retry_apply_at:
                     motion.sample(now)
                 else:
                     motion.forget()
-            value = state.ready(now, lock.exists(), bool(motion and motion.turning()),
+            value = state.ready(now, locked, bool(motion and motion.turning()),
                                 motion.trusted_facing() if motion else None)
-            if value is not None:
+            if value is not None and now >= retry_apply_at:
                 trace(f'stable orientation={value} waited_ms={(now - state.since) * 1000:.0f}')
                 try:
                     if apply(value, speaker_transform):
                         state.committed(value, now)
                         if motion:
                             motion.judged(value)
+                    else:
+                        retry_apply_at = now + 60  # no eligible output
                 except (OSError, subprocess.SubprocessError) as error:
                     print(f'rotation failed: {error}', flush=True)
-                    state.last_apply = now  # bounded retry; never mark failure applied
+                    retry_apply_at = now + 2
             if eof:
                 # No accelerated apply on EOF: wait out any pending stability window.
-                if not (lock.exists() or state.pending is None or state.pending == state.applied
-                        or now - state.since > state.settle + state.cooldown + 5):
-                    continue
                 if not parent:
-                    break
+                    if locked or not state.waiting() or now >= state.since + state.settle + state.cooldown + 5:
+                        break
+                    continue
                 # Inside a session the sensor reader may end (iio-sensor-proxy
                 # not up yet at login, or restarted). Rotation must not stay
                 # dead until the next login: start it again, at most every 2 s.
@@ -314,10 +374,11 @@ def main():
                     stop_monitor(monitor)
                     monitor = start_monitor()
                     buffered, eof, restart_at = b'', False, None
-                else:
-                    time.sleep(.1)
     finally:
         selector.close()
+        for fd in (lock_fd, parent_fd):
+            if fd is not None:
+                os.close(fd)
         stop_monitor(monitor)
 
 

@@ -361,9 +361,11 @@ QtObject {
   // them off for machines that render on the CPU. Every shell animation runs
   // for Style.duration(ms), which is then 0, so nothing is drawn in between.
   property bool reduceMotion: false
+  // Looping pulses and marquees should stay still at lite transition speeds.
+  readonly property bool animateLoops: !reduceMotion && !Commons.Lite.enabled
 
   function duration(ms) {
-    return reduceMotion ? 0 : ms
+    return reduceMotion ? 0 : Commons.Lite.duration(ms)
   }
 
   // A strong ease-out, for anything appearing or moving in answer to the

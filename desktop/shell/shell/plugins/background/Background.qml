@@ -40,7 +40,6 @@ Item {
   property var sizeQueue: []
   property bool finishingTransition: false
   property int backgroundVersion: 0
-  property int reloadVersion: 0
   property int revealStartedVersion: -1
   property int pendingThemeVersion: -1
   property string pendingColorsRaw: ""
@@ -98,7 +97,7 @@ Item {
   }
 
   function setBackground(path, instant) {
-    if (instant) reloadVersion += 1
+    if (instant) Wallpaper.revision++
     transitionBackground("", path, path, instant, instant)
   }
 
@@ -131,11 +130,12 @@ Item {
 
     // Video frames are not fed through the image-only reveal stack. Switching
     // instantly also avoids decoding two full videos during a transition.
-    if (instant || Quickshell.env("QT_QUICK_BACKEND") === "software" || !displayedBackground || isVideo(path) || isVideo(displayedBackground)) {
+    if (instant || Lite.enabled || Quickshell.env("QT_QUICK_BACKEND") === "software" || !displayedBackground || isVideo(path) || isVideo(displayedBackground)) {
       oldBackground = ""
       incomingBackground = ""
       preparedBackground = ""
       displayedBackground = finalPath
+      pruneNativeSizes()
       revealProgress = 1
       return
     }
@@ -220,6 +220,7 @@ Item {
   function prepareBackground(path) {
     path = String(path || "").trim()
     // Only a still that is not already on screen is worth decoding ahead.
+    if (Lite.enabled || Quickshell.env("QT_QUICK_BACKEND") === "software") return
     if (!path || isVideo(path) || path === lastTransitionPath || path === displayedBackground) return
     requestNativeSize(path)
     preparedBackground = path
@@ -285,6 +286,7 @@ Item {
       // An unreadable header records 0x0, which decodes at screen size.
       known[path] = { width: width > 0 ? width : 0, height: height > 0 ? height : 0 }
       root.nativeSizes = known
+      root.pruneNativeSizes()
       root.sizeQueue = root.sizeQueue.filter(function(queued) { return queued !== sizeProbe.path })
       root.probeNextSize()
     }
@@ -391,7 +393,12 @@ Item {
     }
   }
 
-  Component.onCompleted: refreshBackground()
+  Component.onCompleted: {
+    if (Quickshell.env("OMARCHY_START_LOCKED") !== "1") refreshBackground()
+  }
+  AfterStartup {
+    onTriggered: if (Quickshell.env("OMARCHY_START_LOCKED") === "1" && !root.currentBackground) root.refreshBackground()
+  }
 
   Variants {
     id: backgrounds
@@ -450,26 +457,15 @@ Item {
       // decoded at native size first, and a wallpaper smaller than the screen
       // is decoded at its own size rather than scaled up to cover the screen.
       readonly property bool sized: width > 0 && height > 0
-      // On a tablet, swapping width/height must not clear and asynchronously
-      // decode the wallpaper again. Keep one orientation-independent decode.
-      // A high-water mark also ignores intermediate geometry during rotation.
-      readonly property bool tabletRotation: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
-      readonly property int requestedDecodeEdge: sized ? Math.ceil(Math.max(width, height) * screen.devicePixelRatio) : 0
-      property int stableDecodeEdge: 0
-      onRequestedDecodeEdgeChanged: {
-        if (requestedDecodeEdge > stableDecodeEdge) stableDecodeEdge = requestedDecodeEdge
-      }
-      readonly property int decodeWidth: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(width * screen.devicePixelRatio)) : 0
-      readonly property int decodeHeight: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(height * screen.devicePixelRatio)) : 0
+      readonly property int decodeWidth: sized ? Math.ceil(width * screen.devicePixelRatio) : 0
+      readonly property int decodeHeight: sized ? Math.ceil(height * screen.devicePixelRatio) : 0
 
       function decodeSize(path) {
         if (!sized || !path) return Qt.size(0, 0)
         var native = root.nativeSizes[path]
         // ImageMagick metadata is optional: missing/late probes must never
         // prevent Qt's own decoder from drawing a wallpaper.
-        if (native === undefined) return Qt.size(decodeWidth, decodeHeight)
-        if (native.width > 0 && (native.width < decodeWidth || native.height < decodeHeight)) return Qt.size(native.width, native.height)
-        return Qt.size(decodeWidth, decodeHeight)
+        return Wallpaper.decodeSize(native, decodeWidth, decodeHeight)
       }
 
       function maybeStartReveal() {
@@ -491,7 +487,7 @@ Item {
         id: base
         anchors.fill: parent
         path: root.displayedBackground
-        version: root.reloadVersion
+        version: Wallpaper.revision
         cached: true
         constrainDecode: true
         decodeSize: panel.decodeSize(root.displayedBackground)
@@ -553,7 +549,7 @@ Item {
         id: revealMask
         anchors.fill: parent
         visible: false
-        layer.enabled: true
+        layer.enabled: !Lite.enabled
 
         readonly property real slant: -0.18
         readonly property real centerTop: width / 2 - slant * height / 2
@@ -593,7 +589,7 @@ Item {
   // under it while a video plays. A clear layer above the video and below
   // every window keeps the desktop's double-clicks working meanwhile.
   Variants {
-    model: Quickshell.screens
+    model: root.suspended ? Quickshell.screens : []
 
     PanelWindow {
       required property var modelData
