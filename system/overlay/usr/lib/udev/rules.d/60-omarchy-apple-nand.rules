@@ -7,3 +7,7 @@
 # desktop. Measured on the iPhone 5 (N42) with its root on the NAND.
 ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="applesftl[0-9]", ATTR{queue/read_ahead_kb}="512", ATTR{queue/scheduler}="none"
 ACTION=="add", SUBSYSTEM=="block", KERNEL=="applesftl[0-9]", RUN+="/usr/bin/sysctl -q -w vm.dirty_background_bytes=16777216 vm.dirty_bytes=67108864"
+# The NAND root's watchdog (omarchy-nand-rootcheck.service): it restarts the
+# device when the root stops answering, and ends at once where the root is
+# elsewhere.
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="applesftl[0-9]", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omarchy-nand-rootcheck.service"
