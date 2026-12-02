@@ -1,6 +1,6 @@
 diff -ruN a/config.mobintl.h b/config.mobintl.h
---- a/config.mobintl.h
-+++ b/config.mobintl.h
+--- a/config.mobintl.h	2026-12-02 06:44:29.108860871 +0000
++++ b/config.mobintl.h	2026-12-02 06:44:29.198727454 +0000
 @@ -2,9 +2,9 @@
  #define config_h_INCLUDED
  
@@ -27,8 +27,8 @@ diff -ruN a/config.mobintl.h b/config.mobintl.h
  
  /* layers is an ordered list of layouts, used to cycle through */
 diff -ruN a/keyboard.c b/keyboard.c
---- a/keyboard.c
-+++ b/keyboard.c
+--- a/keyboard.c	2026-07-24 21:16:05.000000000 +0000
++++ b/keyboard.c	2026-12-02 06:44:29.213482953 +0000
 @@ -70,7 +70,7 @@
              }
              layer_index = layercount - 1;
@@ -116,8 +116,8 @@ diff -ruN a/keyboard.c b/keyboard.c
              kbd_draw_key(kb, next_key, Press);
          } else {
 diff -ruN a/keyboard.h b/keyboard.h
---- a/keyboard.h
-+++ b/keyboard.h
+--- a/keyboard.h	2026-07-24 21:16:05.000000000 +0000
++++ b/keyboard.h	2026-12-02 06:44:29.212627977 +0000
 @@ -4,6 +4,7 @@
  #include "drw.h"
  
@@ -143,8 +143,8 @@ diff -ruN a/keyboard.h b/keyboard.h
  	struct key *last_press;
  	struct key *last_swipe;
 diff -ruN a/layout.mobintl.h b/layout.mobintl.h
---- a/layout.mobintl.h
-+++ b/layout.mobintl.h
+--- a/layout.mobintl.h	2026-07-24 21:16:05.000000000 +0000
++++ b/layout.mobintl.h	2026-12-02 06:44:29.197863834 +0000
 @@ -6,7 +6,7 @@
  #define KBD_PIXEL_LANDSCAPE_HEIGHT 120
  
@@ -832,9 +832,9 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
  
  static struct key keys_compose_w[] = {
 diff -ruN a/main.c b/main.c
---- a/main.c
-+++ b/main.c
-@@ -1407,6 +1407,14 @@
+--- a/main.c	2026-12-02 06:44:29.109654457 +0000
++++ b/main.c	2026-12-02 06:44:29.199201968 +0000
+@@ -1414,6 +1414,14 @@
          zwp_input_method_v2_add_listener(input_method, &input_method_listener, NULL);
      }
  
@@ -850,8 +850,8 @@ diff -ruN a/main.c b/main.c
          schemes[i].font_description =
              pango_font_description_from_string(schemes[i].font);
 diff -ruN a/orchard-shift.h b/orchard-shift.h
---- a/orchard-shift.h
-+++ b/orchard-shift.h
+--- a/orchard-shift.h	1970-01-01 00:00:00.000000000 +0000
++++ b/orchard-shift.h	2026-12-02 06:33:57.203092056 +0000
 @@ -0,0 +1,34 @@
 +#ifndef ORCHARD_SHIFT_H
 +#define ORCHARD_SHIFT_H
