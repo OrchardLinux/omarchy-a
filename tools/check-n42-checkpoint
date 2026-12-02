@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Check both sides of the N42 checkpoint ABI in an Orchard release, entirely offline."""
+import argparse
+import hashlib
+from pathlib import Path
+import tarfile
+import tomllib
+
+HOOK = 'usr/lib/systemd/system-shutdown/orchard-sftl-checkpoint'
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def member(bundle, name):
+    item = bundle.getmember(name)
+    check(item.isfile() and item.mode & 0o111, f'{name} must be an executable regular file')
+    return bundle.extractfile(item).read()
+
+
+def receipt(directory, row):
+    file = directory / row['file']
+    check(file.stat().st_size == row['bytes'], f'wrong size for {file}')
+    with file.open('rb') as stream:
+        check(hashlib.file_digest(stream, 'sha256').hexdigest() == row['sha256'], f'wrong digest for {file}')
+    return file
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('release', type=Path)
+    parser.add_argument('kernel_output', type=Path, help='Kbuild output used for this release')
+    args = parser.parse_args()
+    index = tomllib.loads((args.release / 'index.toml').read_text())
+    manifest = receipt(args.release, index['releases']['armv7'])
+    release = tomllib.loads(manifest.read_text())
+    layer = receipt(args.release, release['platforms']['apple-armv7']['layer'])
+    with tarfile.open(layer) as archive:
+        images = [item for item in archive if item.name.endswith('/vmlinuz')]
+        check(len(images) == 1, 'expected one kernel in the layer')
+        actual = archive.extractfile(images[0]).read()
+        expected = (args.kernel_output / 'arch/arm/boot/zImage').read_bytes()
+        check(actual == expected, 'release vmlinuz differs from this build of zImage')
+        hook = member(archive, HOOK)
+    image = (args.kernel_output / 'arch/arm/boot/Image').read_bytes()
+    for token in (b'n42_sftl\0', b'install_ctl\0', b'checkpoint\0', b'pad: from %u rewrote %u pages'):
+        check(token in image, f'missing kernel ABI string {token!r}')
+    symbols = {row.split()[-1] for row in (args.kernel_output / 'System.map').read_text().splitlines() if row}
+    for name in ('install_ctl_write', 'install_ctl_read', 'install_ctl_fops'):
+        check(name in symbols, f'missing linked symbol {name}')
+    with tarfile.open(receipt(args.release, release['install_tools'])) as archive:
+        run = member(archive, 'run')
+    for name, script in [('install-tools/run', run), (HOOK, hook)]:
+        for fragment in (b'/sys/kernel/debug/n42_sftl', b'/install_ctl',
+                         b'echo "pad $((start / 8))"', b'echo checkpoint', b'cat '):
+            check(fragment in script, f'{name}: missing {fragment!r}')
+    print(f'PASS: shipped zImage {hashlib.sha256(actual).hexdigest()}, linked pad/checkpoint control, installer helper, executable shutdown hook')
+
+
+if __name__ == '__main__':
+    main()
