@@ -2,7 +2,7 @@
 
 Orientation already comes from iio-sensor-proxy and the kernel's accelerometer mount matrix. Labwc maps touch to the panel, so display and touch rotate together. This remains the native orientation path; no extra board matrix or second sensor reader is installed.
 
-The Display panel's Rotation Lock and `omarchy-rotation-lock on|off|toggle|status` use the same lock as the orientation helper. While locked the helper keeps watching; after unlock it applies the last settled pose even without a new sensor event. Undefined/flat poses stay ignored and the existing half-second settling remains. The helper exits with labwc.
+The Display panel's Rotation Lock and `omarchy-rotation-lock on|off|status` use the same lock as the orientation helper. While locked the helper keeps watching; after unlock it applies the last settled pose even without a new sensor event. Undefined/flat poses stay ignored and the default settling time is 0.4 s. The helper exits with labwc.
 
 Auto Brightness uses the existing tablet ALS curve, smoothing, hysteresis, ramp and manual-change pause policy. It is **off by default** because panel/light calibration still needs device validation. Enable it with the Auto Brightness switch in the Display panel, or:
 
@@ -14,7 +14,7 @@ omarchy-auto-brightness off
 
 It reads generic IIO lux or iio-sensor-proxy. Missing sensors are harmless; the switch appears when an IIO light sensor and panel exist. Its process follows the compositor lifetime. Logs are in `$XDG_RUNTIME_DIR/arch-ipad-auto-brightness.log`; `--list` shows discovery and `--probe 20` computes a dry run without backlight writes.
 
-User preferences live in `~/.config/omarchy/als-brightness.conf` and the switch is saved in `~/.local/state/omarchy/display`. Optional configuration keys are `enabled`, `backlight`, `curve`, `min_pct`, `max_pct`, `lux_scale`, `smooth_secs`, `hysteresis`, `min_pct_step`, `min_interval`, `ramp_pct_per_s`, `override_secs`, and `poll_hz`. The default curve is `0:10, 5:18, 20:30, 80:50, 250:70, 700:90, 1500:100` (lux:percent). Readings pass through a five-sample median and log-lux smoothing. Manual changes pause automatic adjustment for 30 seconds.
+User preferences live in `~/.config/omarchy/als-brightness.conf` and the switch is saved in `~/.local/state/omarchy/display`. Optional configuration keys are `enabled`, `backlight`, `curve`, `min_pct`, `max_pct`, `lux_scale`, `smooth_secs`, `hysteresis`, `min_pct_step`, `min_interval`, `ramp_pct_per_s`, `override_secs`, and `poll_hz`. The default curve is `0:15, 5:25, 20:38, 80:58, 250:78, 700:94, 1500:100` (lux:percent). Readings pass through a three-sample median and log-lux smoothing. Manual changes pause automatic adjustment for 30 seconds.
 
 Automatic writes use omarchy-powerd's control socket, serialized with its existing screen/sleep/wake state machine. The request names the panel and supplies the expected old raw value. Powerd accepts only positive, in-range levels for that panel while lit and rejects stale values. A dark panel, unavailable power daemon or manual edit therefore stops a ramp. Wake still restores the level through powerd before automatic adjustment resumes. No brightnessctl helper, root user daemon or passwordless brightness sudo rule is added.
 
@@ -22,6 +22,33 @@ Both fresh desktop staging and the public-root builder include the helper and it
 
 Host checks cover the retained light policy, switch state, missing power daemon, stale-value/dark-panel refusal, manual pause, actual socket writes, rotation debounce/lock/unlock and compositor exit, plus staging and public-root inclusion. Physical lux response, all four orientation directions, touch mapping and power-button/idle/sleep coexistence still need a device run.
 
+
+## Native session helper
+
+The packaged labwc session runs one unprivileged `omarchy-session-helper`. It claims sensors directly on the system bus; old autostarts can still launch either sensor helper. Labwc hands its facts pipe to the same process via `omarchy-keyboard listen`. The user commands, status JSON, rotation lock and themed wvkbd process keep their existing interfaces.
+
+Powerd updates its socket timestamp when its ALS hold changes. The session helper watches that event, rechecks `als-state` before reading light, and supplies the expected old value on automatic writes. With stable proxy readings the helper arms no periodic policy timer. Direct IIO fallback samples at most once every two seconds while enabled and lit. The following profile describes the earlier Python implementation. For the native comparison see [the N42 trial instructions](native-session-trial.md).
+
+## Background helper cost
+
+On 2026-12-01, a 60-second shell profile on the iPhone 5 attributed 4.2% of samples to the battery helper and 3.4% to `awk`. At idle, auto-brightness used about 2% CPU and iio-sensor-proxy 1.4%. Process RSS was 15 MB for auto-brightness, 12 MB each for rotation and the keyboard listener, and 21 MB for the separate power daemon.
+
+- Battery views now share one sysfs snapshot per shell process. UPower source, presence, percentage and state changes refresh it, as does opening the power panel. The fallback runs every 60 s. Previously each view launched a reader every 5 s. The reader formats the same tab-separated fields with Bash builtins.
+- Auto-brightness follows light changes through `monitor-sensor`. Direct IIO reads are at least 2 s apart. Powerd exposes its light state by request, so the helper checks it at most 2 s apart while idle. Off, a dark or unreadable backlight, or a powerd hold releases the light claim and stops IIO reads. After a hold, wake gets its existing 1 s to settle. Filtering a light change and animating a fade still use shorter timers.
+- Rotation blocks on the accelerometer monitor, compositor exit and removal of a pending rotation lock on Linux. It samples raw acceleration every 100 ms only while judging a turn. The keyboard listener already sleeps on labwc stdin and its control socket, with a 250 ms deadline for a pending hide.
+
+For an on-device comparison, use the same shell layout, charge state and ambient light on both revisions. Collect an idle minute with the panel lit. Repeat with the screen dark, then check charger, orientation and keyboard transitions separately.
+
+```sh
+ps -eo pid,ppid,rss,pcpu,args | grep -E '[a]uto-brightness|[r]otate-output|[o]marchy-keyboard listen|[i]io-sensor-proxy|[o]marchy-powerd'
+helpers=$(pgrep -d, -f '([a]rch-ipad-(auto-brightness|rotate-output)|[o]marchy-keyboard listen|[i]io-sensor-proxy)')
+pidstat -u -w -p "$helpers" 1 60
+shell_pid=$(pgrep -of '(^|/)qs -p /usr/share/omarchy/shell/shell[.]qml$')
+perf record -o /var/tmp/omarchy-shell-idle.data -e cpu-clock -F 99 -p "$shell_pid" -- sleep 60
+perf report -i /var/tmp/omarchy-shell-idle.data --stdio --no-children --sort comm,dso
+```
+
+With steady power, expect one scheduled battery invocation per minute per shell and zero `awk` children from it. After settling, the target for each Python helper is below 0.5% of one core over the minute. Rotation still claims the accelerometer, so darkening the screen need not take iio-sensor-proxy to zero. Check that the light monitor disappears while dark and that the first light change after wake adjusts the panel. RSS savings from replacing Python are a separate proposal.
 
 ## Side mute switch
 

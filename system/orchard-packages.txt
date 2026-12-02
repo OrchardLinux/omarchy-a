@@ -12,10 +12,11 @@ labwc
 omafox
 omactivity
 folio-touch
-# 64-bit boards: Mesa from OrchardLinux's fork in the place of Arch's (OpenGL through Zink or in
-# software, the GPU's Vulkan driver, the login's GPU probe), and the VA-API bridge to the hardware
-# video decoders. The GPU parts and the bridge sit unused on a board without that hardware.
-mesa aarch64
+# Mesa from OrchardLinux's fork in the place of Arch's, with the login's GPU probe: on 64-bit
+# boards OpenGL through Zink or in software and the PowerVR GPU's Vulkan driver, on 32-bit boards
+# the SGX543's OpenGL ES 2 driver and software OpenGL. 64-bit boards also take the VA-API bridge to
+# the hardware video decoders. The GPU parts and the bridge sit unused on a board without that hardware.
+mesa
 libva-v4l2-request aarch64
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omacalc armv7h

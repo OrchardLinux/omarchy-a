@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import pwd
 import queue
+import re
 import select
 import signal
 import socket
@@ -305,17 +306,24 @@ def parse_logind_started(line):
     return False
 
 
-def streams_running(dump):
-    """Whether `pw-dump` output has an audio or video playback stream that is running."""
-    try:
-        for item in json.loads(dump):
-            info = item.get('info') or {}
-            media = (info.get('props') or {}).get('media.class', '')
-            if media.startswith('Stream/Output/') and info.get('state') == 'running':
-                return True
-    except (ValueError, AttributeError):
-        pass
-    return False
+def update_streams(streams, dump):
+    """Apply one pw-dump array. Objects absent from a monitor update still exist."""
+    objects = json.loads(dump)
+    if not isinstance(objects, list):
+        raise ValueError('expected a pw-dump array')
+    for item in objects:
+        ident = item['id']
+        info = item.get('info') or {}
+        media = (info.get('props') or {}).get('media.class', '')
+        if media.startswith('Stream/Output/'):
+            streams[ident] = (media, info.get('state'))
+        else:
+            streams.pop(ident, None)
+    return any(state == 'running' for _, state in streams.values())
+
+
+# pw-dump ends each pretty-printed array with ']' in column zero.
+DUMP_END = re.compile(rb'^(?:\]|\[.*\])[ \t]*\r?\n', re.MULTILINE)
 
 
 EV_KEY, KEY_VOLUMEDOWN, KEY_POWER, KEY_HOMEPAGE = 1, 114, 116, 172
@@ -521,13 +529,13 @@ def command(*argv, timeout=5, **options):
     return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **options)
 
 
-def session_user():
+def session_user(*, check=False):
     """The desktop user on seat0, or None for the greeter (nothing to lock) or no session."""
-    session = command('loginctl', 'show-seat', 'seat0', '-p', 'ActiveSession', '--value').stdout.strip()
+    session = command('loginctl', 'show-seat', 'seat0', '-p', 'ActiveSession', '--value', check=check).stdout.strip()
     if not session:
         return None
     fields = dict(line.split('=', 1) for line in
-                  command('loginctl', 'show-session', session, '-p', 'Name', '-p', 'Class').stdout.splitlines()
+                  command('loginctl', 'show-session', session, '-p', 'Name', '-p', 'Class', check=check).stdout.splitlines()
                   if '=' in line)
     if fields.get('Class') != 'user' or not fields.get('Name'):
         return None
@@ -539,11 +547,11 @@ def user_env(user):
             'OMARCHY_PATH': SHELL_ROOT, 'PATH': '/usr/local/bin:/usr/bin'}
 
 
-def spawn_as_user(user, *argv, env=None):
+def spawn_as_user(user, *argv, env=None, stdout=subprocess.DEVNULL):
     """Start ARGV as the user and return at once (as_user waits for it)."""
     return subprocess.Popen(('setpriv', f'--reuid={user.pw_uid}', f'--regid={user.pw_gid}', '--init-groups', '--',
                              *argv), env={**user_env(user), **(env or {})}, cwd='/',
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL,
                             start_new_session=True)
 
 
@@ -586,7 +594,8 @@ class Daemon:
         self.cancel = threading.Event()
         self.dim_saved = None
         self.dim_level = None
-        self.dark = threading.Event()
+        self.playback = None
+        self.playback_fallback_logged = False
         self.session_jobs = queue.Queue()
         self.inhibitor = None
         self.monitor = None
@@ -739,8 +748,20 @@ class Daemon:
         self.monitor = subprocess.Popen(
             ['busctl', '--json=short', 'monitor', LOGIND,
              "--match=type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
+             "--match=type='signal',path='/org/freedesktop/login1',interface='org.freedesktop.DBus.Properties',"
+             "member='PropertiesChanged',arg0='org.freedesktop.login1.Manager'",
              f"--match=type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{LOGIND}'"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.refresh_playback_inhibitor()
+
+    def refresh_playback_inhibitor(self):
+        # A block inhibitor can be released without a PipeWire change. Re-read it on
+        # logind notifications (also after reconnect), and keep the final pre-suspend check.
+        if self.playback is not None:
+            try:
+                self.playback.send(b'.')
+            except BlockingIOError:
+                pass  # a refresh is already pending
 
     def read_monitor(self):
         chunk = os.read(self.monitor.stdout.fileno(), 65536)
@@ -757,6 +778,10 @@ class Daemon:
             log('logind started')
             self.logind_asleep = False  # a new logind is in no sleep
             self.renew_inhibitor()
+            self.refresh_playback_inhibitor()
+            return
+        if 'PropertiesChanged' in line and 'BlockInhibited' in line:
+            self.refresh_playback_inhibitor()
             return
         sleeping = parse_sleep_signal(line)
         if sleeping is None:
@@ -792,7 +817,15 @@ class Daemon:
             log(f't={when:.6f} {event}: {before} -> {self.machine.state} {" ".join(actions) or "-"}')
         for action in actions:
             getattr(self, 'do_' + action.replace('-', '_'))(before)
-        self.dark.set() if self.machine.state in (SETTLING, DARK) else self.dark.clear()
+        if self.machine.state in (SETTLING, DARK):
+            if self.playback is None:
+                self.playback, wake = socket.socketpair()
+                self.playback.setblocking(False)
+                threading.Thread(target=self.playback_worker, args=(self.playback, wake, self.machine.playing),
+                                 daemon=True).start()
+        elif self.playback is not None:
+            self.playback.close()  # wake the worker even when PipeWire has no updates
+            self.playback = None
 
     def undim(self):
         panel = self.backlight()
@@ -980,6 +1013,7 @@ class Daemon:
     def block_inhibited(self):
         result = command('busctl', 'get-property', 'org.freedesktop.login1', '/org/freedesktop/login1',
                          'org.freedesktop.login1.Manager', 'BlockInhibited')
+        result.check_returncode()
         return 'sleep' in result.stdout
 
     def request_suspend(self):
@@ -1058,25 +1092,92 @@ class Daemon:
             time.sleep(0.1)
         return False
 
-    def playback_worker(self):
-        while not self.stopping:
-            self.dark.wait(1)
-            if not self.dark.is_set():
-                continue
-            try:
-                user = session_user()
-                playing = self.block_inhibited() or (
-                    user is not None and streams_running(as_user(user, 'pw-dump', timeout=2).stdout))
-            except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
-                # No answer is not "nothing is playing".
-                log(f'playback check: {error}')
-                time.sleep(1)
-                continue
-            if playing != self.machine.playing:
-                self.post('playing' if playing else 'not-playing')
-            time.sleep(1)
+    def playback_fallback(self, error):
+        if not self.playback_fallback_logged:
+            log(f'playback monitor: {error}; polling every 10 s')
+            self.playback_fallback_logged = True
+
+    def playback_worker(self, session, wake, playing):
+        monitor = None
+        fallback = False
+        audio = blocked = None
+        next_audio = next_inhibitor = 0
+        pending = bytearray()
+        streams = {}
+        try:
+            while self.playback is session and not self.stopping:
+                now = time.monotonic()
+                if now >= next_inhibitor:
+                    try:
+                        blocked = self.block_inhibited()
+                        next_inhibitor = float('inf')
+                    except (OSError, subprocess.SubprocessError):
+                        blocked, next_inhibitor = None, now + 10
+                if now >= next_audio and self.playback is session:
+                    next_audio = now + 10
+                    user = None
+                    try:
+                        user = session_user(check=True)
+                        if self.playback is not session:
+                            break
+                        if user is None:
+                            audio = False
+                        elif fallback:
+                            result = as_user(user, 'pw-dump', timeout=2)
+                            result.check_returncode()
+                            audio = update_streams({}, result.stdout)
+                        else:
+                            monitor = spawn_as_user(user, 'pw-dump', '--monitor', '--no-colors', stdout=subprocess.PIPE)
+                            next_audio = float('inf')
+                    except (OSError, KeyError, TypeError, AttributeError, ValueError, subprocess.SubprocessError) as error:
+                        audio = None
+                        if not fallback and user is not None:
+                            self.playback_fallback(error)
+                            fallback = True
+
+                # Either source may keep us awake. Silence requires two successful answers.
+                active = bool(audio or blocked)
+                known = active or (audio is not None and blocked is not None)
+                if known and active != playing:
+                    self.post((session, 'playing' if active else 'not-playing'))
+                    playing = active
+
+                deadline = min(next_audio, next_inhibitor)
+                delay = None if deadline == float('inf') else max(0, deadline - time.monotonic())
+                ready, _, _ = select.select([wake, monitor.stdout] if monitor else [wake], [], [], delay)
+                if wake in ready:
+                    if not wake.recv(4096):
+                        break
+                    next_inhibitor = 0
+                if monitor and monitor.stdout in ready:
+                    try:
+                        chunk = os.read(monitor.stdout.fileno(), 65536)
+                        if not chunk:
+                            raise ValueError('pw-dump exited')
+                        # The closing line may be split across reads.
+                        start = pending.rfind(b'\n') + 1
+                        pending.extend(chunk)
+                        while end := DUMP_END.search(pending, start):
+                            audio = update_streams(streams, pending[:end.end()])
+                            del pending[:end.end()]
+                            start = 0
+                    except (OSError, KeyError, TypeError, AttributeError, ValueError) as error:
+                        self.playback_fallback(error)
+                        monitor.terminate()
+                        monitor.wait()
+                        monitor.stdout.close()
+                        monitor, audio, fallback, next_audio = None, None, True, 0
+        finally:
+            wake.close()
+            if monitor is not None:
+                monitor.terminate()
+                monitor.wait()
+                monitor.stdout.close()
 
     # --- control socket -----------------------------------------------------
+    def als_lit(self):
+        return self.machine.state == ON and self.fade is None and self.dim_saved is None
+
     def control(self, server):
         connection, _ = server.accept()
         with connection:
@@ -1108,7 +1209,7 @@ class Daemon:
                             reply = b'ok\n'
                     connection.sendall(reply)
                 elif request == 'als-state':
-                    connection.sendall(b'lit\n' if self.machine.state == ON and self.fade is None and self.dim_saved is None else b'dark\n')
+                    connection.sendall(b'lit\n' if self.als_lit() else b'dark\n')
                 elif request == 'dim':
                     panel = self.backlight()
                     if self.machine.state == ON and self.dim_saved is None and panel:
@@ -1251,10 +1352,15 @@ class Daemon:
         self.take_inhibitor()
         self.start_monitor()
         self.start_uevents()
-        for worker in (self.session_worker, self.playback_worker):
-            threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(target=self.session_worker, daemon=True).start()
         log('ready: ON')
+        als_lit = self.als_lit()
         while not self.stopping:
+            # Notify inotify clients when their als-state answer changes. The
+            # control request remains authoritative, including after a restart.
+            if als_lit != self.als_lit():
+                als_lit = self.als_lit()
+                os.utime(SOCKET, None)
             delay = self.timeout()
             watched = [*self.keys, *self.covers, server, self.wake_read, self.monitor.stdout]
             if self.uevents:
@@ -1298,7 +1404,11 @@ class Daemon:
                 os.read(self.wake_read, 512)
                 while not self.events.empty():
                     event = self.events.get()
-                    if event.startswith('sleep-over '):
+                    if isinstance(event, tuple):
+                        session, change = event
+                        if self.playback is session:
+                            self.feed(change)
+                    elif event.startswith('sleep-over '):
                         if int(event.split()[1]) == self.sleep_record:
                             self.sleep_finished('unit')
                     else:

@@ -1,18 +1,18 @@
+pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
-import "Model.js" as Model
+import "../plugins/panels/power/Model.js" as Model
 
 // Orchard: the battery state the bar's icon shows, apart from the panel, so
 // the status cluster, the lock and the control center show the same thing.
 // The panel binds its own properties of these names to it.
-Item {
+Singleton {
   id: root
-  visible: false
 
   // The battery script's readings (omarchy-battery-status --shell), read
-  // every second: discovery must not depend on a charger event or on UPower.
+  // on power events and once a minute for drivers that miss notifications.
   property var batteryInfo: ({})
   readonly property bool externalPower: batteryInfo.external_power === "connected"
   readonly property var batteryDevice: {
@@ -40,7 +40,7 @@ Item {
   }
 
   function refresh() {
-    if (!batteryProc.running) batteryProc.running = true
+    scheduleRead.restart()
   }
 
   function updateKeyValue(raw) {
@@ -51,14 +51,36 @@ Item {
     else batteryInfo = Object.assign({}, batteryInfo, { external_power: "unknown" })
   }
 
+  // Charger and pack properties often change together. Coalesce the burst.
+  Timer {
+    id: scheduleRead
+    interval: 100
+    onTriggered: {
+      if (batteryProc.running) restart()
+      else batteryProc.running = true
+    }
+  }
+
   Process {
     id: batteryProc
     command: ["omarchy-battery-status", "--shell"]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateKeyValue(text) }
   }
 
+  Connections {
+    target: UPower
+    function onOnBatteryChanged() { root.refresh() }
+  }
+
+  Connections {
+    target: UPower.displayDevice
+    function onIsPresentChanged() { root.refresh() }
+    function onPercentageChanged() { root.refresh() }
+    function onStateChanged() { root.refresh() }
+  }
+
   Timer {
-    interval: 1000
+    interval: 60000
     running: true
     repeat: true
     triggeredOnStart: true

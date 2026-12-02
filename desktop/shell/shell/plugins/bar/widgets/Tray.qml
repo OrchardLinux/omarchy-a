@@ -107,7 +107,7 @@ BarWidget {
     // Flickable keeps its offset across a model swap whenever the new content
     // is still tall enough to hold it, so a menu dismissed while scrolled
     // would otherwise reopen part-way down with its first entries off screen.
-    trayMenuFlick.contentY = 0
+    if (trayMenuPopupLoader.item) trayMenuPopupLoader.item.resetScroll()
     // Clear the reactive stack before tearing anything down, so no binding can
     // read a partially-destroyed opener while this runs. Then destroy deepest
     // first: an inner opener's menu entry is owned by its parent's children
@@ -329,7 +329,7 @@ BarWidget {
               x: root.fixedAtStart ? root.sectionExtent : 0
               anchors.verticalCenter: parent.verticalCenter
               spacing: root.trayItemGap
-              layer.enabled: true
+              layer.enabled: !Lite.enabled
 
               Repeater {
                 model: root.drawerItems
@@ -420,7 +420,7 @@ BarWidget {
               y: root.fixedAtStart ? root.sectionExtent : 0
               anchors.horizontalCenter: parent.horizontalCenter
               spacing: root.trayItemGap
-              layer.enabled: true
+              layer.enabled: !Lite.enabled
 
               Repeater {
                 model: root.drawerItems
@@ -454,12 +454,13 @@ BarWidget {
     }
   }
 
-  PopupCard {
+  OnDemandLoader { id: managePopupLoader; requested: root.managePopupOpen; sourceComponent: root.managePopupComponent }
+  property Component managePopupComponent: PopupCard {
     id: managePopup
     anchorItem: root
     owner: root
     bar: root.bar
-    open: root.managePopupOpen
+    open: !!managePopupLoader.item && root.managePopupOpen
     contentWidth: managePopup.fittedContentWidth(Style.space(300))
     contentHeight: managePopup.fittedContentHeight(manageColumn.implicitHeight)
 
@@ -580,12 +581,14 @@ BarWidget {
     menu: root.activeTrayItem ? root.activeTrayItem.menu : null
   }
 
-  PopupCard {
+  OnDemandLoader { id: trayMenuPopupLoader; requested: root.trayMenuOpen; sourceComponent: root.trayMenuPopupComponent }
+  property Component trayMenuPopupComponent: PopupCard {
     id: trayMenuPopup
+    function resetScroll() { trayMenuFlick.contentY = 0 }
     anchorItem: root.activeTrayAnchor || root
     owner: root
     bar: root.bar
-    open: root.trayMenuOpen
+    open: !!trayMenuPopupLoader.item && root.trayMenuOpen
     // The card fades out over 140ms (visible stays true for that whole time --
     // see PopupCard's own visible: open || card.opacity > 0), so resetting on
     // "open" would swap a live submenu for the root menu mid-fade: a visible
@@ -835,7 +838,7 @@ BarWidget {
   component TrayIcon: Item {
     id: trayIconRoot
     required property var icon
-    readonly property bool symbolic: root.iconIsSymbolic(icon)
+    readonly property bool symbolic: !Lite.enabled && root.iconIsSymbolic(icon)
 
     Image {
       id: trayIconImage

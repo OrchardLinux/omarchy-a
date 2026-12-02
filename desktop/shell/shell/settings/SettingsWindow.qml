@@ -102,7 +102,7 @@ FloatingWindow {
   property bool navPhone: false
   property var navPicture: null
   function navigate(direction, change) {
-    if (!win.gpu || direction === 0 || content.width <= 0 || navAnim.running || navWait.running || win.navHeld) {
+    if (Lite.enabled || !win.gpu || direction === 0 || content.width <= 0 || navAnim.running || navWait.running || win.navHeld) {
       if (navAnim.running) navAnim.complete()
       change()
       return

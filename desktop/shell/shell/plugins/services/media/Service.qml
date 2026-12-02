@@ -15,8 +15,10 @@ Item {
   property var pendingTrackOsd: null
   property int playSerial: 0
 
-  readonly property var players: Mpris.players ? Mpris.players.values : []
-  readonly property var nodes: Pipewire.nodes ? Pipewire.nodes.values : []
+  property bool mediaRequested: false
+  readonly property bool watchMedia: Startup.ready || mediaRequested
+  readonly property var players: watchMedia && Mpris.players ? Mpris.players.values : []
+  readonly property var nodes: watchMedia && Pipewire.nodes ? Pipewire.nodes.values : []
   readonly property var playbackStreams: {
     var list = []
     for (var i = 0; i < nodes.length; i++) {
@@ -257,6 +259,7 @@ Item {
   }
 
   function selectPlayer(key) {
+    mediaRequested = true
     var player = playerForKey(key)
     if (!player || !hasMetadata(player)) return false
     preferredPlayerKey = playerKey(player)
@@ -286,6 +289,7 @@ Item {
   }
 
   function switchSource(delta, transferPlayback, showFeedback) {
+    mediaRequested = true
     var list = sourceCyclePlayers
     if (!list || list.length === 0) return false
 
@@ -340,6 +344,7 @@ Item {
   }
 
   function runAction(action, showFeedback, targetKey) {
+    mediaRequested = true
     var player = playerForAction(action, targetKey)
     var key = playerKey(player)
     var actionLabel = I18n.t("media.playPause")
@@ -406,7 +411,6 @@ Item {
   // syncPlayingOrder only depends on the set of players and each player's
   // isPlaying state: onPlayersChanged covers players appearing/disappearing,
   // and the Instantiator wires isPlayingChanged for each live player.
-  Component.onCompleted: root.syncPlayingOrder()
   onPlayersChanged: root.syncPlayingOrder()
 
   Instantiator {
@@ -477,6 +481,7 @@ Item {
   PwObjectTracker { objects: root.defaultSink ? [root.defaultSink] : [] }
 
   function statusJson() {
+    mediaRequested = true
     var p = activePlayer
     return JSON.stringify({
       hasPlayer: p !== null,
