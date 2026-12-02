@@ -45,6 +45,15 @@ for node in /sys/class/drm/renderD*; do
   driver=$(basename "$(readlink -f "$node/device/driver")")
   if [[ $driver == powervr || $driver == apple-sgx ]]; then gpu=$node gpu_driver=$driver; fi
 done
+if [[ $gpu_driver == apple-sgx ]]; then
+  export MALLOC_CONF=narenas:1,tcache:false,dirty_decay_ms:1000,muzzy_decay_ms:0,background_thread:false
+  export BROWSER=omarchy-web
+  export NO_AT_BRIDGE=1
+  systemctl --user mask --runtime at-spi-dbus-bus.service xdg-desktop-portal.service \
+    xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service xdg-document-portal.service
+  systemctl --user import-environment BROWSER MALLOC_CONF NO_AT_BRIDGE
+  export XDG_CONFIG_DIRS="/usr/share/omarchy/sgx-config:${XDG_CONFIG_DIRS:-/etc/xdg}"
+fi
 if [[ -n $gpu ]]; then
   gpu_probe=/usr/lib/omarchy-a/gpu-probe
   gpu_log=$XDG_RUNTIME_DIR/omarchy-gpu-probe.log

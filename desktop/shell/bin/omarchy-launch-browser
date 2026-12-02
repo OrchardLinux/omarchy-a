@@ -9,4 +9,7 @@
 # (uwsm-app). --private is Firefox's --private-window. Upstream then focuses the
 # window through Hyprland; Firefox raises its own window for a new URL.
 
+if [[ ${BROWSER:-} == omarchy-web && ${1:-} != --private ]]; then
+  exec uwsm-app -a omarchy-web -- omarchy-web "$@"
+fi
 exec uwsm-app -a firefox -- firefox "${@/--private/--private-window}"

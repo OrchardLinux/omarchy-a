@@ -1,0 +1,42 @@
+#!/bin/bash
+# Called when assembling the ARMv7 image, after installing the package set.
+set -euo pipefail
+root=$1
+install -d "$root/etc/udev/rules.d" "$root/etc/sysctl.d" "$root/etc/systemd/system/tmp.mount.d"
+cat > "$root/etc/udev/rules.d/60-n42-sftl-queue.rules" <<'RULE'
+ACTION=="add|change", KERNEL=="applesftl0", ATTR{queue/read_ahead_kb}="512", ATTR{queue/scheduler}="none"
+RULE
+cat > "$root/etc/sysctl.d/99-n42-dirty.conf" <<'CONF'
+vm.dirty_background_bytes = 16777216
+vm.dirty_bytes = 67108864
+CONF
+cat > "$root/etc/systemd/system/tmp.mount.d/60-n42.conf" <<'CONF'
+[Mount]
+Options=mode=1777,strictatime,nosuid,nodev,size=128M
+CONF
+for unit in getty@tty1.service archlinux-keyring-wkd-sync.timer NetworkManager-wait-online.service; do
+    ln -sfn /dev/null "$root/etc/systemd/system/$unit"
+done
+for gtk in gtk-3.0 gtk-4.0; do
+    install -d "$root/etc/$gtk"
+    file="$root/etc/$gtk/settings.ini"
+    if [[ -f $file ]]; then
+        sed -i '/^gtk-enable-animations=/d; /^\[Settings\]$/a gtk-enable-animations=false' "$file"
+    else
+        printf '[Settings]\ngtk-enable-animations=false\n' > "$file"
+    fi
+done
+# Use libvips from the installed root so the release builds on Linux and macOS.
+for file in "$root"/usr/share/omarchy/themes/*/backgrounds/*; do
+    [[ -f $file && ! -L $file ]] || continue
+    path=${file#"$root"}
+    height=$(chroot "$root" vipsheader -f height "$path")
+    (( height > 1136 )) || continue
+    width=$(chroot "$root" vipsheader -f width "$path")
+    temp="${path%.*}.resized.${path##*.}"
+    output=$temp
+    case ${path##*.} in webp|jpg|jpeg) output="$temp[Q=90]";; esac
+    chroot "$root" vips thumbnail "$path" "$output" "$width" --height 1136 --size down
+    chmod --reference="$file" "$root$temp"
+    mv "$root$temp" "$file"
+done

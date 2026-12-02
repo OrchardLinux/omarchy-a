@@ -1,0 +1,4 @@
+[Default Applications]
+text/html=omarchy-web.desktop;
+x-scheme-handler/http=omarchy-web.desktop;
+x-scheme-handler/https=omarchy-web.desktop;

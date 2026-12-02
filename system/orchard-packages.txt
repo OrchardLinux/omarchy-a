@@ -20,3 +20,4 @@ mesa
 libva-v4l2-request aarch64
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omacalc armv7h
+quickshell armv7h
