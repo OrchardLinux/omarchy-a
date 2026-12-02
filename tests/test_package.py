@@ -227,6 +227,44 @@ class EtcOverrides(unittest.TestCase):
             self.assertEqual((root / 'etc/skel/.bashrc').stat().st_mtime, 1)
             self.assertEqual(result.stdout, 'omarchy-a: /etc/os-release\n')
 
+    def test_greetd_upgrade_keeps_the_existing_initial_session_user(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            overrides, root = base / 'overrides', base / 'root'
+            template = overrides / 'etc/greetd/config.toml'
+            installed = root / 'etc/greetd/config.toml'
+            template.parent.mkdir(parents=True)
+            installed.parent.mkdir(parents=True)
+            template.write_text('[initial_session]\ncommand = "new-session"\nuser = "tablet"\n'
+                                '[default_session]\nuser = "greeter"\n')
+            installed.write_text('[initial_session]\ncommand = "old-session"\n'
+                                 'user = "christophersmith"\n[default_session]\nuser = "greeter"\n')
+            env = {**os.environ, 'OMARCHY_ETC_OVERRIDES': str(overrides),
+                   'OMARCHY_ETC_OVERRIDES_ROOT': str(root)}
+            subprocess.run(['sh', str(OVERRIDE_SCRIPT)], env=env, check=True,
+                           capture_output=True, text=True)
+            self.assertEqual(installed.read_text(),
+                             '[initial_session]\ncommand = "new-session"\n'
+                             'user = "christophersmith"\n[default_session]\nuser = "greeter"\n')
+            # Applying the same package twice must leave the config stable.
+            again = subprocess.run(['sh', str(OVERRIDE_SCRIPT)], env=env, check=True,
+                                   capture_output=True, text=True)
+            self.assertEqual(again.stdout, '')
+
+    def test_greetd_first_install_uses_the_template_user(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            overrides, root = base / 'overrides', base / 'root'
+            template = overrides / 'etc/greetd/config.toml'
+            template.parent.mkdir(parents=True)
+            template.write_text('[initial_session]\nuser = "tablet"\n')
+            subprocess.run(['sh', str(OVERRIDE_SCRIPT)], check=True,
+                           capture_output=True, text=True,
+                           env={**os.environ, 'OMARCHY_ETC_OVERRIDES': str(overrides),
+                                'OMARCHY_ETC_OVERRIDES_ROOT': str(root)})
+            self.assertEqual((root / 'etc/greetd/config.toml').read_text(),
+                             template.read_text())
+
 
 @unittest.skipUnless(shutil.which('bash'), 'bash is required')
 class Install(unittest.TestCase):
