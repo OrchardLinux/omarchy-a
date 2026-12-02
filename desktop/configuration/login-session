@@ -2,7 +2,8 @@
 # Started by greetd on VT1 at boot, without a prompt (its initial session),
 # never from SSH. The session starts locked: the PIN is the lock's.
 set -euo pipefail
-[[ ${XDG_VTNR:-} == 1 && ${USER:-} == tablet && -z ${SSH_CONNECTION:-} ]] || exit 1
+# greetd selects the account from its initial_session configuration.
+[[ ${XDG_VTNR:-} == 1 && -z ${SSH_CONNECTION:-} ]] || exit 1
 [[ -n ${XDG_SESSION_ID:-} && -d ${XDG_RUNTIME_DIR:-/nonexistent} && -O $XDG_RUNTIME_DIR ]] || {
   echo 'No active logind session/runtime directory; refusing GUI startup' >&2
   exit 1
