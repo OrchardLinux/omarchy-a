@@ -36,7 +36,9 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#ifdef HAVE_SD_BUS
 #include <systemd/sd-bus.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -1491,9 +1493,11 @@ struct daemon {
 	char monitor_buf[8192];
 	size_t monitor_buf_len;
 
+#ifdef HAVE_SD_BUS
 	sd_bus *bus;
 	sd_bus_slot *slot_sleep;
 	sd_bus_slot *slot_owner;
+#endif
 	int inhibitor_fd;
 	bool want_inhibitor;
 	double next_inhibitor;
@@ -1843,6 +1847,7 @@ static void take_inhibitor(struct daemon *d)
 	d->want_inhibitor = true;
 	if (logind_busy(d, monotonic_now()))
 		return;
+#ifdef HAVE_SD_BUS
 	if (d->inhibitor_fd >= 0 || d->no_dbus || !d->bus)
 		return;
 
@@ -1858,6 +1863,7 @@ static void take_inhibitor(struct daemon *d)
 	}
 	sd_bus_error_free(&err);
 	sd_bus_message_unref(reply);
+#endif
 }
 
 static void keep_inhibitor(struct daemon *d, double now)
@@ -1909,6 +1915,7 @@ static void handle_prepare_for_sleep(struct daemon *d, bool sleeping)
 	}
 }
 
+#ifdef HAVE_SD_BUS
 static int on_prepare_for_sleep(sd_bus_message *m, void *userdata, sd_bus_error *ret_err)
 {
 	(void)ret_err;
@@ -1950,6 +1957,12 @@ static void start_dbus(struct daemon *d)
 			 "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.login1'",
 			 on_name_owner_changed, d);
 }
+#else
+static void start_dbus(struct daemon *d)
+{
+	(void)d;
+}
+#endif
 
 /* --------------------------------------------------------------------------
  * Worker threads: unit watcher, suspend request, session jobs, playback
@@ -1963,6 +1976,7 @@ struct unit_watch_args {
 static bool query_suspend_unit_state(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
+#ifdef HAVE_SD_BUS
 	if (!d->no_dbus) {
 		sd_bus *bus = NULL;
 		if (sd_bus_open_system(&bus) >= 0) {
@@ -1982,6 +1996,9 @@ static bool query_suspend_unit_state(const struct daemon *d, char *out, size_t c
 			sd_bus_unref(bus);
 		}
 	}
+#else
+	(void)d;
+#endif
 	char *argv[] = { "systemctl", "show", "-p", "ActiveState", "--value", "systemd-suspend.service", NULL };
 	char *buf = NULL;
 	if (run_cmd(argv, NULL, NULL, 5.0, &buf, NULL) == 0 && buf) {
@@ -2027,6 +2044,7 @@ static void *wait_for_unit_thread(void *arg)
 
 static bool query_block_inhibited(const struct daemon *d)
 {
+#ifdef HAVE_SD_BUS
 	if (!d->no_dbus) {
 		sd_bus *bus = NULL;
 		if (sd_bus_open_system(&bus) >= 0) {
@@ -2043,6 +2061,9 @@ static bool query_block_inhibited(const struct daemon *d)
 				return blocked;
 		}
 	}
+#else
+	(void)d;
+#endif
 	char *argv[] = { "busctl", "get-property", LOGIND_BUS, LOGIND_PATH, LOGIND_IFACE, "BlockInhibited", NULL };
 	char *buf = NULL;
 	int rc = run_cmd(argv, NULL, NULL, 5.0, &buf, NULL);
@@ -2054,6 +2075,7 @@ static bool query_block_inhibited(const struct daemon *d)
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
+#ifdef HAVE_SD_BUS
 	if (!d->no_dbus) {
 		sd_bus *bus = NULL;
 		if (sd_bus_open_system(&bus) >= 0) {
@@ -2076,6 +2098,9 @@ static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 			sd_bus_unref(bus);
 		}
 	}
+#else
+	(void)d;
+#endif
 	char *argv[] = { "busctl", "call", LOGIND_BUS, LOGIND_PATH, LOGIND_IFACE, "CanSuspend", NULL };
 	char *buf = NULL;
 	int rc = run_cmd(argv, NULL, NULL, 5.0, &buf, NULL);
@@ -2966,10 +2991,12 @@ static void daemon_run(struct daemon *d)
 		int idx_wake = nfds;
 		pfds[nfds++] = (struct pollfd){ .fd = d->wake_read, .events = POLLIN };
 		int idx_bus = -1;
+#ifdef HAVE_SD_BUS
 		if (d->bus) {
 			idx_bus = nfds;
 			pfds[nfds++] = (struct pollfd){ .fd = sd_bus_get_fd(d->bus), .events = POLLIN };
 		}
+#endif
 		int idx_mon = -1;
 		if (d->test_monitor_fd >= 0) {
 			idx_mon = nfds;
@@ -3117,10 +3144,14 @@ static void daemon_run(struct daemon *d)
 			}
 		}
 
+#ifdef HAVE_SD_BUS
 		if (idx_bus >= 0 && (pfds[idx_bus].revents & POLLIN)) {
 			while (sd_bus_process(d->bus, NULL) > 0)
 				;
 		}
+#else
+		(void)idx_bus;
+#endif
 		if (idx_mon >= 0 && (pfds[idx_mon].revents & POLLIN))
 			read_test_monitor(d);
 		if (pfds[idx_server].revents & POLLIN)
@@ -3153,11 +3184,13 @@ static void daemon_run(struct daemon *d)
 		stop_brightness(d);
 	release_inhibitor(d);
 	close(server_fd);
+#ifdef HAVE_SD_BUS
 	if (d->bus) {
 		sd_bus_slot_unref(d->slot_sleep);
 		sd_bus_slot_unref(d->slot_owner);
 		sd_bus_unref(d->bus);
 	}
+#endif
 }
 
 /* --------------------------------------------------------------------------

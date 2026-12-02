@@ -21,10 +21,12 @@ def compiled_binary():
     atexit.register(shutil.rmtree, tmp, True)
     binary = tmp / 'omarchy-powerd'
     cc = os.environ.get('CC', 'cc')
-    pkg = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libsystemd'], text=True)
+    pkg = subprocess.run(['pkg-config', '--cflags', '--libs', 'libsystemd'],
+                         capture_output=True, text=True)
+    extra = ['-DHAVE_SD_BUS', *shlex.split(pkg.stdout)] if pkg.returncode == 0 else []
     subprocess.run(
         [cc, '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE),
-         *shlex.split(pkg), '-lpthread', '-lm', '-o', str(binary)],
+         *extra, '-lpthread', '-lm', '-o', str(binary)],
         check=True,
     )
     return binary
