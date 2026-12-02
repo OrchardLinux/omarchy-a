@@ -16,6 +16,8 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Power-control CLI (`omarchy-powerctl`) is now a small C binary instead of
+  Python, cutting invocation latency for lock, idle, and brightness commands.
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 
