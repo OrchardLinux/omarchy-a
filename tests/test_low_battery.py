@@ -7,6 +7,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -33,6 +34,10 @@ def compiled_binary():
 
 
 def setUpModule():
+    # powerd.c builds against Linux headers (linux/input.h, netlink); a Mac
+    # has none of them, so the binary is tested on Linux only.
+    if not sys.platform.startswith('linux'):
+        raise unittest.SkipTest('powerd.c needs Linux headers')
     compiled_binary()
 
 
