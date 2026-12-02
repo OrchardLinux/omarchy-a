@@ -18,6 +18,8 @@ Something other than this Orchard command already exploited the device, usually 
 
 The installer needs free space next to iPadOS, or an earlier Linux install to replace; it never resizes iPadOS. Repeat [Make room for Linux](../README.md#3-make-room-for-linux) and reserve more space.
 
+Too little storage to keep iPadOS at all? [Removing iOS](https://github.com/OrchardLinux/orchard/blob/main/docs/remove-ios.md) gives Linux the whole disk.
+
 ## Recovery is visible, but SSH cannot connect
 
 Enable DHCP on the host's USB Ethernet interface. The current port uses `172.16.42.2` for the host and `172.16.42.1` for the device.
