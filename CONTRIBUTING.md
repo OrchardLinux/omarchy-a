@@ -35,6 +35,10 @@ yours to bring up to it, and one that isn't brought up to it is closed after
   next to its saving.
 - **One change per pull request,** so each can be judged and reverted on its
   own.
+- **Install and update keep working:** a fresh install still runs end to end,
+  and the change reaches tablets that are already installed through the normal
+  update (the `omarchy-a` package and `pacman -Syu`), with a migration where a
+  user's existing config needs it (see AGENTS.md, Installed tablets).
 
 ## Set up
 
