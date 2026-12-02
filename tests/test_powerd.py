@@ -599,8 +599,9 @@ class Brightness(unittest.TestCase):
         (self.panel / 'brightness').write_text('20\n')
         (self.panel / 'max_brightness').write_text('2000\n')
         self.remembered = work / 'state/brightness'
+        self.socket_path = work / 'ctl'
         for target, value in (('BACKLIGHTS', work / 'backlight'), ('BRIGHTNESS', self.remembered),
-                              ('FADE_SECONDS', 0), ('log', lambda *_: None)):
+                              ('SOCKET', str(self.socket_path)), ('FADE_SECONDS', 0), ('log', lambda *_: None)):
             patcher = patch.object(powerd, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -610,7 +611,7 @@ class Brightness(unittest.TestCase):
         return int((self.panel / 'brightness').read_text())
 
     def test_the_first_boot_without_a_remembered_level_is_full_bright(self):
-        self.daemon.restore_brightness()
+        self.daemon.start_lit()
         self.assertEqual(self.level(), 2000)
 
     def test_a_boot_restores_the_level_of_the_last_dark_not_the_dark_itself(self):
@@ -618,13 +619,13 @@ class Brightness(unittest.TestCase):
         self.daemon.do_dark(None)
         self.assertEqual(self.level(), 0)
         self.assertEqual(self.remembered.read_text(), '1200\n')
-        powerd.Daemon().restore_brightness()
+        powerd.Daemon().start_lit()
         self.assertEqual(self.level(), 1200)
 
     def test_a_remembered_level_too_dim_to_see_is_raised(self):
         self.remembered.parent.mkdir()
         self.remembered.write_text('3\n')
-        self.daemon.restore_brightness()
+        self.daemon.start_lit()
         self.assertEqual(self.level(), 100)
 
     def test_fade_is_eased_interruptible_and_keeps_requested_brightness(self):
@@ -697,8 +698,7 @@ class Brightness(unittest.TestCase):
         self.assertEqual(self.remembered.read_text(), '1600\n')
 
     def test_a_restart_in_the_dark_or_mid_fade_comes_back_lit_at_the_users_level(self):
-        socket_path = self.remembered.parent.parent / 'ctl'
-        socket_path.write_text('')  # the socket outlives a restart, not a boot
+        self.socket_path.touch()
         for fade in (0, .24):
             with self.subTest(fade=fade):
                 (self.panel / 'brightness').write_text('1200\n')
@@ -709,9 +709,29 @@ class Brightness(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     daemon.stop_brightness()
                 self.assertEqual(self.level(), 0)
-                with patch.object(powerd, 'SOCKET', str(socket_path)):
-                    powerd.Daemon().start_lit()
+                powerd.Daemon().start_lit()
                 self.assertEqual(self.level(), 1200)
+
+    def test_startup_after_a_crash_relights_the_panel_and_wakes_the_lock_screen(self):
+        self.socket_path.touch()
+        for elapsed, level_at_crash in ((0.5, 600), (1, 0)):
+            with self.subTest(elapsed=elapsed):
+                (self.panel / 'brightness').write_text('1200\n')
+                previous = powerd.Daemon()
+                with patch.object(powerd, 'FADE_SECONDS', 1), patch.object(powerd.time, 'monotonic') as clock:
+                    clock.return_value = 10
+                    previous.do_dark(None)
+                    clock.return_value += elapsed
+                    previous.tick_fade()
+                self.assertEqual(self.level(), level_at_crash)
+
+                restarted = powerd.Daemon()  # the previous daemon never ran its stop handler
+                with patch.object(powerd, 'log') as log:
+                    restarted.start_lit()
+                self.assertEqual(self.level(), 1200)
+                self.assertEqual(restarted.session_jobs.get_nowait(), 'woke')
+                self.assertTrue(restarted.session_jobs.empty())
+                log.assert_called_once_with('startup: light')
 
 
 class SleepAccounting(unittest.TestCase):

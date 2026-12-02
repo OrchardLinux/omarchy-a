@@ -800,7 +800,12 @@ class Daemon:
             self.sleep_finished('logind')
 
     def sleep_counters(self):
-        return tuple(int((STATS / name).read_text()) for name in ('success', 'fail'))
+        # A kernel without suspend (the iPhone 5) has no suspend_stats; CanSuspend then
+        # says "na" and the machine stays dark. Reading them must not end the daemon first.
+        try:
+            return tuple(int((STATS / name).read_text()) for name in ('success', 'fail'))
+        except (OSError, ValueError):
+            return (0, 0)
 
     # --- the machine --------------------------------------------------------
     def feed(self, event, when=None):
@@ -888,21 +893,15 @@ class Daemon:
             log(f'brightness not remembered: {error}')
 
     def remembered_level(self, panel):
-        """The remembered level, never too dim to see; full without one."""
+        """The last lit level; a lit restart keeps its current level without a record."""
         maximum = int((panel / 'max_brightness').read_text())
         try:
             level = max(int(BRIGHTNESS.read_text()), max(1, maximum // 20))
         except (OSError, ValueError):
             level = maximum
+            if os.path.exists(SOCKET):  # /run survives a daemon restart
+                level = int((panel / 'brightness').read_text()) or maximum
         return min(level, maximum)
-
-    def restore_brightness(self):
-        """First start of a boot: the remembered level; full on the first boot."""
-        panel = self.backlight()
-        if not panel:
-            return
-        self.saved = self.remembered_level(panel)
-        (panel / 'brightness').write_text(f'{self.saved}\n')
 
     def stop_brightness(self, *_):
         """Shutdown or restart: a level changed since the last dark, unless the panel is dark now.
@@ -929,6 +928,9 @@ class Daemon:
             maximum = int((panel / 'max_brightness').read_text())
             self.start_fade(panel, min(self.saved or max(1, maximum // 2), maximum))
         lit = self.lit_at = time.monotonic()
+        if self.key_time is None:
+            log('startup: light')
+            return
         came_from = 'ASLEEP-or-entering' if origin == SUSPENDING else origin
         log(f'wake from={came_from} press={self.key_time:.6f} lit={lit:.6f} '
             f'press_to_lit_ms={(lit - self.key_time) * 1000:.1f}')
@@ -1004,6 +1006,13 @@ class Daemon:
         self.cancel.clear()
         self.begin_sleep_record()
         self.release_inhibitor()
+        if not WAKEUP_COUNT.exists():
+            # A kernel without suspend (the iPhone 5) has no wakeup_count either: arming
+            # it failed as "busy" and the machine retried every 10 s for good. Unavailable
+            # keeps it dark and locked until a key, as CanSuspend "na" does.
+            log('no suspend on this kernel: no /sys/power/wakeup_count')
+            self.post('suspend-unavailable')
+            return
         if not self.arm_wakeup():
             self.post('suspend-busy')
             return
@@ -1336,15 +1345,12 @@ class Daemon:
             self.sleep_finished('none')
 
     def start_lit(self):
-        """State ON at the start, the panel lit: the level of the last dark."""
-        if not os.path.exists(SOCKET):  # /run: gone only at boot, kept by a restart
-            self.restore_brightness()
+        """Restore both the backlight and a lock screen blanked by the previous daemon."""
         panel = self.backlight()
-        if panel and int((panel / 'brightness').read_text()) == 0:
-            # A restart (an update, a crash) found it dark: never dark without an owner.
-            self.saved = self.saved or self.remembered_level(panel)
-            self.key_time = time.monotonic()
-            self.do_light(ON)
+        if panel:
+            self.saved = self.remembered_level(panel)
+        self.do_light(ON)
+        self.do_woke(ON)
 
     def run(self):
         self.start_lit()
