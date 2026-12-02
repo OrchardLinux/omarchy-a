@@ -28,7 +28,7 @@ Include = /etc/pacman.d/mirrorlist
 Include = /etc/pacman.d/mirrorlist
 '''
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'mesa', 'libva-v4l2-request'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omacalc']}
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'mesa', 'omacalc']}
 
 
 def section(start, end):
@@ -126,12 +126,18 @@ class Installation(unittest.TestCase):
                       '  *" --print "*) printf "core/base\\n$OURS/omarchy-a\\n"; for name in $PLANNED; do\n'
                       '    if [[ " $BUILT " == *" $name "* ]]; then echo "$OURS/$name"; else echo "orchard/$name"; fi; done;;\n'
                       '  *" -Qoq "*) echo "$OWNER"; echo "$OWNER";;\n'
+                      '  *" --hookdir "*) for hook in 21-systemd-tmpfiles 25-systemd-catalog; do\n'
+                      '    [[ $(readlink "$hooks/$hook.hook") == /dev/null ]] || return 1; done;;\n'
                       '  *" -Dk "*) [[ -n $CONSISTENT ]];; esac; }\n'
-                      'config=c root=/r gpgdir=g desktop=/d requested=(base labwc) local_names=($BUILT)\n'
+                      'systemd-tmpfiles() { [[ $1 == "--root=$root" ]]; }\n'
+                      'journalctl() { [[ $* == "--root=$root --update-catalog" ]] &&\n'
+                      '  mkdir -p "$root/var/lib/systemd/catalog" && echo catalog > "$root/var/lib/systemd/catalog/database"; }\n'
+                      'config=c gpgdir=g desktop=/d requested=(base labwc) local_names=($BUILT)\n'
                       + packages + block)
             result = bash(script, LOG=str(log), architecture=architecture, release="1.2.3", PLANNED=' '.join(planned), OWNER=owner,
-                          CONSISTENT='1' if consistent else '', OURS=ours, BUILT=' '.join(built), project=str(PROJECT))
-            calls = [re.sub(r'^(download )?(--(config|root|gpgdir) \S+ )+', r'\1', line)
+                          CONSISTENT='1' if consistent else '', OURS=ours, BUILT=' '.join(built), project=str(PROJECT),
+                          root=tmp + '/r', build_pacman=tmp)
+            calls = [re.sub(r'^(download )?(--(config|root|gpgdir|hookdir) \S+ )+', r'\1', line.replace(tmp, ''))
                      for line in log.read_text().splitlines()]
             return result.returncode, calls, result.stderr
 
@@ -150,12 +156,14 @@ class Installation(unittest.TestCase):
         self.assertFalse([call for call in calls if re.search(r'(^| )-(R|U)', call)])
         self.assertNotIn('-U', ASSEMBLE.read_text())
 
-    def test_armv7_takes_files_and_omacalc_from_ours_and_keeps_archs_mesa(self):
+    def test_armv7_takes_files_omacalc_and_mesa_from_ours(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omacalc omarchy-a'
-        self.assertEqual(calls, [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
-                                 f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
+        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch mesa omacalc omarchy-a'
+        self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
+                                     f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
+        self.assertIn('/r/usr/lib/libgbm.so.1 /r/usr/lib/orchard/gpu-probe', calls[5])
+        self.assertNotIn('libvulkan_powervr_mesa.so', calls[5])
 
     def test_a_package_of_ours_taken_elsewhere_stops_before_anything_installs(self):
         for planned in ([name for name in ORCHARD['aarch64'] if name != 'mesa'],  # mesa would be Arch's
@@ -203,7 +211,7 @@ class Installation(unittest.TestCase):
         self.assertLess(text.index('repositories /etc/pacman.conf "$config"'), text.index('[omarchy-a-build]'))
         self.assertIn('repositories "$root/etc/pacman.conf" "$root/etc/pacman.conf"', text)
         # The tablet user's home is made from /etc/skel after the package filled it, never copied.
-        self.assertLess(text.index('pacman --config "$config" --root "$root" --gpgdir "$gpgdir" -S --noconfirm'),
+        self.assertLess(text.index(' -S --noconfirm "${requested[@]}"'),
                         text.index('useradd --root'))
         self.assertNotIn('payload', text)
 
