@@ -116,6 +116,16 @@ class Session(unittest.TestCase):
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
 
+    def test_a5_desktop_opens_the_gpu_card_not_simpledrm(self):
+        # simpledrm and apple-sgx are two cards on one screen; the software desktop opens apple-sgx's only.
+        env = self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer'),
+                                'drm/card1': ('soc/gpu', 'apple-sgx'), 'drm/renderD128': ('soc/gpu', 'apple-sgx'),
+                                'drm/card1-Unknown-1': ('soc/gpu/drm/card1', 'none')})
+        self.assertEqual(env, {**self.SOFTWARE, 'WLR_DRM_DEVICES': '/dev/dri/card1'})
+        self.assertEqual((self.probe_args, self.journal), (None, None))
+        # A board with simpledrm alone leaves wlroots its own choice.
+        self.assertEqual(self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}), self.SOFTWARE)
+
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
         # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.
