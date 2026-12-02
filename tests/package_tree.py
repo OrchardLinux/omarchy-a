@@ -32,7 +32,7 @@ def inputs(base):
     """BUILD, OMARCHY and DBUS_NEXT for install-tree, under BASE."""
     build, upstream, wheel = base / 'build', base / 'omarchy', base / 'wheel'
     build.mkdir()
-    for name in ('wvkbd-mobintl', 'wtype'):
+    for name in ('wvkbd-mobintl', 'wtype', 'omarchy-mute-switch'):
         (build / name).write_bytes(elf())
     (build / 'wtype.LICENSE').write_text('MIT\n')
     (upstream / 'themes/jade-horse/backgrounds').mkdir(parents=True)
