@@ -20,6 +20,8 @@ release is checked here and released on by hand.
   allocated, skips rescanning `/usr/share/icons` on every launcher and menu
   open once icons are indexed, and stops retrying the absent
   `omarchy-agent-local` command.
+- iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
+
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 
