@@ -74,6 +74,7 @@ BarWidget {
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
 
   function open() {
+    panelLoader.active = true
     if (panelLoader.item) panelLoader.item.open()
   }
 
@@ -82,10 +83,12 @@ BarWidget {
   }
 
   function togglePanel() {
+    panelLoader.active = true
     if (panelLoader.item) panelLoader.item.toggle()
   }
 
   function toggleWeekStart() {
+    panelLoader.active = true
     if (panelLoader.item) panelLoader.item.toggleWeekStart()
   }
 
@@ -129,7 +132,7 @@ BarWidget {
 
   Loader {
     id: panelLoader
-    active: true
+    active: false
     source: Qt.resolvedUrl("Panel.qml")
     visible: false
     onLoaded: {

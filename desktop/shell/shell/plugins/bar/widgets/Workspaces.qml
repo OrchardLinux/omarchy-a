@@ -185,8 +185,8 @@ BarWidget {
     root.bar.run(command)
   }
 
-  Component.onCompleted: refresh()
-  onMonitorChanged: root.showActiveMode()
+  AfterStartup { onTriggered: root.refresh() }
+  onMonitorChanged: if (Startup.ready) root.showActiveMode()
 
   Connections {
     target: root.monitor

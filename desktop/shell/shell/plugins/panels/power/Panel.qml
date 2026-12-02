@@ -14,11 +14,8 @@ Panel {
   // manageIpc: false so this panel can own the single IpcHandler the target
   // permits — needed for the togglePercentage method below.
   manageIpc: false
-  // Orchard: the battery state lives in Status.qml, which the status cluster
-  // and the lock share; these names stay the panel's.
-  Status { id: status }
-  readonly property var batteryInfo: status.batteryInfo
-  readonly property bool externalPower: status.externalPower
+  readonly property var batteryInfo: Commons.BatteryStatus.batteryInfo
+  readonly property bool externalPower: Commons.BatteryStatus.externalPower
   property var profiles: []
   property string activeProfile: ""
   property int profileIndex: 0
@@ -28,9 +25,9 @@ Panel {
   // icon, so the open-panel mark takes the painted width instead of the
   // icon-sized fraction of the slot the fallback assumes.
   readonly property real openPanelIndicatorWidth: showPercentage && !button.vertical ? button.glyphPaintedWidth : 0
-  readonly property var batteryDevice: status.batteryDevice
-  readonly property bool batteryPresent: status.batteryPresent
-  readonly property var displayedPercentage: status.displayedPercentage
+  readonly property var batteryDevice: Commons.BatteryStatus.batteryDevice
+  readonly property bool batteryPresent: Commons.BatteryStatus.batteryPresent
+  readonly property var displayedPercentage: Commons.BatteryStatus.displayedPercentage
 
   function upowerStates() {
     return {
@@ -157,7 +154,7 @@ Panel {
     : Commons.I18n.t("power.noBattery", "No battery found")
 
   function refresh() {
-    status.refresh()
+    Commons.BatteryStatus.refresh()
     if (!profilesProc.running) profilesProc.running = true
   }
 
@@ -220,10 +217,10 @@ Panel {
 
   onBatteryPresentChanged: {
     if (!batteryPresent && !hosted) close()
-    else Qt.callLater(root.refresh)
+    else if (Startup.ready || opened) Qt.callLater(root.refresh)
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   visible: batteryPresent
   implicitWidth: batteryPresent ? button.implicitWidth : 0
@@ -241,12 +238,10 @@ Panel {
   }
 
   Timer {
-    interval: 1000
-    // The battery reading is Status.qml's own; open, the profiles too.
+    interval: 5000
     running: root.opened
     repeat: true
-    triggeredOnStart: true
-    onTriggered: root.refresh()
+    onTriggered: if (!profilesProc.running) profilesProc.running = true
   }
 
   // Rotate the status phrase while the panel is open and we're in a
@@ -312,7 +307,7 @@ Panel {
   // The content, for a host that shows it as a page (the control center).
   readonly property Component pageContent: panel.content
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root
@@ -458,7 +453,7 @@ Panel {
 
               // Subtle pulse while charging — visible signal that energy is flowing in.
               SequentialAnimation on opacity {
-                running: root.charging && !root.fullyCharged && root.opened && !Style.reduceMotion
+                running: root.charging && !root.fullyCharged && root.opened && Style.animateLoops
                 loops: Animation.Infinite
                 alwaysRunToEnd: true
                 NumberAnimation { from: 1.0; to: 0.55; duration: Style.duration(950); easing.type: Easing.InOutSine }

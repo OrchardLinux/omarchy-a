@@ -308,6 +308,14 @@ def run():
 
 
 def main(mode):
+    if mode in ("hold-while-open", "show-while-open"):
+        opening, closing = ("hold", "release") if mode.startswith("hold") else ("show", "hide")
+        main(opening)
+        try:
+            sys.stdin.buffer.read(1)
+        finally:
+            main(closing)
+        return
     if mode == "toggle":
         mode = "hide" if visible() else "show"
     if mode == "show":

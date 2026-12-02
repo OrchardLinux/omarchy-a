@@ -943,8 +943,8 @@ Panel {
   implicitWidth: networkManagerAvailable ? button.implicitWidth : 0
   implicitHeight: networkManagerAvailable ? button.implicitHeight : 0
 
-  Component.onCompleted: if (networkManagerAvailable) refresh()
-  onNetworkManagerAvailableChanged: if (networkManagerAvailable) refresh()
+  AfterStartup { onTriggered: if (root.networkManagerAvailable) root.refresh() }
+  onNetworkManagerAvailableChanged: if (networkManagerAvailable && (Startup.ready || opened)) refresh()
 
   // Pulls everything we want about the active route's interface in one shot.
   Process {
@@ -1123,7 +1123,7 @@ Panel {
   // The content, for a host that shows it as a page (the control center).
   readonly property Component pageContent: panel.content
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root

@@ -27,12 +27,13 @@ Item {
   property point menuPoint
   property string filterText: ""
   property int selectedIndex: 0
-  property var apps: []
+  readonly property var apps: !appLibrary ? [] : !filterText ? appLibrary.entries
+    : appLibrary.sortedEntries(filterText).map(function(row) { return row.entry })
 
+  readonly property var layoutScreen: panel.targetScreen || panel.focusedScreen()
   readonly property int iconSize: Math.round(56 * Style.fontScale)
   readonly property int labelHeight: Math.ceil(labelMetrics.height) * 2
-  // Orchard: no version under the selected app (upstream shows the package's).
-  readonly property bool showVersions: false
+  readonly property bool showVersions: !!appLibrary && appLibrary.showVersions
   readonly property int versionHeight: showVersions ? Style.spacing.xs + Math.ceil(versionMetrics.height) : 0
   readonly property int cellGutter: Style.spacing.sm
   readonly property int cellPadding: Style.spacing.lg
@@ -49,25 +50,15 @@ Item {
 
   // The card fits whole columns, and the grid sits centered in it so any
   // leftover width splits evenly on both sides.
-  readonly property int cardWidth: Math.min(panel.width - screenMargin * 2, maxColumns * cellWidth + inset * 2)
+  readonly property int cardWidth: Math.min((layoutScreen ? layoutScreen.width : 0) - screenMargin * 2, maxColumns * cellWidth + inset * 2)
   readonly property int columns: Math.max(1, Math.floor((cardWidth - inset * 2) / cellWidth))
   readonly property int gridWidth: columns * cellWidth
-  readonly property int cardHeight: Math.min(panel.height - screenMargin * 2, inset * 2 + headerHeight + headerSpacing + visibleRows * cellHeight)
+  readonly property int cardHeight: Math.min((layoutScreen ? layoutScreen.height : 0) - screenMargin * 2, inset * 2 + headerHeight + headerSpacing + visibleRows * cellHeight)
 
   function open() {
     root.selectedIndex = 0
-    if (root.appLibrary) {
-      root.appLibrary.refreshIcons()
-      if (root.showVersions) root.appLibrary.refreshVersions()
-    }
-    // The cells from last time are reused when nothing changed, so the grid
-    // opens with its icons already drawn.
-    if (root.appsStale || root.filterText !== "" || root.apps.length === 0) {
-      root.filterText = ""
-      root.rebuild()
-    } else {
-      grid.positionViewAtBeginning()
-    }
+    root.filterText = ""
+    grid.positionViewAtBeginning()
     root.opened = true
     Qt.callLater(function() { searchField.forceActiveFocus() })
   }
@@ -128,27 +119,13 @@ Item {
     else root.open()
   }
 
-  function rebuild() {
-    root.appsStale = false
-    var rows = root.appLibrary ? root.appLibrary.sortedEntries(root.filterText) : []
-    root.apps = rows.map(function(row) { return row.entry })
-    root.selectedIndex = Math.max(0, Math.min(root.selectedIndex, root.apps.length - 1))
-    grid.positionViewAtBeginning()
-  }
-
   onFilterTextChanged: if (searchField.text !== filterText) searchField.text = filterText
-  // Apps came or went while the grid is open: keep the user where they were.
-  function refresh() {
-    var position = grid.contentY
-    root.rebuild()
-    grid.forceLayout()
-    grid.contentY = Math.max(0, Math.min(position, grid.contentHeight - grid.height))
-  }
+  onAppsChanged: selectedIndex = Math.max(0, Math.min(selectedIndex, apps.length - 1))
 
   function setFilter(text) {
     root.filterText = text
     root.selectedIndex = 0
-    root.rebuild()
+    grid.positionViewAtBeginning()
   }
 
   function select(delta) {
@@ -177,16 +154,8 @@ Item {
     font.pixelSize: Style.font.caption
   }
 
-  // Apps installed or removed while the grid is closed are picked up when it
-  // next opens.
-  property bool appsStale: false
-
   Connections {
     target: root.appLibrary
-    function onAppsChanged() {
-      if (root.opened) root.refresh()
-      else root.appsStale = true
-    }
     function onRemovalNeedsTerminal() {
       if (root.opened) root.close()
     }
@@ -341,7 +310,7 @@ Item {
           GridView {
             id: grid
             anchors.fill: parent
-            model: root.apps
+            model: root.apps.length
             clip: true
             cellWidth: root.cellWidth
             cellHeight: root.cellHeight
@@ -351,7 +320,7 @@ Item {
               id: cell
 
               required property int index
-              required property var modelData
+              readonly property var modelData: root.apps[index] || null
               readonly property bool selected: index === root.selectedIndex
               property point pressPoint
               // A press that wanders is a drag in the making, not a click.
@@ -360,20 +329,17 @@ Item {
               width: root.cellWidth
               height: root.cellHeight
 
-              Image {
+              AppIconImage {
                 id: icon
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: root.cellPadding
                 width: root.iconSize
                 height: root.iconSize
-                sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
-                source: root.appLibrary ? root.appLibrary.iconSource(cell.modelData.icon) : ""
-                fillMode: Image.PreserveAspectFit
+                outputScale: root.layoutScreen ? root.layoutScreen.devicePixelRatio : 1
+                source: cell.modelData && root.appLibrary ? root.appLibrary.rasterSource(cell.modelData.icon, pixelSize) : ""
                 // Loaded with the cell, from Qt's image cache after the first
                 // open, so icons do not pop in after the grid has appeared.
                 asynchronous: false
-                smooth: true
-                mipmap: true
               }
 
               // The selection marks the app's name, not the whole cell.
@@ -470,17 +436,14 @@ Item {
       }
     }
     // The dragged app's icon, under the pointer.
-    Image {
+    AppIconImage {
       visible: root.dragging && !!root.dragEntry
       x: root.dragPoint.x - width / 2
       y: root.dragPoint.y - height / 2
       width: root.iconSize
       height: root.iconSize
-      sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
-      source: root.dragEntry && root.appLibrary ? root.appLibrary.iconSource(root.dragEntry.icon) : ""
-      fillMode: Image.PreserveAspectFit
-      smooth: true
-      mipmap: true
+      outputScale: root.layoutScreen ? root.layoutScreen.devicePixelRatio : 1
+      source: root.dragEntry && root.appLibrary ? root.appLibrary.rasterSource(root.dragEntry.icon, pixelSize) : ""
     }
 
     // Right-click on an app: open it, or keep it in the dock or take it out.

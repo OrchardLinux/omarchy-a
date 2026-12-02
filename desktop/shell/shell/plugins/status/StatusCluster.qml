@@ -5,7 +5,6 @@ import qs.Commons
 import qs.Commons as Commons
 import "../panels/network" as Network
 import "../panels/bluetooth" as BluetoothStatus
-import "../panels/power" as Power
 
 // The status cluster (SHELL-SPEC, step 2): mic muted, rotation lock, Focus
 // and Stay Awake while on, Bluetooth while on, Wi-Fi, battery percentage and
@@ -28,7 +27,7 @@ Row {
 
   Network.Status { id: network }
   BluetoothStatus.Status { id: bluetooth }
-  Power.Status { id: battery }
+  readonly property var battery: Commons.BatteryStatus
   RotationLock { id: rotation }
 
   readonly property var source: Pipewire.defaultAudioSource
