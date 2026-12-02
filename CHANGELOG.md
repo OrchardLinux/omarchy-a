@@ -16,6 +16,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Battery status updates from a single event-driven `power_supply` listener
+  instead of polling once per second in each shell component, cutting idle
+  wakeups and fuel-gauge I/O.
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 
