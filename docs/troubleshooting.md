@@ -24,7 +24,7 @@ If Windows programs can't be started from WSL, or you declined the prompt,
 run this once in PowerShell as administrator:
 
 ```powershell
-foreach ($id in @(0x1227,0x1281,0x1014) + (0x1290..0x12af) + (0x4141..0x4146)) { usbipd policy add --effect Allow --operation AutoBind --hardware-id ('05ac:{0:x4}' -f $id) }
+foreach ($id in @(0x1227,0x1281,0x1014,0x4141,0x4142,0x4144,0x4145,0x4146) + (0x1290..0x12af)) { usbipd policy add --effect Allow --operation AutoBind --hardware-id ('05ac:{0:x4}' -f $id) }
 usbipd policy add --effect Allow --operation AutoBind --hardware-id 1209:316d
 ```
 
