@@ -16,6 +16,8 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Screen rotation daemon (`arch-ipad-rotate-output`) is now a C binary instead
+  of Python, reducing resident memory on devices with an accelerometer.
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 

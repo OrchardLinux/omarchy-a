@@ -14,7 +14,11 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/arch-ipad-rotate-output
+
+$(BUILD)/arch-ipad-rotate-output: desktop/configuration/rotate-output.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -lm -o $@
 
 $(BUILD)/wvkbd-mobintl:
 	@test -d "$(WVKBD)" || { echo 'Set WVKBD to the wvkbd v0.20 source' >&2; exit 1; }
