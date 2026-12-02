@@ -86,8 +86,8 @@ Item {
             anchors.fill: parent
             anchors.margins: parent.border.width
             visible: status === Image.Ready
-            source: tile.modelData.wallpaper ? Util.fileUrl(tile.modelData.wallpaper) : ""
-            sourceSize.width: Math.ceil(width * 2)
+            source: width > 0 && height > 0 && tile.modelData.wallpaper ? Util.fileUrl(tile.modelData.wallpaper) : ""
+            sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: false

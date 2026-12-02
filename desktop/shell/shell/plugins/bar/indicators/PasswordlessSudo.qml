@@ -28,8 +28,8 @@ BarIndicator {
     statusProc.running = true
   }
 
-  onBarChanged: refresh()
-  Component.onCompleted: refresh()
+  onBarChanged: if (Startup.ready) refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   // No polling: each probe is a hardened script plus sudo calls that can log.
   // omarchy-sudo-passwordless refreshes omarchy.indicators on enable, disable
