@@ -16,6 +16,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Power, lock, and sleep daemon (`omarchy-powerd`) is now a single C binary
+  using `sd-bus` directly instead of Python with `busctl` and `systemd-inhibit`
+  helpers, freeing ~18 MiB of resident RAM.
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 
