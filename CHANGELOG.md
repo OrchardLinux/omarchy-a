@@ -16,6 +16,8 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The shell starts without the GTK3 Qt platform theme (apps keep it), saving
+  about 20 MiB of RAM.
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 
