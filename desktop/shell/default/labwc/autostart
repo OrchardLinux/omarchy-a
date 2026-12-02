@@ -9,12 +9,10 @@ rm -f "$XDG_RUNTIME_DIR/omarchy-overview-open"
 # Hardware output timing and mode come from the kernel bundle.
 # On the verified native portrait panel, set logical scale before mapping UI.
 /usr/libexec/arch-ipad-scale-output > "$XDG_RUNTIME_DIR/arch-ipad-display.log" 2>&1 || true
-# Turn the panel with the device (iio-sensor-proxy); a no-op without an accelerometer.
-/usr/libexec/arch-ipad-rotate-output > "$XDG_RUNTIME_DIR/arch-ipad-rotation.log" 2>&1 &
+# Share light, rotation and the compositor's keyboard listener in one session process.
+/usr/libexec/omarchy-session-helper > "$XDG_RUNTIME_DIR/arch-ipad-auto-brightness.log" 2>&1 &
 # Let user services launched after the compositor see its actual Wayland socket.
 systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE > "$XDG_RUNTIME_DIR/arch-ipad-user-env.log" 2>&1
-# Sensor policy follows the compositor lifetime; it stays off until enabled.
-/usr/libexec/arch-ipad-auto-brightness > "$XDG_RUNTIME_DIR/arch-ipad-auto-brightness.log" 2>&1 &
 # The output's mute follows the side mute switch; exits without one.
 /usr/libexec/omarchy-mute-switch > "$XDG_RUNTIME_DIR/omarchy-mute-switch.log" 2>&1 &
 # Keep the theme-coloured keyboard resident but hidden until the user taps Show.

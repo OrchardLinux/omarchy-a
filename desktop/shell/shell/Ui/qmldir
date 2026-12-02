@@ -1,5 +1,6 @@
 module qs.Ui
 
+AppIconImage 1.0 AppIconImage.qml
 BarIndicator 1.0 BarIndicator.qml
 BarIconButton 1.0 BarIconButton.qml
 BarIconContent 1.0 BarIconContent.qml
@@ -15,8 +16,11 @@ Dropdown 1.0 Dropdown.qml
 FilterInput 1.0 FilterInput.qml
 IconContentBounds 1.0 IconContentBounds.qml
 KeyboardPanel 1.0 KeyboardPanel.qml
+KeyboardSession 1.0 KeyboardSession.qml
+LazyKeyboardPanel 1.0 LazyKeyboardPanel.qml
 MultiSelect 1.0 MultiSelect.qml
 NumberField 1.0 NumberField.qml
+OnDemandLoader 1.0 OnDemandLoader.qml
 OpticalGlyph 1.0 OpticalGlyph.qml
 OverlayWindow 1.0 OverlayWindow.qml
 Panel 1.0 Panel.qml

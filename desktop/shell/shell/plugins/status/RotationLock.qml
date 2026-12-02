@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Commons
 import Quickshell
 import Quickshell.Io
 
@@ -22,7 +23,7 @@ Item {
       root.sensor = exitCode === 0 && probeOut.text.trim() === "b true"
     }
   }
-  Component.onCompleted: probe.running = true
+  AfterStartup { onTriggered: probe.running = true }
   // The proxy may still be starting when the shell does: ask once more.
   Timer {
     interval: 10000

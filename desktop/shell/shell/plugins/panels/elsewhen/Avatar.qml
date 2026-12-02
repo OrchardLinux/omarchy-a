@@ -53,7 +53,8 @@ Item {
   Image {
     id: picture
     anchors.fill: parent
-    visible: false
+    visible: Lite.enabled && avatar.pictured
+    clip: Lite.enabled
     source: avatar.source === "" ? "" : "file://" + avatar.source + "?v=" + avatar.stamp
     sourceSize.width: Math.ceil(avatar.size * Screen.devicePixelRatio)
     sourceSize.height: Math.ceil(avatar.size * Screen.devicePixelRatio)
@@ -67,7 +68,7 @@ Item {
     id: disc
     anchors.fill: parent
     visible: false
-    layer.enabled: true
+    layer.enabled: !Lite.enabled
 
     Rectangle {
       anchors.fill: parent
@@ -76,13 +77,16 @@ Item {
     }
   }
 
-  MultiEffect {
+  Loader {
     anchors.fill: parent
+    active: !Lite.enabled
     visible: avatar.pictured
-    source: picture
-    maskEnabled: true
-    maskSource: disc
-    maskThresholdMin: 0.5
-    maskSpreadAtMin: 1.0
+    sourceComponent: MultiEffect {
+      source: picture
+      maskEnabled: true
+      maskSource: disc
+      maskThresholdMin: 0.5
+      maskSpreadAtMin: 1.0
+    }
   }
 }

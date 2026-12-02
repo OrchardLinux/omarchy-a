@@ -17,6 +17,16 @@ function isPhone(width, height) {
   return Math.min(width, height) < PHONE_WIDTH
 }
 
+function sideMargin(width, height, style) {
+  return style.space(isPhone(width, height) ? 16 : width > height ? 56 : 32)
+}
+
+function iconSize(width, height, style) {
+  var columns = columnsFor(width, height, isPhone(width, height))
+  var cellWidth = Math.max(0, width - 2 * sideMargin(width, height, style)) / columns
+  return Math.round(Math.min(style.space(56), cellWidth * 0.6))
+}
+
 // The menu's System list as the session actions: its children in menu order,
 // without About (it belongs to Settings) and without Alt stand-ins.
 function sessionIds(itemOrder, items, altIds) {

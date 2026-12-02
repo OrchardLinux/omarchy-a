@@ -31,7 +31,7 @@ Item {
   // Over an app it takes the keyboard: the app's text field going off must
   // not put the on-screen keyboard away, which stays, under the control
   // center (omarchy-keyboard hold … release).
-  onMappedChanged: run([omarchy("omarchy-keyboard"), mapped ? "hold" : "release"])
+  KeyboardSession { action: "hold"; active: root.mapped }
   property real reveal: 0
 
   readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
@@ -175,7 +175,7 @@ Item {
   // The battery: how full, whether it charges, and at how many watts. Its
   // page (the battery panel) has the rest; with no battery found the row
   // is dimmed and the page says so.
-  PowerPanel.Status { id: battery }
+  readonly property var battery: Commons.BatteryStatus
   readonly property string batteryNote: {
     if (!battery.batteryPresent) return Commons.I18n.t("controlCenter.noBattery", "No battery")
     var parts = []
@@ -559,41 +559,7 @@ Item {
   // Moving: the spring, a finger, or a popup's fade.
   readonly property bool moving: spring.running || root.pulling || popupIn.running || popupOut.running
 
-  // While open, a note for the Home button (omarchy-home-button closes it).
-  readonly property string openNote: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omarchy-control-center-open"
-  // One writer, run again until the note matches: two detached commands could
-  // finish out of order and leave the note behind a closed control center,
-  // and Home would then only ever "close" it. A note left from an earlier
-  // shell goes at start.
-  property bool noteWritten: true
-  function writeOpenNote() {
-    if (noteWriter.running || root.noteWritten === root.opened) return
-    noteWriter.writing = root.opened
-    noteWriter.command = root.opened ? ["touch", root.openNote] : ["rm", "-f", root.openNote]
-    noteWriter.running = true
-  }
-  Process {
-    id: noteWriter
-    property bool writing: false
-    onExited: {
-      root.noteWritten = writing
-      root.writeOpenNote()
-    }
-  }
-  Component.onCompleted: writeOpenNote()
-  onOpenedChanged: {
-    writeOpenNote()
-    Qt.callLater(notePopupCard)
-  }
-
-  ShellIpc {
-    target: "omarchy.controlcenter"
-    function toggle(): void { root.toggle() }
-    function open(): void { if (!root.opened) root.open() }
-    function close(): void { root.close() }
-    // Open at a module's page: omarchy.monitor, …
-    function page(module: string): void { root.openPage(module) }
-  }
+  onOpenedChanged: Qt.callLater(notePopupCard)
 
   // ------------------------------------------------------------- window
 
