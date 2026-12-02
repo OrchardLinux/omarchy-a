@@ -182,6 +182,13 @@ class Session(unittest.TestCase):
         body = config[config.index(condition):]
         self.assertEqual(config.count('Pref('), body.count('defaultPref('))
 
+    def test_firefox_paces_frames_with_its_own_clock(self):
+        # Every session, GPU or not: the late frame-callback re-arm drops frames on any compositor.
+        config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
+        line = 'defaultPref("widget.wayland.vsync.enabled", false);'
+        self.assertIn('\n' + line + '\n', config)
+        self.assertGreater(config.index(line), config.index('\n}\n'))  # after the decoder block, at top level
+
 
 if __name__ == '__main__':
     unittest.main()
