@@ -16,6 +16,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- iPhone XR: the desktop draws on the GPU, with Mesa's own OpenGL driver for
+  the A12, once the boot's GPU probe has drawn a frame that way.
+
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
