@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -20,6 +21,9 @@ def fake_input_device(root: Path, event: str, name: str, key_caps: str, phys: st
 
 
 @unittest.skipUnless(shutil.which('cc'), 'C compiler needed to test mute-switch.c')
+# mute-switch.c builds against Linux headers (linux/input.h), which a Mac
+# lacks, so the binary is tested on Linux only.
+@unittest.skipUnless(sys.platform.startswith('linux'), 'mute-switch.c needs Linux headers')
 class MuteSwitchBinary(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
