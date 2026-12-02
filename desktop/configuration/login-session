@@ -126,6 +126,15 @@ if [[ -n $gpu ]]; then
   fi
   logger -t omarchy-gpu-probe -- "$gpu_verdict" 2>/dev/null || true
 fi
+# The A5's GPU (kernel driver apple-sgx, the iPad mini 1 and the iPad 2) has
+# its own display card: it shows each frame by copying it onto iBoot's scanout
+# with its 2D engine. simpledrm drives the same scanout for the boot console
+# and is a second card for that one screen, so Labwc opens the GPU's card only.
+for card in /sys/class/drm/card*; do
+  if [[ ${card##*/} =~ ^card[0-9]+$ && $(basename "$(readlink -f "$card/device/driver")") == apple-sgx ]]; then
+    export WLR_DRM_DEVICES=/dev/dri/${card##*/}
+  fi
+done
 # A hardware video decoder (kernel driver apple-vxd, H.264): VA-API
 # applications reach it through libva-v4l2-request. Firefox uses it only when
 # it draws on the GPU, and only with its media decoding sandbox off, which
