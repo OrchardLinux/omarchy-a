@@ -31,19 +31,26 @@ done
 printf 'external_power\t%s\n' "$external"
 
 if [[ -r $battery/energy_full ]] && read -r full < "$battery/energy_full" &&
-    [[ $full =~ ^[0-9]+$ && $full -gt 0 ]]; then
-  awk -v uwh="$full" 'BEGIN { printf "size\t%.1fWh\n", uwh / 1000000 }'
+    [[ $full =~ ^[0-9]+$ ]] && (( 10#$full > 0 )); then
+  tenths=$(( (10#$full + 50000) / 100000 ))
+  printf 'size\t%d.%dWh\n' "$((tenths / 10))" "$((tenths % 10))"
 fi
 if [[ -r $battery/cycle_count ]] && read -r cycles < "$battery/cycle_count"; then
   [[ ! $cycles =~ ^[0-9]+$ ]] || printf 'cycles\t%s\n' "$cycles"
 fi
 if [[ -r $battery/power_now ]]; then
   read -r microwatts < "$battery/power_now"
-  [[ ! $microwatts =~ ^-?[0-9]+$ ]] || awk -v u="$microwatts" 'BEGIN { if (u < 0) u = -u; printf "rate\t%.1fW\n", u / 1000000 }'
+  if [[ $microwatts =~ ^-?[0-9]+$ ]]; then
+    abs_u=${microwatts#-}
+    tenths=$(( (10#$abs_u + 50000) / 100000 ))
+    printf 'rate\t%d.%dW\n' "$((tenths / 10))" "$((tenths % 10))"
+  fi
 elif [[ -r $battery/current_now && -r $battery/voltage_now ]]; then
   read -r microamps < "$battery/current_now"
   read -r microvolts < "$battery/voltage_now"
   if [[ $microamps =~ ^-?[0-9]+$ && $microvolts =~ ^[0-9]+$ ]]; then
-    awk -v i="$microamps" -v v="$microvolts" 'BEGIN { if (i < 0) i = -i; printf "rate\t%.1fW\n", i * v / 1000000000000 }'
+    abs_i=${microamps#-}
+    tenths=$(( (10#$abs_i * 10#$microvolts + 50000000000) / 100000000000 ))
+    printf 'rate\t%d.%dW\n' "$((tenths / 10))" "$((tenths % 10))"
   fi
 fi
