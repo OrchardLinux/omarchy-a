@@ -18,14 +18,15 @@ release is checked here and released on by hand.
 
 ### Desktop
 
-- Mesa 27.0.0.5: the GPU drivers for the iPhone XR and XS (A12), the A7 iPads, and many fixes for the A8, A9 and A10 GPUs (fewer hangs, more of OpenGL and Vulkan working).
+- iPhone XR: the desktop draws on the GPU, with Mesa's own OpenGL driver for
+  the A12 (Mesa 27.0.0.5).
+
+- Mesa 27.0.0.5 also brings many fixes for the A8, A9 and A10 GPUs: fewer
+  hangs, and more of OpenGL and Vulkan working.
 
 ## [0.4.7] - 2026-12-03
 
 ### Desktop
-
-- iPhone XR: the desktop draws on the GPU, with Mesa's own OpenGL driver for
-  the A12, once the boot's GPU probe has drawn a frame that way.
 
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
