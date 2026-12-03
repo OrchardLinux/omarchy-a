@@ -18,6 +18,13 @@
 : "${XDG_RUNTIME_DIR:=/run/user/$UID}"
 log="$XDG_RUNTIME_DIR/omarchy-shell.log"
 
+# Quickshell allocates through jemalloc, whose defaults (an arena per CPU, a
+# cache per thread, freed pages kept for seconds) suit busy servers. The shell
+# is mostly idle on 1-2 GB tablets: one arena, no thread caches and freed
+# pages returned at once cost it 22-33 MB less (iPad 5, 2026-12-02). Another
+# allocator ignores the variable; a value set by the person wins.
+export MALLOC_CONF=${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0}
+
 # The compositor is still there while its Wayland socket accepts connections.
 compositor_alive() {
   local socket="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-wayland-0}"
