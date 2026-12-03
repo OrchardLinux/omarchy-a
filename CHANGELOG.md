@@ -54,6 +54,8 @@ Built on orchard 0.3.19.
 
 - 32-bit tablets: the Power and Home buttons work again (the power daemon
   crashed on every press).
+- Coding agents on the device get Omarchy A's skills, among them one for
+  building apps for it as lightweight QML rather than web apps.
 
 ## [0.4.4] - 2026-12-01
 
