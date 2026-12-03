@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.4.8] - 2026-12-03
+
+### Desktop
+
+- Mesa 27.0.0.5: the GPU drivers for the iPhone XR and XS (A12), the A7 iPads, and many fixes for the A8, A9 and A10 GPUs (fewer hangs, more of OpenGL and Vulkan working).
+
 ## [0.4.7] - 2026-12-03
 
 ### Desktop
