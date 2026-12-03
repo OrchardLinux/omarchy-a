@@ -27,13 +27,25 @@ compositor_alive() {
 }
 
 terminating=0
+restarting=0
 shell_pid=""
 stop() {
   terminating=1
   [[ -n $shell_pid ]] && kill -TERM "$shell_pid" 2>/dev/null
   return 0
 }
+# omarchy-restart-shell sends USR1: stop the shell and start a new one here, so
+# the new shell stays in the graphical session (logind/polkit treat it as the
+# active local session: fingerprint unlock and pkexec keep working). A shell
+# started from an SSH login would not be.
+restart() {
+  restarting=1
+  [[ -n $shell_pid ]] && kill -TERM "$shell_pid" 2>/dev/null
+  return 0
+}
 trap stop HUP INT TERM
+trap restart USR1
+printf '%s\n' "$$" > "$XDG_RUNTIME_DIR/omarchy-launch-shell.pid"
 
 attempts=0
 window_started=$SECONDS
@@ -52,6 +64,10 @@ while true; do
   shell_pid=""
 
   (( terminating )) && exit 0
+  if (( restarting )); then
+    restarting=0
+    continue
+  fi
   (( status == 0 )) && exit 0
   compositor_alive || exit 0
 

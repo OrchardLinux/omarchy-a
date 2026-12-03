@@ -39,7 +39,35 @@ if [[ $locking == "true" ]]; then
   exit 1
 fi
 
-# The launcher first, so it does not start the shell again by itself; then the shell.
+wait_ready() {
+  local deadline=$((SECONDS + 60))
+  while (( SECONDS < deadline )); do
+    if OMARCHY_PATH=$OMARCHY_PATH WAYLAND_DISPLAY=$wayland_display OMARCHY_SHELL_IPC_TIMEOUT=0.5s \
+         omarchy-shell shell ping >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  echo "Omarchy shell did not become ready after restart." >&2
+  return 1
+}
+
+# Normally the session's own launcher restarts the shell (USR1), so the new
+# shell stays in the graphical session: fingerprint unlock and pkexec need
+# that. Started from here, a shell would belong to whatever session runs this
+# command, which over SSH is not the active local one.
+launcher=$(cat "$XDG_RUNTIME_DIR/omarchy-launch-shell.pid" 2>/dev/null)
+if [[ -n $launcher ]] && grep -qx "/bin/bash$OMARCHY_PATH/bin/omarchy-launch-shell" \
+     <(tr '\0' ' ' < "/proc/$launcher/cmdline" 2>/dev/null | tr -d ' '); then
+  old=$(shell_pids | head -n 1)
+  kill -USR1 "$launcher"
+  deadline=$((SECONDS + 10))
+  while (( SECONDS < deadline )) && [[ $(shell_pids | head -n 1) == "$old" ]]; do sleep 0.1; done
+  wait_ready
+  exit
+fi
+
+# No session launcher (an older session start): replace the shell from here.
 for pid in $(launcher_pids); do kill -TERM "$pid" 2>/dev/null; done
 for pid in $(shell_pids); do kill -TERM "$pid" 2>/dev/null; done
 deadline=$((SECONDS + 10))
@@ -49,13 +77,4 @@ for pid in $(shell_pids); do kill -KILL "$pid" 2>/dev/null; done
 (cd "$HOME" && env -i "${session_env[@]}" setsid -f "$OMARCHY_PATH/bin/omarchy-launch-shell" \
   >/dev/null 2>&1 </dev/null)
 
-deadline=$((SECONDS + 60))
-while (( SECONDS < deadline )); do
-  if OMARCHY_PATH=$OMARCHY_PATH WAYLAND_DISPLAY=$wayland_display OMARCHY_SHELL_IPC_TIMEOUT=0.5s \
-       omarchy-shell shell ping >/dev/null 2>&1; then
-    exit 0
-  fi
-  sleep 0.2
-done
-echo "Omarchy shell did not become ready after restart." >&2
-exit 1
+wait_ready
