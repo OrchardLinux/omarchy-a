@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### Desktop
+
+- iPhones: the control center's battery page shows the battery size (in mAh).
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
