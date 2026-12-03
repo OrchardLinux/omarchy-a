@@ -21,7 +21,11 @@ systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESS
 export OMARCHY_PATH=/usr/share/omarchy
 printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
 "$OMARCHY_PATH/bin/omarchy-keyboard" run > "$XDG_RUNTIME_DIR/omarchy-keyboard.log" 2>&1 &
-qs -p "$OMARCHY_PATH/shell/shell.qml" > "$XDG_RUNTIME_DIR/omarchy-shell.log" 2>&1 &
+# The shell draws its own theme (Commons.Color/Style) and resolves icons via
+# AppLibrary; drop QT_QPA_PLATFORMTHEME=gtk3 for qs so it does not load GTK3,
+# GLib/Cairo/Pango or query org.freedesktop.portal.Settings (~20 MiB saved).
+# Apps launched via uwsm-app still inherit QT_QPA_PLATFORMTHEME from systemd --user.
+env -u QT_QPA_PLATFORMTHEME qs -p "$OMARCHY_PATH/shell/shell.qml" > "$XDG_RUNTIME_DIR/omarchy-shell.log" 2>&1 &
 
 # Removable storage mounts for the user through udisks (no programs run from
 # it; omarchy-powerd keeps new USB devices off while the screen is locked).
