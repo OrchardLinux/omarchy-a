@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.4.7] - 2026-12-03
+
 ### Desktop
 
 - iPhone XR: the desktop draws on the GPU, with Mesa's own OpenGL driver for
