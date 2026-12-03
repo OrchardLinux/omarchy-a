@@ -28,6 +28,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- On-screen keyboard controller (`omarchy-keyboard`) is now a C binary instead
+  of Python, freeing ~11 MiB of resident RAM and removing interpreter startup
+  delay on keyboard show/hide.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
