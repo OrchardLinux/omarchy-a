@@ -28,6 +28,8 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The on-screen keyboard releases its shared-memory drawing buffers while
+  hidden, freeing about 9 MiB of RAM at idle.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
