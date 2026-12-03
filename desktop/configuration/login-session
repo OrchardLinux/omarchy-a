@@ -59,7 +59,12 @@ if [[ -n $gpu ]]; then
     gpu_icd=/usr/share/vulkan/icd.d/asahi_icd.json
   else
     gpu_icd=/usr/share/vulkan/icd.d/powervr_mesa_icd.json
-    gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
+    # GL windows present through EGL's own Wayland path with two buffers, not Zink's Vulkan swapchain
+    # (Kopper), which keeps four images per window: Labwc offers no FIFO protocol, so the Vulkan WSI asks
+    # for four. A full-screen window is 12 MiB per image on a 1536x2048 panel; the shell alone held 50 MB
+    # less GPU memory this way (iPad 5, 2026-12-02).
+    gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan
+      LIBGL_KOPPER_DISABLE=1 egl_wayland_max_buffers=2)
   fi
   if [[ -n $display ]]; then
     gpu_desktop+=("WLR_DRM_DEVICES=$display")
