@@ -1,0 +1,18 @@
+#!/bin/bash
+
+# omarchy:summary=Launch a terminal app in a terminal window of its own
+# omarchy:args=[--app-id=<app-id>] <command> [args...]
+
+# Labwc port, under upstream's name. Upstream starts the terminal through
+# uwsm-app and xdg-terminal-exec, neither of which this desktop has; foot is
+# its terminal. The app id is the window's class, as upstream's, so the dock
+# and window rules can tell the app's windows apart.
+
+if [[ ${1:-} == --app-id=* ]]; then
+  APP_ID="${1#--app-id=}"
+  shift
+else
+  APP_ID="org.omarchy.$(basename "${1:?Usage: omarchy-launch-tui [--app-id=<app-id>] <command> [args...]}")"
+fi
+
+exec setsid -f foot --app-id="$APP_ID" -e "$@"
