@@ -1,0 +1,74 @@
+#!/bin/bash
+
+# omarchy:summary=Launch the Omarchy shell and start it again if it dies
+# omarchy:hidden=true
+
+# omarchy-a's own version for the Labwc tablet session; upstream's asks
+# Hyprland (hyprctl) whether the compositor is still there, so under Labwc it
+# never started a shell again. Labwc's session start runs this; so does
+# omarchy-restart-shell.
+#
+# Quickshell leaves through _exit() when its Wayland connection fails, with no
+# signal and no relaunch of its own, and a crash leaves the tablet with no bar,
+# lock screen or Home gesture. Supervise those deaths. A clean exit (status 0)
+# is a deliberate stop: omarchy-restart-shell starts its own replacement. A
+# signal here means the session is going.
+
+: "${OMARCHY_PATH:=/usr/share/omarchy}"
+: "${XDG_RUNTIME_DIR:=/run/user/$UID}"
+log="$XDG_RUNTIME_DIR/omarchy-shell.log"
+
+# Quickshell allocates through jemalloc, whose defaults (an arena per CPU, a
+# cache per thread, freed pages kept for seconds) suit busy servers. The shell
+# is mostly idle on 1-2 GB tablets: one arena, no thread caches and freed
+# pages returned at once cost it 22-33 MB less (iPad 5, 2026-12-02). Another
+# allocator ignores the variable; a value set by the person wins.
+export MALLOC_CONF=${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0}
+
+# The compositor is still there while its Wayland socket accepts connections.
+compositor_alive() {
+  local socket="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-wayland-0}"
+  [[ -S $socket ]] || return 1
+  if [[ -n ${LABWC_PID:-} ]]; then kill -0 "$LABWC_PID" 2>/dev/null || return 1; fi
+  return 0
+}
+
+terminating=0
+shell_pid=""
+stop() {
+  terminating=1
+  [[ -n $shell_pid ]] && kill -TERM "$shell_pid" 2>/dev/null
+  return 0
+}
+trap stop HUP INT TERM
+
+attempts=0
+window_started=$SECONDS
+while true; do
+  (( terminating )) && exit 0
+  startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
+  OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 \
+    quickshell -n -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
+  shell_pid=$!
+  # bash runs the trap only once wait returns; wait again while the shell lives.
+  while true; do
+    wait "$shell_pid"
+    status=$?
+    kill -0 "$shell_pid" 2>/dev/null || break
+  done
+  shell_pid=""
+
+  (( terminating )) && exit 0
+  (( status == 0 )) && exit 0
+  compositor_alive || exit 0
+
+  # At most five relaunches in two minutes: a shell that cannot start must not
+  # spin the CPU. The session keeps running; omarchy-restart-shell tries again.
+  if (( SECONDS - window_started > 120 )); then
+    attempts=0
+    window_started=$SECONDS
+  fi
+  (( ++attempts <= 5 )) || { logger -t omarchy-shell "the shell died $attempts times in two minutes; not starting it again"; exit 1; }
+  logger -t omarchy-shell "the shell ended with status $status; starting it again"
+  sleep 1
+done
