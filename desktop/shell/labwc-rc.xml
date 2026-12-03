@@ -82,7 +82,7 @@
       <action name="Execute" command="uwsm-app -- foot" />
     </keybind>
     <keybind key="W-S-b">
-      <action name="Execute" command="uwsm-app -- firefox" />
+      <action name="Execute" command="omarchy-launch-browser" />
     </keybind>
     <!-- Activity: upstream opens btop here, which has no touch path. -->
     <keybind key="W-S-t">
