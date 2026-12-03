@@ -28,6 +28,8 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Power-control CLI (`omarchy-powerctl`) is now a small C binary instead of
+  Python, cutting invocation latency for lock, idle, and brightness commands.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
