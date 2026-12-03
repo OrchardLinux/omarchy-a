@@ -26,10 +26,16 @@ printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
 
 # Removable storage mounts for the user through udisks (no programs run from
 # it; omarchy-powerd keeps new USB devices off while the screen is locked).
-# Skip on peripheral-only boards without a USB host controller to avoid
-# starting udiskie + udisksd (~22 MB RAM, ~1 s boot).
-for _usb_hub in /sys/bus/usb/devices/usb*; do
-  if [ -e "$_usb_hub" ]; then
+# Skip where no USB port can take a plugged-in device, to avoid starting
+# udiskie + udisksd (~56 MB RAM on the iPhone 5, ~1 s boot): boards without a
+# USB host controller, and boards whose host ports are all hard-wired or
+# unused, such as the iPhone 5 (its only host port carries the Wi-Fi chip).
+for _usb_port in /sys/bus/usb/devices/usb*/*-0:1.0/usb*-port*; do
+  [ -e "$_usb_port" ] || continue
+  case "$(cat "$_usb_port/connect_type" 2>/dev/null)" in
+    hardwired|"not used") continue ;;
+  esac
+  if :; then
     (
       udiskie --no-notify --no-tray &
       media=$!
