@@ -21,6 +21,9 @@ release is checked here and released on by hand.
   password field brings the on-screen keyboard back after it was put away,
   tapping beside the window cancels, and the keyboard goes with the window.
 
+- With a keyboard, Command (Super) with X, C, V and A cuts, copies, pastes
+  and selects all, in the terminal too, as in upstream Omarchy.
+
 - After typing a Wi-Fi password in the control center and pressing Enter,
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
