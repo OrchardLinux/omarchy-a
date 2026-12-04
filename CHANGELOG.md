@@ -51,6 +51,9 @@ Built on orchard 0.3.24.
   screen locked with no way to enter the PIN. An update while the tablet is in
   use no longer locks it.
 
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
