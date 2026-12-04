@@ -31,7 +31,10 @@ Item {
   // Over an app it takes the keyboard: the app's text field going off must
   // not put the on-screen keyboard away, which stays, under the control
   // center (omarchy-keyboard hold … release).
-  onMappedChanged: run([omarchy("omarchy-keyboard"), mapped ? "hold" : "release"])
+  onMappedChanged: {
+    run([omarchy("omarchy-keyboard"), mapped ? "hold" : "release"])
+    if (!mapped) keyboardForTyping = false
+  }
   property real reveal: 0
 
   readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
@@ -82,6 +85,11 @@ Item {
     onFileChanged: reload()
   }
   readonly property bool keyboardShown: keyboardState.loaded && keyboardState.text().trim() === "1"
+  // The keyboard was typed with in one of the control center's own fields
+  // (a Wi-Fi password): it stays above the control center until it is put
+  // away, also once Enter has taken the field's focus, so that it can be.
+  property bool keyboardForTyping: false
+  onKeyboardShownChanged: if (!keyboardShown) keyboardForTyping = false
 
   property int brightness: -1
   property bool autoBrightness: false
@@ -602,11 +610,13 @@ Item {
     shown: root.mapped
     // Above everything, the on-screen keyboard included (opened later, it lies
     // over it), except while one of its own text fields is typed in (a Wi-Fi
-    // password): then a layer under the keyboard, OverlayWindow's tablet
-    // default, so the keyboard is there to type with.
+    // password) and for as long as the keyboard used there stays up: then a
+    // layer under the keyboard, OverlayWindow's tablet default, so the
+    // keyboard is there to type with and to put away.
     readonly property var focusItem: keyCatcher.Window.activeFocusItem
     readonly property bool typing: !!focusItem && focusItem.cursorPosition !== undefined
-    shownLayer: typing ? WlrLayer.Top : WlrLayer.Overlay
+    onTypingChanged: if (typing) root.keyboardForTyping = true
+    shownLayer: typing || (root.keyboardForTyping && root.keyboardShown) ? WlrLayer.Top : WlrLayer.Overlay
     WlrLayershell.namespace: "omarchy-control-center"
     // Where the bar shows above it (as a popup, and always on a phone) the
     // bar stays the bar: a click on an item there reaches it, and its popup
