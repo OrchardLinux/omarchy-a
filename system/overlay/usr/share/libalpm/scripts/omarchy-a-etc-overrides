@@ -10,11 +10,41 @@ root=${OMARCHY_ETC_OVERRIDES_ROOT:-}
 cd "$overrides"
 find . -type f | sort | while IFS= read -r file; do
   target="$root/${file#./}"
-  if [ -L "$target" ] || ! cmp -s "$file" "$target"; then
+  source=$file
+  if [ "$file" = ./etc/greetd/config.toml ] && [ -f "$target" ]; then
+    # A package update must not switch a personalized tablet back to the
+    # template's "tablet" account. Apply new greetd settings around the
+    # existing initial-session user instead.
+    initial_user=$(awk '
+      /^\[initial_session\]$/ { section=1; next }
+      /^\[/ { section=0 }
+      section && /^[[:space:]]*user[[:space:]]*=/ {
+        value=$0
+        sub(/^[[:space:]]*user[[:space:]]*=[[:space:]]*"/, "", value)
+        sub(/"[[:space:]]*(#.*)?$/, "", value)
+        if (value ~ /^[A-Za-z_][A-Za-z0-9_-]*$/) print value
+        exit
+      }
+    ' "$target")
+    if [ -n "$initial_user" ]; then
+      source=$(mktemp)
+      awk -v user="$initial_user" '
+        /^\[initial_session\]$/ { section=1; print; next }
+        /^\[/ { section=0 }
+        section && /^[[:space:]]*user[[:space:]]*=/ {
+          print "user = \"" user "\""
+          next
+        }
+        { print }
+      ' "$file" > "$source"
+    fi
+  fi
+  if [ -L "$target" ] || ! cmp -s "$source" "$target"; then
     mkdir -p "$(dirname "$target")"
     rm -f -- "$target"
-    cp -- "$file" "$target"
+    cp -- "$source" "$target"
     chmod 644 "$target"
     echo "omarchy-a: ${target#"$root"}"
   fi
+  [ "$source" = "$file" ] || rm -f -- "$source"
 done
