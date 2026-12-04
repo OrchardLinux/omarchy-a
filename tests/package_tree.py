@@ -70,6 +70,11 @@ def inputs(base):
         (upstream / 'install/helpers' / name).write_text('# %s\n' % name)
     (upstream / 'default/chromium/policies').mkdir(parents=True)
     (upstream / 'default/chromium/policies/omarchy.json').write_text('{}\n')
+    # An extension whose icon links to upstream's own icon.png.
+    (upstream / 'icon.png').write_bytes(b'\x89PNG')
+    (upstream / 'default/chromium/extensions/copy-url').mkdir(parents=True)
+    (upstream / 'default/chromium/extensions/copy-url/manifest.json').write_text('{"icons": {"16": "icon.png"}}\n')
+    (upstream / 'default/chromium/extensions/copy-url/icon.png').symlink_to('../../../../icon.png')
     (upstream / 'default/chromium/native-messaging-hosts').mkdir()
     (upstream / 'default/chromium/native-messaging-hosts/com.omarchy.copy_url.json').write_text('{}\n')
     (upstream / 'default/firefox').mkdir()

@@ -49,6 +49,14 @@ class BrowserPolicy(unittest.TestCase):
             self.assertTrue((self.omarchy / name).is_file(), name)
             self.assertEqual(mode(self.omarchy / name), 0o644, name)
 
+    def test_an_extensions_linked_icon_ships_as_a_file(self):
+        # Chromium refuses an extension whose manifest names an icon it can't
+        # read: copy-url's icon.png links to upstream's icon.png.
+        icon = self.omarchy / 'default/chromium/extensions/copy-url/icon.png'
+        self.assertFalse(icon.is_symlink())
+        self.assertEqual(icon.read_bytes(), b'\x89PNG')
+        self.assertEqual(mode(icon), 0o644)
+
     def test_upstreams_installer_helpers_stay_out(self):
         # pacman.sh rewrites pacman.conf from upstream's channel templates,
         # which the tablet's repositories are not.

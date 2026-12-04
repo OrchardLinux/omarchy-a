@@ -73,7 +73,9 @@ for name in install/helpers/as-root.sh install/helpers/browser-policy.sh \
     default/firefox/policies.json config/chromium-flags.conf; do
   put "$upstream/$name" "$omarchy/$name"
 done
-(cd "$upstream" && find default/chromium -type f | LC_ALL=C sort) | while read -r name; do
+# -L: some are links within upstream's tree (copy-url's icon.png is its
+# icon.png); the extension needs the file itself.
+(cd "$upstream" && find -L default/chromium -type f | LC_ALL=C sort) | while read -r name; do
   put "$upstream/$name" "$omarchy/$name"
 done
 # The upstream release the pin belongs to, which `omarchy version` prints for
