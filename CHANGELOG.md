@@ -16,6 +16,11 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Actions that need the password ask for it: choosing Cloudflare or Google
+  as DNS provider or setting up Tailscale did nothing before. Tapping the
+  password field brings the on-screen keyboard back after it was put away,
+  tapping beside the window cancels, and the keyboard goes with the window.
+
 - After typing a Wi-Fi password in the control center and pressing Enter,
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
