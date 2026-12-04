@@ -16,6 +16,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Upstream's commands show their texts instead of raw keys like
+  `webapp.intro`, in every language upstream has, and Install > Browser
+  gets past its browser policy step.
+
 - Actions that need the password ask for it: choosing Cloudflare or Google
   as DNS provider or setting up Tailscale did nothing before. Tapping the
   password field brings the on-screen keyboard back after it was put away,
