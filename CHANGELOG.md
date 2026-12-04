@@ -16,6 +16,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Install > Browser and the other menu entries that install from the AUR
+  (Brave, Zen, Emacs, Install > AUR, Remove > Package) show only once yay
+  is installed, instead of failing with "yay: command not found".
+
 - Actions that need the password ask for it: choosing Cloudflare or Google
   as DNS provider or setting up Tailscale did nothing before. Tapping the
   password field brings the on-screen keyboard back after it was put away,
