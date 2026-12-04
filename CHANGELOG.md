@@ -20,6 +20,11 @@ release is checked here and released on by hand.
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
 
+### System
+
+- New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
+  and every other device got as well. Installed devices keep their name.
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
