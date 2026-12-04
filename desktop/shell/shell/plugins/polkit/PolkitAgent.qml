@@ -238,9 +238,11 @@ Item {
       color: root.scrim
     }
 
+    // A tap beside the card cancels, as Escape does (a tap on the card keeps
+    // the field).
     MouseArea {
       anchors.fill: parent
-      onClicked: root.refocus()
+      onClicked: root.cancelRequest()
     }
 
     BorderSurface {
@@ -363,7 +365,15 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
             enabled: passwordInput.visible
-            onClicked: passwordInput.forceActiveFocus()
+            // A tap on the field asks for the on-screen keyboard, also after the
+            // person put it away, as the shell's other fields do (Ui/FilterInput):
+            // Qt asks only when it thinks the keyboard is hidden and is not told
+            // of a swipe, so hide first; the keyboard policy decides.
+            onClicked: {
+              passwordInput.forceActiveFocus()
+              Qt.inputMethod.hide()
+              Qt.inputMethod.show()
+            }
           }
         }
       }
