@@ -39,6 +39,12 @@ release is checked here and released on by hand.
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
 
+### System
+
+- The side mute-switch helper is now a small C binary instead of a Python
+  daemon (saving ~9 MiB of RAM) and backs off retries when no audio output is
+  present.
+
 ## [0.4.6] - 2026-12-02
 
 Built on orchard 0.3.20.

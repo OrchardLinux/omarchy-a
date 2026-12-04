@@ -354,6 +354,7 @@ class Audit(unittest.TestCase):
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
         self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-wtype',
+                                              'usr/libexec/omarchy-mute-switch',
                                               'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'})
         from release.architecture import check_elf
         check_elf(elf('aarch64'), 'aarch64')
