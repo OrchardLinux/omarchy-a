@@ -56,6 +56,26 @@ def inputs(base):
     (upstream / 'default/hypr/toggles/bar-glassy.lua').write_text('-- glassy\n')
     # Upstream's own version file is stale (4.0.0.alpha even at 4.6 RCs).
     (upstream / 'version').write_text('4.0.0.alpha\n')
+    # Upstream's command texts: an English text ours words the same, one only
+    # upstream has, and another language's catalog.
+    (upstream / 'default/i18n/en').mkdir(parents=True)
+    (upstream / 'default/i18n/en/cli.json').write_text(
+        '{"system.rebooting": "Rebooting", "webapp.intro": "Let\'s create a new web app"}\n')
+    (upstream / 'default/i18n/en/shell.json').write_text('{"upstream.only": "Upstream"}\n')
+    (upstream / 'default/i18n/da').mkdir()
+    (upstream / 'default/i18n/da/cli.json').write_text('{"webapp.intro": "Lad os lave en webapp"}\n')
+    # The browser policy helper and what it installs, and one helper that stays out.
+    (upstream / 'install/helpers').mkdir(parents=True)
+    for name in ('as-root.sh', 'browser-policy.sh', 'pacman.sh'):
+        (upstream / 'install/helpers' / name).write_text('# %s\n' % name)
+    (upstream / 'default/chromium/policies').mkdir(parents=True)
+    (upstream / 'default/chromium/policies/omarchy.json').write_text('{}\n')
+    (upstream / 'default/chromium/native-messaging-hosts').mkdir()
+    (upstream / 'default/chromium/native-messaging-hosts/com.omarchy.copy_url.json').write_text('{}\n')
+    (upstream / 'default/firefox').mkdir()
+    (upstream / 'default/firefox/policies.json').write_text('{}\n')
+    (upstream / 'config').mkdir()
+    (upstream / 'config/chromium-flags.conf').write_text('--ozone-platform=wayland\n')
     (upstream / 'applications').mkdir()
     (upstream / 'applications/foot.desktop').write_text('[Desktop Entry]\nName=Terminal\n')
     (wheel / 'dbus_next/aio').mkdir(parents=True)
