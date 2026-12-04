@@ -127,6 +127,7 @@ ShellRoot {
   FontLoader {
     source: "file://" + shell.omarchyPath + "/default/fonts/omarchy/omarchy.ttf"
   }
+  VolumeKeys { host: shell }
   property BrightnessKeys brightnessKeys: BrightnessKeys { host: shell }
   property BackgroundIntro bootIntro: BackgroundIntro { host: shell }
   property BackgroundSwitch backgroundSwitch: BackgroundSwitch { intro: shell.bootIntro }

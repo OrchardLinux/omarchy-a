@@ -18,28 +18,45 @@ if [[ ${1:-} == mute-key ]]; then
   fi
   set -- mute-toggle
 fi
-# The volume in whole percent, from "Volume: 0.45 [MUTED]".
-percent() { awk '{ printf "%d", $2 * 100 + 0.5 }' <<< "$1"; }
-state=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 1
-percent=$(percent "$state")
-# Steps land on multiples of 5%: 12% goes up to 15% and down to 10%.
+# The shell tracks the default sink and draws the OSD in the same IPC call.
+# Only fall back when the socket or the tracked mixer is unavailable. Replaying
+# a press after a lost reply would step the volume or toggle mute twice.
 case ${1:-} in
-  raise) percent=$(( percent / 5 * 5 + 5 )) ;;
-  lower) percent=$(( (percent + 4) / 5 * 5 - 5 )) ;;
-  # mute-on and mute-off: the side switch (omarchy-mute-switch).
-  mute-toggle|mute-on|mute-off) ;;
+  raise|lower) ;;
+  mute-toggle) mute=toggle ;;
+  mute-on) mute=1 ;;
+  mute-off) mute=0 ;;
   *) echo 'Usage: omarchy-volume raise|lower|mute-toggle|mute-on|mute-off|mute-key' >&2; exit 2 ;;
 esac
-(( percent > 100 )) && percent=100
-(( percent < 0 )) && percent=0
+if reply=$(omarchy-shell volume key "$1" 2>&1); then
+  [[ ${reply##*$'\n'} == unhandled ]] || exit 0
+elif [[ $reply == *'omarchy-shell is not responding' ]]; then
+  echo "$reply" >&2
+  exit 0
+fi
+
+# The volume in whole percent, from "Volume: 0.45 [MUTED]".
+percent() { awk '{ printf "%d", $2 * 100 + 0.5 }' <<< "$1"; }
 case $1 in
-  mute-toggle) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
-  mute-on) wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 ;;
-  mute-off) wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 ;;
-  *) wpctl set-volume @DEFAULT_AUDIO_SINK@ "$percent%" ;;
-esac || exit 1
-state=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 0
-percent=$(percent "$state")
+  raise|lower)
+    state=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 1
+    percent=$(percent "$state")
+    # Steps land on multiples of 5%: 12% goes up to 15% and down to 10%.
+    if [[ $1 == raise ]]; then
+      percent=$(( percent / 5 * 5 + 5 ))
+    else
+      percent=$(( (percent + 4) / 5 * 5 - 5 ))
+    fi
+    (( percent > 100 )) && percent=100
+    (( percent < 0 )) && percent=0
+    wpctl set-volume @DEFAULT_AUDIO_SINK@ "$percent%" || exit 1
+    ;;
+  *)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ "$mute" || exit 1
+    state=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 0
+    percent=$(percent "$state")
+    ;;
+esac
 icon=volume-high
 [[ $state == *MUTED* || $percent == 0 ]] && icon=volume-muted
 omarchy-shell -q shell summon omarchy.osd \
