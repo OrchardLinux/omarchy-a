@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### System
+
+- The tablet no longer freezes under memory pressure: systemd-oomd is on,
+  and it stops the heaviest task when swap is nearly full or a session stays
+  under high memory pressure. On a 1 GB iPad Air, Firefox or a large TUI
+  used to lock the whole device instead.
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.

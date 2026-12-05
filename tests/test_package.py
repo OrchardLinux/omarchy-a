@@ -252,7 +252,7 @@ class Install(unittest.TestCase):
             self.assertFalse((local / 'libexec').exists())
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
-    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False):
+    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True):
         """The hook with systemctl and systemd-detect-virt replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
@@ -265,10 +265,16 @@ class Install(unittest.TestCase):
         (bin_dir / 'systemd-detect-virt').write_text(f'#!/bin/sh\nexit {0 if chroot else 1}\n')
         for tool in ('systemctl', 'systemd-detect-virt'):
             (bin_dir / tool).chmod(0o755)
+        psi_path = root / 'psi-memory'
+        if psi:
+            psi_path.write_text('some avg10=0.00\n')
+        else:
+            psi_path.unlink(missing_ok=True)
         script = INSTALL.read_text().replace('/run/systemd/system', str(run)).replace(
             '/var/lib/omarchy-greeter-theme', str(root / 'greeter-theme')).replace(
             '/usr/local', str(root / 'local')).replace(
-            '/arch-ipad-ui-manifest.json', str(root / 'manifest.json'))
+            '/arch-ipad-ui-manifest.json', str(root / 'manifest.json')).replace(
+            '/proc/pressure/memory', str(psi_path))
         path = root / 'package-install'
         path.write_text(script)
         result = subprocess.run(['bash', str(path), *argv], capture_output=True, text=True, check=True,
@@ -279,16 +285,18 @@ class Install(unittest.TestCase):
         # A logout restarts the session, not its system services: an old
         # omarchy-powerd's lock requests fail against the new shell (#101).
         restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service']
+        oomd = restart + ['enable --now systemd-oomd.service']
         for argv in (('post-install', '1-1'), ('post-upgrade', '2-1', '1-1')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'local/bin').mkdir(parents=True)
-                self.assertEqual(self.run_hook(root, *argv)[0], restart)
+                self.assertEqual(self.run_hook(root, *argv)[0], oomd)
+                self.assertEqual(self.run_hook(root, *argv, psi=False)[0], restart)
                 self.assertEqual(self.run_hook(root, *argv, booted=False)[0], [])
                 self.assertEqual(self.run_hook(root, *argv, chroot=True)[0], [])
                 # A failed restart never fails the package's install.
                 calls, result = self.run_hook(root, *argv, systemctl_fails=True)
-                self.assertEqual(calls, restart)
+                self.assertEqual(calls, oomd)
                 self.assertIn('omarchy-powerd.service', result.stderr)
 
     def test_the_restarted_services_are_the_long_running_ones_the_package_ships(self):
