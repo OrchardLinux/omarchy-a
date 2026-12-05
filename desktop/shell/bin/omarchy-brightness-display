@@ -27,6 +27,27 @@ while (( $# )); do
 done
 set -- "${args[@]}"
 
+# --stream: levels on stdin, one per line (1 to 100, up to two decimals, an
+# optional %), each written as it arrives. The control center keeps one
+# running while a finger drags its slider: a process per step took 30-40 ms
+# on an A9, one at a time, so the light moved in visible steps, and a whole
+# percent is ~20 levels of a 2047-level backlight. A line that is not a
+# level is skipped. Like an absolute value, a level lights a panel that is off.
+if [[ ${1:-} == --stream ]]; then
+  [[ -w $device/brightness ]] || { echo "Backlight is not writable: $device/brightness" >&2; exit 1; }
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^([0-9]{1,3})(\.([0-9]{1,2}))?%?$ ]] || continue
+    frac="${BASH_REMATCH[3]:-}00"
+    hundredths=$(( 10#${BASH_REMATCH[1]} * 100 + 10#${frac:0:2} ))
+    if (( hundredths < 100 )); then hundredths=100; fi
+    if (( hundredths > 10000 )); then hundredths=10000; fi
+    raw=$(( (max * hundredths + 5000) / 10000 ))
+    if (( raw < 1 )); then raw=1; fi
+    printf '%d\n' "$raw" > "$device/brightness"
+  done
+  exit 0
+fi
+
 if (( $# == 0 )); then
   value_file=$device/actual_brightness
   [[ -r $value_file ]] || value_file=$device/brightness
