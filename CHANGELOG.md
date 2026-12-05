@@ -14,6 +14,14 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### System
+
+- When memory runs out, the tablet closes the heaviest app instead of
+  freezing: systemd-oomd is on, and it passes over the desktop itself
+  (compositor, shell, keyboard) as long as an app is left to close. On a
+  1 GB iPad Air, Firefox or a large terminal program used to lock the whole
+  device until a hard reboot (ozz1ee-dev).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
