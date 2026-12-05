@@ -14,9 +14,9 @@ for candidate in "$base"/*; do
   battery=$candidate
 done
 [[ -n $battery && -r $battery/capacity ]] || exit 0
-read -r percentage < "$battery/capacity"
-[[ $percentage =~ ^[0-9]+$ && $percentage -le 100 ]] || exit 0
-printf 'percentage\t%s%%\n' "$percentage"
+read -r percentage < "$battery/capacity" || exit 0
+[[ $percentage =~ ^[0-9]{1,3}$ && 10#$percentage -le 100 ]] || exit 0
+printf 'percentage\t%d%%\n' $(( 10#$percentage ))
 
 external=unknown
 for candidate in "$base"/*; do
@@ -31,24 +31,30 @@ done
 printf 'external_power\t%s\n' "$external"
 
 if [[ -r $battery/energy_full ]] && read -r full < "$battery/energy_full" &&
-    [[ $full =~ ^[0-9]+$ && $full -gt 0 ]]; then
-  awk -v uwh="$full" 'BEGIN { printf "size\t%.1fWh\n", uwh / 1000000 }'
+    [[ $full =~ ^[0-9]{1,15}$ && 10#$full -gt 0 ]]; then
+  tenths=$(( (10#$full + 50000) / 100000 ))
+  printf 'size\t%d.%dWh\n' $(( tenths / 10 )) $(( tenths % 10 ))
 elif [[ -r $battery/charge_full ]] && read -r full < "$battery/charge_full" &&
-    [[ $full =~ ^[0-9]+$ && $full -gt 0 ]]; then
+    [[ $full =~ ^[0-9]{1,15}$ && 10#$full -gt 0 ]]; then
   # Charge-reporting gauges (the phones' bq27545) have no energy_full. Show the
   # measured mAh; converting to Wh would need a nominal voltage we do not measure.
-  awk -v uah="$full" 'BEGIN { printf "size\t%.0fmAh\n", uah / 1000 }'
+  printf 'size\t%dmAh\n' $(( (10#$full + 500) / 1000 ))
 fi
 if [[ -r $battery/cycle_count ]] && read -r cycles < "$battery/cycle_count"; then
   [[ ! $cycles =~ ^[0-9]+$ ]] || printf 'cycles\t%s\n' "$cycles"
 fi
-if [[ -r $battery/power_now ]]; then
-  read -r microwatts < "$battery/power_now"
-  [[ ! $microwatts =~ ^-?[0-9]+$ ]] || awk -v u="$microwatts" 'BEGIN { if (u < 0) u = -u; printf "rate\t%.1fW\n", u / 1000000 }'
-elif [[ -r $battery/current_now && -r $battery/voltage_now ]]; then
-  read -r microamps < "$battery/current_now"
-  read -r microvolts < "$battery/voltage_now"
-  if [[ $microamps =~ ^-?[0-9]+$ && $microvolts =~ ^[0-9]+$ ]]; then
-    awk -v i="$microamps" -v v="$microvolts" 'BEGIN { if (i < 0) i = -i; printf "rate\t%.1fW\n", i * v / 1000000000000 }'
+if [[ -r $battery/power_now ]] && read -r microwatts < "$battery/power_now"; then
+  if [[ $microwatts =~ ^-?[0-9]{1,15}$ ]]; then
+    abs_u=${microwatts#-}
+    tenths=$(( (10#$abs_u + 50000) / 100000 ))
+    printf 'rate\t%d.%dW\n' $(( tenths / 10 )) $(( tenths % 10 ))
+  fi
+elif [[ -r $battery/current_now && -r $battery/voltage_now ]] &&
+    read -r microamps < "$battery/current_now" &&
+    read -r microvolts < "$battery/voltage_now"; then
+  if [[ $microamps =~ ^-?[0-9]{1,9}$ && $microvolts =~ ^[0-9]{1,9}$ ]]; then
+    abs_i=${microamps#-}
+    tenths=$(( (10#$abs_i * 10#$microvolts + 50000000000) / 100000000000 ))
+    printf 'rate\t%d.%dW\n' $(( tenths / 10 )) $(( tenths % 10 ))
   fi
 fi
