@@ -589,6 +589,7 @@ class Daemon:
         self.dark = threading.Event()
         self.session_jobs = queue.Queue()
         self.inhibitor = None
+        self.inhibitor_fd = None
         self.monitor = None
         self.key_time = None
         self.stopping = False
@@ -701,15 +702,29 @@ class Daemon:
         """logind is still in its sleep: it refuses delay inhibitors ("already running")."""
         return self.logind_asleep and time.monotonic() < self.logind_busy_until
 
+    def close_inhibitor_fd(self):
+        if self.inhibitor_fd is not None:
+            try:
+                os.close(self.inhibitor_fd)
+            except OSError:
+                pass
+            self.inhibitor_fd = None
+
     def take_inhibitor(self):
         """Not while logind is still in a sleep: keep_inhibitor() takes it once it is over, or again if refused."""
         self.want_inhibitor = True
         if self.logind_busy():
             return
         if self.inhibitor is None or self.inhibitor.poll() is not None:
+            self.close_inhibitor_fd()
             self.inhibitor = subprocess.Popen(['systemd-inhibit', '--what=sleep', '--mode=delay',
                                                '--who=omarchy-powerd', '--why=Lock and darken first',
                                                'sleep', 'infinity'])
+            if hasattr(os, 'pidfd_open') and isinstance(getattr(self.inhibitor, 'pid', None), int):
+                try:
+                    self.inhibitor_fd = os.pidfd_open(self.inhibitor.pid)
+                except OSError:
+                    self.inhibitor_fd = None
 
     def keep_inhibitor(self):
         # Not during a sleep: after it ended, then slowly if logind still refused.
@@ -721,6 +736,7 @@ class Daemon:
 
     def release_inhibitor(self):
         self.want_inhibitor = False
+        self.close_inhibitor_fd()
         if self.inhibitor is not None:
             self.inhibitor.terminate()
             self.inhibitor.wait()
@@ -1060,8 +1076,8 @@ class Daemon:
 
     def playback_worker(self):
         while not self.stopping:
-            self.dark.wait(1)
-            if not self.dark.is_set():
+            self.dark.wait()
+            if self.stopping or not self.dark.is_set():
                 continue
             try:
                 user = session_user()
@@ -1153,7 +1169,20 @@ class Daemon:
         if now >= self.next_scan:
             self.scan_keys()
             self.next_scan = now + 5
-        delay = TICK_SECONDS if self.machine.inflight else 1.0
+        if self.machine.inflight:
+            delay = TICK_SECONDS
+        else:
+            delay = max(0.0, self.next_scan - now)
+            if self.want_inhibitor:
+                if self.inhibitor is None or self.inhibitor.poll() is not None:
+                    if not (self.logind_asleep and self.logind_busy_until == float('inf')):
+                        retry_at = self.next_inhibitor
+                        if self.logind_asleep:
+                            retry_at = max(retry_at, self.logind_busy_until)
+                        delay = min(delay, max(0.0, retry_at - now))
+                elif self.inhibitor_fd is None:
+                    # Without a pidfd to wake select() on exit, fall back to 1 s polling.
+                    delay = min(delay, 1.0)
         if self.fade is not None:
             delay = min(delay, self.next_frame())
         for deadline in (self.settle_at, self.grace_at):
@@ -1259,7 +1288,11 @@ class Daemon:
             watched = [*self.keys, *self.covers, server, self.wake_read, self.monitor.stdout]
             if self.uevents:
                 watched.append(self.uevents)
+            if self.inhibitor_fd is not None:
+                watched.append(self.inhibitor_fd)
             readable, _, _ = select.select(watched, [], [], delay)
+            if self.inhibitor_fd is not None and self.inhibitor_fd in readable:
+                self.close_inhibitor_fd()
             # Keys first: a press that woke the tablet decides before the sleep's end is seen.
             for fd in [fd for fd in readable if fd in self.keys]:
                 try:
@@ -1319,6 +1352,8 @@ class Daemon:
                 self.settle_at = None
                 self.feed('settle')
             self.count_awake(time.monotonic())
+        self.dark.set()
+        self.close_inhibitor_fd()
 
 
 if __name__ == '__main__':

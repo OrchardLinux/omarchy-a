@@ -110,10 +110,7 @@ Item {
         usable: rotation.sensor
         isSwitch: true
         switchOn: rotation.locked
-        onActivated: {
-          Quickshell.execDetached(["omarchy-rotation-lock", rotation.locked ? "off" : "on"])
-          rotation.locked = !rotation.locked
-        }
+        onActivated: rotation.toggle()
       }
     }
   }
