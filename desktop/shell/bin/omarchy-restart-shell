@@ -1,0 +1,68 @@
+#!/bin/bash
+
+# omarchy:summary=Restart the Omarchy shell
+# omarchy:examples=omarchy restart shell
+
+# The tablet's own version of upstream's command, which asks Hyprland; the
+# tablet runs Labwc. It also works from outside the session (ssh, a TTY),
+# which is when it is needed most: a shell that died leaves the screen as it
+# was, with nothing that takes a tap.
+#
+# The new shell gets the environment Labwc gives the programs it starts, so
+# the commands it runs and the display it registers under (which omarchy-shell
+# and Settings look it up by) are the session's. It runs as a service of the
+# user's systemd: polkit counts that as the graphical session, which
+# NetworkManager's rule asks for (60-omarchy-tablet-network.rules), and a
+# process started from ssh directly is not.
+#
+# Like the session's first shell it starts locked (OMARCHY_START_LOCKED): one
+# that died while locked leaves the session locked with nothing on it, and
+# only a new lock brings the PIN back.
+
+set -euo pipefail
+
+runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
+export XDG_RUNTIME_DIR=$runtime
+export DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$runtime/bus}
+
+labwc=$(pgrep -u "$UID" -xo labwc) || { echo "Omarchy shell: no Labwc session to restart it in." >&2; exit 1; }
+display=$(ls -t "$runtime"/wayland-[0-9]* 2>/dev/null | grep -v '\.lock$' | head -n1) ||
+  { echo "Omarchy shell: Labwc's display is not there." >&2; exit 1; }
+
+# Labwc's own environment, and what it adds for the programs it starts.
+setenv=()
+while IFS= read -r -d '' variable; do
+  case ${variable%%=*} in _ | PWD | OLDPWD | SHLVL) continue ;; esac
+  setenv+=("--setenv=$variable")
+done < "/proc/$labwc/environ"
+setenv+=("--setenv=WAYLAND_DISPLAY=${display##*/}" "--setenv=LABWC_PID=$labwc")
+
+omarchy_path=$(tr '\0' '\n' < "/proc/$labwc/environ" | sed -n 's/^OMARCHY_PATH=//p')
+config="${omarchy_path:-/usr/share/omarchy}/shell/shell.qml"
+[[ -f $config ]] || { echo "Omarchy shell config not found: $config" >&2; exit 1; }
+
+# The session's shell: Labwc's autostart's (qs), or an earlier restart's
+# (systemd-run gives it as /usr/bin/qs).
+shell="(.*/)?qs -p $config"
+systemctl --user stop omarchy-shell.service 2>/dev/null || true
+pkill -u "$UID" -xf "$shell" || true
+for _ in {1..50}; do
+  pgrep -u "$UID" -xf "$shell" >/dev/null || break
+  sleep 0.1
+done
+
+systemd-run --user --unit=omarchy-shell --collect --quiet \
+  -p WorkingDirectory="$HOME" -p StandardOutput="truncate:$runtime/omarchy-shell.log" \
+  "${setenv[@]}" qs -p "$config"
+
+# Ready when it answers on its IPC, as Settings and the bar's buttons reach it.
+export WAYLAND_DISPLAY=${display##*/} OMARCHY_PATH=${omarchy_path:-/usr/share/omarchy}
+for _ in {1..100}; do
+  if OMARCHY_SHELL_IPC_TIMEOUT=0.5s omarchy-shell lock status >/dev/null 2>&1; then
+    echo "Omarchy shell restarted."
+    exit 0
+  fi
+  sleep 0.2
+done
+echo "Omarchy shell did not become ready after restart; see $runtime/omarchy-shell.log" >&2
+exit 1

@@ -38,6 +38,10 @@ Built on orchard 0.3.24.
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
 
+- `omarchy-restart-shell` works on the tablet. It restarts the shell in the
+  Labwc session, also from ssh, and brings the PIN back after a shell that
+  died while locked.
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
