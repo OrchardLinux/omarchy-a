@@ -38,6 +38,9 @@ Built on orchard 0.3.24.
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
 
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
