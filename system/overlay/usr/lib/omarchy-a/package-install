@@ -29,6 +29,18 @@ restart_services() {
     echo "omarchy-a: restart ${SERVICES[*]} by hand, or restart the tablet" >&2
 }
 
+# Tablets already installed never went through assemble-rootfs's enable, and
+# Arch does not enable systemd-oomd by default. Skip the ARMv7 kernel, which
+# has no PSI: the service would fail to start (the unit drop-in also holds
+# it back on a fresh image).
+enable_oomd() {
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  [[ -e /proc/pressure/memory ]] || return 0
+  systemctl enable --now systemd-oomd.service ||
+    echo "omarchy-a: enable systemd-oomd by hand, or restart the tablet" >&2
+}
+
 post_install() {
   # A tablet installed before this package had the desktop copied into the
   # tablet user's home, its commands linked from /usr/local/bin and its helpers
@@ -52,6 +64,7 @@ post_install() {
   rmdir /usr/local/share/applications 2>/dev/null || true
   # The image's copy of the services may be running.
   restart_services
+  enable_oomd
 }
 
 post_upgrade() {
@@ -59,6 +72,7 @@ post_upgrade() {
   # theme, which the tablet user published for it, have no reader any more.
   rm -rf -- /var/lib/omarchy-greeter-theme
   restart_services
+  enable_oomd
 }
 
 case "${1:-}" in
