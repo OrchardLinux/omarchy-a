@@ -16,10 +16,11 @@ release is checked here and released on by hand.
 
 ### System
 
-- The tablet no longer freezes under memory pressure: systemd-oomd is on,
-  and it stops the heaviest task when swap is nearly full or a session stays
-  under high memory pressure. On a 1 GB iPad Air, Firefox or a large TUI
-  used to lock the whole device instead.
+- When memory runs out, the tablet closes the heaviest app instead of
+  freezing: systemd-oomd is on, and it passes over the desktop itself
+  (compositor, shell, keyboard) as long as an app is left to close. On a
+  1 GB iPad Air, Firefox or a large terminal program used to lock the whole
+  device until a hard reboot (ozz1ee-dev).
 
 ## [0.4.10] - 2026-12-05
 

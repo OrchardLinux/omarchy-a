@@ -1,4 +1,4 @@
-"""systemd-oomd is enabled on kernels that have PSI, with vendor drop-ins."""
+"""systemd-oomd closes an app when memory runs out, never the login session."""
 from pathlib import Path
 import unittest
 
@@ -8,7 +8,7 @@ ASSEMBLE = PROJECT / 'system/assemble-rootfs'
 INSTALL = PROJECT / 'system/overlay/usr/lib/omarchy-a/package-install'
 SLICE = OVERLAY / '-.slice.d/10-omarchy-a-oomd.conf'
 USER = OVERLAY / 'user@.service.d/10-omarchy-a-oomd.conf'
-PSI = OVERLAY / 'systemd-oomd.service.d/10-omarchy-a-psi.conf'
+SESSION = OVERLAY / 'session-.scope.d/10-omarchy-a-oomd.conf'
 
 
 class Oomd(unittest.TestCase):
@@ -23,10 +23,15 @@ class Oomd(unittest.TestCase):
         self.assertIn('ManagedOOMMemoryPressure=kill', text)
         self.assertIn('ManagedOOMMemoryPressureLimit=60%', text)
 
-    def test_oomd_stays_idle_without_psi(self):
-        text = PSI.read_text()
-        self.assertIn('[Unit]', text)
-        self.assertIn('ConditionPathExists=/proc/pressure/memory', text)
+    def test_the_login_session_is_passed_over_for_an_app(self):
+        # labwc, the shell and the keyboard run in greetd's session scope;
+        # the swap rule must close an app before it takes the desktop down.
+        text = SESSION.read_text()
+        self.assertIn('[Scope]', text)
+        self.assertIn('ManagedOOMPreference=avoid', text)
+
+    def test_systemds_own_unit_conditions_cover_kernels_without_psi(self):
+        self.assertFalse((OVERLAY / 'systemd-oomd.service.d').exists())
 
     def test_a_new_image_enables_oomd(self):
         lines = [line for line in ASSEMBLE.read_text().splitlines()
