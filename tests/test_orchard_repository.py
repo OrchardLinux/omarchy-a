@@ -27,9 +27,10 @@ Include = /etc/pacman.d/mirrorlist
 [alarm]
 Include = /etc/pacman.d/mirrorlist
 '''
-ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'mesa', 'libva-v4l2-request',
-                       'libqmi'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'libqmi', 'omacalc']}
+ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'omarchy-camera', 'folio-touch', 'mesa',
+                       'libva-v4l2-request', 'libqmi'],
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'omarchy-camera', 'folio-touch', 'libqmi',
+                      'omacalc']}
 
 
 def section(start, end):
@@ -140,7 +141,7 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('aarch64')
         self.assertEqual(code, 0, error)
         # labwc is asked for once.
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch mesa libva-v4l2-request libqmi omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox omactivity omarchy-camera folio-touch mesa libva-v4l2-request libqmi omarchy-a'
         self.assertEqual(calls[:3], [f'download -Sy --noconfirm {wanted}',
                                      f'-S --print --print-format %r/%n {wanted}', f'-S --noconfirm {wanted}'])
         self.assertEqual(calls[3], 'repositories')
@@ -154,7 +155,7 @@ class Installation(unittest.TestCase):
     def test_armv7_takes_files_and_omacalc_from_ours_and_keeps_archs_mesa(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch libqmi omacalc omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox omactivity omarchy-camera folio-touch libqmi omacalc omarchy-a'
         self.assertEqual(calls, [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
                                  f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
 
