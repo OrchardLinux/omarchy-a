@@ -1,8 +1,9 @@
 # What the image takes from the Orchard package repository (OrchardLinux/packages),
 # built there for every Orchard distribution and installed here like any other
 # package: wlroots with fast rotated software compositing, Labwc with the tablet
-# patches, Omafox, Omactivity (the touch task manager) and Files, upstream
-# Omarchy's file manager (Folio) with the touch mode OrchardLinux/folio adds.
+# patches, Omafox, Omactivity (the touch task manager), Camera (johnbeatty/camera,
+# the camera viewer) and Files, upstream Omarchy's file manager (Folio) with the
+# touch mode OrchardLinux/folio adds.
 # With a packages checkout (orchard build --packages), tools/build.py builds those
 # of them whose recipe there is not the published one.
 #
@@ -11,6 +12,8 @@ wlroots0.20
 labwc
 omafox
 omactivity
+# Every board: a board without a camera node shows that it has none.
+omarchy-camera
 folio-touch
 # 64-bit boards: Mesa from OrchardLinux's fork in the place of Arch's (OpenGL through Zink or in
 # software, the GPU's Vulkan driver, the login's GPU probe), and the VA-API bridge to the hardware
