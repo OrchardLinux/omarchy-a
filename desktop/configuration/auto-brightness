@@ -77,6 +77,23 @@ def status_path():
     return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omarchy-auto-brightness.json")
 
 
+def wake_socket_path():
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omarchy-auto-brightness.sock")
+
+
+def wait_interruptible(timeout, wake_fds):
+    if timeout <= 0:
+        return False
+    if wake_fds:
+        try:
+            ready, _, _ = select.select(list(wake_fds), [], [], timeout)
+            return bool(ready)
+        except InterruptedError:
+            return True
+    time.sleep(timeout)
+    return False
+
+
 def parse_curve(text):
     points = []
     for part in text.replace(";", ",").split(","):
@@ -330,9 +347,10 @@ class IioSource:
         self.due = 0.0
         self.warned = False
 
-    def poll(self, timeout):
+    def poll(self, timeout, wake_fds=()):
         wait = max(0.0, min(timeout, self.due - time.monotonic()))
-        time.sleep(wait)
+        if wait_interruptible(wait, wake_fds):
+            return []
         if time.monotonic() < self.due:
             return []
         self.due = time.monotonic() + self.interval
@@ -379,17 +397,21 @@ class LineSource:
         except ValueError:
             return None
 
-    def poll(self, timeout):
+    def poll(self, timeout, wake_fds=()):
         out = list(self.pending)
         self.pending = []
         if self.fifo:
-            ready, _, _ = select.select([self.fd], [], [], timeout)
-            if ready:
+            try:
+                ready, _, _ = select.select([self.fd, *wake_fds], [], [], timeout)
+            except InterruptedError:
+                ready = []
+            if self.fd in ready:
                 self.buf += os.read(self.fd, 4096)
                 *lines, self.buf = self.buf.split(b"\n")
                 out += [self.parse(ln.decode(errors="replace")) for ln in lines]
         else:
-            time.sleep(min(timeout, 0.2))
+            if wait_interruptible(min(timeout, 0.2), wake_fds):
+                return [v for v in out if v is not None]
             try:
                 size = os.path.getsize(self.path)
             except OSError:
@@ -441,7 +463,12 @@ class ProxySource:
     def start(self):
         cmd = self.command()
         master, slave = pty.openpty()
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, close_fds=True)
+        try:
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, close_fds=True)
+        except OSError:
+            os.close(master)
+            os.close(slave)
+            raise
         os.close(slave)
         self.master = master
         self.buf = b""
@@ -458,10 +485,10 @@ class ProxySource:
             os.close(self.master)
         self.proc = self.master = None
 
-    def poll(self, timeout):
+    def poll(self, timeout, wake_fds=()):
         if self.proc is None:
             if time.monotonic() < self.retry_at:
-                time.sleep(timeout)
+                wait_interruptible(min(timeout, max(0.0, self.retry_at - time.monotonic())), wake_fds)
                 return []
             try:
                 self.start()
@@ -469,9 +496,12 @@ class ProxySource:
                 log("cannot start monitor-sensor:", e)
                 self.retry_at = time.monotonic() + 5
                 return []
-        ready, _, _ = select.select([self.master], [], [], timeout)
-        if not ready:
-            if self.proc.poll() is not None:
+        try:
+            ready, _, _ = select.select([self.master, *wake_fds], [], [], timeout)
+        except InterruptedError:
+            return []
+        if self.master not in ready:
+            if not ready and self.proc.poll() is not None:
                 self.exited()
             return []
         try:
@@ -587,8 +617,9 @@ def holds():
 
 # --- the daemon -------------------------------------------------------------------------
 class Daemon:
-    def __init__(self, conf, source, backlight, dry, debug):
+    def __init__(self, conf, source, backlight, dry, debug, publish_status=True):
         self.conf, self.source, self.backlight, self.dry, self.debug = conf, source, backlight, dry, debug
+        self.publish_status = publish_status
         self.smoother = Smoother(conf["smooth_secs"], tau_up=conf["smooth_up_secs"])
         self.policy = Policy(conf)
         self.latest = None  # the last lux reading
@@ -603,6 +634,18 @@ class Daemon:
         self.moves = 0
         self.stop = False
         self.shown = None
+        self.last_status_payload = None
+        self.status_ino = None
+        self.sock_ino = None
+        self._wake_w = None
+
+    def wake(self):
+        fd = self._wake_w
+        if fd is not None:
+            try:
+                os.write(fd, b"w")
+            except OSError:
+                pass
 
     # -- helpers
     def tolerance(self):
@@ -622,6 +665,7 @@ class Daemon:
         conf = self.conf
         if not is_enabled(conf):
             self.pause("off")
+            self.reset_sensor_state()
             self.write_status(now, enabled=False)
             return
         hold = [] if self.dry else holds()
@@ -712,12 +756,23 @@ class Daemon:
     def ramping(self):
         return self.goal_raw is not None
 
+    def reset_sensor_state(self):
+        """Drop stale lux readings and smoothing history when releasing the sensor."""
+        self.latest = None
+        self.next_sample = 0.0
+        self.smoother = Smoother(self.conf["smooth_secs"], tau_up=self.conf["smooth_up_secs"])
+
     def write_status(self, now, enabled, override=0.0):
-        if self.shown is not None and now - self.shown < 1.0:
+        if not self.publish_status:
             return
-        self.shown = now
+        prev_enabled = None if self.last_status_payload is None else self.last_status_payload.get("enabled")
+        # When off, write the disabled status once instead of rewriting every second.
+        if not enabled and prev_enabled is False:
+            return
+        if prev_enabled == enabled and self.shown is not None and now - self.shown < 1.0:
+            return
         raw = self.backlight.read()
-        data = {
+        payload = {
             "pid": os.getpid(),
             "source": self.source.kind,
             "enabled": enabled,
@@ -725,42 +780,128 @@ class Daemon:
             "brightness_pct": None if raw is None else round(self.backlight.pct(raw), 1),
             "lux": self.latest,
             "smoothed_lux": None if self.smoother.lux is None else round(self.smoother.lux, 1),
-            "hold": self.hold,
+            "hold": list(self.hold),
             "override_secs_left": round(override, 1),
             "moves": self.moves,
-            "time": time.time(),
         }
-        tmp = status_path() + ".tmp"
+        if payload == self.last_status_payload and self.shown is not None and now - self.shown < 10.0:
+            return
+        data = dict(payload, time=time.time())
+        tmp = f"{status_path()}.{os.getpid()}-{id(self) & 0xffff:x}.tmp"
         try:
             with open(tmp, "w") as f:
                 json.dump(data, f)
+                ino = os.fstat(f.fileno()).st_ino
             os.replace(tmp, status_path())
         except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            return
+        # Cache only after atomic publication succeeds.
+        self.shown = now
+        self.last_status_payload = payload
+        self.status_ino = ino
+
+    def open_wake_socket(self):
+        if not self.publish_status:
+            return None
+        path = wake_socket_path()
+        staging = os.path.join(os.path.dirname(path), f".ab-{os.getpid()}-{id(self) & 0xffff:x}.sock")
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            os.unlink(staging)
+        except FileNotFoundError:
             pass
+        try:
+            sock.bind(staging)
+            os.chmod(staging, 0o600)
+            ino = os.stat(staging).st_ino
+            os.replace(staging, path)
+            sock.setblocking(False)
+            self.sock_ino = ino
+            return sock
+        except OSError:
+            sock.close()
+            try:
+                os.unlink(staging)
+            except OSError:
+                pass
+            return None
+
+    @staticmethod
+    def unlink_if_owned(path, expected_ino):
+        if expected_ino is None:
+            return
+        try:
+            if os.stat(path).st_ino == expected_ino:
+                os.unlink(path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def drain_wake(wake_r, wake_sock):
+        while True:
+            try:
+                if not os.read(wake_r, 64):
+                    break
+            except OSError:
+                break
+        if wake_sock is not None:
+            while True:
+                try:
+                    wake_sock.recv(64)
+                except OSError:
+                    break
 
     def run(self, seconds=None):
         end = time.monotonic() + seconds if seconds else None
         log(f"source {self.source.kind}, backlight {self.backlight.name} (max {self.backlight.max})"
             + (", dry run" if self.dry else "") + ("" if is_enabled(self.conf) else "; off until switched on"))
         compositor = os.environ.get("LABWC_PID")
-        while not self.stop and (end is None or time.monotonic() < end):
-            if compositor:
-                try:
-                    os.kill(int(compositor), 0)
-                except (OSError, ValueError):
-                    break
-            if not is_enabled(self.conf):
-                self.tick(time.monotonic())
-                time.sleep(1)  # off means no 10Hz backlight/status work
-                continue
-            for lux in self.source.poll(RAMP_TICK if self.ramping() else TICK):
-                self.latest = lux
-            self.tick(time.monotonic())
-        self.source.close()
+        wake_r, wake_w = os.pipe()
+        os.set_blocking(wake_r, False)
+        os.set_blocking(wake_w, False)
+        self._wake_w = wake_w
+        wake_sock = self.open_wake_socket()
+        wake_fds = [wake_r] + ([wake_sock.fileno()] if wake_sock is not None else [])
         try:
-            os.unlink(status_path())
-        except OSError:
-            pass
+            while not self.stop and (end is None or time.monotonic() < end):
+                self.drain_wake(wake_r, wake_sock)
+                if compositor:
+                    try:
+                        os.kill(int(compositor), 0)
+                    except (OSError, ValueError):
+                        break
+                if not is_enabled(self.conf):
+                    if hasattr(self.source, "stop"):
+                        self.source.stop()
+                    self.reset_sensor_state()
+                    self.tick(time.monotonic())
+                    wait = 10.0
+                    if end is not None:
+                        wait = min(wait, max(0.0, end - time.monotonic()))
+                    wait_interruptible(wait, wake_fds)
+                    continue
+                wait = RAMP_TICK if self.ramping() else max(TICK, 1.0 / max(self.conf["poll_hz"], 0.5))
+                try:
+                    readings = self.source.poll(wait, wake_fds=wake_fds)
+                except TypeError:
+                    readings = self.source.poll(wait)
+                for lux in readings:
+                    self.latest = lux
+                self.tick(time.monotonic())
+        finally:
+            self._wake_w = None
+            os.close(wake_r)
+            os.close(wake_w)
+            if wake_sock is not None:
+                wake_sock.close()
+                self.unlink_if_owned(wake_socket_path(), self.sock_ino)
+            self.source.close()
+            if self.publish_status:
+                self.unlink_if_owned(status_path(), self.status_ino)
 
 
 # --- commands -------------------------------------------------------------------------------
@@ -774,11 +915,21 @@ def running_pid():
         return None
 
 
+def wake_daemon():
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(0.2)
+            sock.sendto(b"w", wake_socket_path())
+    except OSError:
+        pass
+
+
 def cmd_switch(action, conf):
     now = is_enabled(conf)
     want = (not now) if action == "toggle" else action == "on"
     set_state("auto_brightness", "on" if want else "off")
     print("auto-brightness", "on" if want else "off")
+    wake_daemon()
     if want and not running_pid():
         print("note: the daemon isn't running (no ambient light sensor, or not logged in yet)", file=sys.stderr)
     return 0
@@ -790,7 +941,18 @@ def cmd_status(conf):
     if pid:
         try:
             with open(status_path()) as f:
-                print(f.read())
+                raw_text = f.read()
+            try:
+                data = json.loads(raw_text)
+                name = data.get("backlight")
+                if name:
+                    bl = Backlight(name)
+                    raw = bl.read()
+                    if raw is not None:
+                        data["brightness_pct"] = round(bl.pct(raw), 1)
+                print(json.dumps(data))
+            except (ValueError, OSError):
+                print(raw_text)
         except OSError:
             pass
     return 0 if pid else 1
@@ -846,14 +1008,19 @@ def main():
             time.sleep(1)
             name = find_backlight(conf["backlight"])
     source = make_source(args, conf)
-    daemon = Daemon(conf, source, Backlight(name), args.dry_run, args.debug)
+    publish_status = not args.dry_run and args.probe is None
+    daemon = Daemon(conf, source, Backlight(name), args.dry_run, args.debug, publish_status=publish_status)
     def stop(*_):
         daemon.stop = True
+        daemon.wake()
 
     def reload(*_):
         daemon.conf.update(load_conf())
         daemon.smoother.tau = daemon.conf["smooth_secs"]
         daemon.smoother.tau_up = daemon.conf["smooth_up_secs"]
+        if hasattr(daemon.source, "interval"):
+            daemon.source.interval = 1.0 / max(daemon.conf["poll_hz"], 0.5)
+        daemon.wake()
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
