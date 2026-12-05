@@ -14,6 +14,15 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.4.10] - 2026-12-05
+
+Built on orchard 0.3.24.
+
+### Install
+
+- iPads and iPhones on iOS 12.0 to 13.7 can make room for Omarchy A without
+  DFU mode: the installer offers the Amethyst route, from iOS 12.0 on.
+
 ## [0.4.9] - 2026-12-05
 
 ### Desktop
