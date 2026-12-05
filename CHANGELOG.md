@@ -14,7 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.4.9] - 2026-12-05
+
 ### Desktop
+
+- Mesa 27.0.0.6: Firefox renders long pages and scrolls faster on the A9 devices, many more OpenGL and Vulkan features work on the A10 GPU, and apps draw up to nine times faster on the A7 iPads.
 
 - Actions that need the password ask for it: choosing Cloudflare or Google
   as DNS provider or setting up Tailscale did nothing before. Tapping the
