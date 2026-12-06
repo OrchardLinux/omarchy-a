@@ -57,8 +57,10 @@ and refresh rows (no labwc command; an iPad's panel has one mode). Upstream's te
 slider ships unchanged. The Power panel is upstream's reading the iPad's
 battery as it is: charging from the battery's own state, the charger from
 sysfs, no rotating phrases, scrolling on short screens. Smaller
-changes: the bar (narrow-bar pages, a hidden bar unmaps because labwc never
-brings back a parked layer surface, no drag-reorder by finger, and its surface
+changes: the bar (narrow-bar pages, notch and rounded-corner insets from the
+physical mode reported by wlr-randr on labwc, ear paging beside a wide notch with
+compact forms of the clock and battery, a hidden bar unmaps because labwc
+never brings back a parked layer surface, no drag-reorder by finger, and its surface
 is only the strip: upstream spans the screen so Hyprland cannot pull a dragged
 pointer off the bar, which costs a full-screen layer on every frame), indicators
 (no hover reveal on touch), the lock (clock above or beside six PIN slots and the
@@ -96,7 +98,7 @@ what it installs (`default/chromium/`, `default/firefox/policies.json`,
 `install/helpers` serve its installer and pacman channels and stay out.
 
 **Our own files** (no upstream counterpart): the control center
-(`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`), the launcher
+(`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`, fitted to the notch's ear on the lock screen's row), the launcher
 (`shell/launcher/`, `bin/omarchy-launcher-recent-files`,
 `bin/omarchy-launcher-backdrop`), the labwc config, theme renderer
 and window buttons (`labwc-*`, `render-labwc-*.py`), the on-screen keyboard
