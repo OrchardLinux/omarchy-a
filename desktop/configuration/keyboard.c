@@ -143,17 +143,50 @@ static pid_t live_pid(void)
 	if (errno != 0 || end == s || *end != '\0' || val <= 0)
 		return 0;
 
+	/*
+	 * The pid file can outlive its process and the pid can be reused, so
+	 * the process must still be our keyboard binary. After a package
+	 * upgrade replaces the binary, the running old copy's exe link reads
+	 * "<path> (deleted)" and realpath() fails on it, so compare the link
+	 * text itself, with and without that suffix.
+	 */
 	char proc_exe[64];
-	char proc_resolved[PATH_MAX];
-	char bin_resolved[PATH_MAX];
+	char target[PATH_MAX + 16];
 	snprintf(proc_exe, sizeof(proc_exe), "/proc/%ld/exe", val);
-	if (!realpath(proc_exe, proc_resolved))
+	ssize_t n = readlink(proc_exe, target, sizeof(target) - 1);
+	if (n <= 0)
 		return 0;
-	if (!realpath(g_binary, bin_resolved))
+	target[n] = '\0';
+
+	char deleted[PATH_MAX + 16];
+	snprintf(deleted, sizeof(deleted), "%s (deleted)", g_binary);
+	if (strcmp(target, g_binary) == 0 || strcmp(target, deleted) == 0)
+		return (pid_t)val;
+
+	/*
+	 * g_binary may reach the file through a symlinked directory; the exe
+	 * link holds the resolved path. A replaced file no longer resolves,
+	 * so resolve its directory and re-attach the name.
+	 */
+	char dir[PATH_MAX], dir_resolved[PATH_MAX], bin_resolved[2 * PATH_MAX + 2];
+	snprintf(dir, sizeof(dir), "%s", g_binary);
+	char *slash = strrchr(dir, '/');
+	if (!slash || target[0] != '/')
 		return 0;
-	if (strcmp(proc_resolved, bin_resolved) != 0)
+	const char *name = slash + 1;
+	*slash = '\0';
+	if (!realpath(slash == dir ? "/" : dir, dir_resolved))
 		return 0;
-	return (pid_t)val;
+	snprintf(bin_resolved, sizeof(bin_resolved), "%s%s%s", dir_resolved,
+		 strcmp(dir_resolved, "/") == 0 ? "" : "/", name);
+	if (strcmp(target, bin_resolved) == 0)
+		return (pid_t)val;
+	/* target is "<resolved> (deleted)" for a replaced file. */
+	size_t len = strlen(bin_resolved);
+	if (strncmp(target, bin_resolved, len) == 0 &&
+	    strcmp(target + len, " (deleted)") == 0)
+		return (pid_t)val;
+	return 0;
 }
 
 static bool visible(void *ctx)
@@ -1340,6 +1373,8 @@ int main(int argc, char **argv)
 		return run_test_policy();
 	if (strcmp(mode, "--test-phone") == 0)
 		return run_test_phone();
+	if (strcmp(mode, "--test-live-pid") == 0)
+		return live_pid() ? 0 : 1;
 
 	if (strcmp(mode, "toggle") == 0)
 		mode = visible(NULL) ? "hide" : "show";
