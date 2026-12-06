@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$upstream/themes" "$upstream/bin" \
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-desktop-ready" "$build/omarchy-rotation-lock" "$build/omarchy-launcher-recent-files" "$build/omarchy-render-labwc-theme" "$build/omarchy-render-labwc-buttons" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/jade-horse/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
@@ -119,6 +119,11 @@ put "$build/omarchy-mute-switch" "$root/usr/libexec/omarchy-mute-switch" 755
 put "$build/omarchy-powerctl" "$root/usr/libexec/omarchy-powerctl" 755
 put "$build/arch-ipad-rotate-output" "$root/usr/libexec/arch-ipad-rotate-output" 755
 put "$build/arch-ipad-auto-brightness" "$root/usr/libexec/arch-ipad-auto-brightness" 755
+put "$build/omarchy-desktop-ready" "$root/usr/libexec/omarchy-desktop-ready" 755
+put "$build/omarchy-rotation-lock" "$omarchy/bin/omarchy-rotation-lock" 755
+put "$build/omarchy-launcher-recent-files" "$omarchy/bin/omarchy-launcher-recent-files" 755
+put "$build/omarchy-render-labwc-theme" "$root/usr/libexec/omarchy-render-labwc-theme" 755
+put "$build/omarchy-render-labwc-buttons" "$root/usr/libexec/omarchy-render-labwc-buttons" 755
 
 # The Bluetooth helper's D-Bus library, from its wheel.
 (cd "$dbus_next" && find dbus_next -type f -name '*.py' | LC_ALL=C sort) | while read -r file; do
