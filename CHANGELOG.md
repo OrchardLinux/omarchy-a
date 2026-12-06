@@ -27,11 +27,20 @@ release is checked here and released on by hand.
   minutes are recompressed with zstd at idle priority, which makes them
   about 40% smaller (brkosebay).
 
+- New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
+  and every other device got as well. Installed devices keep their name (li0nic).
+
 ### Desktop
 
 - Upstream's commands show their texts instead of raw keys like
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).
+
+- iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
+
+- Apps that run in a terminal, and the menu's Install or Remove Package
+  entries, open in foot. They did nothing before: xdg-terminal-exec was
+  called but not installed, and no default terminal was named (ozz1ee-dev).
 
 - A shell that crashes comes back by itself within seconds, with its bar,
   lock screen and Home gesture, and Restart shell works, from a terminal or
