@@ -22,6 +22,12 @@ release is checked here and released on by hand.
   1 GB iPad Air, Firefox or a large terminal program used to lock the whole
   device until a hard reboot (ozz1ee-dev).
 
+### Desktop
+
+- Upstream's commands show their texts instead of raw keys like
+  `webapp.intro`, in every language upstream has, and Install > Browser
+  gets past its browser policy step (jannyg).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
