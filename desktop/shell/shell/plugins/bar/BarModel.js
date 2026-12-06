@@ -962,6 +962,35 @@ function notchFloor(cutouts, position, screenName, logicalWidth, logicalHeight, 
   return Number(calibrated) > 0 ? Math.round(Number(calibrated)) : top
 }
 
+// Orchard: where a notched panel's cutout is once the output is turned, as the
+// logical edge of the screen and the strip it covers, in logical pixels at the
+// current scale. A bar on a long edge never meets the notch then, but a
+// maximized window spans the full width and its content at one short edge
+// lies under it. The compositor's transform (wl_output, as wlr-randr and
+// parseRandrModes number them: 0..3 normal, 90, 180, 270, 4..7 the same
+// after a mirror) says where the physical top went. A turn by 90 puts it on
+// the logical right, by 270 on the left, by 180 at the bottom. A mirror is
+// applied first, across the logical vertical axis: it swaps the left and the
+// right for a quarter turn and leaves the bottom alone. Upright (0, 4) the
+// top bar's own floor covers it, so null. Without the compositor's mode there
+// is no rotation to read, so null.
+function notchSafeArea(cutouts, screenName, logicalWidth, logicalHeight, devicePixelRatio, mode) {
+  if (!(Number(mode && mode.width) > 0) || !(Number(mode && mode.height) > 0)) return null
+  var transform = Number(mode.transform) || 0
+  if (transform < 0 || transform > 7 || transform === 0 || transform === 4) return null
+  var match = matchPanel(cutouts, screenName, logicalWidth, logicalHeight, devicePixelRatio, mode, true)
+  if (!match || !(match.panel.top > 0)) return null
+  var flipped = transform >= 4
+  var turn = transform % 4
+  var edge = turn === 2 ? "bottom" : (turn === 1) !== flipped ? "right" : "left"
+  // Physical pixels per logical pixel along the edge's normal: the scale the
+  // compositor reports, else the one the aligned mode implies.
+  var vertical = edge === "left" || edge === "right"
+  var scale = Number(mode.scale) > 0 ? Number(mode.scale)
+    : (vertical ? match.width / logicalWidth : match.height / logicalHeight)
+  return { edge: edge, depth: Math.ceil(match.panel.top / scale) }
+}
+
 // Narrow laptop cutouts without measured extents keep the upstream layout.
 function centerBesideRight(cutouts, position, screenName, logicalWidth, logicalHeight, devicePixelRatio, mode) {
   if (position !== "top") return false
@@ -1044,6 +1073,7 @@ if (typeof module !== "undefined") {
     isDrawnSlot: isDrawnSlot,
     matchPanel: matchPanel,
     notchEars: notchEars,
+    notchSafeArea: notchSafeArea,
     notchFloor: notchFloor,
     parseCutouts: parseCutouts,
     parseRandrModes: parseRandrModes,

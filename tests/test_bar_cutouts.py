@@ -385,6 +385,59 @@ console.log(JSON.stringify(model.parseCutouts(text)));
             ('Unknown', 2048, 2732, 0, 36, None, None),
         ])
 
+    def test_turned_notched_panel_reserves_the_notch_on_its_edge(self):
+        results = self.node(r"""
+const model = require(process.argv[1]);
+const cutouts = model.parseCutouts(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+const phone = {width: 1242, height: 2688};
+const area = (w, h, mode, name = 'Unknown-1', panels = cutouts) =>
+  model.notchSafeArea(panels, name, w, h, 3, mode);
+const out = {};
+// Logical size of the 1242x2688 panel turned to landscape at scale 3.
+for (let t = 0; t < 8; t++) out['t' + t] = area(896, 414, {...phone, transform: t, scale: 3});
+out.portrait = area(414, 896, {...phone, transform: 0, scale: 3});
+out.scale25 = area(1075, 496, {...phone, transform: 1, scale: 2.5});
+out.scale3 = area(896, 414, {...phone, transform: 1, scale: 3});
+out.noScaleField = area(896, 414, {...phone, transform: 3});
+out.noMode = area(896, 414, null);
+out.noNotch = area(2388 / 2, 1668 / 2, {width: 1668, height: 2388, transform: 1, scale: 2});
+out.external = area(896, 414, {...phone, transform: 1, scale: 3}, 'HDMI-A-1');
+out.upsideDown = area(414, 896, {...phone, transform: 2, scale: 3});
+out.xr = area(896, 414, {width: 828, height: 1792, transform: 3, scale: 2});
+console.log(JSON.stringify(out));
+""", CUTOUTS)
+        edges = {'t0': None, 't4': None, 't1': 'right', 't3': 'left', 't5': 'left',
+                 't7': 'right', 't2': 'bottom', 't6': 'bottom'}
+        for key, edge in edges.items():
+            if edge is None:
+                self.assertIsNone(results[key], key)
+            else:
+                self.assertEqual((results[key]['edge'], results[key]['depth']), (edge, 30), key)
+        self.assertIsNone(results['portrait'])
+        self.assertEqual(results['scale3'], {'edge': 'right', 'depth': 30})
+        self.assertEqual(results['scale25'], {'edge': 'right', 'depth': 36})
+        # Without the compositor's scale, the aligned physical mode gives it.
+        self.assertEqual(results['noScaleField'], {'edge': 'left', 'depth': 30})
+        self.assertIsNone(results['noMode'])
+        self.assertIsNone(results['noNotch'])
+        self.assertIsNone(results['external'])
+        # Upside down, the notch is at the bottom of a portrait screen.
+        self.assertEqual(results['upsideDown'], {'edge': 'bottom', 'depth': 30})
+        self.assertEqual(results['xr'], {'edge': 'left', 'depth': 34})
+
+    def test_safe_area_strip_is_wired_into_the_shell(self):
+        shell = PROJECT / 'desktop/shell/shell'
+        strip = (shell / 'services/NotchSafeArea.qml').read_text()
+        self.assertIn('BarModel.notchSafeArea(PanelGeometry.displayCutouts', strip)
+        self.assertIn('PanelGeometry.modeFor(screen)', strip)
+        self.assertIn('visible: area !== null', strip)
+        self.assertIn('exclusiveZone: area ? area.depth : 0', strip)
+        self.assertIn('WlrLayershell.layer: WlrLayer.Bottom', strip)
+        self.assertIn('mask: Region {}', strip)
+        self.assertRegex(strip, r'top: !!area && area\.edge !== "bottom"')
+        self.assertRegex(strip, r'bottom: !!area && area\.edge !== "top"')
+        self.assertRegex((shell / 'shell.qml').read_text(), r'\n  NotchSafeArea \{ \}\n')
+
 
 class BarCutoutIntegrationTests(unittest.TestCase):
     def test_shipped_panels_match_orchards_screen_data(self):

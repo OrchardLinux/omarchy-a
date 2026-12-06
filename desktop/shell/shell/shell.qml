@@ -39,6 +39,8 @@ ShellRoot {
   ControlCenter { id: controlCenter; shell: shell }
   NotificationCenter { id: notificationCenter; shell: shell }
   Settings { id: settings; shell: shell }
+  // Orchard: the notch's strip on a turned notched panel (services/NotchSafeArea.qml).
+  NotchSafeArea { }
   // The bar pulls it down from the top edge's right third (Bar.qml).
   readonly property var controlCenter: controlCenter
   readonly property var notificationCenter: notificationCenter
