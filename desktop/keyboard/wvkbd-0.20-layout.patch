@@ -142,6 +142,22 @@ diff -ruN a/keyboard.h b/keyboard.h
  	uint8_t compose;
  	struct key *last_press;
  	struct key *last_swipe;
+diff -ruN a/keymap.mobintl.h b/keymap.mobintl.h
+--- a/keymap.mobintl.h
++++ b/keymap.mobintl.h
+@@ -1226,9 +1226,9 @@
+         key <AB05>               {	[               b,               B, equal ] };\
+         key <AB06>               {	[               n,               N, question ] };\
+         key <AB07>               {	[               m,               M, exclam ] };\
+-        key <AB08>               {	[           comma,      apostrophe, less, U00AB] };\
+-        key <AB09>               {	[          period,        question, greater, U00BB] };\
+-        key <AB10>               {	[           slash,        greater ] };\
++        key <AB08>               {	[           comma,            less, less, U00AB] };\
++        key <AB09>               {	[          period,         greater, greater, U00BB] };\
++        key <AB10>               {	[           slash,        question ] };\
+         key <I147>               {  [      exclamdown,   questiondown, exclamdown ] };\
+         key <RTSH>               {	[         Shift_R ] };\
+         key <KPMU>               {\
 diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 --- a/layout.mobintl.h	2026-07-24 21:16:05.000000000 +0000
 +++ b/layout.mobintl.h	2026-12-02 06:44:29.197863834 +0000
