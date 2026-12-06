@@ -14,10 +14,121 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### System
+
+- When memory runs out, the tablet closes the heaviest app instead of
+  freezing: systemd-oomd is on, and it passes over the desktop itself
+  (compositor, shell, keyboard) as long as an app is left to close. On a
+  1 GB iPad Air, Firefox or a large terminal program used to lock the whole
+  device until a hard reboot (ozz1ee-dev).
+
+- Less CPU goes to swapping when memory is tight: pages are compressed
+  quickly with lz4 as they go to swap, and pages left untouched for 10
+  minutes are recompressed with zstd at idle priority, which makes them
+  about 40% smaller (brkosebay).
+
+- New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
+  and every other device got as well. Installed devices keep their name (li0nic).
+
+- Fewer stalls and less idle memory on 1 GB devices: transparent huge pages
+  are off (they caused tens of thousands of compaction stalls), the first
+  boot's gpg-agent ends after the keyring setup, and session programs keep
+  fewer malloc arenas (tcballard).
+
+- The ring/silent switch's helper is a small C program instead of Python:
+  about 9 MiB more free memory, and it waits longer between retries while no
+  audio output is there (tcballard).
+
 ### Desktop
 
-- Screen rotation daemon (`arch-ipad-rotate-output`) is now a C binary instead
-  of Python, reducing resident memory on devices with an accelerometer.
+- The power, lock and sleep daemon is a small C program instead of Python:
+  about 18 MiB more free memory on every board, with the same behaviour
+  (tcballard).
+
+- Lock, idle and brightness commands answer faster: the power control
+  command is a small C program instead of Python (tcballard).
+
+- The on-screen keyboard shows and hides without a start-up delay, and
+  about 11 MiB more memory is free: its controller is a small C program
+  instead of Python (tcballard).
+
+- Screen rotation follows the device with less memory in use: the rotation
+  daemon is a small C program instead of Python (tcballard).
+
+- Upstream's commands show their texts instead of raw keys like
+  `webapp.intro`, in every language upstream has, and Install > Browser
+  gets past its browser policy step (jannyg).
+
+- iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
+
+- Apps that run in a terminal, and the menu's Install or Remove Package
+  entries, open in foot. They did nothing before: xdg-terminal-exec was
+  called but not installed, and no default terminal was named (ozz1ee-dev).
+
+- A shell that crashes comes back by itself within seconds, with its bar,
+  lock screen and Home gesture, and Restart shell works, from a terminal or
+  over SSH too; before, both left the tablet with no shell. The idle shell
+  also uses 22-33 MB less memory (brkosebay).
+
+- The shell starts without the GTK3 Qt platform theme (apps keep it), saving
+  about 20 MiB of RAM; its icons stay the same (tcballard).
+
+- The on-screen keyboard releases its shared-memory drawing buffers while
+  hidden, freeing about 9 MiB of RAM at idle (tcballard).
+
+- The shell stops waking the tablet several times a second to check the
+  battery and the rotation lock: both now update when they change (grierj).
+
+## [0.4.10] - 2026-12-05
+
+Built on orchard 0.3.24.
+
+### Install
+
+- iPads and iPhones on iOS 12.0 to 13.7 can make room for Omarchy A without
+  DFU mode: the installer offers the Amethyst route, from iOS 12.0 on.
+
+## [0.4.9] - 2026-12-05
+
+### Desktop
+
+- Mesa 27.0.0.6: Firefox renders long pages and scrolls faster on the A9 devices, many more OpenGL and Vulkan features work on the A10 GPU, and apps draw up to nine times faster on the A7 iPads.
+
+- Actions that need the password ask for it: choosing Cloudflare or Google
+  as DNS provider or setting up Tailscale did nothing before. Tapping the
+  password field brings the on-screen keyboard back after it was put away,
+  tapping beside the window cancels, and the keyboard goes with the window.
+
+- After typing a Wi-Fi password in the control center and pressing Enter,
+  the on-screen keyboard stays above the control center until it is put
+  away, instead of being covered by it where it couldn't be dismissed.
+
+- Updates no longer break the lock screen. An update that arrives while the
+  tablet is locked waits until you unlock it; before, it could leave the
+  screen locked with no way to enter the PIN. An update while the tablet is in
+  use no longer locks it.
+
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
+
+## [0.4.8] - 2026-12-03
+
+### Desktop
+
+- iPhone XR: the desktop draws on the GPU, with Mesa's own OpenGL driver for
+  the A12 (Mesa 27.0.0.5).
+
+- Mesa 27.0.0.5 also brings many fixes for the A8, A9 and A10 GPUs: fewer
+  hangs, and more of OpenGL and Vulkan working.
+
+## [0.4.7] - 2026-12-03
+
+### Desktop
+
+- The shell no longer keeps an idle wallpaper transition mask texture
+  allocated, skips rescanning `/usr/share/icons` on every launcher and menu
+  open once icons are indexed, and stops retrying the absent
+  `omarchy-agent-local` command.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of

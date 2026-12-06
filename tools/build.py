@@ -56,7 +56,9 @@ ARMV7_BUILDER = 'localhost/omarchy-a-arch-builder:armv7h'
 
 def run(*argv):
     print('+', ' '.join(map(str, argv)), flush=True)
-    subprocess.run([str(part) for part in argv], cwd=PROJECT, check=True)
+    # Scripts it runs use the same Python (tomllib needs 3.11 or newer).
+    env = dict(os.environ, PYTHON=sys.executable)
+    subprocess.run([str(part) for part in argv], cwd=PROJECT, check=True, env=env)
 
 
 def python(*argv):

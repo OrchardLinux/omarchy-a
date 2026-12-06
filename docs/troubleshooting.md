@@ -10,6 +10,11 @@ cable; with those the start goes through without touching the cable.
 If it still happens, send the run log: `~/Library/Caches/orchard/logs/` on a
 Mac, `~/.cache/orchard/logs/` on Linux.
 
+## The device stays in recovery mode (cable and computer on screen)
+
+Run `orchard recovery auto-boot on`: it switches auto-boot back on, saves it
+and restarts the device into iOS.
+
 ## Installing from Windows (WSL)
 
 In WSL the installer reaches the device through

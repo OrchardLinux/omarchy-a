@@ -21,7 +21,7 @@ def detection():
     block = text[text.index(START):text.index(END)]
     assert PROBE in block and 'tick < 100' in block
     return block.replace('/sys/', '"$FAKE"/sys/').replace(PROBE, '"$FAKE"/gpu-probe').replace(
-        '-e /usr/share/vulkan/icd.d/powervr_mesa_icd.json', '-n ${ICD:-}').replace('tick < 100', 'tick < ${TICKS:-100}')
+        '-e $gpu_icd', '-n ${ICD:-}').replace('tick < 100', 'tick < ${TICKS:-100}')
 
 
 class Session(unittest.TestCase):
@@ -115,6 +115,32 @@ class Session(unittest.TestCase):
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
+
+    def test_a12_desktop_draws_on_mesas_own_driver(self):
+        # The iPhone XR: agx has a render node and a card without outputs; the screen is simpledrm's.
+        a12 = {'drm/renderD128': ('soc/gpu', 'agx'), 'drm/card1': ('soc/gpu', 'agx'),
+               'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}
+        env = self.run_session(a12, probe='echo "GPU-PROBE PASS renderer=Apple A12 (G11P 11)"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card0'])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], '/dev/dri/renderD128')
+        self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        self.assertEqual(env['WLR_SCENE_DISABLE_DIRECT_SCANOUT'], '1')
+        # asahi draws OpenGL itself: no Zink and none of the PowerVR driver's switches.
+        for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
+                     'LIBGL_ALWAYS_SOFTWARE'):
+            self.assertNotIn(name, env)
+        self.assertRegex(self.journal, r'^GPU desktop after \d+\.\d s: GPU-PROBE PASS renderer=Apple A12')
+
+    def test_a5_desktop_opens_the_gpu_card_not_simpledrm(self):
+        # simpledrm and apple-sgx are two cards on one screen; the software desktop opens apple-sgx's only.
+        env = self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer'),
+                                'drm/card1': ('soc/gpu', 'apple-sgx'), 'drm/renderD128': ('soc/gpu', 'apple-sgx'),
+                                'drm/card1-Unknown-1': ('soc/gpu/drm/card1', 'none')})
+        self.assertEqual(env, {**self.SOFTWARE, 'WLR_DRM_DEVICES': '/dev/dri/card1'})
+        self.assertEqual((self.probe_args, self.journal), (None, None))
+        # A board with simpledrm alone leaves wlroots its own choice.
+        self.assertEqual(self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}), self.SOFTWARE)
 
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank

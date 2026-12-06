@@ -553,7 +553,10 @@ Item {
         id: revealMask
         anchors.fill: parent
         visible: false
-        layer.enabled: true
+        // Only allocate the offscreen mask FBO while a wallpaper transition is
+        // actually running; keeping layer.enabled unconditionally pins an extra
+        // full-screen GPU texture at idle.
+        layer.enabled: root.incomingBackground !== ""
 
         readonly property real slant: -0.18
         readonly property real centerTop: width / 2 - slant * height / 2

@@ -19,8 +19,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-rotate-output" "$upstream/themes" "$upstream/bin" \
-    "$upstream/themes/jade-horse/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" "$dbus_next/dbus_next/__init__.py"; do
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$upstream/themes" "$upstream/bin" \
+    "$upstream/themes/jade-horse/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
+    "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
+    "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
+    "$dbus_next/dbus_next/__init__.py"; do
   [[ -e $input ]] || { echo "Missing input: $input" >&2; exit 1; }
 done
 umask 022
@@ -47,6 +50,34 @@ for script in "$upstream"/bin/*; do
   cp -P "$script" "$omarchy/bin/"
 done
 cp -R "$shell/." "$omarchy/"
+# Upstream's command texts at the pin, in each of its languages: the commands
+# above print them through omarchy-i18n, which shows the bare key for a text
+# its catalogs lack. English is upstream's with ours over it, where the
+# tablet words a text its own way. The shell's own texts (shell.json) stay ours.
+for catalog in "$upstream"/default/i18n/*/cli.json; do
+  language=${catalog%/cli.json}
+  language=${language##*/}
+  if [[ $language == en ]]; then
+    jq -s '.[0] * .[1]' "$catalog" "$shell/default/i18n/en/cli.json" > "$omarchy/default/i18n/en/cli.json.new"
+    put "$omarchy/default/i18n/en/cli.json.new" "$omarchy/default/i18n/en/cli.json"
+    rm "$omarchy/default/i18n/en/cli.json.new"
+  else
+    put "$catalog" "$omarchy/default/i18n/$language/cli.json"
+  fi
+done
+# Upstream's browser policy helper and what it installs, at the pin: Install >
+# Browser, the browser extensions and the theme's browser colour source it.
+# The other install/helpers serve upstream's installer and its pacman
+# channels, which stay out.
+for name in install/helpers/as-root.sh install/helpers/browser-policy.sh \
+    default/firefox/policies.json config/chromium-flags.conf; do
+  put "$upstream/$name" "$omarchy/$name"
+done
+# -L: some are links within upstream's tree (copy-url's icon.png is its
+# icon.png); the extension needs the file itself.
+(cd "$upstream" && find -L default/chromium -type f | LC_ALL=C sort) | while read -r name; do
+  put "$upstream/$name" "$omarchy/$name"
+done
 # The upstream release the pin belongs to, which `omarchy version` prints for
 # programs that check what Omarchy they run on (Omafox needs 4 or newer).
 # Recorded with the pin: upstream's own version file reads 4.0.0.alpha even at
@@ -76,10 +107,15 @@ for set in "$omarchy"/icons/*/; do
   if [[ -f $set/btop.svg.tpl && ! -e $set/omactivity.svg.tpl ]]; then ln -s btop.svg.tpl "$set/omactivity.svg.tpl"; fi
 done
 
-# The keyboard, the startup cursor helper, and the rotation daemon.
+# The keyboard, its controller, the startup cursor helper, the power daemon,
+# the rotation daemon, and the power-control and hardware mute-switch helpers.
 put "$build/wvkbd-mobintl" "$omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state" 755
+put "$build/omarchy-keyboard" "$omarchy/bin/omarchy-keyboard" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"
+put "$build/omarchy-powerd" "$root/usr/libexec/omarchy-powerd" 755
+put "$build/omarchy-mute-switch" "$root/usr/libexec/omarchy-mute-switch" 755
+put "$build/omarchy-powerctl" "$root/usr/libexec/omarchy-powerctl" 755
 put "$build/arch-ipad-rotate-output" "$root/usr/libexec/arch-ipad-rotate-output" 755
 
 # The Bluetooth helper's D-Bus library, from its wheel.
@@ -139,7 +175,6 @@ $shell/applications/org.omarchy.settings.svg usr/share/icons/hicolor/scalable/ap
 $config/first-theme usr/libexec/arch-ipad-first-theme 755
 $config/scale-output usr/libexec/arch-ipad-scale-output 755
 $config/auto-brightness usr/libexec/arch-ipad-auto-brightness 755
-$config/mute-switch usr/libexec/omarchy-mute-switch 755
 $config/j120-speaker-map usr/libexec/omarchy-j120-speaker-map 755
 $config/j120-speakers.conf usr/share/omarchy/j120-speakers.conf 644
 $config/touch-output usr/libexec/arch-ipad-touch-output 755

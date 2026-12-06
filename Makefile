@@ -5,16 +5,35 @@
 #   make WVKBD=<wvkbd 0.20 source> WTYPE=<wtype 0.4 source>
 #   make install DESTDIR=<root> OMARCHY=<upstream Omarchy at desktop/upstream.lock> DBUS_NEXT=<unpacked dbus-next 0.2.3 wheel>
 #
-# The only compiles are the on-screen keyboard (wvkbd with this repository's
-# patches) and the startup cursor helper (wtype); desktop/install-tree puts
-# every file in place.
+# The compiles are the on-screen keyboard (wvkbd with this repository's
+# patches) and its controller, the startup cursor helper (wtype), the
+# mute-switch and power-control helpers, the rotation daemon and the power daemon
+# (omarchy-powerd, against libsystemd's sd-bus: the recipe's makedepends);
+# desktop/install-tree puts every file in place.
 
 BUILD ?= build
 CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/arch-ipad-rotate-output
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output
+
+$(BUILD)/omarchy-powerd: desktop/configuration/powerd.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 -DHAVE_SD_BUS $< \
+		$$($(PKG_CONFIG) --cflags --libs libsystemd) -lpthread -lm $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-mute-switch: desktop/configuration/mute-switch.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -std=c99 desktop/configuration/mute-switch.c $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-powerctl: desktop/configuration/powerctl.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -std=c99 desktop/configuration/powerctl.c $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-keyboard: desktop/configuration/keyboard.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -o $@
 
 $(BUILD)/arch-ipad-rotate-output: desktop/configuration/rotate-output.c
 	mkdir -p $(BUILD)
