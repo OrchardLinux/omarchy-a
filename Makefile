@@ -5,9 +5,10 @@
 #   make WVKBD=<wvkbd 0.20 source> WTYPE=<wtype 0.4 source>
 #   make install DESTDIR=<root> OMARCHY=<upstream Omarchy at desktop/upstream.lock> DBUS_NEXT=<unpacked dbus-next 0.2.3 wheel>
 #
-# The only compiles are the on-screen keyboard (wvkbd with this repository's
-# patches) and the startup cursor helper (wtype); desktop/install-tree puts
-# every file in place.
+# The compiles are the on-screen keyboard (wvkbd with this repository's
+# patches), the startup cursor helper (wtype) and the power daemon
+# (omarchy-powerd, against libsystemd's sd-bus: the recipe's makedepends);
+# desktop/install-tree puts every file in place.
 
 BUILD ?= build
 CC ?= cc

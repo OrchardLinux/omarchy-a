@@ -30,14 +30,33 @@ INPUT_EVENT = struct.Struct('llHHi')
 
 
 @functools.lru_cache(maxsize=1)
+def libsystemd_flags():
+    """The compiler flags for libsystemd (sd-bus), or None where it is missing.
+
+    The package always builds powerd with sd-bus (the recipe's makedepends);
+    a test machine without libsystemd's headers builds it without, and the
+    D-Bus tests skip. CI sets OMARCHY_TEST_REQUIRE_SD_BUS so that never
+    happens there unnoticed."""
+    try:
+        pkg = subprocess.run(['pkg-config', '--cflags', '--libs', 'libsystemd'],
+                             capture_output=True, text=True)
+    except FileNotFoundError:
+        pkg = None
+    if pkg is None or pkg.returncode != 0:
+        if os.environ.get('OMARCHY_TEST_REQUIRE_SD_BUS'):
+            raise AssertionError('libsystemd headers are missing (pkg-config libsystemd)')
+        return None
+    return shlex.split(pkg.stdout)
+
+
+@functools.lru_cache(maxsize=1)
 def compiled_binary():
     tmp = Path(tempfile.mkdtemp(prefix='omarchy-powerd-test-'))
     atexit.register(shutil.rmtree, tmp, True)
     binary = tmp / 'omarchy-powerd'
     cc = os.environ.get('CC', 'cc')
-    pkg = subprocess.run(['pkg-config', '--cflags', '--libs', 'libsystemd'],
-                         capture_output=True, text=True)
-    extra = ['-DHAVE_SD_BUS', *shlex.split(pkg.stdout)] if pkg.returncode == 0 else []
+    flags = libsystemd_flags()
+    extra = ['-DHAVE_SD_BUS', *flags] if flags is not None else []
     subprocess.run(
         [cc, '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE),
          *extra, '-lpthread', '-lm', '-o', str(binary)],
@@ -701,10 +720,14 @@ class Brightness(unittest.TestCase):
                 self.assertEqual(self.level(), 1200)
 
 
-class EventLoop(unittest.TestCase):
+class EventLoopFixture(unittest.TestCase):
     """The real compiled C99 event loop with fake sysfs, pipes, and control socket."""
 
     def setUp(self):
+        self._prepare()
+        self._start_daemon()
+
+    def _prepare(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.work = Path(work.name)
@@ -745,7 +768,6 @@ class EventLoop(unittest.TestCase):
         self.addCleanup(os.close, self.key_write)
         self.addCleanup(os.close, self.monitor_write)
         self.bin_dir = bin_dir
-        self._start_daemon()
 
     def _start_daemon(self, extra_env=None):
         env = {
@@ -767,6 +789,7 @@ class EventLoop(unittest.TestCase):
             'OMARCHY_POWERD_MONITOR_FD': str(self.monitor_read),
             **(extra_env or {}),
         }
+        env = {key: value for key, value in env.items() if value is not None}
         self.proc = subprocess.Popen(
             [str(compiled_binary())],
             env=env,
@@ -837,6 +860,8 @@ class EventLoop(unittest.TestCase):
             connection.sendall(request.encode() + b'\n')
             return connection.recv(128).decode().strip()
 
+
+class EventLoop(EventLoopFixture):
     def test_idle_dim_halves_the_range_and_any_input_restores_the_level(self):
         self.assertEqual(self.ask('dim'), 'ok')
         self.assertEqual(self.brightness(), '1500')
@@ -971,6 +996,262 @@ class EventLoop(unittest.TestCase):
         prepare_for_sleep(False)
         self.wait(lambda: not self.state_tuple()['inflight'])
         self.assertFalse(self.state_tuple()['logind_asleep'])
+
+
+FAKE_LOGIND = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <systemd/sd-bus.h>
+
+static FILE *out;
+static int held[64];
+static int nheld;
+
+static int inhibit(sd_bus_message *m, void *userdata, sd_bus_error *error)
+{
+	(void)userdata; (void)error;
+	const char *what, *who, *why, *mode;
+	int r = sd_bus_message_read(m, "ssss", &what, &who, &why, &mode);
+	if (r < 0)
+		return r;
+	int p[2];
+	if (pipe2(p, O_CLOEXEC) < 0)
+		return -errno;
+	if (nheld < 64)
+		held[nheld++] = p[1];
+	else
+		close(p[1]);
+	fprintf(out, "Inhibit %s %s %s\n", what, who, mode);
+	r = sd_bus_reply_method_return(m, "h", p[0]);
+	close(p[0]);
+	return r;
+}
+
+static int can_suspend(sd_bus_message *m, void *userdata, sd_bus_error *error)
+{
+	(void)userdata; (void)error;
+	fprintf(out, "CanSuspend\n");
+	return sd_bus_reply_method_return(m, "s", "yes");
+}
+
+static int block_inhibited(sd_bus *bus, const char *path, const char *interface, const char *property,
+			   sd_bus_message *reply, void *userdata, sd_bus_error *error)
+{
+	(void)bus; (void)path; (void)interface; (void)property; (void)userdata; (void)error;
+	fprintf(out, "BlockInhibited\n");
+	return sd_bus_message_append(reply, "s", "");
+}
+
+static const sd_bus_vtable manager[] = {
+	SD_BUS_VTABLE_START(0),
+	SD_BUS_METHOD("Inhibit", "ssss", "h", inhibit, SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_METHOD("CanSuspend", "", "s", can_suspend, SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_PROPERTY("BlockInhibited", "s", block_inhibited, 0, 0),
+	SD_BUS_SIGNAL("PrepareForSleep", "b", 0),
+	SD_BUS_VTABLE_END
+};
+
+/* Inhibitors whose other end the client still holds open. */
+static int count_held(void)
+{
+	int n = 0;
+	for (int i = 0; i < nheld; i++) {
+		struct pollfd p = { .fd = held[i], .events = 0 };
+		if (poll(&p, 1, 0) == 0)
+			n++;
+	}
+	return n;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc != 2)
+		return 2;
+	out = fopen(argv[1], "a");
+	if (!out)
+		return 1;
+	setvbuf(out, NULL, _IOLBF, 0);
+	sd_bus *bus = NULL;
+	sd_bus_slot *slot = NULL;
+	if (sd_bus_open_system(&bus) < 0 ||
+	    sd_bus_add_object_vtable(bus, &slot, "/org/freedesktop/login1",
+				     "org.freedesktop.login1.Manager", manager, NULL) < 0 ||
+	    sd_bus_request_name(bus, "org.freedesktop.login1", 0) < 0)
+		return 1;
+	fprintf(out, "ready\n");
+	char line[64];
+	size_t len = 0;
+	for (;;) {
+		while (sd_bus_process(bus, NULL) > 0)
+			;
+		struct pollfd p[2] = {
+			{ .fd = sd_bus_get_fd(bus), .events = POLLIN },
+			{ .fd = 0, .events = POLLIN },
+		};
+		poll(p, 2, 50);
+		if (!(p[1].revents & (POLLIN | POLLHUP)))
+			continue;
+		char c;
+		ssize_t n = read(0, &c, 1);
+		if (n <= 0)
+			return 0;
+		if (c != '\n') {
+			if (len < sizeof(line) - 1)
+				line[len++] = c;
+			continue;
+		}
+		line[len] = '\0';
+		len = 0;
+		if (strcmp(line, "sleep 1") == 0 || strcmp(line, "sleep 0") == 0)
+			sd_bus_emit_signal(bus, "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
+					   "PrepareForSleep", "b", line[6] == '1');
+		else if (strcmp(line, "held") == 0)
+			fprintf(out, "held %d\n", count_held());
+		sd_bus_flush(bus);
+	}
+}
+"""
+
+BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <listen>unix:path={path}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow own="*"/>
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow receive_sender="*"/>
+    <allow eavesdrop="true"/>
+  </policy>
+</busconfig>
+"""
+
+
+@functools.lru_cache(maxsize=1)
+def fake_logind_binary():
+    tmp = Path(tempfile.mkdtemp(prefix='omarchy-powerd-logind-'))
+    atexit.register(shutil.rmtree, tmp, True)
+    source = tmp / 'fake-logind.c'
+    source.write_text(FAKE_LOGIND)
+    binary = tmp / 'fake-logind'
+    subprocess.run([os.environ.get('CC', 'cc'), '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99',
+                    str(source), *libsystemd_flags(), '-o', str(binary)], check=True)
+    return binary
+
+
+class LogindOverDbus(EventLoopFixture):
+    """The daemon against logind on a private system bus, through sd-bus as on a tablet.
+
+    The other loop tests feed logind's signals through a pipe and answer its
+    calls with a busctl stub; these cover the sd-bus code itself: the delay
+    inhibitor, the sleep signal and the questions asked before a suspend.
+    """
+
+    def setUp(self):
+        if libsystemd_flags() is None:
+            self.skipTest('libsystemd headers missing: powerd is built without sd-bus')
+        daemon = shutil.which('dbus-daemon')
+        if daemon is None:
+            if os.environ.get('OMARCHY_TEST_REQUIRE_SD_BUS'):
+                self.fail('dbus-daemon is missing')
+            self.skipTest('dbus-daemon missing')
+        self._prepare()
+        config = self.work / 'bus.conf'
+        config.write_text(BUS_CONFIG.format(path=self.work / 'system_bus_socket'))
+        self.bus = subprocess.Popen([daemon, f'--config-file={config}', '--nofork', '--print-address'],
+                                    stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self._stop, self.bus)
+        self.address = self.bus.stdout.readline().strip()
+        self.assertTrue(self.address, 'dbus-daemon printed no address')
+        self.logind_log = self.work / 'logind.log'
+        self.logind = self._start_logind()
+        self._start_daemon({'OMARCHY_POWERD_NO_DBUS': None, 'DBUS_SYSTEM_BUS_ADDRESS': self.address})
+
+    def _start_logind(self):
+        before = self.logind_lines().count('ready')
+        proc = subprocess.Popen([str(fake_logind_binary()), str(self.logind_log)], stdin=subprocess.PIPE,
+                                env={**os.environ, 'DBUS_SYSTEM_BUS_ADDRESS': self.address}, text=True)
+        self.addCleanup(self._stop, proc)
+        self.wait(lambda: self.logind_lines().count('ready') > before)
+        return proc
+
+    @staticmethod
+    def _stop(proc):
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        for stream in (proc.stdin, proc.stdout):
+            if stream and not stream.closed:
+                stream.close()
+
+    def logind_lines(self):
+        return self.logind_log.read_text().splitlines() if self.logind_log.exists() else []
+
+    def tell_logind(self, command):
+        self.logind.stdin.write(command + '\n')
+        self.logind.stdin.flush()
+
+    def inhibitors_held(self):
+        count = len([line for line in self.logind_lines() if line.startswith('held ')])
+        self.tell_logind('held')
+        self.wait(lambda: len([line for line in self.logind_lines() if line.startswith('held ')]) > count)
+        return int([line for line in self.logind_lines() if line.startswith('held ')][-1].split()[1])
+
+    def wait_held(self, count, seconds=5):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.inhibitors_held() == count:
+                return
+            time.sleep(0.05)
+        self.fail(f'{count} inhibitors not reached; logind={self.logind_lines()}')
+
+    def test_the_daemon_holds_a_delay_inhibitor_for_sleep(self):
+        self.wait(lambda: 'Inhibit sleep omarchy-powerd delay' in self.logind_lines())
+        self.wait_held(1)
+
+    def test_a_suspend_from_elsewhere_darkens_first_then_lets_the_sleep_through(self):
+        self.wait_held(1)
+        self.tell_logind('sleep 1')
+        self.wait(lambda: self.brightness() == '0')
+        self.wait_held(0)
+        self.wait(lambda: self.state_tuple()['logind_asleep'])
+        self.tell_logind('sleep 0')
+        self.wait(lambda: not self.state_tuple()['logind_asleep'])
+        self.press()
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.wait_held(1)
+
+    def test_its_own_suspend_asks_logind_over_the_bus_and_ends_with_loginds_signal(self):
+        self.wait_held(1)
+        self.unit_state_file.write_text('inactive\n')
+        self.press()
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertIn('CanSuspend', self.logind_lines())
+        self.assertFalse([r for r in self.requests() if r.startswith('busctl')], self.requests())
+        self.tell_logind('sleep 1')
+        self.wait(lambda: self.state_tuple()['sleep_begun'] and self.state_tuple()['logind_asleep'])
+        self.set_stats(4, 0)
+        self.tell_logind('sleep 0')
+        self.wait(lambda: not self.state_tuple()['inflight'])
+        self.assertFalse(self.state_tuple()['logind_asleep'])
+
+    def test_a_restarted_logind_gets_the_inhibitor_again(self):
+        self.wait_held(1)
+        self._stop(self.logind)
+        taken = self.logind_lines().count('Inhibit sleep omarchy-powerd delay')
+        self.logind = self._start_logind()
+        self.wait(lambda: self.logind_lines().count('Inhibit sleep omarchy-powerd delay') > taken)
+        self.wait_held(1)
 
 
 class LockedUsb(unittest.TestCase):
