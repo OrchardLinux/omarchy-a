@@ -47,6 +47,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Setup > Defaults > Browser can install a browser that isn't already
+  present without stopping on an unset `OMARCHY_PATH`. Upstream commands
+  also receive the path in SSH and console logins.
+
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).
