@@ -193,7 +193,13 @@ generate_thumbnail() {
     # stalled file must not hold it shut. A failed run drops the row.
     thumbnail_command=(timeout -k 5 10 ffmpegthumbnailer -i "$image" -o "$tmp" -s 1536 -q 8)
   else
-    thumbnail_command=(env VIPS_CONCURRENCY=1 vipsthumbnail "$image" --size 1536x864 --smartcrop=centre --path "$tmp[Q=82,strip]")
+    if command -v vipsthumbnail >/dev/null; then
+      thumbnail_command=(env VIPS_CONCURRENCY=1 vipsthumbnail "$image" --size 1536x864 --smartcrop=centre --path "$tmp[Q=82,strip]")
+    else
+      # A slim image has no libvips: FFmpeg's centre crop to the same size.
+      thumbnail_command=(ffmpeg -v error -y -threads 1 -i "$image" -frames:v 1
+        -vf 'scale=1536:864:force_original_aspect_ratio=increase,crop=1536:864' -q:v 4 "$tmp")
+    fi
   fi
 
   # Close the lock fd for the converter: an orphaned or hung child must not
