@@ -313,9 +313,11 @@
   "install.style.font.iosevka": {"icon":"","label":"Iosevka","action":"omarchy-install-font Iosevka ttf-iosevka-nerd 'Iosevka Nerd Font Mono'"},
   "install.gaming": {"icon":"","label":"Gaming"},
   "install.browser": {"icon":"","label":"Browser"},
-  "install.webapp": {"icon":"","label":"Web App","action":"omarchy-launch-floating-terminal-with-presentation omarchy-webapp-install"},
+  // Orchard: making a web app or a TUI app asks its name, address and icon
+  // through gum, which the tablet lacks (#274); the entries show where gum is.
+  "install.webapp": {"icon":"","label":"Web App","when":"omarchy-cmd-present gum","action":"omarchy-launch-floating-terminal-with-presentation omarchy-webapp-install"},
   "install.terminal": {"icon":"","label":"Terminal"},
-  "install.tui": {"icon":"","label":"TUI","action":"omarchy-launch-floating-terminal-with-presentation omarchy-tui-install"},
+  "install.tui": {"icon":"","label":"TUI","when":"omarchy-cmd-present gum","action":"omarchy-launch-floating-terminal-with-presentation omarchy-tui-install"},
   "install.windows": {"icon":"󰍲","label":"Windows","when":"omarchy-hw-x86","disabled":"[[ -f $HOME/.local/share/applications/windows-vm.desktop ]]","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-windows-vm install'"},
   "install.aur": {"icon":"󰣇","label":"AUR","action":"xdg-terminal-exec --app-id=org.omarchy.terminal omarchy-pkg-aur-install"},
   "install.preinstalls": {"icon":"󰏓","label":"Preinstalls","disabled":"[[ ! -f $HOME/.local/state/omarchy/preinstalls-removed ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-preinstalls"},
