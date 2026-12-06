@@ -47,6 +47,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Fix rapid mute toggling when the ring/silent switch is set to silent on
+  iPhones that report it through the Apple SMC.
+
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).
