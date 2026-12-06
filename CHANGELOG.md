@@ -24,6 +24,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Upstream's commands show their texts instead of raw keys like
+  `webapp.intro`, in every language upstream has, and Install > Browser
+  gets past its browser policy step (jannyg).
+
 - Apps that run in a terminal, and the menu's Install or Remove Package
   entries, open in foot. They did nothing before: xdg-terminal-exec was
   called but not installed, and no default terminal was named (ozz1ee-dev).
