@@ -14,11 +14,19 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### System
+
+- When memory runs out, the tablet closes the heaviest app instead of
+  freezing: systemd-oomd is on, and it passes over the desktop itself
+  (compositor, shell, keyboard) as long as an app is left to close. On a
+  1 GB iPad Air, Firefox or a large terminal program used to lock the whole
+  device until a hard reboot (ozz1ee-dev).
+
 ### Desktop
 
 - Apps that run in a terminal, and the menu's Install or Remove Package
   entries, open in foot. They did nothing before: xdg-terminal-exec was
-  called but not installed, and no default terminal was named.
+  called but not installed, and no default terminal was named (ozz1ee-dev).
 
 ## [0.4.10] - 2026-12-05
 
@@ -44,6 +52,14 @@ Built on orchard 0.3.24.
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
 
+- Updates no longer break the lock screen. An update that arrives while the
+  tablet is locked waits until you unlock it; before, it could leave the
+  screen locked with no way to enter the PIN. An update while the tablet is in
+  use no longer locks it.
+
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
@@ -58,6 +74,10 @@ Built on orchard 0.3.24.
 
 ### Desktop
 
+- The shell no longer keeps an idle wallpaper transition mask texture
+  allocated, skips rescanning `/usr/share/icons` on every launcher and menu
+  open once icons are indexed, and stops retrying the absent
+  `omarchy-agent-local` command.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
