@@ -309,8 +309,37 @@ def add_toolbar_row(source):
     code.write_text(text.replace(old, "        k->h = rowheight;\n        k++;"))
 
 
+# wvkbd's "latin" keymap is not US on three keys: Shift+, types ', Shift+.
+# types ? and Shift+/ types >. The layouts show <, > and ? on them, and the
+# phone's symbol layers send those characters as Shift and the key that types
+# them on a US keyboard, so every one of them came out wrong. Their second
+# level becomes US; the other levels stay as they are.
+US_SYMBOLS = [
+    ("        key <AB08>               {\t[           comma,      apostrophe, less, U00AB] };\\\n",
+     "        key <AB08>               {\t[           comma,            less, less, U00AB] };\\\n"),
+    ("        key <AB09>               {\t[          period,        question, greater, U00BB] };\\\n",
+     "        key <AB09>               {\t[          period,         greater, greater, U00BB] };\\\n"),
+    ("        key <AB10>               {\t[           slash,        greater ] };\\\n",
+     "        key <AB10>               {\t[           slash,        question ] };\\\n"),
+]
+
+
+def us_symbols(source):
+    keymap = source / "keymap.mobintl.h"
+    text = keymap.read_text()
+    # The latin keymap is the first of keymaps[]; the others keep their own.
+    first = text.index('"xkb_keymap {')
+    end = text.index('"xkb_keymap {', first + 1)
+    latin = text[:end]
+    for old, new in US_SYMBOLS:
+        assert latin.count(old) == 1, old
+        latin = latin.replace(old, new)
+    keymap.write_text(latin + text[end:])
+
+
 def apply(source):
     validate()
+    us_symbols(source)
     layout = source / "layout.mobintl.h"
     text = layout.read_text()
     for name, rows in LAYOUTS.items():

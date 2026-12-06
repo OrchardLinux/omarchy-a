@@ -55,6 +55,8 @@ def rows(table):
     at = {name: header.index(name) for name in ('Device', 'Chip', 'Installs', 'GPU')}
     for line in lines[2:]:
         cells = [cell.strip() for cell in line.strip('|').split('|')]
+        # A device cell may link to its orchard page; the README names it plainly.
+        cells = [re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', cell) for cell in cells]
         yield tuple(cells[at[name]] for name in ('Device', 'Chip', 'Installs', 'GPU'))
 
 
