@@ -46,6 +46,11 @@ Built on orchard 0.3.24.
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
 
+- Updates no longer break the lock screen. An update that arrives while the
+  tablet is locked waits until you unlock it; before, it could leave the
+  screen locked with no way to enter the PIN. An update while the tablet is in
+  use no longer locks it.
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
