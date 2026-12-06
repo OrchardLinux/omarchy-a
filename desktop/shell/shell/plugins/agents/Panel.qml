@@ -1543,7 +1543,8 @@ Panel {
   }
 
   ShellIpc {
-    target: root.ipcTarget
+    // Hosted (the home screen's Today), the target stays the bar's panel's.
+    target: root.hosted ? "" : root.ipcTarget
     function open(): void { root.open() }
     function close(): void { root.close() }
     function show(): void { root.open() }
@@ -1565,12 +1566,15 @@ Panel {
     }
   }
 
+  // The content, for a host that shows it as a page (the home screen's Today).
+  readonly property Component pageContent: panel.content
+
   KeyboardPanel {
     id: panel
     anchorItem: button
     owner: root
     bar: root.bar
-    open: root.opened
+    open: root.popupOpen
     // Pairing may bring up the SSH agent's prompt to approve a key, such as
     // 1Password's, which has to take focus and clicks while the panel shows
     // how the pairing goes.

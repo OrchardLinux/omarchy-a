@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=The iPad's Home button: open the launcher, or the overview when pressed twice; close the overview
+# omarchy:summary=The Home button: go to the home screen (or open the launcher without one), or the overview when pressed twice; close the overview
 # omarchy:hidden=true
 
 # omarchy-powerd runs this when Home comes up after a press alone on a lit
@@ -51,4 +51,13 @@ sleep 0.3
 [[ $(cat "$stamp" 2>/dev/null) == "$now" ]] || exit 0
 rm -f "$stamp"
 [[ -z $control_center ]] || exit 0
+
+# Where a home screen shows (a phone's, see the omarchy.home plugin), Home
+# goes there, as on any phone: the keyboard, the launcher and whatever else
+# is over it go away and the app windows are minimised. Elsewhere, and when
+# the shell does not answer, it opens the launcher.
+if [[ $(omarchy-shell omarchy.home active 2>/dev/null) == true ]]; then
+  omarchy-keyboard hide >/dev/null 2>&1 &
+  exec omarchy-shell -q omarchy.home goHome
+fi
 exec omarchy-shell omarchy.dock apps
