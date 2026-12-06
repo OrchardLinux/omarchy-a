@@ -13,6 +13,8 @@ Item {
 
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
 
+  property bool indexRequested: false
+  readonly property bool indexActive: Startup.ready || indexRequested
   property var configuredHiddenEntryIds: ({})
   property var desktopHiddenEntryIds: ({})
   // Desktop id -> X-Omarchy-Dock-Click, which Quickshell doesn't parse.
@@ -72,6 +74,7 @@ Item {
   }
 
   function sortedEntries(query) {
+    indexRequested = true
     var values = DesktopEntries.applications.values || []
     return AppSearch.sortedEntries(values, query, function(entry) { return root.isHiddenEntry(entry) })
   }
@@ -96,6 +99,7 @@ Item {
   // A request during a scan queues one more, since the running scan may have
   // listed icons before they changed.
   function refreshIcons() {
+    if (!indexActive) { indexRequested = true; return }
     if (iconIndexScan.running) root.iconRescanQueued = true
     else iconIndexScan.running = true
   }
@@ -341,7 +345,7 @@ Item {
   }
 
   FileView {
-    path: root.home + "/.local/state/omarchy/current/icons.revision"
+    path: root.indexActive ? root.home + "/.local/state/omarchy/current/icons.revision" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: {
@@ -386,7 +390,7 @@ Item {
   }
 
   Connections {
-    target: DesktopEntries.applications
+    target: root.indexActive ? DesktopEntries.applications : null
     function onValuesChanged() {
       desktopEntryScan.running = true
       iconIndexDebounce.restart()
@@ -394,8 +398,12 @@ Item {
     }
   }
 
-  Component.onCompleted: {
-    desktopEntryScan.running = true
-    iconIndexScan.running = true
+  Timer {
+    interval: 0
+    running: root.indexActive
+    onTriggered: {
+      desktopEntryScan.running = true
+      iconIndexScan.running = true
+    }
   }
 }

@@ -14,10 +14,7 @@ Item {
   property bool opened: false
 
   function flash() {
-    flashAnimation.stop()
-    white.opacity = 0
-    opened = true
-    flashAnimation.start()
+    flashWindow.load().play()
   }
 
   ShellIpc {
@@ -26,8 +23,15 @@ Item {
     function ping(): string { return "ok" }
   }
 
-  OverlayWindow {
+  OnDemandLoader { id: flashWindow; sourceComponent: windowComponent }
+  property Component windowComponent: OverlayWindow {
     id: panel
+    function play() {
+      flashAnimation.stop()
+      white.opacity = 0
+      root.opened = true
+      flashAnimation.start()
+    }
     shown: root.opened
     shownKeyboardFocus: WlrKeyboardFocus.None
     WlrLayershell.namespace: "omarchy-flash"
@@ -40,13 +44,13 @@ Item {
       color: "white"
       opacity: 0
     }
-  }
 
-  // Full white at once, then a gentle fade.
-  SequentialAnimation {
-    id: flashAnimation
-    PropertyAction { target: white; property: "opacity"; value: 0.95 }
-    NumberAnimation { target: white; property: "opacity"; to: 0; duration: 500; easing.type: Easing.InOutSine }
-    onFinished: root.opened = false
+    // Full white at once, then a gentle fade.
+    SequentialAnimation {
+      id: flashAnimation
+      PropertyAction { target: white; property: "opacity"; value: 0.95 }
+      NumberAnimation { target: white; property: "opacity"; to: 0; duration: Lite.duration(500); easing.type: Easing.InOutSine }
+      onFinished: root.opened = false
+    }
   }
 }

@@ -44,7 +44,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|QSG_RHI_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
@@ -132,15 +132,34 @@ class Session(unittest.TestCase):
             self.assertNotIn(name, env)
         self.assertRegex(self.journal, r'^GPU desktop after \d+\.\d s: GPU-PROBE PASS renderer=Apple A12')
 
+    SGX = {'drm/card0': ('soc/framebuffer', 'simple-framebuffer'),
+           'drm/card1': ('soc/gpu', 'apple-sgx'), 'drm/renderD128': ('soc/gpu', 'apple-sgx'),
+           'drm/card1-Unknown-1': ('soc/gpu/drm/card1', 'none')}
+
     def test_a5_desktop_opens_the_gpu_card_not_simpledrm(self):
         # simpledrm and apple-sgx are two cards on one screen; the software desktop opens apple-sgx's only.
-        env = self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer'),
-                                'drm/card1': ('soc/gpu', 'apple-sgx'), 'drm/renderD128': ('soc/gpu', 'apple-sgx'),
-                                'drm/card1-Unknown-1': ('soc/gpu/drm/card1', 'none')})
+        env = self.run_session(self.SGX, icd=False)
         self.assertEqual(env, {**self.SOFTWARE, 'WLR_DRM_DEVICES': '/dev/dri/card1'})
-        self.assertEqual((self.probe_args, self.journal), (None, None))
+        self.assertIsNone(self.probe_args)
+        self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
         # A board with simpledrm alone leaves wlroots its own choice.
         self.assertEqual(self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}), self.SOFTWARE)
+
+    def test_sgx_draws_on_its_own_card(self):
+        # The SGX543's card is its display and its GPU: the probe and Labwc use that card, Mesa's sgx draws
+        # OpenGL ES itself (no Zink), and a failing probe keeps the software desktop on the same card.
+        env = self.run_session(self.SGX, probe='echo "GPU-PROBE PASS renderer=PowerVR SGX543MP2"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card1'])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], '/dev/dri/renderD128')
+        self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card1')
+        # Qt Quick draws with OpenGL ES there: the SGX has no Vulkan.
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
+        for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
+                     'LIBGL_ALWAYS_SOFTWARE'):
+            self.assertNotIn(name, env)
+        self.assertEqual(self.run_session(self.SGX, probe='exit 1'),
+                         {**self.SOFTWARE, 'WLR_DRM_DEVICES': '/dev/dri/card1'})
 
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank

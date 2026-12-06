@@ -131,7 +131,7 @@ Item {
 
     // Video frames are not fed through the image-only reveal stack. Switching
     // instantly also avoids decoding two full videos during a transition.
-    if (instant || Quickshell.env("QT_QUICK_BACKEND") === "software" || !displayedBackground || isVideo(path) || isVideo(displayedBackground)) {
+    if (instant || Lite.enabled || Quickshell.env("QT_QUICK_BACKEND") === "software" || !displayedBackground || isVideo(path) || isVideo(displayedBackground)) {
       oldBackground = ""
       incomingBackground = ""
       preparedBackground = ""
@@ -391,7 +391,12 @@ Item {
     }
   }
 
-  Component.onCompleted: refreshBackground()
+  Component.onCompleted: {
+    if (Quickshell.env("OMARCHY_START_LOCKED") !== "1") refreshBackground()
+  }
+  AfterStartup {
+    onTriggered: if (Quickshell.env("OMARCHY_START_LOCKED") === "1" && !root.currentBackground) root.refreshBackground()
+  }
 
   Variants {
     id: backgrounds
@@ -553,7 +558,7 @@ Item {
         id: revealMask
         anchors.fill: parent
         visible: false
-        layer.enabled: true
+        layer.enabled: !Lite.enabled
 
         readonly property real slant: -0.18
         readonly property real centerTop: width / 2 - slant * height / 2
@@ -593,7 +598,7 @@ Item {
   // under it while a video plays. A clear layer above the video and below
   // every window keeps the desktop's double-clicks working meanwhile.
   Variants {
-    model: Quickshell.screens
+    model: root.suspended ? Quickshell.screens : []
 
     PanelWindow {
       required property var modelData

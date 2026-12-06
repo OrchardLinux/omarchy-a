@@ -123,13 +123,14 @@ Item {
         color: strip.foreground
       }
 
-      Behavior on x { NumberAnimation { duration: Style.duration(400); easing.type: Easing.OutCubic } }
+      Behavior on x { NumberAnimation { duration: scrubArea.pressed && !Style.reduceMotion ? 400 : Style.duration(400); easing.type: Easing.OutCubic } }
     }
   }
 
   // Scrub, or Shift-click the moon to run its phase show. The arrows below are
   // later siblings, so their taps never reach this.
   MouseArea {
+    id: scrubArea
     anchors.fill: parent
     cursorShape: Qt.SizeHorCursor
     preventStealing: true
