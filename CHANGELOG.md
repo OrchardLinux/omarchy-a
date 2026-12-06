@@ -60,6 +60,10 @@ Built on orchard 0.3.24.
 
 ### Desktop
 
+- The shell no longer keeps an idle wallpaper transition mask texture
+  allocated, skips rescanning `/usr/share/icons` on every launcher and menu
+  open once icons are indexed, and stops retrying the absent
+  `omarchy-agent-local` command.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
