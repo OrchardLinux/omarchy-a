@@ -42,6 +42,11 @@ release is checked here and released on by hand.
   entries, open in foot. They did nothing before: xdg-terminal-exec was
   called but not installed, and no default terminal was named (ozz1ee-dev).
 
+- A shell that crashes comes back by itself within seconds, with its bar,
+  lock screen and Home gesture, and Restart shell works, from a terminal or
+  over SSH too; before, both left the tablet with no shell. The idle shell
+  also uses 22-33 MB less memory (brkosebay).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
