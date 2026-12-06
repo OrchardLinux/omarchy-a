@@ -27,6 +27,9 @@ release is checked here and released on by hand.
   minutes are recompressed with zstd at idle priority, which makes them
   about 40% smaller (brkosebay).
 
+- New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
+  and every other device got as well. Installed devices keep their name (li0nic).
+
 ### Desktop
 
 - Upstream's commands show their texts instead of raw keys like
