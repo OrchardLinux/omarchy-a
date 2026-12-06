@@ -1,4 +1,4 @@
-diff -rU0 wvkbd-v0.20/config.mobintl.h wvkbd-work/config.mobintl.h
+diff -rU0 a/config.mobintl.h b/config.mobintl.h
 --- a/config.mobintl.h
 +++ b/config.mobintl.h
 @@ -4 +4,2 @@
@@ -8,7 +8,7 @@ diff -rU0 wvkbd-v0.20/config.mobintl.h wvkbd-work/config.mobintl.h
 @@ -31 +32 @@
 -  .font = DEFAULT_FONT,
 +  .font = SPECIAL_FONT,
-diff -rU0 wvkbd-v0.20/drw.c wvkbd-work/drw.c
+diff -rU0 a/drw.c b/drw.c
 --- a/drw.c
 +++ b/drw.c
 @@ -279,0 +280,2 @@
@@ -64,17 +64,59 @@ diff -rU0 wvkbd-v0.20/drw.c wvkbd-work/drw.c
 +    }
 +    ds->attached = false;
 +    ds->released = true;
-diff -rU0 wvkbd-v0.20/drw.h wvkbd-work/drw.h
+diff -rU0 a/drw.h b/drw.h
 --- a/drw.h
 +++ b/drw.h
 @@ -37,0 +38 @@
 +void drwsurf_release_buffers(struct drwsurf *ds);
-diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
+diff -rU0 a/keyboard.c b/keyboard.c
+--- a/keyboard.c
++++ b/keyboard.c
+@@ -7,0 +8 @@
++#include "orchard-corner.h"
+@@ -713,0 +715,15 @@
++uint32_t orchard_bottom_inset, orchard_side_inset;
++
++/* Orchard: draw the last row narrower, clear of the panel's rounded corners. */
++static void
++orchard_narrow_last_row(struct layout *l, uint32_t width)
++{
++    uint32_t last = 0;
++    for (struct key *k = l->keys; k->type != Last; k++)
++        if (k->type != EndRow && k->width > 0 && k->y > last)
++            last = k->y;
++    for (struct key *k = l->keys; k->type != Last; k++)
++        if (k->type != EndRow && k->width > 0 && k->y == last)
++            orchard_corner_narrow(&k->x, &k->w, width, orchard_side_inset);
++}
++
+@@ -731 +747,4 @@
+-        kbd_init_layout(&layouts[i], kb->w, kb->h);
++        /* Orchard: the keys keep their height above the strip. */
++        uint32_t strip = orchard_bottom_inset < kb->h ? orchard_bottom_inset : 0;
++        kbd_init_layout(&layouts[i], kb->w, kb->h - strip);
++        orchard_narrow_last_row(&layouts[i], kb->w);
+diff -rU0 a/keyboard.h b/keyboard.h
+--- a/keyboard.h
++++ b/keyboard.h
+@@ -157,0 +158,5 @@
++/* Orchard: a panel with rounded corners. A strip under the last row and the
++ * last row's distance from the side edges, in logical pixels (orchard-corner.h);
++ * main.c sets them before kbd_resize. */
++extern uint32_t orchard_bottom_inset, orchard_side_inset;
++
+diff -rU0 a/main.c b/main.c
 --- a/main.c
 +++ b/main.c
 @@ -13,0 +14 @@
 +#include <time.h>
-@@ -77,0 +79,12 @@
+@@ -20,0 +22 @@
++#include "orchard-corner.h"
+@@ -74,0 +77,3 @@
++/* Orchard: the panel's corner radius and sides in physical pixels, from
++ * omarchy-keyboard. */
++static double corner_radius, corner_panel_long, corner_panel_short;
+@@ -77,0 +83,12 @@
 +/* Report the actual layer-surface state to the tablet shell. No protocol or
 + * key behavior changes; absent WVKBD_STATE_FILE this is upstream behavior. */
 +static void report_visibility(bool visible)
@@ -87,7 +129,7 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +    fclose(file);
 +}
 +
-@@ -137,0 +151,193 @@
+@@ -137,0 +155,193 @@
 +static void request_hide(void);
 +
 +/* Drag the actual layer surface, preserving its exclusive zone until hide.
@@ -281,7 +323,7 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +    animating = animation_from != animation_to;
 +    if (!animating) hide();
 +}
-@@ -255,16 +461,3 @@
+@@ -255,16 +465,3 @@
 -    struct key *next_key;
 -    uint32_t touch_x, touch_y;
 -
@@ -301,7 +343,7 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +    if (drag_source != DRAG_NONE || animating || pending_source != DRAG_NONE) return;
 +    if (surface == draw_surf.surf)
 +        pending_begin(DRAG_TOUCH, id, wl_fixed_to_int(x), wl_fixed_to_int(y), time);
-@@ -280,0 +474,9 @@
+@@ -280,0 +478,9 @@
 +    if (drag_source == DRAG_TOUCH) {
 +        if (id == drag_touch_id) drag_finish(false, time);
 +        return;
@@ -311,10 +353,10 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +        if (id != pending_id) return;
 +        pending_commit();
 +    } else if (pending_source != DRAG_NONE) return;
-@@ -292 +494 @@
+@@ -292 +498 @@
 -    uint32_t touch_x, touch_y;
 +    int touch_x, touch_y;
-@@ -297 +499,11 @@
+@@ -297 +503,11 @@
 -    kbd_motion_key(&keyboard, time, touch_x, touch_y);
 +    if (drag_source == DRAG_TOUCH) {
 +        if (id == drag_touch_id) drag_motion(touch_y, time);
@@ -327,22 +369,22 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +    }
 +    if (pending_source != DRAG_NONE) return;
 +    held_motion(touch_x, touch_y, time);
-@@ -307,0 +520,6 @@
+@@ -307,0 +524,6 @@
 +    if (pending_source == DRAG_TOUCH) {
 +        pending_preview_clear();
 +        pending_source = DRAG_NONE;
 +    }
 +    if (drag_source == DRAG_TOUCH) drag_finish(true, drag_last_time);
 +    else if (layer_surface_configured) kbd_release_key(&keyboard, 0);
-@@ -326,0 +545,2 @@
+@@ -326,0 +549,2 @@
 +    cur_x = wl_fixed_to_int(surface_x);
 +    cur_y = wl_fixed_to_int(surface_y);
-@@ -333,0 +554,4 @@
+@@ -333,0 +558,4 @@
 +    if (pending_source == DRAG_POINTER) {
 +        pending_preview_clear();
 +        pending_source = DRAG_NONE;
 +    }
-@@ -347,2 +571,7 @@
+@@ -347,2 +575,7 @@
 -    if (cur_press) {
 -        kbd_motion_key(&keyboard, time, cur_x, cur_y);
 +    if (drag_source == DRAG_POINTER) {
@@ -352,21 +394,21 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +    if (cur_press && drag_source == DRAG_NONE && !animating) {
 +        if (pending_source == DRAG_POINTER) pending_motion(cur_x, cur_y, time);
 +        else if (pending_source == DRAG_NONE) held_motion(cur_x, cur_y, time);
-@@ -360 +589 @@
+@@ -360 +593 @@
 -    struct key *next_key;
 +    if (button != BTN_LEFT) return;
-@@ -362 +591,5 @@
+@@ -362 +595,5 @@
 -
 +    if (drag_source == DRAG_POINTER) {
 +        if (!cur_press) drag_finish(false, time);
 +        return;
 +    }
 +    if (drag_source != DRAG_NONE || animating) return;
-@@ -364 +597,2 @@
+@@ -364 +601,2 @@
 -        kbd_unpress_key(&keyboard, time);
 +        if (pending_source == DRAG_NONE && cur_x >= 0 && cur_y >= 0)
 +            pending_begin(DRAG_POINTER, 0, cur_x, cur_y, time);
-@@ -367,11 +601,2 @@
+@@ -367,11 +605,2 @@
 -    }
 -
 -    if (cur_press && cur_x >= 0 && cur_y >= 0) {
@@ -380,18 +422,42 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 -        }
 +        if (pending_source == DRAG_POINTER) pending_commit();
 +        else if (pending_source != DRAG_NONE) return;
-@@ -525 +750 @@
+@@ -525 +754 @@
 -    hide();
 +    request_hide();
-@@ -589,0 +815 @@
+@@ -567,0 +797,23 @@
++    /* Orchard: the strip under the last row, at the output's scale. The
++     * compositor's preferred fractional scale is used once it has been sent.
++     * Before that (the first time the keyboard shows) the scale is estimated
++     * from the layer surface's size against the panel's: that area excludes
++     * what other surfaces reserve (the bar), which makes the estimate on that
++     * axis too large, so the smaller of the two axes' estimates is taken. */
++    orchard_bottom_inset = orchard_side_inset = 0;
++    uint32_t longest = available_width > available_height ? available_width : available_height;
++    uint32_t shortest = available_width > available_height ? available_height : available_width;
++    double scale = keyboard.preferred_fractional_scale;
++    if (!(scale > 0) && longest > 0 && shortest > 0 && corner_panel_long > 0) {
++        scale = corner_panel_long / longest;
++        if (corner_panel_short > 0 && corner_panel_short / shortest < scale)
++            scale = corner_panel_short / shortest;
++    }
++    if (corner_radius > 0 && scale > 0) {
++        struct orchard_corner c = orchard_corner_insets(
++            orchard_corner_radius(corner_radius, scale), rounding);
++        orchard_bottom_inset = c.below;
++        orchard_side_inset = c.side;
++    }
++    height += orchard_bottom_inset;
++
+@@ -589,0 +842 @@
 +        resize_show = !hidden && !(animating && animation_hide);
-@@ -596,0 +823,3 @@
+@@ -596,0 +850,3 @@
 +        /* Still acknowledge: an unanswered configure makes the compositor
 +         * consider this surface unsettled for as long as it lives. */
 +        zwlr_layer_surface_v1_ack_configure(surface, serial);
-@@ -607,0 +837 @@
+@@ -607,0 +864 @@
 +    report_visibility(true);
-@@ -641,0 +872,13 @@
+@@ -641,0 +899,13 @@
 +    /* First buffer is mapped below the edge; animate every show path but
 +     * the rebuild after a resize, where the keyboard was already up. */
 +    if (resize_show) {
@@ -405,28 +471,32 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +        animation_started = monotonic_ms();
 +        animating = true;
 +    }
-@@ -721,0 +965,6 @@
+@@ -666,0 +937,3 @@
++    fprintf(stderr, "  --corner-radius [px]   - Panel corner radius, physical pixels\n");
++    fprintf(stderr, "  --corner-panel [px]    - Panel's long side, physical pixels\n");
++    fprintf(stderr, "  --corner-panel-short [px] - Panel's short side, physical pixels\n");
+@@ -721,0 +995,6 @@
 +    animating = false;
 +    drag_source = DRAG_NONE;
 +    pending_source = DRAG_NONE;
 +    pending_preview_visible = false;
 +    drag_offset = 0;
 +    cur_press = false;
-@@ -733,0 +983,4 @@
+@@ -733,0 +1013,4 @@
 +    if (popup_draw_surf_viewport) {
 +        wp_viewport_destroy(popup_draw_surf_viewport);
 +        popup_draw_surf_viewport = NULL;
 +    }
-@@ -741,0 +995 @@
+@@ -741,0 +1025 @@
 +    popup_xdg_surface_configured = false;
-@@ -758 +1012,3 @@
+@@ -758 +1042,3 @@
 -    draw_surf.attached = false;
 +    draw_surf.surf = NULL;
 +    drwsurf_release_buffers(&popup_draw_surf);
 +    drwsurf_release_buffers(&draw_surf);
-@@ -760,0 +1017 @@
+@@ -760,0 +1047 @@
 +    report_visibility(false);
-@@ -766,0 +1024,7 @@
+@@ -766,0 +1054,7 @@
 +        if (animating && animation_hide) {
 +            animation_from = drag_offset;
 +            animation_to = 0;
@@ -434,26 +504,119 @@ diff -rU0 wvkbd-v0.20/main.c wvkbd-work/main.c
 +            animation_started = monotonic_ms();
 +            animating = animation_from != animation_to;
 +        }
-@@ -791,0 +1056,4 @@
+@@ -791,0 +1086,4 @@
 +    /* Set the offscreen position before the first buffer, avoiding a flash.
 +     * Compensate the negative margin to reserve one stable keyboard height. */
 +    drag_offset = height;
 +    zwlr_layer_surface_v1_set_margin(layer_surface, 0, 0, -(int)height, 0);
-@@ -793 +1061 @@
+@@ -793 +1091 @@
 -        zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, height);
 +        zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, height * 2);
-@@ -804 +1072 @@
+@@ -804 +1102 @@
 -    if (hidden)
 +    if (hidden || (animating && animation_hide))
-@@ -807 +1075 @@
+@@ -807 +1105 @@
 -        hide();
 +        request_hide();
-@@ -1185 +1453,4 @@
+@@ -1022,0 +1321,15 @@
++        } else if (!strcmp(argv[i], "--corner-radius") ||
++                   !strcmp(argv[i], "--corner-panel") ||
++                   !strcmp(argv[i], "--corner-panel-short")) {
++            if (i >= argc - 1) {
++                usage(argv[0]);
++                exit(1);
++            }
++            double value = atof(argv[i + 1]);
++            if (!strcmp(argv[i], "--corner-radius"))
++                corner_radius = value;
++            else if (!strcmp(argv[i], "--corner-panel"))
++                corner_panel_long = value;
++            else
++                corner_panel_short = value;
++            i++;
+@@ -1185 +1498,4 @@
 -        poll(fds, 2, -1);
 +        poll(fds, 2, (animating || pending_source != DRAG_NONE) ? 16 : -1);
 +        animation_tick();
 +        if (pending_source != DRAG_NONE && monotonic_ms() - pending_started >= 300)
 +            pending_commit();
-@@ -1202 +1473 @@
+@@ -1202 +1518 @@
 -                hide();
 +                request_hide();
+diff -rU0 a/orchard-corner.h b/orchard-corner.h
+--- /dev/null
++++ b/orchard-corner.h
+@@ -0,0 +1,73 @@
++#ifndef ORCHARD_CORNER_H
++#define ORCHARD_CORNER_H
++
++#include <math.h>
++#include <stdint.h>
++
++/* A panel with rounded corners cuts the outer bottom corners off the keys.
++ * The keyboard keeps a strip below its last row (like the home indicator's
++ * on iOS) and draws that row a little narrower. Every value is in logical
++ * pixels. The row's outer key corner is itself an arc of radius `rounding`,
++ * centred (side + rounding, below + rounding) from the panel's edges; the
++ * arc's farthest point from the panel's corner circle (centre (R, R)) is
++ * hypot(R - cx, R - cy) + rounding, and it must stay within R. The key
++ * border (a pixel or so inside the key's rectangle) only adds slack and is
++ * not counted.
++ *
++ * The strip is that of the 45 degree arc point plus ORCHARD_CORNER_MARGIN
++ * (the same margin is then required of the arc as a whole); the side inset is
++ * the smallest that leaves the arc inside the circle by that margin too. A
++ * panel without a corner (radius 0) has neither. */
++#define ORCHARD_CORNER_MARGIN 2.0
++
++struct orchard_corner {
++    uint32_t below; /* strip under the last row */
++    uint32_t side;  /* the last row's distance from each side edge */
++};
++
++/* How far the farthest point of the outer key corner is outside the panel's
++ * corner circle: negative inside. */
++static inline double
++orchard_corner_outside(double radius, double rounding, struct orchard_corner c)
++{
++    return hypot(radius - (c.side + rounding), radius - (c.below + rounding)) + rounding - radius;
++}
++
++/* The logical radius of a panel corner: physical pixels over the output's scale. */
++static inline double
++orchard_corner_radius(double physical_radius, double scale)
++{
++    return (physical_radius > 0.0 && scale > 0.0) ? physical_radius / scale : 0.0;
++}
++
++static inline struct orchard_corner
++orchard_corner_insets(double radius, double rounding)
++{
++    struct orchard_corner c = {0, 0};
++    if (!(radius > 0.0))
++        return c;
++    if (rounding > radius)
++        rounding = radius;
++    const double diagonal = 1.0 - 0.70710678118654752440;
++    c.below = (uint32_t)ceil((radius - rounding) * diagonal + ORCHARD_CORNER_MARGIN);
++    while (c.side < radius &&
++           orchard_corner_outside(radius, rounding, c) > -ORCHARD_CORNER_MARGIN)
++        c.side++;
++    return c;
++}
++
++/* A key's rectangle [x, x + w) of a row `width` wide, drawn in the row
++ * narrowed by `side` on each end. */
++static inline void
++orchard_corner_narrow(uint32_t *x, uint32_t *w, uint32_t width, uint32_t side)
++{
++    if (!side || width <= side * 2)
++        return;
++    const uint64_t inner = width - side * 2;
++    const uint32_t left = side + (uint32_t)(((uint64_t)*x * inner) / width);
++    const uint32_t right = side + (uint32_t)((((uint64_t)*x + *w) * inner) / width);
++    *x = left;
++    *w = right - left;
++}
++
++#endif
