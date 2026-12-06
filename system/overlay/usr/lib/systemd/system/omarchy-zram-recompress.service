@@ -1,0 +1,12 @@
+[Unit]
+Description=Recompress idle zram pages with the recompression algorithm
+ConditionPathExists=/sys/block/zram0/recompress
+After=systemd-zram-setup@zram0.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/omarchy-zram-recompress
+# Only spare CPU time: it never competes with the session.
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
