@@ -30,6 +30,11 @@ release is checked here and released on by hand.
 - New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
   and every other device got as well. Installed devices keep their name (li0nic).
 
+- Fewer stalls and less idle memory on 1 GB devices: transparent huge pages
+  are off (they caused tens of thousands of compaction stalls), the first
+  boot's gpg-agent ends after the keyring setup, and session programs keep
+  fewer malloc arenas (tcballard).
+
 ### Desktop
 
 - Upstream's commands show their texts instead of raw keys like
