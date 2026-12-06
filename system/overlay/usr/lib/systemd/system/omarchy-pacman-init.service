@@ -10,6 +10,9 @@ RemainAfterExit=yes
 ExecStart=/usr/bin/pacman-key --init
 # Every installed keyring: Arch Linux ARM, and Omarchy on 64-bit images.
 ExecStart=/usr/bin/pacman-key --populate
+# pacman-key leaves a gpg-agent daemon running in /etc/pacman.d/gnupg forever
+# (~6 MiB idle on 1 GB boards); stop it once keyring initialization finishes.
+ExecStartPost=-/usr/bin/gpgconf --homedir /etc/pacman.d/gnupg --kill gpg-agent
 
 [Install]
 WantedBy=multi-user.target
