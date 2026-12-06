@@ -1,0 +1,38 @@
+#!/bin/bash
+# Installs Snake for this user: the game in ~/.local/share/snake and a
+# launcher entry, so it appears in the app launcher and the home screen.
+# No build step: qml6 runs it as it is. Qt Quick's software renderer draws
+# its flat shapes for far less memory than OpenGL emulated on the CPU, which
+# is what a device without a GPU driver gets.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+dest="$HOME/.local/share/snake"
+apps="$HOME/.local/share/applications"
+
+command -v qml6 >/dev/null || { echo "Snake needs qml6 (qt6-declarative)." >&2; exit 1; }
+
+mkdir -p "$dest" "$apps"
+install -m 644 "$here/src/Main.qml" "$here/src/Rules.js" "$here/src/snake.svg" "$dest/"
+
+# Written here, not shipped, because Exec and Icon need this home's path.
+# Qt names a qml6 window after its domain, reversed, and the program qml6
+# really is: org.qt-project.qml where qml6 links to qml, as on Arch Linux ARM.
+# StartupWMClass carries that name, so the home screen brings a running game
+# back instead of starting another.
+wm_class="org.qt-project.$(basename "$(readlink -f "$(command -v qml6)")")"
+tmp=$(mktemp "$apps/.snake.XXXXXX")
+cat >"$tmp" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Snake
+Comment=Swipe to steer, eat, grow
+Exec=env QML_XHR_ALLOW_FILE_READ=1 QT_QUICK_BACKEND=software qml6 $dest/Main.qml
+Icon=$dest/snake.svg
+Terminal=false
+Categories=Game;ArcadeGame;
+StartupWMClass=$wm_class
+DESKTOP
+chmod 644 "$tmp"
+mv "$tmp" "$apps/snake.desktop"
+update-desktop-database "$apps" 2>/dev/null || true
+echo "Snake installed: $apps/snake.desktop"
