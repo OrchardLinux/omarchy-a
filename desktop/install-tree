@@ -1,29 +1,28 @@
 #!/bin/bash
 # Put every file of the omarchy-a package into ROOT: what `make install` runs.
 #
-#   desktop/install-tree ROOT BUILD OMARCHY DBUS_NEXT
+#   desktop/install-tree ROOT BUILD OMARCHY [DBUS_NEXT]
 #
-# BUILD holds the compiled keyboard and cursor helper (`make`), OMARCHY the
-# pinned upstream Omarchy (desktop/upstream.lock), DBUS_NEXT the unpacked
-# dbus-next wheel. The layout is upstream Omarchy's package's: the Omarchy
-# tree in /usr/share/omarchy (OMARCHY_PATH) with its commands in /usr/bin,
-# helpers in /usr/libexec, the tablet
-# user's defaults in /etc/skel (and /usr/share/omarchy/config, where
-# omarchy-refresh-config copies them from), system/overlay where it says.
-# Files another package owns go to /usr/share/omarchy/etc-overrides; the
-# package's pacman hook puts them in place. Nothing goes into a home.
+# BUILD holds the compiled helpers (`make`), OMARCHY the pinned upstream
+# Omarchy (desktop/upstream.lock); an optional fourth argument is accepted
+# and ignored for older recipes that still pass DBUS_NEXT. The layout is
+# upstream Omarchy's package's: the Omarchy tree in /usr/share/omarchy
+# (OMARCHY_PATH) with its commands in /usr/bin, helpers in /usr/libexec,
+# the tablet user's defaults in /etc/skel (and /usr/share/omarchy/config,
+# where omarchy-refresh-config copies them from), system/overlay where it
+# says. Files another package owns go to /usr/share/omarchy/etc-overrides;
+# the package's pacman hook puts them in place. Nothing goes into a home.
 set -euo pipefail
-(($# == 4)) || { echo 'Usage: desktop/install-tree ROOT BUILD OMARCHY DBUS_NEXT' >&2; exit 2; }
-root=$1 build=$2 upstream=$3 dbus_next=$4
+(($# == 3 || $# == 4)) || { echo 'Usage: desktop/install-tree ROOT BUILD OMARCHY [DBUS_NEXT]' >&2; exit 2; }
+root=$1 build=$2 upstream=$3
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$upstream/themes" "$upstream/bin" \
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-bluetooth-pair" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/jade-horse/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
-    "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
-    "$dbus_next/dbus_next/__init__.py"; do
+    "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf"; do
   [[ -e $input ]] || { echo "Missing input: $input" >&2; exit 1; }
 done
 umask 022
@@ -108,23 +107,18 @@ for set in "$omarchy"/icons/*/; do
 done
 
 # The keyboard, its controller, the startup cursor helper, the power daemon,
-# the rotation and auto-brightness daemons, and the power-control and
-# hardware mute-switch helpers.
+# the Bluetooth pairing helper, the rotation and auto-brightness daemons,
+# and the power-control and hardware mute-switch helpers.
 put "$build/wvkbd-mobintl" "$omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state" 755
 put "$build/omarchy-keyboard" "$omarchy/bin/omarchy-keyboard" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"
 put "$build/omarchy-powerd" "$root/usr/libexec/omarchy-powerd" 755
+put "$build/omarchy-bluetooth-pair" "$root/usr/libexec/omarchy-bluetooth-pair" 755
 put "$build/omarchy-mute-switch" "$root/usr/libexec/omarchy-mute-switch" 755
 put "$build/omarchy-powerctl" "$root/usr/libexec/omarchy-powerctl" 755
 put "$build/arch-ipad-rotate-output" "$root/usr/libexec/arch-ipad-rotate-output" 755
 put "$build/arch-ipad-auto-brightness" "$root/usr/libexec/arch-ipad-auto-brightness" 755
-
-# The Bluetooth helper's D-Bus library, from its wheel.
-(cd "$dbus_next" && find dbus_next -type f -name '*.py' | LC_ALL=C sort) | while read -r file; do
-  put "$dbus_next/$file" "$root/usr/lib/omarchy-bluetooth/$file"
-done
-put "$dbus_next/dbus_next-0.2.3.dist-info/LICENSE" "$root/usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE"
 
 # Every command on PATH as /usr/bin/NAME, as upstream's.
 mkdir -p "$root/usr/bin"
