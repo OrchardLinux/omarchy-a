@@ -1261,14 +1261,18 @@ static bool corner_compatible(const struct jval *panel, const char *compat, size
 	return false;
 }
 
-/* The corner radius (physical pixels) and long side of the panel the keyboard
- * opens on: the first enabled output, as phone() uses. 0 when its panel has no
- * rounded corners, or is not in the table. */
+/* The corner radius, notch depth (the panel's `top`) and sides, all physical
+ * pixels, of the panel the keyboard opens on: the first enabled output, as
+ * phone() uses. 0 when its panel has no rounded corners or notch, or is not in
+ * the table. Where the notch is now (it moves when the output is turned) is
+ * not decided here: wvkbd follows the output's transform itself, so a rotation
+ * needs no restart. */
 static bool panel_corner(const char *randr, size_t randr_len, const char *cutouts,
 			 size_t cutouts_len, const char *compat, size_t compat_len,
-			 double *radius, double *long_side, double *short_side)
+			 double *radius, double *long_side, double *short_side,
+			 double *notch)
 {
-	*radius = *long_side = *short_side = 0.0;
+	*radius = *long_side = *short_side = *notch = 0.0;
 	struct jval outputs, table;
 	struct json_cursor rc = { randr, randr + randr_len };
 	struct json_cursor cc = { cutouts, cutouts + cutouts_len };
@@ -1316,9 +1320,11 @@ static bool panel_corner(const char *randr, size_t randr_len, const char *cutout
 			bool upright = near(w, pw) && near(h, ph);
 			bool sideways = near(w, ph) && near(h, pw);
 			double corner = jval_num(panel, "corner");
-			if ((upright || sideways) && corner > 0.0 &&
+			double top = jval_num(panel, "top");
+			if ((upright || sideways) && (corner > 0.0 || top > 0.0) &&
 			    corner_compatible(panel, compat, compat_len)) {
 				*radius = corner;
+				*notch = top;
 				*long_side = w > h ? w : h;
 				*short_side = w > h ? h : w;
 				break;
@@ -1434,7 +1440,7 @@ static void run_keyboard(void)
 	if (!load_colors(colors_path, &colors))
 		exit(1);
 
-	char *args[36];
+	char *args[40];
 	int argc = 0;
 	args[argc++] = g_binary;
 	args[argc++] = "--hidden";
@@ -1470,21 +1476,28 @@ static void run_keyboard(void)
 	/* A panel with rounded corners: the keyboard keeps its last row clear of
 	 * them (desktop/keyboard/orchard-corner.h). It works out the strip from
 	 * the output's scale as it changes, so it is told the physical sizes. */
-	char corner_radius[32], corner_panel[32], corner_short[32];
+	char corner_radius[32], corner_panel[32], corner_short[32], notch_depth[32];
 	char cutouts[16384], compatible[1024];
 	size_t cutouts_len = 0, compatible_len = 0;
 	if (randr && read_small_file_len(CUTOUTS_FILE, cutouts, sizeof(cutouts), &cutouts_len)) {
 		if (!read_small_file_len(COMPATIBLE_FILE, compatible, sizeof(compatible),
 					 &compatible_len))
 			compatible_len = 0;
-		double radius, long_side, short_side;
+		double radius, long_side, short_side, notch;
 		if (panel_corner(randr, randr_len, cutouts, cutouts_len, compatible,
-				 compatible_len, &radius, &long_side, &short_side) &&
-		    radius > 0.0) {
+				 compatible_len, &radius, &long_side, &short_side, &notch) &&
+		    (radius > 0.0 || notch > 0.0)) {
 			snprintf(corner_radius, sizeof(corner_radius), "%.0f", radius);
 			snprintf(corner_panel, sizeof(corner_panel), "%.0f", long_side);
-			args[argc++] = "--corner-radius";
-			args[argc++] = corner_radius;
+			snprintf(notch_depth, sizeof(notch_depth), "%.0f", notch);
+			if (radius > 0.0) {
+				args[argc++] = "--corner-radius";
+				args[argc++] = corner_radius;
+			}
+			if (notch > 0.0) {
+				args[argc++] = "--notch-depth";
+				args[argc++] = notch_depth;
+			}
 			snprintf(corner_short, sizeof(corner_short), "%.0f", short_side);
 			args[argc++] = "--corner-panel";
 			args[argc++] = corner_panel;
@@ -1608,7 +1621,7 @@ static int run_test_phone(void)
 }
 
 /* --test-corner CUTOUTS [COMPATIBLE...]: wlr-randr --json on standard input;
- * prints "radius long-side short-side" (physical pixels) or "none". */
+ * prints "radius long-side short-side notch" (physical pixels) or "none". */
 static int run_test_corner(int argc, char **argv)
 {
 	if (argc < 3)
@@ -1645,14 +1658,14 @@ static int run_test_corner(int argc, char **argv)
 		if (n == 0)
 			break;
 	}
-	double radius, long_side, short_side;
+	double radius, long_side, short_side, notch;
 	bool ok = panel_corner(buf, len, cutouts, cutouts_len, compatible, compatible_len,
-			       &radius, &long_side, &short_side);
+			       &radius, &long_side, &short_side, &notch);
 	free(buf);
 	if (!ok)
 		return 1;
-	if (radius > 0.0)
-		printf("%.0f %.0f %.0f\n", radius, long_side, short_side);
+	if (radius > 0.0 || notch > 0.0)
+		printf("%.0f %.0f %.0f %.0f\n", radius, long_side, short_side, notch);
 	else
 		printf("none\n");
 	return 0;

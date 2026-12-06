@@ -74,36 +74,50 @@ diff -rU0 a/keyboard.c b/keyboard.c
 +++ b/keyboard.c
 @@ -7,0 +8 @@
 +#include "orchard-corner.h"
-@@ -713,0 +715,15 @@
+@@ -713,0 +715,26 @@
 +uint32_t orchard_bottom_inset, orchard_side_inset;
++uint32_t orchard_left_inset, orchard_right_inset;
 +
-+/* Orchard: draw the last row narrower, clear of the panel's rounded corners. */
++/* Orchard: draw the rows clear of the notch (every row, on its side edge) and
++ * the last row clear of the panel's rounded corners (both edges). */
 +static void
-+orchard_narrow_last_row(struct layout *l, uint32_t width)
++orchard_narrow_rows(struct layout *l, uint32_t width)
 +{
 +    uint32_t last = 0;
 +    for (struct key *k = l->keys; k->type != Last; k++)
 +        if (k->type != EndRow && k->width > 0 && k->y > last)
 +            last = k->y;
-+    for (struct key *k = l->keys; k->type != Last; k++)
-+        if (k->type != EndRow && k->width > 0 && k->y == last)
-+            orchard_corner_narrow(&k->x, &k->w, width, orchard_side_inset);
++    for (struct key *k = l->keys; k->type != Last; k++) {
++        if (k->type == EndRow || k->width == 0)
++            continue;
++        uint32_t left = orchard_left_inset, right = orchard_right_inset;
++        if (k->y == last) {
++            if (orchard_side_inset > left)
++                left = orchard_side_inset;
++            if (orchard_side_inset > right)
++                right = orchard_side_inset;
++        }
++        orchard_corner_narrow(&k->x, &k->w, width, left, right);
++    }
 +}
 +
-@@ -731 +747,4 @@
+@@ -731 +758,4 @@
 -        kbd_init_layout(&layouts[i], kb->w, kb->h);
 +        /* Orchard: the keys keep their height above the strip. */
 +        uint32_t strip = orchard_bottom_inset < kb->h ? orchard_bottom_inset : 0;
 +        kbd_init_layout(&layouts[i], kb->w, kb->h - strip);
-+        orchard_narrow_last_row(&layouts[i], kb->w);
++        orchard_narrow_rows(&layouts[i], kb->w);
 diff -rU0 a/keyboard.h b/keyboard.h
 --- a/keyboard.h
 +++ b/keyboard.h
-@@ -157,0 +158,5 @@
+@@ -157,0 +158,8 @@
 +/* Orchard: a panel with rounded corners. A strip under the last row and the
 + * last row's distance from the side edges, in logical pixels (orchard-corner.h);
 + * main.c sets them before kbd_resize. */
 +extern uint32_t orchard_bottom_inset, orchard_side_inset;
++/* ...and the notch's, once the output is turned: every row keeps this far
++ * from that side edge. */
++extern uint32_t orchard_left_inset, orchard_right_inset;
 +
 diff -rU0 a/main.c b/main.c
 --- a/main.c
@@ -112,11 +126,27 @@ diff -rU0 a/main.c b/main.c
 +#include <time.h>
 @@ -20,0 +22 @@
 +#include "orchard-corner.h"
-@@ -74,0 +77,3 @@
+@@ -74,0 +77,19 @@
 +/* Orchard: the panel's corner radius and sides in physical pixels, from
 + * omarchy-keyboard. */
 +static double corner_radius, corner_panel_long, corner_panel_short;
-@@ -77,0 +83,12 @@
++/* Orchard: a notched panel's notch depth in physical pixels (--notch-depth) and
++ * the compositor's transform of the output (wl_output), which says where the
++ * notch is now: the keyboard is a layer surface that ignores exclusive zones,
++ * so turned to landscape its keys would lie under it. */
++static double notch_depth;
++static int output_transform;
++static struct wl_output *notch_output;
++static uint32_t notch_output_name; /* its registry name */
++/* Whether the keyboard's surface is on that output (wl_surface.enter/leave):
++ * the notch is only on the output it is shown on. Kept across surfaces, as the
++ * compositor puts a new one on the same output. */
++static bool notch_on_output;
++/* The notch's edge or whether it applies changed: the next configure (or now,
++ * when the keyboard is up) builds the layout again. redimension_keyboard clears it. */
++static bool notch_relayout_pending;
++static void orchard_request_relayout(void);
+@@ -77,0 +99,12 @@
 +/* Report the actual layer-surface state to the tablet shell. No protocol or
 + * key behavior changes; absent WVKBD_STATE_FILE this is upstream behavior. */
 +static void report_visibility(bool visible)
@@ -129,7 +159,24 @@ diff -rU0 a/main.c b/main.c
 +    fclose(file);
 +}
 +
-@@ -137,0 +155,193 @@
+@@ -113,0 +147,16 @@
++static void orchard_output_geometry(void *data, struct wl_output *output, int32_t x,
++                                    int32_t y, int32_t physical_width,
++                                    int32_t physical_height, int32_t subpixel,
++                                    const char *make, const char *model,
++                                    int32_t transform);
++static void orchard_output_mode(void *data, struct wl_output *output, uint32_t flags,
++                                int32_t width, int32_t height, int32_t refresh) {}
++static void orchard_output_done(void *data, struct wl_output *output) {}
++static void orchard_output_scale(void *data, struct wl_output *output, int32_t factor) {}
++static const struct wl_output_listener orchard_output_listener = {
++    .geometry = orchard_output_geometry,
++    .mode = orchard_output_mode,
++    .done = orchard_output_done,
++    .scale = orchard_output_scale,
++};
++
+@@ -137,0 +187,193 @@
 +static void request_hide(void);
 +
 +/* Drag the actual layer surface, preserving its exclusive zone until hide.
@@ -323,7 +370,17 @@ diff -rU0 a/main.c b/main.c
 +    animating = animation_from != animation_to;
 +    if (!animating) hide();
 +}
-@@ -255,16 +465,3 @@
+@@ -176,0 +419,4 @@
++    if (wl_output == notch_output && notch_output && !notch_on_output) {
++        notch_on_output = true;
++        orchard_request_relayout();
++    }
+@@ -181,0 +428,4 @@
++    if (wl_output == notch_output && notch_on_output) {
++        notch_on_output = false;
++        orchard_request_relayout();
++    }
+@@ -255,16 +505,3 @@
 -    struct key *next_key;
 -    uint32_t touch_x, touch_y;
 -
@@ -343,7 +400,7 @@ diff -rU0 a/main.c b/main.c
 +    if (drag_source != DRAG_NONE || animating || pending_source != DRAG_NONE) return;
 +    if (surface == draw_surf.surf)
 +        pending_begin(DRAG_TOUCH, id, wl_fixed_to_int(x), wl_fixed_to_int(y), time);
-@@ -280,0 +478,9 @@
+@@ -280,0 +518,9 @@
 +    if (drag_source == DRAG_TOUCH) {
 +        if (id == drag_touch_id) drag_finish(false, time);
 +        return;
@@ -353,10 +410,10 @@ diff -rU0 a/main.c b/main.c
 +        if (id != pending_id) return;
 +        pending_commit();
 +    } else if (pending_source != DRAG_NONE) return;
-@@ -292 +498 @@
+@@ -292 +538 @@
 -    uint32_t touch_x, touch_y;
 +    int touch_x, touch_y;
-@@ -297 +503,11 @@
+@@ -297 +543,11 @@
 -    kbd_motion_key(&keyboard, time, touch_x, touch_y);
 +    if (drag_source == DRAG_TOUCH) {
 +        if (id == drag_touch_id) drag_motion(touch_y, time);
@@ -369,22 +426,22 @@ diff -rU0 a/main.c b/main.c
 +    }
 +    if (pending_source != DRAG_NONE) return;
 +    held_motion(touch_x, touch_y, time);
-@@ -307,0 +524,6 @@
+@@ -307,0 +564,6 @@
 +    if (pending_source == DRAG_TOUCH) {
 +        pending_preview_clear();
 +        pending_source = DRAG_NONE;
 +    }
 +    if (drag_source == DRAG_TOUCH) drag_finish(true, drag_last_time);
 +    else if (layer_surface_configured) kbd_release_key(&keyboard, 0);
-@@ -326,0 +549,2 @@
+@@ -326,0 +589,2 @@
 +    cur_x = wl_fixed_to_int(surface_x);
 +    cur_y = wl_fixed_to_int(surface_y);
-@@ -333,0 +558,4 @@
+@@ -333,0 +598,4 @@
 +    if (pending_source == DRAG_POINTER) {
 +        pending_preview_clear();
 +        pending_source = DRAG_NONE;
 +    }
-@@ -347,2 +575,7 @@
+@@ -347,2 +615,7 @@
 -    if (cur_press) {
 -        kbd_motion_key(&keyboard, time, cur_x, cur_y);
 +    if (drag_source == DRAG_POINTER) {
@@ -394,21 +451,21 @@ diff -rU0 a/main.c b/main.c
 +    if (cur_press && drag_source == DRAG_NONE && !animating) {
 +        if (pending_source == DRAG_POINTER) pending_motion(cur_x, cur_y, time);
 +        else if (pending_source == DRAG_NONE) held_motion(cur_x, cur_y, time);
-@@ -360 +593 @@
+@@ -360 +633 @@
 -    struct key *next_key;
 +    if (button != BTN_LEFT) return;
-@@ -362 +595,5 @@
+@@ -362 +635,5 @@
 -
 +    if (drag_source == DRAG_POINTER) {
 +        if (!cur_press) drag_finish(false, time);
 +        return;
 +    }
 +    if (drag_source != DRAG_NONE || animating) return;
-@@ -364 +601,2 @@
+@@ -364 +641,2 @@
 -        kbd_unpress_key(&keyboard, time);
 +        if (pending_source == DRAG_NONE && cur_x >= 0 && cur_y >= 0)
 +            pending_begin(DRAG_POINTER, 0, cur_x, cur_y, time);
-@@ -367,11 +605,2 @@
+@@ -367,11 +645,2 @@
 -    }
 -
 -    if (cur_press && cur_x >= 0 && cur_y >= 0) {
@@ -422,17 +479,42 @@ diff -rU0 a/main.c b/main.c
 -        }
 +        if (pending_source == DRAG_POINTER) pending_commit();
 +        else if (pending_source != DRAG_NONE) return;
-@@ -525 +754 @@
+@@ -441,0 +711,7 @@
++    } else if (strcmp(interface, wl_output_interface.name) == 0) {
++        /* The first output only: the one a panel's keyboard is shown on. */
++        if (!notch_output) {
++            notch_output_name = name;
++            notch_output = wl_registry_bind(registry, name, &wl_output_interface, 2);
++            wl_output_add_listener(notch_output, &orchard_output_listener, NULL);
++        }
+@@ -471,0 +748,14 @@
++    /* Orchard: the tracked output went away; a re-added one is bound again. */
++    if (notch_output && name == notch_output_name) {
++        if (wl_output_get_version(notch_output) >= 3)
++            wl_output_release(notch_output);
++        else
++            wl_output_destroy(notch_output);
++        notch_output = NULL;
++        notch_output_name = 0;
++        output_transform = 0;
++        if (notch_on_output) {
++            notch_on_output = false;
++            orchard_request_relayout();
++        }
++    }
+@@ -525 +815 @@
 -    hide();
 +    request_hide();
-@@ -567,0 +797,23 @@
-+    /* Orchard: the strip under the last row, at the output's scale. The
+@@ -567,0 +858,41 @@
++    /* Orchard: the strips under the last row and beside the rows, at the output's scale. The
 +     * compositor's preferred fractional scale is used once it has been sent.
 +     * Before that (the first time the keyboard shows) the scale is estimated
 +     * from the layer surface's size against the panel's: that area excludes
 +     * what other surfaces reserve (the bar), which makes the estimate on that
 +     * axis too large, so the smaller of the two axes' estimates is taken. */
 +    orchard_bottom_inset = orchard_side_inset = 0;
++    orchard_left_inset = orchard_right_inset = 0;
++    notch_relayout_pending = false;
 +    uint32_t longest = available_width > available_height ? available_width : available_height;
 +    uint32_t shortest = available_width > available_height ? available_height : available_width;
 +    double scale = keyboard.preferred_fractional_scale;
@@ -447,17 +529,39 @@ diff -rU0 a/main.c b/main.c
 +        orchard_bottom_inset = c.below;
 +        orchard_side_inset = c.side;
 +    }
++    if (notch_depth > 0 && scale > 0 && notch_on_output) {
++        /* Every row keeps clear of the notch on the edge it went to. (Only the
++         * rows beside its extent need to, but where along the edge it is
++         * depends on the mirror and the turn, and the strip is thin.) At the
++         * bottom, the whole strip under the rows is at least as deep. */
++        uint32_t inset = orchard_notch_inset(notch_depth, scale);
++        switch (orchard_notch_edge(output_transform)) {
++        case ORCHARD_EDGE_LEFT: orchard_left_inset = inset; break;
++        case ORCHARD_EDGE_RIGHT: orchard_right_inset = inset; break;
++        case ORCHARD_EDGE_BOTTOM:
++            if (inset > orchard_bottom_inset)
++                orchard_bottom_inset = inset;
++            break;
++        default: break;
++        }
++    }
 +    height += orchard_bottom_inset;
 +
-@@ -589,0 +842 @@
+@@ -587,2 +918,3 @@
+-    // Not what we expected, or redimension, refresh and restart
+-    if (keyboard.w != w || keyboard.h != h) {
++    // Not what we expected, or redimension, refresh and restart; or the
++    // notch moved while there was no configured surface to rebuild
++    if (keyboard.w != w || keyboard.h != h || notch_relayout_pending) {
+@@ -589,0 +922 @@
 +        resize_show = !hidden && !(animating && animation_hide);
-@@ -596,0 +850,3 @@
+@@ -596,0 +930,3 @@
 +        /* Still acknowledge: an unanswered configure makes the compositor
 +         * consider this surface unsettled for as long as it lives. */
 +        zwlr_layer_surface_v1_ack_configure(surface, serial);
-@@ -607,0 +864 @@
+@@ -607,0 +944 @@
 +    report_visibility(true);
-@@ -641,0 +899,13 @@
+@@ -641,0 +979,13 @@
 +    /* First buffer is mapped below the edge; animate every show path but
 +     * the rebuild after a resize, where the keyboard was already up. */
 +    if (resize_show) {
@@ -471,32 +575,33 @@ diff -rU0 a/main.c b/main.c
 +        animation_started = monotonic_ms();
 +        animating = true;
 +    }
-@@ -666,0 +937,3 @@
+@@ -666,0 +1017,4 @@
++    fprintf(stderr, "  --notch-depth [px]     - Panel's notch depth, physical pixels\n");
 +    fprintf(stderr, "  --corner-radius [px]   - Panel corner radius, physical pixels\n");
 +    fprintf(stderr, "  --corner-panel [px]    - Panel's long side, physical pixels\n");
 +    fprintf(stderr, "  --corner-panel-short [px] - Panel's short side, physical pixels\n");
-@@ -721,0 +995,6 @@
+@@ -721,0 +1076,6 @@
 +    animating = false;
 +    drag_source = DRAG_NONE;
 +    pending_source = DRAG_NONE;
 +    pending_preview_visible = false;
 +    drag_offset = 0;
 +    cur_press = false;
-@@ -733,0 +1013,4 @@
+@@ -733,0 +1094,4 @@
 +    if (popup_draw_surf_viewport) {
 +        wp_viewport_destroy(popup_draw_surf_viewport);
 +        popup_draw_surf_viewport = NULL;
 +    }
-@@ -741,0 +1025 @@
+@@ -741,0 +1106 @@
 +    popup_xdg_surface_configured = false;
-@@ -758 +1042,3 @@
+@@ -758 +1123,3 @@
 -    draw_surf.attached = false;
 +    draw_surf.surf = NULL;
 +    drwsurf_release_buffers(&popup_draw_surf);
 +    drwsurf_release_buffers(&draw_surf);
-@@ -760,0 +1047 @@
+@@ -760,0 +1128 @@
 +    report_visibility(false);
-@@ -766,0 +1054,7 @@
+@@ -766,0 +1135,7 @@
 +        if (animating && animation_hide) {
 +            animation_from = drag_offset;
 +            animation_to = 0;
@@ -504,21 +609,56 @@ diff -rU0 a/main.c b/main.c
 +            animation_started = monotonic_ms();
 +            animating = animation_from != animation_to;
 +        }
-@@ -791,0 +1086,4 @@
+@@ -791,0 +1167,4 @@
 +    /* Set the offscreen position before the first buffer, avoiding a flash.
 +     * Compensate the negative margin to reserve one stable keyboard height. */
 +    drag_offset = height;
 +    zwlr_layer_surface_v1_set_margin(layer_surface, 0, 0, -(int)height, 0);
-@@ -793 +1091 @@
+@@ -793 +1172 @@
 -        zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, height);
 +        zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, height * 2);
-@@ -804 +1102 @@
+@@ -804 +1183 @@
 -    if (hidden)
 +    if (hidden || (animating && animation_hide))
-@@ -807 +1105 @@
+@@ -807 +1186 @@
 -        hide();
 +        request_hide();
-@@ -1022,0 +1321,15 @@
+@@ -854,0 +1234,28 @@
++/* Orchard: the notch moved (the output was turned, or the keyboard changed
++ * output). Build the keyboard again if it is up; otherwise the flag waits for
++ * the next configure, or for the next show, which lays out afresh. */
++static void
++orchard_request_relayout(void)
++{
++    if (notch_depth <= 0)
++        return;
++    notch_relayout_pending = true;
++    if (!layer_surface || !layer_surface_configured || (animating && animation_hide))
++        return;
++    resize_show = !hidden && !(animating && animation_hide);
++    hide();
++    show();
++}
++
++static void
++orchard_output_geometry(void *data, struct wl_output *output, int32_t x,
++                        int32_t y, int32_t physical_width,
++                        int32_t physical_height, int32_t subpixel,
++                        const char *make, const char *model, int32_t transform)
++{
++    int before = output_transform;
++    output_transform = transform;
++    if (notch_on_output && orchard_notch_edge(before) != orchard_notch_edge(transform))
++        orchard_request_relayout();
++}
++
+@@ -1022,0 +1430,21 @@
++        } else if (!strcmp(argv[i], "--notch-depth")) {
++            if (i >= argc - 1) {
++                usage(argv[0]);
++                exit(1);
++            }
++            notch_depth = atof(argv[++i]);
 +        } else if (!strcmp(argv[i], "--corner-radius") ||
 +                   !strcmp(argv[i], "--corner-panel") ||
 +                   !strcmp(argv[i], "--corner-panel-short")) {
@@ -534,19 +674,19 @@ diff -rU0 a/main.c b/main.c
 +            else
 +                corner_panel_short = value;
 +            i++;
-@@ -1185 +1498,4 @@
+@@ -1185 +1613,4 @@
 -        poll(fds, 2, -1);
 +        poll(fds, 2, (animating || pending_source != DRAG_NONE) ? 16 : -1);
 +        animation_tick();
 +        if (pending_source != DRAG_NONE && monotonic_ms() - pending_started >= 300)
 +            pending_commit();
-@@ -1202 +1518 @@
+@@ -1202 +1633 @@
 -                hide();
 +                request_hide();
 diff -rU0 a/orchard-corner.h b/orchard-corner.h
 --- /dev/null
 +++ b/orchard-corner.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,100 @@
 +#ifndef ORCHARD_CORNER_H
 +#define ORCHARD_CORNER_H
 +
@@ -606,17 +746,44 @@ diff -rU0 a/orchard-corner.h b/orchard-corner.h
 +}
 +
 +/* A key's rectangle [x, x + w) of a row `width` wide, drawn in the row
-+ * narrowed by `side` on each end. */
++ * narrowed by `left` and `right` at its ends. */
 +static inline void
-+orchard_corner_narrow(uint32_t *x, uint32_t *w, uint32_t width, uint32_t side)
++orchard_corner_narrow(uint32_t *x, uint32_t *w, uint32_t width, uint32_t left, uint32_t right)
 +{
-+    if (!side || width <= side * 2)
++    if ((!left && !right) || width <= (uint64_t)left + right)
 +        return;
-+    const uint64_t inner = width - side * 2;
-+    const uint32_t left = side + (uint32_t)(((uint64_t)*x * inner) / width);
-+    const uint32_t right = side + (uint32_t)((((uint64_t)*x + *w) * inner) / width);
-+    *x = left;
-+    *w = right - left;
++    const uint64_t inner = width - left - right;
++    const uint32_t from = left + (uint32_t)(((uint64_t)*x * inner) / width);
++    const uint32_t to = left + (uint32_t)((((uint64_t)*x + *w) * inner) / width);
++    *x = from;
++    *w = to - from;
++}
++
++/* The notch of a notched panel, once the output is turned: the logical edge it
++ * went to, from the compositor's transform (wl_output.transform, numbered as
++ * wlr-randr and BarModel.notchSafeArea do: 0..3 normal, 90, 180, 270; 4..7 the
++ * same after a mirror). Upright (0, 4) the top is where the keyboard is not. A
++ * turn by 90 puts the notch on the logical right, by 270 on the left, by 180
++ * at the bottom; a mirror swaps left and right and leaves the bottom alone. */
++enum orchard_edge { ORCHARD_EDGE_NONE, ORCHARD_EDGE_LEFT, ORCHARD_EDGE_RIGHT, ORCHARD_EDGE_BOTTOM };
++
++static inline enum orchard_edge
++orchard_notch_edge(int transform)
++{
++    if (transform < 0 || transform > 7 || transform == 0 || transform == 4)
++        return ORCHARD_EDGE_NONE;
++    const int turn = transform % 4;
++    const int flipped = transform >= 4;
++    if (turn == 2)
++        return ORCHARD_EDGE_BOTTOM;
++    return (turn == 1) != flipped ? ORCHARD_EDGE_RIGHT : ORCHARD_EDGE_LEFT;
++}
++
++/* The notch's depth, physical pixels, in logical ones at `scale`. */
++static inline uint32_t
++orchard_notch_inset(double depth, double scale)
++{
++    return (depth > 0.0 && scale > 0.0) ? (uint32_t)ceil(depth / scale) : 0;
 +}
 +
 +#endif
