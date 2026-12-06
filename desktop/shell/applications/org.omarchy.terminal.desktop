@@ -1,0 +1,12 @@
+[Desktop Entry]
+# The menu's floating terminals (omarchy-launch-floating-terminal-with-presentation:
+# foot --app-id=org.omarchy.terminal): an entry of that id names their windows
+# in the overview and the dock, which otherwise show the bare app id. Hidden
+# from the launcher; the Terminal there is foot's own entry.
+Type=Application
+Name=Terminal
+Exec=foot
+Icon=foot
+Terminal=false
+NoDisplay=true
+StartupWMClass=org.omarchy.terminal
