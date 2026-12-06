@@ -6,7 +6,7 @@
 #   make install DESTDIR=<root> OMARCHY=<upstream Omarchy at desktop/upstream.lock> DBUS_NEXT=<unpacked dbus-next 0.2.3 wheel>
 #
 # The compiles are the on-screen keyboard (wvkbd with this repository's
-# patches), the startup cursor helper (wtype) and the power daemon
+# patches), the startup cursor helper (wtype), the mute-switch helper and the power daemon
 # (omarchy-powerd, against libsystemd's sd-bus: the recipe's makedepends);
 # desktop/install-tree puts every file in place.
 
@@ -15,12 +15,16 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-mute-switch
 
 $(BUILD)/omarchy-powerd: desktop/configuration/powerd.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 -DHAVE_SD_BUS $< \
 		$$($(PKG_CONFIG) --cflags --libs libsystemd) -lpthread -lm $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-mute-switch: desktop/configuration/mute-switch.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -std=c99 desktop/configuration/mute-switch.c $(LDFLAGS) -o $@
 
 $(BUILD)/wvkbd-mobintl:
 	@test -d "$(WVKBD)" || { echo 'Set WVKBD to the wvkbd v0.20 source' >&2; exit 1; }

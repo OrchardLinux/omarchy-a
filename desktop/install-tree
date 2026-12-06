@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/omarchy-powerd" "$upstream/themes" "$upstream/bin" \
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/jade-horse/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
@@ -107,11 +107,13 @@ for set in "$omarchy"/icons/*/; do
   if [[ -f $set/btop.svg.tpl && ! -e $set/omactivity.svg.tpl ]]; then ln -s btop.svg.tpl "$set/omactivity.svg.tpl"; fi
 done
 
-# The keyboard, the startup cursor helper, and the power daemon.
+# The keyboard, the startup cursor helper, the power daemon and the hardware
+# mute-switch helper.
 put "$build/wvkbd-mobintl" "$omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"
 put "$build/omarchy-powerd" "$root/usr/libexec/omarchy-powerd" 755
+put "$build/omarchy-mute-switch" "$root/usr/libexec/omarchy-mute-switch" 755
 
 # The Bluetooth helper's D-Bus library, from its wheel.
 (cd "$dbus_next" && find dbus_next -type f -name '*.py' | LC_ALL=C sort) | while read -r file; do
@@ -171,7 +173,6 @@ $config/first-theme usr/libexec/arch-ipad-first-theme 755
 $config/scale-output usr/libexec/arch-ipad-scale-output 755
 $config/auto-brightness usr/libexec/arch-ipad-auto-brightness 755
 $config/rotate-output usr/libexec/arch-ipad-rotate-output 755
-$config/mute-switch usr/libexec/omarchy-mute-switch 755
 $config/j120-speaker-map usr/libexec/omarchy-j120-speaker-map 755
 $config/j120-speakers.conf usr/share/omarchy/j120-speakers.conf 644
 $config/touch-output usr/libexec/arch-ipad-touch-output 755

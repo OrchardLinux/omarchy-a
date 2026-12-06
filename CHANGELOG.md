@@ -35,6 +35,10 @@ release is checked here and released on by hand.
   boot's gpg-agent ends after the keyring setup, and session programs keep
   fewer malloc arenas (tcballard).
 
+- The ring/silent switch's helper is a small C program instead of Python:
+  about 9 MiB more free memory, and it waits longer between retries while no
+  audio output is there (tcballard).
+
 ### Desktop
 
 - The power, lock and sleep daemon is a small C program instead of Python:
