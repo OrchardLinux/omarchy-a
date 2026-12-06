@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The Python that runs this build (tools/build.py passes its own); tomllib needs 3.11 or newer.
+PYTHON=${PYTHON:-python3}
 umask 077
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +34,7 @@ if [[ ${ORCHARD_BUILD_NATIVE:-0} != 1 ]]; then
 else
   [[ $EUID == 0 && $(uname -m) == "$expected_machine" ]] || { echo "Native rootfs assembly requires Linux $expected_machine as root" >&2; exit 1; }
 fi
-absolute() { python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "$1"; }
+absolute() { "$PYTHON" -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "$1"; }
 output=$(absolute "$output")
 package=$(absolute "$package")
 # Orchard packages built from a packages checkout (tools/build.py), installed ahead of [orchard]'s.
@@ -41,7 +43,7 @@ if [[ -n "$local_packages" ]]; then
   local_packages=$(absolute "$local_packages")
   local_mount=(-v "$local_packages:/inputs/local:ro")
 fi
-(cd "$project" && python3 -m release.package --verify "$package" --architecture "$architecture")
+(cd "$project" && "$PYTHON" -m release.package --verify "$package" --architecture "$architecture")
 
 mkdir -p "$here/.work/rootfs"
 stage=$(mktemp -d "$here/.work/rootfs/result.XXXXXX")
@@ -84,7 +86,7 @@ else
     tar -C /work -cf - rootfs.tar.gz rootfs.tar.gz.json packages.lock \
     | tar -C "$stage" --ignore-zeros -xf -
 fi
-python3 - "$stage" "$architecture" <<'PY'
+"$PYTHON" - "$stage" "$architecture" <<'PY'
 import hashlib, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 archive = root / 'rootfs.tar.gz'
