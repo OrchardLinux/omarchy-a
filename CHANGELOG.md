@@ -47,6 +47,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The power button now fully darkens OLED iPhones and restores the previous
+  brightness on wake.
+
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).
