@@ -27,6 +27,9 @@ release is checked here and released on by hand.
   minutes are recompressed with zstd at idle priority, which makes them
   about 40% smaller (brkosebay).
 
+- New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
+  and every other device got as well. Installed devices keep their name (li0nic).
+
 - Fewer stalls and less idle memory on 1 GB devices: transparent huge pages
   are off (they caused tens of thousands of compaction stalls), the first
   boot's gpg-agent ends after the keyring setup, and session programs keep
@@ -39,6 +42,15 @@ release is checked here and released on by hand.
   gets past its browser policy step (jannyg).
 
 - iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
+
+- Apps that run in a terminal, and the menu's Install or Remove Package
+  entries, open in foot. They did nothing before: xdg-terminal-exec was
+  called but not installed, and no default terminal was named (ozz1ee-dev).
+
+- A shell that crashes comes back by itself within seconds, with its bar,
+  lock screen and Home gesture, and Restart shell works, from a terminal or
+  over SSH too; before, both left the tablet with no shell. The idle shell
+  also uses 22-33 MB less memory (brkosebay).
 
 ## [0.4.10] - 2026-12-05
 
