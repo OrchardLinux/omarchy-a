@@ -1,0 +1,26 @@
+#!/bin/bash
+
+# omarchy:summary=Update system firmware using fwupd. Ensures the fwupd EFI binary is installed
+# omarchy:requires-sudo=true
+
+# Upstream Omarchy's, except that "nothing to update" is not a failure.
+set -e
+echo -e "\e[32mUpdate Firmware\e[0m"
+
+if omarchy-cmd-missing fwupdmgr; then
+  omarchy-pkg-add fwupd
+fi
+
+if [[ -d /sys/firmware/efi ]] && [[ -f /usr/lib/fwupd/efi/fwupdx64.efi ]]; then
+  sudo install -D /usr/lib/fwupd/efi/fwupdx64.efi /boot/EFI/arch/fwupdx64.efi
+fi
+
+fwupdmgr refresh --force
+
+# fwupdmgr exits 2 when it has nothing to do: "No updatable devices", the
+# usual answer on these boards. That is a result, not a failure, so the
+# floating terminal ends on Done instead of "Failed (2)" (#252).
+status=0
+sudo fwupdmgr update || status=$?
+(( status == 2 )) && exit 0
+exit "$status"

@@ -1,9 +1,11 @@
-"""The Wi-Fi list holds still while a passphrase is typed (#110)."""
+"""The Wi-Fi list holds still while a passphrase is typed (#110, #273)."""
 from pathlib import Path
 import re
 import unittest
 
-PANEL = Path(__file__).resolve().parents[1] / 'desktop/shell/shell/plugins/panels/network/Panel.qml'
+ROOT = Path(__file__).resolve().parents[1]
+PANEL = ROOT / 'desktop/shell/shell/plugins/panels/network/Panel.qml'
+SETTINGS = ROOT / 'desktop/shell/shell/settings/WifiPage.qml'
 
 
 def block(text, start):
@@ -29,6 +31,26 @@ class WifiPasswordHold(unittest.TestCase):
     def test_the_list_catches_up_when_the_prompt_closes(self):
         body = block(PANEL.read_text(), 'onPasswordSsidChanged:')
         self.assertRegex(body, re.compile(r'if \(passwordSsid === ""\) rebuildWifiRows\(\)'))
+
+
+class WifiSettingsPasswordHold(unittest.TestCase):
+    """Settings → Wi-Fi: the same hold as the control center's (#273)."""
+
+    def test_the_groups_are_built_from_the_held_rows(self):
+        text = SETTINGS.read_text()
+        self.assertIn('readonly property var known: shownRows.filter(', text)
+        self.assertIn('readonly property var others: shownRows.filter(', text)
+
+    def test_the_rows_follow_a_scan_only_when_no_password_is_asked_for(self):
+        text = SETTINGS.read_text()
+        follow = re.compile(r'if \(page\.askingSsid === ""\) page\.shownRows = page\.rows')
+        self.assertRegex(text, re.compile(r'onRowsChanged: ' + follow.pattern))
+        # And catch up once the prompt closes.
+        self.assertRegex(text, re.compile(r'onAskingSsidChanged: ' + follow.pattern))
+
+    def test_the_page_starts_with_the_rows(self):
+        body = block(SETTINGS.read_text(), 'Component.onCompleted:')
+        self.assertIn('page.shownRows = page.rows', body)
 
 
 if __name__ == '__main__':

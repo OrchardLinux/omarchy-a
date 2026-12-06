@@ -41,6 +41,10 @@ Item {
   property int shakeOffset: 0
 
   readonly property bool dialogVisible: polkitAgent.isActive || closing
+  // The window takes the on-screen keyboard along when it goes (cancelled,
+  // answered or timed out), whoever brought it up, as a notification reply
+  // does when it is done: nothing is left to type into.
+  onDialogVisibleChanged: if (!dialogVisible) Util.execArgv(["omarchy-keyboard", "hide"])
   // We show one method at a time. Fingerprint owns the dialog while PAM is
   // waiting on the reader (lid open, sensor enrolled); the moment PAM asks for
   // a password — including immediately when the lid is shut and the clamshell
@@ -238,9 +242,11 @@ Item {
       color: root.scrim
     }
 
+    // A tap beside the card cancels, as Escape does (a tap on the card keeps
+    // the field).
     MouseArea {
       anchors.fill: parent
-      onClicked: root.refocus()
+      onClicked: root.cancelRequest()
     }
 
     BorderSurface {
@@ -363,7 +369,15 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
             enabled: passwordInput.visible
-            onClicked: passwordInput.forceActiveFocus()
+            // A tap on the field asks for the on-screen keyboard, also after the
+            // person put it away, as the shell's other fields do (Ui/FilterInput):
+            // Qt asks only when it thinks the keyboard is hidden and is not told
+            // of a swipe, so hide first; the keyboard policy decides.
+            onClicked: {
+              passwordInput.forceActiveFocus()
+              Qt.inputMethod.hide()
+              Qt.inputMethod.show()
+            }
           }
         }
       }
