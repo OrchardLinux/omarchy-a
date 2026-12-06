@@ -33,6 +33,8 @@ release is checked here and released on by hand.
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).
 
+- iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.

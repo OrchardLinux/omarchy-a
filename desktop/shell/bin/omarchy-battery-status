@@ -33,6 +33,11 @@ printf 'external_power\t%s\n' "$external"
 if [[ -r $battery/energy_full ]] && read -r full < "$battery/energy_full" &&
     [[ $full =~ ^[0-9]+$ && $full -gt 0 ]]; then
   awk -v uwh="$full" 'BEGIN { printf "size\t%.1fWh\n", uwh / 1000000 }'
+elif [[ -r $battery/charge_full ]] && read -r full < "$battery/charge_full" &&
+    [[ $full =~ ^[0-9]+$ && $full -gt 0 ]]; then
+  # Charge-reporting gauges (the phones' bq27545) have no energy_full. Show the
+  # measured mAh; converting to Wh would need a nominal voltage we do not measure.
+  awk -v uah="$full" 'BEGIN { printf "size\t%.0fmAh\n", uah / 1000 }'
 fi
 if [[ -r $battery/cycle_count ]] && read -r cycles < "$battery/cycle_count"; then
   [[ ! $cycles =~ ^[0-9]+$ ]] || printf 'cycles\t%s\n' "$cycles"
