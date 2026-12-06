@@ -88,6 +88,8 @@ release is checked here and released on by hand.
 - The shell stops waking the tablet several times a second to check the
   battery and the rotation lock: both now update when they change (grierj).
 
+- The on-screen keyboard can be put away again after an update installed while the desktop was running, and it no longer opens a second copy of itself (nyg).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
