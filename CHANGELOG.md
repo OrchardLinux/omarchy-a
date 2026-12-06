@@ -63,6 +63,9 @@ release is checked here and released on by hand.
 - The shell starts without the GTK3 Qt platform theme (apps keep it), saving
   about 20 MiB of RAM; its icons stay the same (tcballard).
 
+- The on-screen keyboard releases its shared-memory drawing buffers while
+  hidden, freeing about 9 MiB of RAM at idle (tcballard).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
