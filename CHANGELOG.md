@@ -48,6 +48,10 @@ release is checked here and released on by hand.
 - Lock, idle and brightness commands answer faster: the power control
   command is a small C program instead of Python (tcballard).
 
+- The on-screen keyboard shows and hides without a start-up delay, and
+  about 11 MiB more memory is free: its controller is a small C program
+  instead of Python (tcballard).
+
 - Upstream's commands show their texts instead of raw keys like
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).
