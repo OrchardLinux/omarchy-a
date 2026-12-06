@@ -35,7 +35,15 @@ release is checked here and released on by hand.
   boot's gpg-agent ends after the keyring setup, and session programs keep
   fewer malloc arenas (tcballard).
 
+- The ring/silent switch's helper is a small C program instead of Python:
+  about 9 MiB more free memory, and it waits longer between retries while no
+  audio output is there (tcballard).
+
 ### Desktop
+
+- The power, lock and sleep daemon is a small C program instead of Python:
+  about 18 MiB more free memory on every board, with the same behaviour
+  (tcballard).
 
 - Upstream's commands show their texts instead of raw keys like
   `webapp.intro`, in every language upstream has, and Install > Browser
@@ -51,6 +59,12 @@ release is checked here and released on by hand.
   lock screen and Home gesture, and Restart shell works, from a terminal or
   over SSH too; before, both left the tablet with no shell. The idle shell
   also uses 22-33 MB less memory (brkosebay).
+
+- The shell starts without the GTK3 Qt platform theme (apps keep it), saving
+  about 20 MiB of RAM; its icons stay the same (tcballard).
+
+- The on-screen keyboard releases its shared-memory drawing buffers while
+  hidden, freeing about 9 MiB of RAM at idle (tcballard).
 
 - The shell stops waking the tablet several times a second to check the
   battery and the rotation lock: both now update when they change (grierj).
