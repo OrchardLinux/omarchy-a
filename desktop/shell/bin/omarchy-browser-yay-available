@@ -1,0 +1,8 @@
+#!/bin/sh
+# Orchard: Brave, Brave Origin and Zen have x86_64 and aarch64 packages,
+# not armv7; upstream invokes yay, which can install them from [omarchy].
+command -v yay >/dev/null 2>&1 || exit 1
+case $(uname -m) in
+  x86_64|aarch64|arm64) exit 0 ;;
+  *) exit 1 ;;
+esac
