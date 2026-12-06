@@ -33,6 +33,11 @@ release is checked here and released on by hand.
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).
 
+- A shell that crashes comes back by itself within seconds, with its bar,
+  lock screen and Home gesture, and Restart shell works, from a terminal or
+  over SSH too; before, both left the tablet with no shell. The idle shell
+  also uses 22-33 MB less memory (brkosebay).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
