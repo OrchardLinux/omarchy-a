@@ -16,6 +16,12 @@ release is checked here and released on by hand.
 
 ### System
 
+- 32-bit boards with their root on the internal NAND (iPhone 5 and the
+  others with Apple's raw NAND): writes go out in small bursts instead of
+  stalling the desktop, reads stream with a larger read-ahead, and a device
+  whose NAND stops answering restarts by itself instead of hanging
+  (brkosebay).
+
 - When memory runs out, the tablet closes the heaviest app instead of
   freezing: systemd-oomd is on, and it passes over the desktop itself
   (compositor, shell, keyboard) as long as an app is left to close. On a
