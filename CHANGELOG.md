@@ -27,6 +27,11 @@ release is checked here and released on by hand.
   minutes are recompressed with zstd at idle priority, which makes them
   about 40% smaller (brkosebay).
 
+- Fewer stalls and less idle memory on 1 GB devices: transparent huge pages
+  are off (they caused tens of thousands of compaction stalls), the first
+  boot's gpg-agent ends after the keyring setup, and session programs keep
+  fewer malloc arenas (tcballard).
+
 ### Desktop
 
 - Upstream's commands show their texts instead of raw keys like
@@ -89,13 +94,6 @@ Built on orchard 0.3.24.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
   everything drawn at a third of it.
-
-### System
-
-- Lower idle memory usage and fewer UI stalls on low-RAM devices: Transparent
-  Huge Pages are disabled, `/tmp` is capped to 15% of RAM, `gpg-agent` exits
-  after first-boot keyring setup, and session daemons run without AT-SPI and
-  with tighter glibc arena limits.
 
 ## [0.4.6] - 2026-12-02
 
