@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$upstream/themes" "$upstream/bin" \
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/jade-horse/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
@@ -107,13 +107,14 @@ for set in "$omarchy"/icons/*/; do
   if [[ -f $set/btop.svg.tpl && ! -e $set/omactivity.svg.tpl ]]; then ln -s btop.svg.tpl "$set/omactivity.svg.tpl"; fi
 done
 
-# The keyboard, the startup cursor helper, the power daemon and the hardware
-# mute-switch helper.
+# The keyboard, the startup cursor helper, the power daemon, and the
+# power-control and hardware mute-switch helpers.
 put "$build/wvkbd-mobintl" "$omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"
 put "$build/omarchy-powerd" "$root/usr/libexec/omarchy-powerd" 755
 put "$build/omarchy-mute-switch" "$root/usr/libexec/omarchy-mute-switch" 755
+put "$build/omarchy-powerctl" "$root/usr/libexec/omarchy-powerctl" 755
 
 # The Bluetooth helper's D-Bus library, from its wheel.
 (cd "$dbus_next" && find dbus_next -type f -name '*.py' | LC_ALL=C sort) | while read -r file; do

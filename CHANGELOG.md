@@ -45,6 +45,9 @@ release is checked here and released on by hand.
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).
 
+- Lock, idle and brightness commands answer faster: the power control
+  command is a small C program instead of Python (tcballard).
+
 - Upstream's commands show their texts instead of raw keys like
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).
