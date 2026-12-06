@@ -38,6 +38,10 @@ release is checked here and released on by hand.
 
 - iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
 
+- Apps that run in a terminal, and the menu's Install or Remove Package
+  entries, open in foot. They did nothing before: xdg-terminal-exec was
+  called but not installed, and no default terminal was named (ozz1ee-dev).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
