@@ -86,7 +86,7 @@ Item {
     }
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   ShellIpc {
     target: "nightlight"
