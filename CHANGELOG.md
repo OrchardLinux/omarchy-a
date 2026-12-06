@@ -61,6 +61,9 @@ release is checked here and released on by hand.
 - Screen rotation follows the device with less memory in use: the rotation
   daemon is a small C program instead of Python (tcballard).
 
+- Automatic brightness uses less memory: its daemon is a small C program
+  instead of Python (tcballard).
+
 - Upstream's commands show their texts instead of raw keys like
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).

@@ -381,6 +381,7 @@ class Audit(unittest.TestCase):
                                               'usr/libexec/omarchy-powerctl',
                                               'usr/share/omarchy/bin/omarchy-keyboard',
                                               'usr/libexec/arch-ipad-rotate-output',
+                                              'usr/libexec/arch-ipad-auto-brightness',
                                               'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'})
         from release.architecture import check_elf
         check_elf(elf('aarch64'), 'aarch64')
