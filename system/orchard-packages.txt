@@ -17,5 +17,6 @@ folio-touch
 # video decoders. The GPU parts and the bridge sit unused on a board without that hardware.
 mesa aarch64
 libva-v4l2-request aarch64
+libqmi
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omacalc armv7h

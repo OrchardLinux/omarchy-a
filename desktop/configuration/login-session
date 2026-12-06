@@ -25,18 +25,20 @@ export QT_QPA_PLATFORMTHEME=gtk3
 export QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL=-1
 export OMARCHY_TOUCH_MODE=1
 export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
-# A board with a GPU this image has a Vulkan driver for (kernel driver powervr,
-# the A10's and the A9's): Labwc draws on wlroots' GLES2 renderer and
-# applications on OpenGL, both through Zink on that driver, once gpu-probe has
-# drawn a frame that way in this boot and the display took its buffer. Every
-# other board, a boot with modprobe.blacklist=powervr and a boot whose probe
+# A board with a GPU this image has a driver for: Labwc draws on wlroots' GLES2
+# renderer and applications on OpenGL, once gpu-probe has drawn a frame that
+# way in this boot and the display took its buffer. The A10's and the A9's
+# (kernel driver powervr) have a Vulkan driver only, so OpenGL runs through
+# Zink on it; the A12's (agx) has Mesa's own OpenGL and Vulkan drivers. Every
+# other board, a boot with the GPU's driver blacklisted and a boot whose probe
 # fails or does not finish keep the software desktop above; the journal says
 # which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell and
 # its apps draw with Qt Quick on the GPU; on the software desktop with Qt's
 # software renderer.
-gpu=
+gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
-  if [[ $(basename "$(readlink -f "$node/device/driver")") == powervr ]]; then gpu=$node; fi
+  driver=$(basename "$(readlink -f "$node/device/driver")")
+  if [[ $driver == powervr || $driver == agx ]]; then gpu=$node gpu_driver=$driver; fi
 done
 if [[ -n $gpu ]]; then
   gpu_probe=/usr/lib/omarchy-a/gpu-probe
@@ -51,8 +53,14 @@ if [[ -n $gpu ]]; then
   # GTK draws with Vulkan: GTK 4 takes its Vulkan renderer by itself only when the driver offers a dma-buf
   # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which
   # drew text twice and WebKit's pages not at all (Web showed an empty window); Vulkan draws them right.
-  gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}"
-    MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
+  gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}")
+  if [[ $gpu_driver == agx ]]; then
+    # Mesa's own drivers (asahi, Honeykrisp): GTK takes its GL renderer.
+    gpu_icd=/usr/share/vulkan/icd.d/asahi_icd.json
+  else
+    gpu_icd=/usr/share/vulkan/icd.d/powervr_mesa_icd.json
+    gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
+  fi
   if [[ -n $display ]]; then
     gpu_desktop+=("WLR_DRM_DEVICES=$display")
     # simpledrm cannot scan out a buffer the GPU drew (it takes no dma-buf), so
@@ -64,7 +72,7 @@ if [[ -n $gpu ]]; then
       gpu_desktop+=(WLR_SCENE_DISABLE_DIRECT_SCANOUT=1)
     fi
   fi
-  if [[ ! -e /usr/share/vulkan/icd.d/powervr_mesa_icd.json ]]; then
+  if [[ ! -e $gpu_icd ]]; then
     gpu_verdict='software desktop: this image has no Vulkan driver for the GPU'
   elif [[ -z $display || ! -x $gpu_probe ]]; then
     gpu_verdict='software desktop: no display card or no gpu-probe to test the GPU with'
@@ -76,7 +84,7 @@ if [[ -n $gpu ]]; then
     gpu_cache=${gpu_cache_base:+$gpu_cache_base/omarchy-a/gpu-probe.cache}
     gpu_key=
     if [[ -n $gpu_cache ]]; then
-      gpu_icd_sig=$(stat -Lc '%Y:%s' /usr/share/vulkan/icd.d/powervr_mesa_icd.json 2>/dev/null || echo icd)
+      gpu_icd_sig=$(stat -Lc '%Y:%s' "$gpu_icd" 2>/dev/null || echo icd)
       gpu_probe_sig=$(stat -Lc '%Y:%s' "$gpu_probe" 2>/dev/null || echo probe)
       gpu_key="$(uname -r)|${display_driver:-none}|$gpu_icd_sig|$gpu_probe_sig"
     fi
@@ -126,6 +134,15 @@ if [[ -n $gpu ]]; then
   fi
   logger -t omarchy-gpu-probe -- "$gpu_verdict" 2>/dev/null || true
 fi
+# The A5's GPU (kernel driver apple-sgx, the iPad mini 1 and the iPad 2) has
+# its own display card: it shows each frame by copying it onto iBoot's scanout
+# with its 2D engine. simpledrm drives the same scanout for the boot console
+# and is a second card for that one screen, so Labwc opens the GPU's card only.
+for card in /sys/class/drm/card*; do
+  if [[ ${card##*/} =~ ^card[0-9]+$ && $(basename "$(readlink -f "$card/device/driver")") == apple-sgx ]]; then
+    export WLR_DRM_DEVICES=/dev/dri/${card##*/}
+  fi
+done
 # A hardware video decoder (kernel driver apple-vxd, H.264): VA-API
 # applications reach it through libva-v4l2-request. Firefox uses it only when
 # it draws on the GPU, and only with its media decoding sandbox off, which
@@ -138,6 +155,12 @@ for video in /sys/class/video4linux/video*; do
   fi
 done
 export PATH=/usr/local/bin:/usr/bin
+# Widevine CDM installed system-wide (AsahiLinux/widevine-installer): the
+# installer exports MOZ_GMP_PATH in /etc/profile.d and environment.d, which
+# this greetd session does not read, so add the directory here when present.
+if [[ -d /var/lib/widevine/gmp-widevinecdm/system-installed && ":${MOZ_GMP_PATH:-}:" != *":/var/lib/widevine/gmp-widevinecdm/system-installed:"* ]]; then
+  export MOZ_GMP_PATH="${MOZ_GMP_PATH:+${MOZ_GMP_PATH}:}/var/lib/widevine/gmp-widevinecdm/system-installed"
+fi
 # What an update changed in the tablet user's own files (desktop/shell/migrations),
 # once each, before anything reads them; a plain `pacman -Syu` gets them here.
 # An update still running is left to finish: they run at the next login then.
@@ -147,6 +170,7 @@ OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate 2>&1 | logger -t omarchy
 systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL
 if [[ -n ${LIBVA_DRIVER_NAME:-} ]]; then systemctl --user import-environment LIBVA_DRIVER_NAME; fi
 if [[ -n ${QT_QPA_PLATFORMTHEME:-} ]]; then systemctl --user import-environment QT_QPA_PLATFORMTHEME; fi
+if [[ -n ${MOZ_GMP_PATH:-} ]]; then systemctl --user import-environment MOZ_GMP_PATH; fi
 /usr/libexec/arch-ipad-first-theme
 # Windows open maximized unless the person turned that off (Trigger > Toggle).
 omarchy-toggle-maximize-windows --apply || true
