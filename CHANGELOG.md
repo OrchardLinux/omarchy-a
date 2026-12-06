@@ -52,6 +52,9 @@ release is checked here and released on by hand.
   over SSH too; before, both left the tablet with no shell. The idle shell
   also uses 22-33 MB less memory (brkosebay).
 
+- The shell stops waking the tablet several times a second to check the
+  battery and the rotation lock: both now update when they change (grierj).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
