@@ -44,7 +44,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|OMARCHY_VULKAN)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
@@ -141,6 +141,12 @@ class Session(unittest.TestCase):
         self.assertEqual((self.probe_args, self.journal), (None, None))
         # A board with simpledrm alone leaves wlroots its own choice.
         self.assertEqual(self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}), self.SOFTWARE)
+
+    def test_firefox_is_told_of_a_vulkan_driver_on_the_gpu_desktop_only(self):
+        # Firefox offers WebGPU where the desktop draws on a GPU with a Vulkan driver (firefox.cfg).
+        self.assertEqual(self.run_session(self.GPU)['OMARCHY_VULKAN'], '1')
+        self.assertNotIn('OMARCHY_VULKAN', self.run_session(self.GPU, probe='exit 1'))
+        self.assertIn('getenv("OMARCHY_VULKAN") == "1"', (PROJECT / 'desktop/configuration/firefox.cfg').read_text())
 
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
