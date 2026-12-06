@@ -7,7 +7,7 @@
 #
 # The compiles are the on-screen keyboard (wvkbd with this repository's
 # patches) and its controller, the startup cursor helper (wtype), the
-# mute-switch and power-control helpers and the power daemon
+# mute-switch and power-control helpers, the rotation daemon and the power daemon
 # (omarchy-powerd, against libsystemd's sd-bus: the recipe's makedepends);
 # desktop/install-tree puts every file in place.
 
@@ -16,7 +16,7 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output
 
 $(BUILD)/omarchy-powerd: desktop/configuration/powerd.c
 	mkdir -p $(BUILD)
@@ -34,6 +34,10 @@ $(BUILD)/omarchy-powerctl: desktop/configuration/powerctl.c
 $(BUILD)/omarchy-keyboard: desktop/configuration/keyboard.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -o $@
+
+$(BUILD)/arch-ipad-rotate-output: desktop/configuration/rotate-output.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -lm -o $@
 
 $(BUILD)/wvkbd-mobintl:
 	@test -d "$(WVKBD)" || { echo 'Set WVKBD to the wvkbd v0.20 source' >&2; exit 1; }

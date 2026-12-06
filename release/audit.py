@@ -21,6 +21,7 @@ HELPERS = {'usr/libexec/omarchy-wtype': 'startup cursor helper',
            'usr/libexec/omarchy-mute-switch': 'mute switch helper',
            'usr/libexec/omarchy-powerctl': 'power control client',
            'usr/share/omarchy/bin/omarchy-keyboard': 'on-screen keyboard controller',
+           'usr/libexec/arch-ipad-rotate-output': 'screen rotation daemon',
            'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state': 'on-screen keyboard'}
 
 def private_firmware(orchard=None):
