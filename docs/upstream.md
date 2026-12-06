@@ -42,6 +42,9 @@ gum), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
 apps need Chromium).
 
+**Upstream's with one change:** `omarchy-update-firmware` ends well when
+fwupd has nothing to update (its exit status 2).
+
 **Taken unchanged** for the launcher's Uninstall: `omarchy-remove-launcher-entry`.
 
 **Changed for touch and the tablet in the shell.**

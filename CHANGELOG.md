@@ -14,11 +14,34 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### System
+
+- When memory runs out, the tablet closes the heaviest app instead of
+  freezing: systemd-oomd is on, and it passes over the desktop itself
+  (compositor, shell, keyboard) as long as an app is left to close. On a
+  1 GB iPad Air, Firefox or a large terminal program used to lock the whole
+  device until a hard reboot (ozz1ee-dev).
+
 ### Desktop
 
 - Upstream's commands show their texts instead of raw keys like
   `webapp.intro`, in every language upstream has, and Install > Browser
-  gets past its browser policy step.
+  gets past its browser policy step (jannyg).
+
+## [0.4.10] - 2026-12-05
+
+Built on orchard 0.3.24.
+
+### Install
+
+- iPads and iPhones on iOS 12.0 to 13.7 can make room for Omarchy A without
+  DFU mode: the installer offers the Amethyst route, from iOS 12.0 on.
+
+## [0.4.9] - 2026-12-05
+
+### Desktop
+
+- Mesa 27.0.0.6: Firefox renders long pages and scrolls faster on the A9 devices, many more OpenGL and Vulkan features work on the A10 GPU, and apps draw up to nine times faster on the A7 iPads.
 
 - Actions that need the password ask for it: choosing Cloudflare or Google
   as DNS provider or setting up Tailscale did nothing before. Tapping the
@@ -28,6 +51,14 @@ release is checked here and released on by hand.
 - After typing a Wi-Fi password in the control center and pressing Enter,
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
+
+- Updates no longer break the lock screen. An update that arrives while the
+  tablet is locked waits until you unlock it; before, it could leave the
+  screen locked with no way to enter the PIN. An update while the tablet is in
+  use no longer locks it.
+
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
 
 ## [0.4.8] - 2026-12-03
 
@@ -43,6 +74,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The shell no longer keeps an idle wallpaper transition mask texture
+  allocated, skips rescanning `/usr/share/icons` on every launcher and menu
+  open once icons are indexed, and stops retrying the absent
+  `omarchy-agent-local` command.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
