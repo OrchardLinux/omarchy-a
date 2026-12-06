@@ -22,6 +22,12 @@ release is checked here and released on by hand.
   1 GB iPad Air, Firefox or a large terminal program used to lock the whole
   device until a hard reboot (ozz1ee-dev).
 
+### Apps
+
+- Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
+  has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
+  It can be turned off in about:config (brkosebay).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.

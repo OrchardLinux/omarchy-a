@@ -61,6 +61,8 @@ if [[ -n $gpu ]]; then
     gpu_icd=/usr/share/vulkan/icd.d/powervr_mesa_icd.json
     gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
   fi
+  # This desktop has a Vulkan driver: Firefox offers WebGPU on it (firefox.cfg).
+  if [[ $gpu_icd == /usr/share/vulkan/icd.d/* ]]; then gpu_desktop+=(OMARCHY_VULKAN=1); fi
   if [[ -n $display ]]; then
     gpu_desktop+=("WLR_DRM_DEVICES=$display")
     # simpledrm cannot scan out a buffer the GPU drew (it takes no dma-buf), so
