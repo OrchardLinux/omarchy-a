@@ -22,6 +22,11 @@ release is checked here and released on by hand.
   1 GB iPad Air, Firefox or a large terminal program used to lock the whole
   device until a hard reboot (ozz1ee-dev).
 
+- Less CPU goes to swapping when memory is tight: pages are compressed
+  quickly with lz4 as they go to swap, and pages left untouched for 10
+  minutes are recompressed with zstd at idle priority, which makes them
+  about 40% smaller (brkosebay).
+
 ### Desktop
 
 - Upstream's commands show their texts instead of raw keys like
