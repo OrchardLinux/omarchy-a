@@ -42,6 +42,9 @@ gum), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
 apps need Chromium).
 
+**Upstream's with one change:** `omarchy-update-firmware` ends well when
+fwupd has nothing to update (its exit status 2).
+
 **Taken unchanged** for the launcher's Uninstall: `omarchy-remove-launcher-entry`.
 
 **Changed for touch and the tablet in the shell.**
@@ -81,8 +84,16 @@ installed, Screensaver only where a screensaver is, and each Setup > Defaults li
 command is. `desktop/install-tree` also points Suspend at the kernel's
 charger PM readiness.
 
-**Translations.** `default/i18n/en/cli.json` holds only the keys of the commands
-shipped here; `shell.json` adds the auto-brightness and captive-portal keys.
+**Translations.** `desktop/install-tree` ships upstream's `cli.json` in every
+language at the pin, for the upstream commands it ships; English is upstream's
+with our `default/i18n/en/cli.json` over it. `shell.json` is ours: it adds the
+auto-brightness and captive-portal keys.
+
+**Upstream files besides `bin/`.** `desktop/install-tree` also takes the
+browser policy helper (`install/helpers/as-root.sh`, `browser-policy.sh`) and
+what it installs (`default/chromium/`, `default/firefox/policies.json`,
+`config/chromium-flags.conf`), for Install > Browser. Upstream's other
+`install/helpers` serve its installer and pacman channels and stay out.
 
 **Our own files** (no upstream counterpart): the control center
 (`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`), the launcher

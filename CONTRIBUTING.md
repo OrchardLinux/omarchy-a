@@ -18,6 +18,28 @@ it reports), not on a board name.
 hardware is absent, or there is evidence that it breaks that board.
 **"Untested" is never a reason.**
 
+## Performance and memory changes
+
+Changes that make the desktop faster or leaner are welcome when they meet this
+bar. A pull request that doesn't is reviewed once, with what is missing; it is
+yours to bring up to it, and one that isn't brought up to it is closed after
+14 days.
+
+- **Fix the cause, don't switch things off.** Turning off a feature (the GPU
+  path, a system service, accessibility) to save memory is not a fix; find
+  where the cost comes from and reduce that.
+- **Measure on a device:** before and after numbers from the board you
+  tested (memory, start time, CPU), in the pull request.
+- **Name every trade-off.** Nothing is removed, disabled or narrowed silently
+  (mount options, security flags, services, packages). Each cost is stated
+  next to its saving.
+- **One change per pull request,** so each can be judged and reverted on its
+  own.
+- **Install and update keep working:** a fresh install still runs end to end,
+  and the change reaches tablets that are already installed through the normal
+  update (the `omarchy-a` package and `pacman -Syu`), with a migration where a
+  user's existing config needs it (see AGENTS.md, Installed tablets).
+
 ## Set up
 
 ```sh
