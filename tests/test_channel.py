@@ -1,5 +1,7 @@
 """omarchy-channel: the nightly channel's repository in pacman.conf, added above [orchard] and taken out again."""
 import os
+import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -104,6 +106,16 @@ class Channel(unittest.TestCase):
         self.assertTrue(text.startswith('#!/bin/sh\n'))
         self.assertRegex(text, r'(?m)^# omarchy:summary=')
         self.assertRegex(text, r'(?m)^# omarchy:requires-sudo=true$')
+
+    def test_menu_uses_the_omarchy_a_channels(self):
+        menu = (PROJECT / 'desktop/shell/default/omarchy/omarchy-menu.jsonc').read_text()
+        entries = dict((name, json.loads(entry)) for name, entry in
+                       re.findall(r'"update\.channel\.(\w+)":\s*(\{[^\n]+\})', menu))
+        self.assertEqual(set(entries), {'stable', 'nightly'})
+        for name, entry in entries.items():
+            self.assertIn("omarchy-channel " + name, entry['action'])
+            self.assertIn('omarchy-a-nightly', entry['checked'])
+        self.assertIn('aarch64', entries['nightly']['when'])
 
 
 if __name__ == '__main__':
