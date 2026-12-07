@@ -39,6 +39,15 @@ def input_event(event_type, code, value, when=None):
     return INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), event_type, code, value)
 
 
+def key_capabilities(*codes):
+    """Encode Linux input capability words for the architecture under test."""
+    word_bits = struct.calcsize('@L') * 8
+    words = [0] * (max(codes) // word_bits + 1)
+    for code in codes:
+        words[code // word_bits] |= 1 << (code % word_bits)
+    return ' '.join(f'{word:x}' for word in reversed(words))
+
+
 @functools.lru_cache(maxsize=1)
 def libsystemd_flags():
     """The compiler flags for libsystemd (sd-bus), or None where it is missing.
@@ -451,9 +460,9 @@ class SmartCover(unittest.TestCase):
 
     def test_power_and_home_come_from_any_device_that_has_them(self):
         h = shared_harness()
-        self.assertEqual(h.ask('reports_keys 10000000000000 0'), 'VAL 1')
-        self.assertEqual(h.ask('reports_keys ffffffffff ffffffffffffffff ffffffffffffffff fffffffffffffffe'), 'VAL 1')
-        self.assertEqual(h.ask('reports_keys 100000000000 0 0'), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(116)), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(172)), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(114)), 'VAL 1')
         self.assertEqual(h.ask('reports_keys 30400 1f0000 0 0 0 0'), 'VAL 0')
         self.assertEqual(h.ask('reports_keys 1f0000 0 0 0 0'), 'VAL 0')
         self.assertEqual(h.ask('reports_keys'), 'VAL 0')
