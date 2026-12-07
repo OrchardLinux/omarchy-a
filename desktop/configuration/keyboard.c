@@ -338,6 +338,9 @@ struct policy {
 	bool hide_asked;
 	bool pressing;
 	bool opened_here;
+	/* labwc's overview is open: the keyboard is drawn into its window's
+	 * card, and that window losing focus there does not put it away. */
+	bool overview;
 	bool hardware;
 	bool held;
 	int field_at_press;
@@ -450,7 +453,7 @@ static void policy_fact(struct policy *p, const char *line)
 	} else if (count == 2 && strcmp(words[0], "field") == 0 &&
 		   strcmp(words[1], "off") == 0) {
 		p->field = 0;
-		if (p->opened_here && !p->held) {
+		if (p->opened_here && !p->held && !p->overview) {
 			p->has_hide_at = true;
 			p->hide_at = now + POLICY_HIDE_DELAY;
 		}
@@ -462,6 +465,10 @@ static void policy_fact(struct policy *p, const char *line)
 		 * moves focus to a field is not asking again. */
 		if (now < p->touched_until && p->field_at_press > 0)
 			p->hardware = false;
+		/* Asked by itself as a window comes back (quiet, no touch): the
+		 * app's, not the person's; a keyboard they put away stays away. */
+		if (now < p->quiet_until && now >= p->touched_until)
+			return;
 		/* A field asking for it: open while enabled. */
 		policy_open(p);
 	} else if (count == 1 && strcmp(words[0], "hide") == 0) {
@@ -469,11 +476,55 @@ static void policy_fact(struct policy *p, const char *line)
 		 * field's (the lock screen going as the search comes on). */
 		if (p->field && p->field_on_at > 0.0 && now - p->field_on_at < POLICY_HIDE_DELAY)
 			return;
-		if (p->opened_here) {
+		if (p->opened_here && !p->overview) {
 			p->has_hide_at = true;
 			p->hide_at = now + POLICY_HIDE_DELAY;
 			p->hide_asked = true;
 		}
+	} else if (count == 2 && strcmp(words[0], "overview") == 0 &&
+		   parse_nonneg_int(words[1], &v1)) {
+		/* The overview opening holds it, as it is in a card; closing on a
+		 * window without a field (another one) puts it away. */
+		p->overview = v1 != 0;
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		if (!p->overview) {
+			/* labwc tells this before the window it brings back has the
+			 * focus again: its field coming back is not the person's
+			 * choice, so a keyboard they put away stays away. */
+			p->touched_until = 0.0;
+			p->tapped_until = 0.0;
+			p->asked_until = 0.0;
+			p->quiet_until = now + POLICY_TOUCH_WINDOW;
+			if (p->opened_here && !p->held && !p->field) {
+				p->has_hide_at = true;
+				p->hide_at = now + POLICY_HIDE_DELAY;
+			}
+		}
+	} else if (count == 1 && strcmp(words[0], "frame") == 0) {
+		/* labwc: a press on a window's frame (moving it), told before that
+		 * window has the focus: its field coming back with the focus is
+		 * not the person's choice. */
+		p->touched_until = 0.0;
+		p->tapped_until = 0.0;
+		p->asked_until = 0.0;
+		p->quiet_until = now + POLICY_TOUCH_WINDOW;
+	} else if (count == 1 && strcmp(words[0], "restore") == 0) {
+		/* labwc: the window it was up in is in front again (it went with
+		 * that window): up again, while enabled. */
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		p->quiet_until = 0.0;
+		policy_open(p);
+	} else if (count == 1 && strcmp(words[0], "home") == 0) {
+		/* The windows went to the home screen: no keyboard there, whoever
+		 * opened it. It stays enabled for the next field. */
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		p->opened_here = false;
+		p->overview = false;
+		if (p->visible(p->ctx))
+			p->hide(p->ctx);
 	} else if (count == 1 && strcmp(words[0], "press") == 0) {
 		p->touched_until = now + POLICY_TOUCH_WINDOW;
 		p->pressing = true;

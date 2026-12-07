@@ -200,6 +200,78 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.wait(1)
         self.assertEqual(self.calls, [])
 
+    # The home screen
+
+    def test_going_home_puts_away_a_keyboard_a_field_opened(self):
+        self.facts('field on 2', 'show')
+        self.facts('home')                         # labwc: the windows went home
+        self.assertEqual(self.calls, ['show', 'hide'])
+
+    def test_going_home_puts_away_a_keyboard_the_person_opened(self):
+        self.shown = True                          # the tile brought it up, in foot (no field)
+        self.policy.person('show')
+        self.facts('home')
+        self.assertEqual(self.calls, ['hide'])
+
+    def test_after_going_home_the_next_field_opens_it_again(self):
+        self.facts('field on 2', 'show', 'home', 'field off')
+        self.facts('field on 2')
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    # The overview: the keyboard is in its window's card
+
+    def test_the_overview_keeps_the_keyboard_while_its_window_loses_focus(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'hide')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_back_into_the_window_from_the_overview_keeps_it(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'overview 0', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_one_put_away_stays_away_when_the_overview_brings_its_window_back(self):
+        self.facts('field on 2', 'press', 'show')
+        self.policy.person('hide')                 # swiped away; the field keeps focus
+        self.shown = False
+        self.facts('overview 1', 'field off', 'overview 0', 'field on 2', 'show')
+        self.wait(1)
+        self.assertEqual(self.calls.count('show'), 1)
+
+    def test_a_tap_on_the_field_after_the_overview_opens_it_again(self):
+        self.facts('field on 2', 'press', 'show')
+        self.policy.person('hide')
+        self.shown = False
+        self.facts('overview 1', 'field off', 'overview 0', 'field on 2')
+        self.wait(1)
+        self.facts('press', 'show')                # a tap on the focused field
+        self.assertEqual(self.calls.count('show'), 2)
+
+    def test_moving_a_window_does_not_open_it(self):
+        self.facts('frame', 'field on 2', 'show')  # its title bar, then its field with the focus
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+
+    def test_a_tap_on_the_field_after_moving_opens_it(self):
+        self.facts('frame', 'field on 2')
+        self.wait(1)
+        self.facts('press', 'show')
+        self.assertEqual(self.calls, ['show'])
+
+    def test_it_comes_back_with_the_window_it_went_with(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'home', 'overview 0')
+        self.facts('restore')                      # labwc: that window in front again
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    def test_it_does_not_come_back_while_disabled(self):
+        self.facts('keyboards 1', 'key', 'restore')
+        self.assertEqual(self.calls, [])
+
+    def test_another_window_from_the_overview_puts_it_away(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'overview 0')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show', 'hide'])
+
     # The control center over an app
 
     def test_the_control_center_opening_over_a_typing_app_keeps_the_keyboard(self):
