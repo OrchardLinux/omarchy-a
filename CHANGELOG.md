@@ -58,6 +58,11 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
+  screen: much dimmer in the dark, full brightness only in direct sunlight,
+  once its backlight driver is in. A panel can now bring its own curve this
+  way, chosen by its device tree (brkosebay).
+
 - iPads Pro with a ProMotion screen (10.5 and 12.9 inch, 2017), and any
   screen with several refresh rates: after 5 s without a touch the desktop
   drops to the lowest rate (24 Hz) and returns to full speed at the next
