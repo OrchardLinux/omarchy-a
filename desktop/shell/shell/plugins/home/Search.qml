@@ -394,6 +394,18 @@ Item {
       // fades in with the pull, its field coming down from above.
       color: Commons.Color.background
       opacity: root.fade * (1 - root.leave)
+      // Leaving, the whole search is one layer, as the launcher was: one
+      // fade, settling just over its size and 10 points down, all together.
+      layer.enabled: root.leaving
+      transform: [
+        Scale {
+          origin.x: root.screenWidth / 2
+          origin.y: 0
+          xScale: 1 + 0.03 * root.leave
+          yScale: 1 + 0.03 * root.leave
+        },
+        Translate { y: Style.space(10) * root.leave }
+      ]
 
       Item {
         id: keyCatcher
@@ -417,16 +429,7 @@ Item {
 
       Item {
         id: body
-        opacity: 1 - root.leave
-        transform: [
-          Scale {
-            origin.x: body.width / 2
-            origin.y: 0
-            xScale: 1 + 0.03 * root.leave
-            yScale: 1 + 0.03 * root.leave
-          },
-          Translate { y: -root.travel * (1 - root.progress) + Style.space(10) * root.leave }
-        ]
+        transform: Translate { y: -root.travel * (1 - root.progress) }
         anchors.fill: parent
         anchors.topMargin: root.fieldTop
         anchors.leftMargin: root.sideMargin

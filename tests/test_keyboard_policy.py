@@ -359,12 +359,23 @@ class KeyboardPolicyTests(unittest.TestCase):
 
     # A physical keyboard
 
-    def test_typing_on_a_physical_keyboard_closes_it_and_taps_stop_opening_it(self):
+    def test_typing_on_a_physical_keyboard_closes_it_and_focusing_a_field_does_not_open_it(self):
         self.facts('keyboards 1', 'field on 2', 'press', 'show', 'key')
         self.assertEqual(self.calls, ['show', 'hide'])
-        self.facts('press', 'show', 'field on 1', 'press', TAP)
+        self.facts('field off', 'press', TAP, 'field on 1', 'show')   # a tap that moves focus to a field
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide'])
+        self.assertTrue(self.policy.hardware)
+
+    def test_a_tap_on_the_focused_field_after_physical_typing_opens_it(self):
+        self.facts('keyboards 1', 'field on 2', 'press', 'show', 'key')
+        self.facts('press', TAP, 'show')                              # the field already had focus
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+        self.assertFalse(self.policy.hardware)
+
+    def test_a_tap_on_a_focused_version_1_field_after_physical_typing_opens_it(self):
+        self.facts('keyboards 1', 'field on 1', 'key', 'press', TAP)
+        self.assertEqual(self.calls, ['show'])
 
     def test_a_connected_keyboard_alone_changes_nothing(self):
         self.facts('keyboards 1', 'field on 2', 'press', 'show')
