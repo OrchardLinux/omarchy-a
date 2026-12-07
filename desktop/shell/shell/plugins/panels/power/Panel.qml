@@ -24,10 +24,16 @@ Panel {
   property int profileIndex: 0
   property bool cursorActive: false
   readonly property bool showPercentage: setting("showPercentage", true) === true
+  // Orchard: a tight bar (a phone's notch ears) asks for the icon alone, and measures
+  // the widget at both widths to decide.
+  property bool compact: false
+  readonly property bool showText: showPercentage && !compact
+  readonly property real naturalWidth: Style.bar.iconSlot * (showPercentage && !button.vertical ? 2 : 1)
+  readonly property real compactWidth: Style.bar.iconSlot
   // With the percentage shown the button paints a text block wider than an
   // icon, so the open-panel mark takes the painted width instead of the
   // icon-sized fraction of the slot the fallback assumes.
-  readonly property real openPanelIndicatorWidth: showPercentage && !button.vertical ? button.glyphPaintedWidth : 0
+  readonly property real openPanelIndicatorWidth: showText && !button.vertical ? button.glyphPaintedWidth : 0
   readonly property var batteryDevice: status.batteryDevice
   readonly property bool batteryPresent: status.batteryPresent
   readonly property var displayedPercentage: status.displayedPercentage
@@ -296,10 +302,10 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.batteryIcon()
-    labelText: root.showPercentage && !vertical && root.displayedPercentage !== null
+    labelText: root.showText && !vertical && root.displayedPercentage !== null
       ? Commons.I18n.formatNumber(root.displayedPercentage) + "%" : ""
     labelFontSize: Math.max(13, Style.font.body)
-    slotSize: Style.bar.iconSlot * (root.showPercentage && !vertical ? 2 : 1)
+    slotSize: Style.bar.iconSlot * (root.showText && !vertical ? 2 : 1)
     tooltipText: ""
     onPressed: function(b) {
       if (!root.batteryPresent) return
