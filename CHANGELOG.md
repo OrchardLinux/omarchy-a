@@ -64,6 +64,10 @@ release is checked here and released on by hand.
   boards without a hardware video decoder. It holds for a Firefox installed
   later with pacman too (brkosebay).
 
+- iPhone X, XS, XS Max and XR: setting the ring/silent switch to silent
+  mutes once instead of toggling the mute on and off again and again
+  (17xande).
+
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).
