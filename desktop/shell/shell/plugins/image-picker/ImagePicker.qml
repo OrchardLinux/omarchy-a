@@ -704,6 +704,29 @@ Item {
           readonly property real previewX: (width - root.expandedWidth) / 2
           readonly property bool mirrored: LayoutMirroring.enabled
 
+          // Keep the grab on the carousel as its card delegates change. A
+          // horizontal drag browses; taking the grab cancels the card's click
+          // so releasing a swipe never applies a theme or background.
+          DragHandler {
+            id: browseDrag
+            target: null
+            enabled: root.layoutSettled && !root.deleteConfirmOpen
+            yAxis.enabled: false
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Mouse
+            grabPermissions: PointerHandler.CanTakeOverFromItems | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            property real consumedX: 0
+            readonly property real stepSize: Math.max(48, Math.min(120, root.expandedWidth / 3))
+            onActiveChanged: if (active) consumedX = translation.x
+            onTranslationChanged: {
+              if (!active) return
+              var steps = Math.trunc((translation.x - consumedX) / stepSize)
+              if (steps === 0) return
+              consumedX += steps * stepSize
+              var direction = (steps < 0 ? 1 : -1) * (carousel.mirrored ? -1 : 1)
+              for (var i = 0; i < Math.abs(steps); ++i) root.selectAdjacent(direction)
+            }
+          }
+
           Keys.priority: Keys.BeforeItem
           Keys.onPressed: function(event) {
             if (root.deleteConfirmOpen) {

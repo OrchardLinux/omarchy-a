@@ -156,6 +156,9 @@ release is checked here and released on by hand.
 
 - iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
 
+- The theme and background pickers browse their previews with a horizontal
+  swipe; a swipe never applies the card it started on (MasadaIV).
+
 - Apps that run in a terminal, and the menu's Install or Remove Package
   entries, open in foot. They did nothing before: xdg-terminal-exec was
   called but not installed, and no default terminal was named (ozz1ee-dev).
