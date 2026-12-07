@@ -377,6 +377,30 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.assertEqual(self.calls, ['show'])
         self.assertFalse(self.policy.hardware)
 
+    # A shell surface opening with its field focused (want / unwant)
+
+    def test_a_surface_wanting_it_opens_it(self):
+        self.policy.person('want')
+        self.assertEqual(self.calls, ['show'])
+
+    def test_a_surface_wanting_it_while_a_physical_keyboard_is_typed_on_does_not(self):
+        self.facts('keyboards 1', 'field on 2', 'key')
+        self.policy.person('want')
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+        self.assertTrue(self.policy.hardware)
+
+    def test_the_surface_letting_go_puts_away_the_one_it_wanted(self):
+        self.policy.person('want')
+        self.policy.person('unwant')
+        self.assertEqual(self.calls, ['show', 'hide'])
+
+    def test_the_surface_letting_go_leaves_one_the_person_opened(self):
+        self.policy.person('show')                      # the person's own: the swipe, the button
+        self.policy.person('unwant')
+        self.wait(1)
+        self.assertNotIn('hide', self.calls)
+
     def test_no_physical_keyboard_left_ends_physical_typing(self):
         self.facts('keyboards 1', 'field on 2', 'key', 'keyboards 0', 'press', 'show')
         self.assertEqual(self.calls, ['show'])

@@ -199,9 +199,11 @@ Item {
   // The icons stay for the first half of the way and fade out by 90%; the
   // recents (hanging below the field, moving with it) come in over the last
   // stretch; the background fades in on progress².
-  readonly property real fieldTop: Style.bar.sizeHorizontal + Style.space(root.compact ? 6 : 14)
+  // Measured from below the bar, where the search's page starts.
+  readonly property real fieldTop: Style.space(root.compact ? 6 : 14)
   property real restFieldY: -root.searchHeight
-  readonly property real travel: Math.max(0, root.fieldTop - root.restFieldY)
+  // restFieldY is in the screen's coordinates; the field's place is below the bar.
+  readonly property real travel: Math.max(0, Style.bar.sizeHorizontal + root.fieldTop - root.restFieldY)
   readonly property real iconsFade: Math.max(0, Math.min(1, (root.pagesProgress - 0.5) / 0.4))
   // The recents take their own time, not the finger's: they wait for the
   // transition to finish, then fade in evenly over half a second; they go
@@ -296,17 +298,19 @@ Item {
     // The field lets go of the keyboard, so the next pull has no caret.
     keyCatcher.forceActiveFocus()
     Qt.inputMethod.hide()
-    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "hide"])
+    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "unwant"])
     settle.stop()
     root.leaving = true
     leaveOut.restart()
   }
 
-  // The field takes the keyboard once the surface has it, and the on-screen
-  // keyboard comes up with it in touch mode (focus alone does not raise it).
+  // The field takes the keyboard once the surface has it. In touch mode it
+  // wants the on-screen keyboard (focus alone does not raise it): the
+  // keyboard's policy opens it as for a tap on a field, so not while a
+  // physical keyboard is typed on (omarchy-keyboard want).
   function focusField() {
     searchField.forceActiveFocus()
-    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "show"])
+    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "want"])
   }
 
   function setQuery(text) {
@@ -380,6 +384,9 @@ Item {
 
     Rectangle {
       anchors.fill: parent
+      // Below the bar, which stays visible over the search as over the
+      // launcher.
+      anchors.topMargin: Style.bar.sizeHorizontal
       // Opaque, the theme's background: the search is a page of its own. It
       // fades in with the pull, its field coming down from above.
       color: Commons.Color.background
@@ -450,7 +457,7 @@ Item {
             anchors.left: parent.left
             anchors.leftMargin: Style.space(16)
             anchors.verticalCenter: parent.verticalCenter
-            text: ""
+            text: ""
             color: root.faint
             font.family: Style.font.menuFamily
             font.pixelSize: Style.font.title

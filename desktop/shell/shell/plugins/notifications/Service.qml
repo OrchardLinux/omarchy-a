@@ -145,7 +145,8 @@ Item {
     replying = true
     if (byTouch && !replyKeyboard) {
       replyKeyboard = true
-      Util.execArgv(["omarchy-keyboard", "show"])
+      // As a tap on a field: not while a physical keyboard is typed on.
+      Util.execArgv(["omarchy-keyboard", "want"])
     }
   }
   function endReply() {
@@ -153,7 +154,7 @@ Item {
     replying = false
     if (replyKeyboard) {
       replyKeyboard = false
-      Util.execArgv(["omarchy-keyboard", "hide"])
+      Util.execArgv(["omarchy-keyboard", "unwant"])
     }
   }
   function replyOf(key, revision) {

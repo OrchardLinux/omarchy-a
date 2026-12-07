@@ -1,6 +1,9 @@
 /* Session controller for the theme-matched Wayland keyboard, and its policy.
  *
  *     omarchy-keyboard show|hide|toggle   what the person asks for (swipe up, bar button)
+ *     omarchy-keyboard want|unwant        a shell surface opened with its field focused
+ *                                         (the home screen's search): as a tap on a field,
+ *                                         not while a physical keyboard is typed on
  *     omarchy-keyboard quiet              the window opening next was not asked for by a tap
  *     omarchy-keyboard hold|release       a shell surface (the control center) is over the app
  *                                         and has its keyboard: its field going off is no reason
@@ -496,6 +499,21 @@ static void policy_person(struct policy *p, const char *action)
 		p->touched_until = 0.0;
 		p->tapped_until = 0.0;
 		p->asked_until = 0.0;
+		return;
+	}
+	/* A shell surface's field wants the keyboard, as a tap on a field does:
+	 * opened here (it goes with the field), and not at all while a physical
+	 * keyboard is typed on. Only the person's own show ends that. */
+	if (strcmp(action, "want") == 0) {
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		policy_open(p);
+		return;
+	}
+	if (strcmp(action, "unwant") == 0) {
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		policy_close(p);
 		return;
 	}
 	p->opened_here = false;
@@ -1724,13 +1742,15 @@ static int run_mode(const char *mode)
 	/* The shell's KeyboardSession: show or hold the keyboard while the
 	 * caller keeps this process's input open, and hide or release it when
 	 * the input closes, even if the caller went away first. */
-	if (strcmp(mode, "hold-while-open") == 0 || strcmp(mode, "show-while-open") == 0) {
-		bool hold = mode[0] == 'h';
-		int status = run_mode(hold ? "hold" : "show");
+	if (strcmp(mode, "hold-while-open") == 0 || strcmp(mode, "show-while-open") == 0 ||
+	    strcmp(mode, "want-while-open") == 0) {
+		const char *start = mode[0] == 'h' ? "hold" : (mode[0] == 's' ? "show" : "want");
+		const char *end = mode[0] == 'h' ? "release" : (mode[0] == 's' ? "hide" : "unwant");
+		int status = run_mode(start);
 		char byte;
 		while (read(STDIN_FILENO, &byte, 1) < 0 && errno == EINTR)
 			;
-		int closing = run_mode(hold ? "release" : "hide");
+		int closing = run_mode(end);
 		return status ? status : closing;
 	}
 
@@ -1745,7 +1765,9 @@ static int run_mode(const char *mode)
 		tell_policy("hide");
 	} else if (strcmp(mode, "quiet") == 0 ||
 		   strcmp(mode, "hold") == 0 ||
-		   strcmp(mode, "release") == 0) {
+		   strcmp(mode, "release") == 0 ||
+		   strcmp(mode, "want") == 0 ||
+		   strcmp(mode, "unwant") == 0) {
 		tell_policy(mode);
 	} else if (strcmp(mode, "listen") == 0) {
 		listen_loop();
@@ -1768,7 +1790,7 @@ static int run_mode(const char *mode)
 		run_keyboard();
 	} else {
 		fprintf(stderr,
-			"Usage: omarchy-keyboard [show|hide|toggle|quiet|hold|release|hold-while-open|show-while-open|listen|restart|run]\n");
+			"Usage: omarchy-keyboard [show|hide|toggle|want|unwant|quiet|hold|release|hold-while-open|show-while-open|want-while-open|listen|restart|run]\n");
 		return 1;
 	}
 

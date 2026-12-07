@@ -688,6 +688,7 @@ Item {
       id: tap
       enabled: !cell.reorderable
       gesturePolicy: TapHandler.DragThreshold
+      longPressThreshold: 0.4
       onTapped: root.launch(cell.entry)
       onLongPressed: if (cell.menuHost && cell.entry)
         cell.menuHost.show(cell.entry, cell.mapToItem(cell.menuHost, 0, 0, cell.width, cell.height))
@@ -704,6 +705,8 @@ Item {
       property bool moved: false
       // Once held, the finger is the icon's: the pages must not take it.
       preventStealing: held
+      // A phone's long press, not Qt's 0.8 s: the menu, and dragging, sooner.
+      pressAndHoldInterval: 400
       onPressed: function(event) {
         pressedAt = Qt.point(event.x, event.y)
         held = false
