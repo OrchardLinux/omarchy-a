@@ -129,6 +129,25 @@ static bool write_small_file(const char *path, const char *data)
 	return close(fd) == 0;
 }
 
+/* The binary's path as /proc/PID/exe names it, also once an update has
+ * removed the file itself. */
+static bool binary_path(char out[PATH_MAX])
+{
+	if (realpath(g_binary, out))
+		return true;
+	char dir[PATH_MAX];
+	char resolved[PATH_MAX];
+	snprintf(dir, sizeof(dir), "%s", g_binary);
+	char *slash = strrchr(dir, '/');
+	if (!slash || slash == dir)
+		return false;
+	*slash = '\0';
+	if (!realpath(dir, resolved))
+		return false;
+	int n = snprintf(out, PATH_MAX, "%s/%s", resolved, slash + 1);
+	return n > 0 && n < PATH_MAX;
+}
+
 static pid_t live_pid(void)
 {
 	char buf[64];
@@ -144,14 +163,20 @@ static pid_t live_pid(void)
 		return 0;
 
 	char proc_exe[64];
-	char proc_resolved[PATH_MAX];
-	char bin_resolved[PATH_MAX];
+	char exe[PATH_MAX];
+	char binary[PATH_MAX];
 	snprintf(proc_exe, sizeof(proc_exe), "/proc/%ld/exe", val);
-	if (!realpath(proc_exe, proc_resolved))
+	ssize_t n = readlink(proc_exe, exe, sizeof(exe) - 1);
+	if (n < 0)
 		return 0;
-	if (!realpath(g_binary, bin_resolved))
+	exe[n] = '\0';
+	if (!binary_path(binary))
 		return 0;
-	if (strcmp(proc_resolved, bin_resolved) != 0)
+	/* A package update replaces the binary under the running keyboard: the
+	 * kernel then names its old file with " (deleted)" after the path. */
+	size_t len = strlen(binary);
+	if (strncmp(exe, binary, len) != 0 ||
+	    (exe[len] != '\0' && strcmp(exe + len, " (deleted)") != 0))
 		return 0;
 	return (pid_t)val;
 }

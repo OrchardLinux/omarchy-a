@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -27,6 +29,50 @@ def compiled_binary():
         [cc, '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE), '-o', str(binary)],
         check=True,
     )
+    return binary
+
+
+FAKE_WVKBD = r'''
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/signalfd.h>
+#include <unistd.h>
+
+int main(void)
+{
+	const char *state = getenv("WVKBD_STATE_FILE");
+	sigset_t set;
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigaddset(&set, SIGUSR2);
+	sigaddset(&set, SIGTERM);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	int fd = signalfd(-1, &set, 0);
+	struct signalfd_siginfo info;
+	while (read(fd, &info, sizeof(info)) == sizeof(info)) {
+		if (info.ssi_signo == SIGTERM)
+			return 0;
+		FILE *f = fopen(state, "w");
+		if (f) {
+			fprintf(f, "%d\n", info.ssi_signo == SIGUSR2);
+			fclose(f);
+		}
+	}
+	return 1;
+}
+'''
+
+
+@functools.lru_cache(maxsize=1)
+def fake_wvkbd():
+    """A stand-in for wvkbd: SIGUSR2 shows it, SIGUSR1 hides it, SIGTERM ends it."""
+    tmp = Path(tempfile.mkdtemp(prefix='omarchy-keyboard-wvkbd-'))
+    atexit.register(shutil.rmtree, tmp, True)
+    source = tmp / 'wvkbd.c'
+    source.write_text(FAKE_WVKBD)
+    binary = tmp / 'wvkbd'
+    subprocess.run([os.environ.get('CC', 'cc'), str(source), '-o', str(binary)], check=True)
     return binary
 
 
@@ -468,6 +514,134 @@ class ControllerIntegrationTests(unittest.TestCase):
                 for stream in (proc.stdin, proc.stdout, proc.stderr):
                     if stream and not stream.closed:
                         stream.close()
+
+
+def exe(pid):
+    try:
+        return os.readlink(f'/proc/{pid}/exe')
+    except OSError:
+        return None
+
+
+class ReplacedKeyboardTests(unittest.TestCase):
+    """An update replaces wvkbd's binary under the keyboard that runs it."""
+
+    def setUp(self):
+        tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix='omarchy-keyboard-replaced-')))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.runtime = tmp / 'runtime'
+        self.runtime.mkdir()
+        theme = tmp / 'home/.local/state/omarchy/current/theme'
+        theme.mkdir(parents=True)
+        (theme / 'colors.toml').write_text(
+            'background = "#112233"\n'
+            'lighter_background = "#223344"\n'
+            'selection = "#334455"\n'
+            'accent = "#445566"\n'
+            'foreground = "#aabbcc"\n'
+        )
+        self.wvkbd = tmp / 'omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'
+        self.wvkbd.parent.mkdir(parents=True)
+        shutil.copy(fake_wvkbd(), self.wvkbd)
+        self.env = {
+            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+            'HOME': str(tmp / 'home'),
+            'XDG_RUNTIME_DIR': str(self.runtime),
+            'OMARCHY_PATH': str(tmp / 'omarchy'),
+        }
+        self.addCleanup(self.stop_keyboards)
+
+    def stop_keyboards(self):
+        for pid in self.keyboards():
+            os.kill(pid, signal.SIGKILL)
+
+    def keyboards(self):
+        names = (str(self.wvkbd), f'{self.wvkbd} (deleted)')
+        return sorted(int(entry.name) for entry in Path('/proc').iterdir()
+                      if entry.name.isdigit() and exe(entry.name) in names)
+
+    def keyboard(self, action):
+        result = subprocess.run(
+            [str(compiled_binary()), action],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def pid(self):
+        try:
+            return int((self.runtime / 'omarchy-keyboard.pid').read_text())
+        except ValueError:
+            return None
+
+    def shown(self):
+        return (self.runtime / 'omarchy-keyboard-visible').read_text().strip() == '1'
+
+    def wait_until(self, check, message):
+        for _ in range(100):
+            if check():
+                return
+            time.sleep(0.05)
+        self.fail(message)
+
+    def start(self):
+        self.keyboard('show')
+        self.wait_until(self.shown, 'the keyboard did not open')
+        return self.pid()
+
+    def replace_wvkbd(self):
+        new = self.wvkbd.with_name(self.wvkbd.name + '.new')
+        shutil.copy(fake_wvkbd(), new)
+        os.replace(new, self.wvkbd)
+
+    def test_hide_show_and_toggle_reach_it(self):
+        pid = self.start()
+        self.replace_wvkbd()
+        self.assertEqual(exe(pid), f'{self.wvkbd} (deleted)')
+
+        self.keyboard('hide')
+        self.wait_until(lambda: not self.shown(), 'hide did not reach the keyboard')
+        self.keyboard('show')
+        self.wait_until(self.shown, 'show did not reach the keyboard')
+        self.keyboard('toggle')
+        self.wait_until(lambda: not self.shown(), 'toggle did not reach the keyboard')
+        self.assertEqual(self.keyboards(), [pid])
+
+    def test_hide_reaches_it_once_its_binary_is_gone(self):
+        pid = self.start()
+        self.wvkbd.unlink()
+
+        self.keyboard('hide')
+        self.wait_until(lambda: not self.shown(), 'hide did not reach the keyboard')
+        self.assertEqual(self.keyboards(), [pid])
+
+    def test_restart_replaces_it_with_the_new_binary(self):
+        old = self.start()
+        self.replace_wvkbd()
+
+        self.keyboard('restart')
+        self.wait_until(lambda: self.pid() != old and exe(self.pid()) == str(self.wvkbd),
+                        'restart did not start the new keyboard')
+        self.assertEqual(self.keyboards(), [self.pid()])
+
+    def test_a_process_running_another_deleted_file_is_not_it(self):
+        other = self.wvkbd.with_name(self.wvkbd.name + '-old')
+        shutil.copy(fake_wvkbd(), other)
+        other_state = self.runtime / 'other-visible'
+        proc = subprocess.Popen([str(other)], env={**self.env, 'WVKBD_STATE_FILE': str(other_state)})
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        other.unlink()
+        (self.runtime / 'omarchy-keyboard.pid').write_text(f'{proc.pid}\n')
+
+        self.keyboard('hide')
+        self.keyboard('restart')
+        self.wait_until(lambda: self.pid() != proc.pid and exe(self.pid()) == str(self.wvkbd),
+                        'restart did not start a keyboard')
+        self.assertIsNone(proc.poll())
+        self.assertFalse(other_state.exists())
 
 
 if __name__ == '__main__':
