@@ -62,6 +62,15 @@ release is checked here and released on by hand.
   has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
   It can be turned off in about:config (brkosebay).
 
+- Menu entries that need gum or yay work as in upstream Omarchy, on every
+  board, 32-bit ones included: gum and yay are installed everywhere. Install >
+  AUR and the entries that build from the AUR (Install > Browser > Brave and
+  others) install, Install > Style > Icons and Remove > Icons ask in the
+  terminal as upstream's do, and Update > Omarchy shows upstream's prompt and
+  its Done/Failed screen, then also updates packages installed from the AUR.
+  Thanks to jannyg, whose reports and pull requests (#277, #290) showed which
+  entries were missing them.
+
 - iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
   screen: much dimmer in the dark, full brightness only in direct sunlight,
   once its backlight driver is in. A panel can now bring its own curve this
