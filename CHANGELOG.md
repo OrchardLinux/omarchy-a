@@ -58,10 +58,8 @@ release is checked here and released on by hand.
 
 ### Desktop
 
-- The Agents panel signs in to Claude, Codex and Grok, and its terminal
-  buttons open each agent in foot. Terminal apps opened through
-  omarchy-launch-tui start again, and agent usage refreshes two collectors
-  at a time on devices with under 2 GB (tcballard).
+- Tapping Sign in for a Wi-Fi network in the control center closes it, so
+  the sign-in window is no longer hidden behind it (tcballard).
 
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
@@ -92,6 +90,9 @@ release is checked here and released on by hand.
   its Done/Failed screen, then also updates packages installed from the AUR.
   Thanks to jannyg, whose reports and pull requests (#277, #290) showed which
   entries were missing them.
+
+- There the shell (lock screen, bar, panels) and the apps draw with Qt Quick
+  on the GPU too, instead of Qt's software renderer (brkosebay).
 
 - iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
   screen: much dimmer in the dark, full brightness only in direct sunlight,
@@ -184,6 +185,17 @@ release is checked here and released on by hand.
 - Notched iPhones turned sideways: the on-screen keyboard keeps its keys
   out of the notch, and lays itself out again when the phone turns
   (17xande).
+
+- On the 32-bit iPads and iPhones with the SGX543 GPU (A5, A5X, A6), the
+  desktop composites on the GPU once the board's GPU firmware is installed
+  and the GPU check at login passes; otherwise it keeps drawing on the CPU.
+  The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
+  driver (brkosebay).
+
+- The Agents panel signs in to Claude, Codex and Grok, and its terminal
+  buttons open each agent in foot. Terminal apps opened through
+  omarchy-launch-tui start again, and agent usage refreshes two collectors
+  at a time on devices with under 2 GB (tcballard).
 
 ## [0.4.10] - 2026-12-05
 
