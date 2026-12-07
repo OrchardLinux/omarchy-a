@@ -124,7 +124,7 @@ class HomePlugin(unittest.TestCase):
 
     def test_today_has_no_dock_and_scrolls_to_the_bottom(self):
         home = (SHELL / 'plugins/home/Home.qml').read_text()
-        self.assertIn('opacity: 1 - home.todayFade', home)
+        self.assertIn('opacity: 1 - home.todayAmount', home)
         self.assertIn('HomeModel.rowsFor(home.appAreaHeight', home)
 
 

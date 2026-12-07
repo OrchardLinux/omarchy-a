@@ -48,7 +48,7 @@ Item {
   // The open app menu's app (the home screen's AppMenu, below).
   readonly property var menuEntry: appMenu.app
 
-  RecentApps { id: recentAppStamps }
+  Home.RecentApps { id: recentAppStamps }
 
   // ------------------------------------------------------------- geometry
 

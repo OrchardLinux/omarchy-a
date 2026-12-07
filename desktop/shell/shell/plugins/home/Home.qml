@@ -205,6 +205,14 @@ Item {
 
   // ------------------------------------------------------------- actions
 
+  // Search: pulled down from the home screen (Search.qml), on its own
+  // surface above it, which takes the keyboard.
+  Search {
+    id: search
+    shell: root.shell
+    appLibrary: root.appLibrary
+  }
+
   function openWallpapers() {
     var background = root.shell ? root.shell.firstPartyServiceFor("omarchy.background") : null
     if (background && typeof background.openSelector === "function") background.openSelector()
@@ -283,6 +291,11 @@ Item {
       readonly property int sideMargin: LauncherModel.sideMargin(modelData.width, modelData.height, Style)
       readonly property real cellWidth: Math.floor((width - 2 * sideMargin) / columns)
       readonly property int cellHeight: iconSize + Style.space(34)
+      // Where the search field waits: centred in the row above the first row
+      // of icons (Search.qml pulls it down from there with them).
+      readonly property real searchRestY: topInset + root.pageTopMargin - (cellHeight + root.rowSpacing) + (cellHeight - search.searchHeight) / 2
+      onSearchRestYChanged: search.restFieldY = searchRestY
+      Component.onCompleted: search.restFieldY = searchRestY
       // The pages run to the bottom edge, so Today's cards can scroll the
       // whole height; app icons keep to the room above the dots and dock.
       readonly property real appAreaHeight: Math.max(0, dots.y - pages.y)
@@ -290,8 +303,8 @@ Item {
       // comes in, as they are no use there.
       readonly property real todayAmount: root.hasToday && pages.width > 0
         ? Math.max(0, Math.min(1, 1 - (pages.contentX - pages.originX) / pages.width)) : 0
-      // The crossfade, in the middle of the swipe: the dock and dots stay
-      // until a third of the way, Today's cards are fully in by two thirds.
+      // The dock and dots fade with the swipe itself; Today's cards fade in
+      // the middle of it, fully in by two thirds of the way.
       readonly property real todayFade: Math.max(0, Math.min(1, (todayAmount - 0.33) / 0.34))
       readonly property int perPage: HomeModel.rowsFor(home.appAreaHeight, home.cellHeight, root.rowSpacing, root.pageTopMargin) * home.columns
       // The app pages: the user's, or every loose app cut to size.
@@ -322,8 +335,38 @@ Item {
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
+      // A pull down on the home screen opens search: the pages follow the
+      // finger down, and letting go far enough opens it; less, and they
+      // spring back. Not on Today, where a pull scrolls its cards.
+      property real pull: 0
+      DragHandler {
+        id: pullDown
+        enabled: !(root.hasToday && pages.currentIndex === 0) && !appMenu.open && dock.dragId === ""
+        target: null
+        xAxis.enabled: false
+        // A small threshold, counted off the pull, so the column follows the
+        // finger from the start instead of jumping when the drag begins.
+        dragThreshold: Style.space(6)
+        // The column follows the finger one to one: fully in when the field
+        // has come all the way down.
+        readonly property real full: Math.max(Style.space(80), search.travel)
+        onTranslationChanged: if (active) {
+          home.pull = Math.max(0, translation.y - dragThreshold)
+          search.follow(home.pull / full)
+        }
+        onActiveChanged: {
+          if (active) return
+          search.followEnd(home.pull > full * 0.4)
+          home.pull = 0
+        }
+      }
+
       ListView {
         id: pages
+        // The pages go with the search, not the finger: down and fading as
+        // it comes in, staying behind it while it is open, back as it goes.
+        transform: Translate { y: search.pagesProgress * search.travel }
+        opacity: 1 - search.iconsFade
         anchors.top: parent.top
         anchors.topMargin: home.topInset
         anchors.left: parent.left
@@ -447,7 +490,7 @@ Item {
       Row {
         id: dots
         visible: pages.count > 1 && opacity > 0
-        opacity: 1 - home.todayFade
+        opacity: 1 - home.todayAmount
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dock.top
         anchors.bottomMargin: 10
@@ -470,7 +513,7 @@ Item {
       Rectangle {
         id: dock
         visible: root.dockEntries.length > 0 && opacity > 0
-        opacity: 1 - home.todayFade
+        opacity: 1 - home.todayAmount
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
