@@ -57,7 +57,8 @@ and refresh rows (no labwc command; an iPad's panel has one mode). Upstream's te
 slider ships unchanged. The Power panel is upstream's reading the iPad's
 battery as it is: charging from the battery's own state, the charger from
 sysfs, no rotating phrases, scrolling on short screens. Smaller
-changes: the bar (narrow-bar pages, notch and rounded-corner insets from the
+changes: the bar (narrow-bar pages, notch and rounded-corner insets from
+orchard's screen data for the board, `/usr/lib/orchard/screens.json`, at the
 physical mode reported by wlr-randr on labwc, ear paging beside a wide notch with
 compact forms of the clock and battery, a hidden bar unmaps because labwc
 never brings back a parked layer surface, no drag-reorder by finger, and its surface

@@ -726,10 +726,9 @@ Item {
   readonly property bool vertical: position === "left" || position === "right"
   readonly property int barSize: vertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal
 
-  // Display cutouts, panel compatibles and output modes: the PanelGeometry
-  // singleton, shared with the lock screen.
+  // Display cutouts and output modes: the PanelGeometry singleton, shared
+  // with the lock screen.
   readonly property var displayCutouts: PanelGeometry.displayCutouts
-  readonly property var panelCompatibles: PanelGeometry.panelCompatibles
   readonly property var outputModes: PanelGeometry.outputModes
 
   function panelModeFor(screen) {
@@ -1774,7 +1773,7 @@ Item {
 
     // Orchard: keep the ends of the bar inside the panel's rounded corners.
     readonly property real cornerInset: BarModel.cornerInset(root.displayCutouts, screen.name, screen.width, screen.height,
-      screen.devicePixelRatio, panelMode, thickness, Style.bar.iconCanvas, root.vertical, root.panelCompatibles)
+      screen.devicePixelRatio, panelMode, thickness, Style.bar.iconCanvas, root.vertical)
     readonly property int horizontalInset: Math.max(Style.space(4), Math.ceil(cornerInset) + Style.space(2))
     readonly property var notchEars: BarModel.notchEars(root.displayCutouts, root.position, screen.name, screen.width,
       screen.height, screen.devicePixelRatio, panelMode, horizontalInset)
