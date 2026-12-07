@@ -180,6 +180,12 @@ release is checked here and released on by hand.
   out of the notch, and lays itself out again when the phone turns
   (17xande).
 
+- On the 32-bit iPads and iPhones with the SGX543 GPU (A5, A5X, A6), the
+  desktop composites on the GPU once the board's GPU firmware is installed
+  and the GPU check at login passes; otherwise it keeps drawing on the CPU.
+  The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
+  driver (brkosebay).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
