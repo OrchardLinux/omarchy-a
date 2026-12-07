@@ -89,6 +89,10 @@ release is checked here and released on by hand.
 - Holding Power opens a power menu (Lock, Log out, Restart, Power off, and
   the Omarchy menu); the logo in the bar opens the Omarchy menu.
 
+- The lock screen no longer opens the on-screen keyboard behind it: after
+  logging in, the keyboard no longer appeared for a moment and went away.
+  Its number pad types the PIN, and a physical keyboard still can.
+
 - The on-screen keyboard opens only for a text field you tap or one that
   takes the focus by itself, never because a window comes back, is moved or
   an app asks without a touch. It belongs to its window: it shows in that

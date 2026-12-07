@@ -112,7 +112,34 @@ Item {
   signal wakeRequested()
 
   function forcePasswordFocus() {
-    passwordInput.forceActiveFocus()
+    if (root.touchPin) pinKeys.forceActiveFocus()
+    else passwordInput.forceActiveFocus()
+  }
+
+  // The touch lock screen's keys: digits from a physical keyboard go to the
+  // PIN as the keypad's do. Not a text field, so the on-screen keyboard is
+  // not asked for (the keypad is the lock screen's own).
+  Item {
+    id: pinKeys
+    visible: root.touchPin
+    Keys.onPressed: function(event) {
+      if (!event.isAutoRepeat) root.wakeRequested()
+      if (event.isAutoRepeat && root.dropsAutoRepeat(event.key)) {
+        event.accepted = true
+        return
+      }
+      if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
+        root.passwordTextEdited("")
+      } else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
+        root.editPin(root.passwordText.slice(0, -1))
+      } else if (event.text.length === 1 && event.text >= "0" && event.text <= "9") {
+        if (root.failureMessage.length > 0) root.clearFailureRequested()
+        root.editPin(root.passwordText + event.text)
+      } else {
+        return
+      }
+      event.accepted = true
+    }
   }
 
   function clearPassword() {
@@ -150,7 +177,8 @@ Item {
   // The field loses focus while a password is checked (it is disabled then),
   // and forcing focus onto it would not stick until the check ends.
   function restorePasswordFocus() {
-    if (inputEnabled && passwordInput.enabled && !passwordInput.activeFocus) forcePasswordFocus()
+    var target = root.touchPin ? pinKeys : passwordInput
+    if (inputEnabled && passwordInput.enabled && !target.activeFocus) forcePasswordFocus()
   }
 
   onPasswordTextChanged: syncPasswordText()
@@ -340,7 +368,8 @@ Item {
               anchors.leftMargin: inputField.borderLeft + 18 + root.fingerprintReserve
               verticalAlignment: TextInput.AlignVCenter
               horizontalAlignment: TextInput.AlignHCenter
-              activeFocusOnPress: true
+              // On a touch screen the keypad types, and pinKeys has the focus.
+              activeFocusOnPress: !root.touchPin
               clip: true
               enabled: root.inputEnabled && !root.authenticatingPassword
               readOnly: root.authenticatingPassword
