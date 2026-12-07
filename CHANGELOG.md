@@ -58,6 +58,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
+  has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
+  It can be turned off in about:config (brkosebay).
+
 - iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
   screen: much dimmer in the dark, full brightness only in direct sunlight,
   once its backlight driver is in. A panel can now bring its own curve this
@@ -137,6 +141,11 @@ release is checked here and released on by hand.
   clock and battery take compact forms. On every phone and iPad with rounded
   screen corners the bar's ends stay clear of the corners. The shape is
   Apple's own, from orchard's screen data for the board (17xande).
+
+- On-screen keyboard on phones and iPads with rounded screen corners: the
+  bottom row stays inside the corners, with a thin strip below it, so its
+  outer keys are no longer cut off. The corner size is Apple's own, from
+  orchard's screen data for the board (17xande).
 
 - Notched iPhones turned sideways: maximized windows stop at the notch
   instead of running under it, on whichever side the notch is (17xande).
