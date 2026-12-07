@@ -111,7 +111,9 @@ class RotateOutput(unittest.TestCase):
         # the compositor is gone instead of outliving the session
         sensor = ("#!/bin/sh\necho '=== Has accelerometer (orientation: normal)'\n"
                   "exec sleep 60\n")
-        compositor = subprocess.Popen(['sleep', '1'])
+        # The compositor outlives the helper's start and first rotation,
+        # also on a loaded test machine (1 s was too short there).
+        compositor = subprocess.Popen(['sleep', '2'])
         # reap it as soon as it exits, as the session manager reaps labwc
         reaper = threading.Thread(target=compositor.wait)
         reaper.start()
