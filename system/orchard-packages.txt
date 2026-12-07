@@ -1,8 +1,11 @@
 # What the image takes from the Orchard package repository (OrchardLinux/packages),
 # built there for every Orchard distribution and installed here like any other
 # package: wlroots with fast rotated software compositing, Labwc with the tablet
-# patches, Omafox, Omactivity (the touch task manager) and Files, upstream
-# Omarchy's file manager (Folio) with the touch mode OrchardLinux/folio adds.
+# patches, Omafox, Omactivity (the touch task manager), Files, upstream
+# Omarchy's file manager (Folio) with the touch mode OrchardLinux/folio adds,
+# and yay, the AUR helper upstream Omarchy installs (the omarchy-a package
+# depends on it; upstream publishes it for 64-bit only, [orchard] for every
+# board).
 # With a packages checkout (orchard build --packages), tools/build.py builds those
 # of them whose recipe there is not the published one.
 #
@@ -12,10 +15,13 @@ labwc
 omafox
 omactivity
 folio-touch
-# 64-bit boards: Mesa from OrchardLinux's fork in the place of Arch's (OpenGL through Zink or in
-# software, the GPU's Vulkan driver, the login's GPU probe), and the VA-API bridge to the hardware
-# video decoders. The GPU parts and the bridge sit unused on a board without that hardware.
-mesa aarch64
+yay
+# Mesa from OrchardLinux's fork in the place of Arch's, with the login's GPU probe: on 64-bit
+# boards OpenGL through Zink or in software and the PowerVR GPU's Vulkan driver, on 32-bit boards
+# the SGX543's OpenGL ES 2 driver and software OpenGL. 64-bit boards also take the VA-API bridge to
+# the hardware video decoders. The GPU parts and the bridge sit unused on a board without that hardware.
+mesa
 libva-v4l2-request aarch64
+libqmi
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omacalc armv7h

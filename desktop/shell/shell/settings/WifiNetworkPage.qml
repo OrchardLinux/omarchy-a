@@ -4,7 +4,6 @@ import Quickshell.Io
 import Quickshell.Networking
 import qs.Commons
 import qs.Commons as Commons
-import "../plugins/panels/network" as Network
 import "../plugins/panels/network/Model.js" as NetModel
 
 // One network's page (Wi-Fi > a known network's info button, or the network
@@ -15,12 +14,12 @@ Item {
   id: page
 
   property var settings: null
-  readonly property string ssid: settings && settings.top && settings.top.ssid ? settings.top.ssid : ""
+  readonly property string ssid: settings && settings.currentPage && settings.currentPage.ssid ? settings.currentPage.ssid : ""
 
   width: parent ? parent.width : 0
   height: column.height
 
-  Network.Status { id: status }
+  readonly property var status: SessionStatus.network
 
   readonly property var network: {
     var list = status.wifiNetworkObjects || []
@@ -42,24 +41,37 @@ Item {
   property string router: ""
   property var dns: []
   property bool ready: false
-  function read() { if (!reader.running) reader.running = true }
-  Component.onCompleted: read()
-  onConnectedChanged: read()
-  onKnownChanged: { read(); if (!known && !changing && ready && settings) settings.back() }
+  readonly property string profileId: network && network.nmSettings && network.nmSettings.length
+    ? network.nmSettings[0].uuid : ""
+  property bool pendingRead: false
+  function read() {
+    if (reader.running) { pendingRead = true; return }
+    pendingRead = false
+    reader.running = true
+  }
+  onProfileIdChanged: Qt.callLater(page.read)
+  Component.onCompleted: Qt.callLater(page.read)
+  onConnectedChanged: Qt.callLater(page.read)
+  onKnownChanged: { Qt.callLater(page.read); if (!known && !changing && ready && settings) settings.back() }
   Process {
     id: reader
+    onExited: if (page.pendingRead) Qt.callLater(page.read)
     command: ["bash", "-c", [
-      "ssid=$1 dev=$2",
-      "while IFS=: read -r u t; do",
-      "  [[ $t == 802-11-wireless ]] || continue",
-      "  [[ $(nmcli -g 802-11-wireless.ssid connection show \"$u\" 2>/dev/null) == \"$ssid\" ]] || continue",
-      "  printf 'uuid\\t%s\\n' \"$u\"",
-      "  printf 'auto\\t%s\\n' \"$(nmcli -g connection.autoconnect connection show \"$u\")\"",
-      "  printf 'key\\t%s\\n' \"$(nmcli -g 802-11-wireless-security.key-mgmt connection show \"$u\")\"",
-      "  break",
-      "done < <(nmcli -g UUID,TYPE connection show 2>/dev/null)",
-      "[[ -n $dev ]] && nmcli -t -f IP4.ADDRESS,IP4.GATEWAY,IP4.DNS device show \"$dev\" 2>/dev/null | sed 's/^/ip\\t/'"
-    ].join("\n"), "wifi-network", page.ssid, page.connected ? page.device : ""]
+      'export LC_ALL=C; ssid=$1 dev=$2 u=$3',
+      // Older backends can omit the saved profile. Resolve it by SSID then.
+      'if [[ -z $u && $4 == known ]]; then',
+      '  while IFS=: read -r id type; do',
+      '    [[ $type == 802-11-wireless ]] || continue',
+      '    [[ $(nmcli -g 802-11-wireless.ssid connection show uuid "$id") == "$ssid" ]] && { u=$id; break; }',
+      '  done < <(nmcli -g UUID,TYPE connection show)',
+      'fi',
+      'if [[ -n $u ]]; then',
+      '  mapfile -t profile < <(nmcli -g connection.autoconnect,802-11-wireless-security.key-mgmt connection show uuid "$u")',
+      '  printf "uuid\\t%s\\nauto\\t%s\\nkey\\t%s\\n" "$u" "${profile[0]}" "${profile[1]}"',
+      'fi',
+      'if [[ -n $dev ]]; then while IFS= read -r line; do printf "ip\\t%s\\n" "$line"; done < <(nmcli -t -f IP4.ADDRESS,IP4.GATEWAY,IP4.DNS device show "$dev"); fi'
+    ].join("\n"), "wifi-network", page.ssid, page.connected ? page.device : "", page.profileId,
+         page.known ? "known" : ""]
     stdout: StdioCollector {
       onStreamFinished: {
         var uuid = "", auto = true, key = "", address = "", router = "", dns = []

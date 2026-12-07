@@ -3,7 +3,6 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
-import "../plugins/status" as StatusParts
 
 // Display: brightness (and following the light, where there is a sensor) and
 // rotation lock, through the commands the control center uses; the menu's
@@ -12,43 +11,19 @@ Item {
   id: page
 
   property var settings: null
-  // Its data read: Settings shows it (and slides it in) only then.
-  readonly property bool ready: brightnessDone && autoDone
-  property bool brightnessDone: false
-  property bool autoDone: false
-
   width: parent ? parent.width : 0
   height: column.height
 
-  StatusParts.RotationLock { id: rotation }
+  readonly property var rotation: SessionStatus.rotation
 
-  property int brightness: -1     // percent, -1 until read (or no backlight)
-  property bool autoAvailable: false
-  property bool autoOn: false
+  property int brightness: SessionStatus.brightness     // percent, -1 until read (or no backlight)
+  readonly property bool autoAvailable: SessionStatus.autoAvailable
+  readonly property bool autoOn: SessionStatus.autoOn
+  Component.onCompleted: SessionStatus.refreshBrightness()
 
-  Process {
-    id: brightnessRead
-    running: true
-    command: ["omarchy-brightness-display"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var value = parseInt(String(text).trim(), 10)
-        page.brightness = isNaN(value) ? -1 : value
-        page.brightnessDone = true
-      }
-    }
-  }
-  Process {
-    id: autoRead
-    running: true
-    command: ["bash", "-c", "omarchy-auto-brightness available && omarchy-auto-brightness status"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        page.autoAvailable = /auto-brightness: (on|off)/.test(text)
-        page.autoOn = /auto-brightness: on/.test(text)
-        page.autoDone = true
-      }
-    }
+  Connections {
+    target: SessionStatus
+    function onBrightnessChanged() { if (!brightnessSet.running) page.brightness = SessionStatus.brightness }
   }
 
   // As the control center sets it: no OSD, and one command for a burst of moves.
@@ -94,8 +69,7 @@ Item {
         isSwitch: true
         switchOn: page.autoOn
         onActivated: {
-          page.autoOn = !page.autoOn
-          Quickshell.execDetached(["omarchy-auto-brightness", page.autoOn ? "on" : "off"])
+          Quickshell.execDetached(["omarchy-auto-brightness", page.autoOn ? "off" : "on"])
         }
       }
     }
@@ -110,10 +84,7 @@ Item {
         usable: rotation.sensor
         isSwitch: true
         switchOn: rotation.locked
-        onActivated: {
-          Quickshell.execDetached(["omarchy-rotation-lock", rotation.locked ? "off" : "on"])
-          rotation.locked = !rotation.locked
-        }
+        onActivated: rotation.toggle()
       }
     }
   }

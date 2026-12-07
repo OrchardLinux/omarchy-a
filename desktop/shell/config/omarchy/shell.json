@@ -20,7 +20,7 @@
     }
   },
   "disabledPlugins": [
-    "omarchy.dock", "omarchy.polkit",
+    "omarchy.dock",
     "omarchy.media",
     "omarchy.battery", "omarchy.nightlight", "omarchy.remote-session",
     "omarchy.reminders", "omarchy.emojis",
