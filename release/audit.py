@@ -23,6 +23,11 @@ HELPERS = {'usr/libexec/omarchy-wtype': 'startup cursor helper',
            'usr/share/omarchy/bin/omarchy-keyboard': 'on-screen keyboard controller',
            'usr/libexec/arch-ipad-rotate-output': 'screen rotation daemon',
            'usr/libexec/arch-ipad-auto-brightness': 'ambient-light auto-brightness daemon',
+           'usr/libexec/omarchy-desktop-ready': 'desktop readiness helper',
+           'usr/share/omarchy/bin/omarchy-rotation-lock': 'rotation lock helper',
+           'usr/share/omarchy/bin/omarchy-launcher-recent-files': 'launcher recent files helper',
+           'usr/libexec/omarchy-render-labwc-theme': 'labwc theme renderer',
+           'usr/libexec/omarchy-render-labwc-buttons': 'labwc button renderer',
            'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state': 'on-screen keyboard'}
 
 def private_firmware(orchard=None):

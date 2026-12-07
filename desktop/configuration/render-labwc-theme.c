@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_KV 64
+#define MAX_KV 256
 
 struct kv {
 	char key[64];
@@ -30,7 +30,8 @@ static bool is_hex_color(const char *s, size_t len)
 {
 	size_t i;
 
-	if (len != 7 && len != 9)
+	/* As the Python renderer read them: # and 6 to 8 hex digits. */
+	if (len < 7 || len > 9)
 		return false;
 	if (s[0] != '#')
 		return false;
@@ -117,8 +118,12 @@ static int parse_toml_values(const char *path, const char *want_section,
 			if (vlen >= sizeof(out[0].val))
 				continue;
 
-			/* For colors.toml (want_section == NULL), require #RRGGBB or #RRGGBBAA */
-			if (!want_section && !is_hex_color(vstart, vlen))
+			/*
+			 * Only colour values count, in both files: a Hyprland gradient
+			 * in shell.toml is not a colour, so the border falls back to
+			 * the palette's accent, as it always has.
+			 */
+			if (!is_hex_color(vstart, vlen))
 				continue;
 
 			if (count < max_kv) {
@@ -232,9 +237,18 @@ int main(int argc, char **argv)
 	if (n_hypr < 0)
 		return 1;
 
-	for (i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
-		if (!kv_get(colors, n_colors, required[i])) {
-			fprintf(stderr, "Missing palette key: %s\n", required[i]);
+	/* required[] is sorted, so the message lists the keys in order. */
+	{
+		bool missing = false;
+
+		for (i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
+			if (!kv_get(colors, n_colors, required[i])) {
+				fprintf(stderr, "%s%s", missing ? ", " : "Missing palette keys: ", required[i]);
+				missing = true;
+			}
+		}
+		if (missing) {
+			fputc('\n', stderr);
 			return 1;
 		}
 	}

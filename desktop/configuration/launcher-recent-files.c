@@ -11,6 +11,8 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +21,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+/* How long xdg-mime may take to name a default app. */
+#define XDG_MIME_TIMEOUT_MS 3000L
 
 struct recent_row {
 	char *path;
@@ -267,6 +272,8 @@ static const char *query_default_app(const char *mime,
 	if (pipe(pfd) == 0) {
 		pid = fork();
 		if (pid == 0) {
+			/* Its own process group, so a timeout reaches xdg-mime's children too. */
+			setpgid(0, 0);
 			close(pfd[0]);
 			dup2(pfd[1], STDOUT_FILENO);
 			close(pfd[1]);
@@ -275,11 +282,51 @@ static const char *query_default_app(const char *mime,
 		}
 		close(pfd[1]);
 		if (pid > 0) {
-			while (total < sizeof(buf) - 1 &&
-			       (n = read(pfd[0], buf + total, sizeof(buf) - 1 - total)) > 0)
+			struct timespec start, now;
+			bool timed_out = false;
+
+			setpgid(pid, pid);
+			/* Give up after XDG_MIME_TIMEOUT_MS, as the Python helper did (3 s). */
+			clock_gettime(CLOCK_MONOTONIC, &start);
+			for (;;) {
+				struct pollfd pfd_read = { .fd = pfd[0], .events = POLLIN };
+				long elapsed;
+				int ready;
+
+				clock_gettime(CLOCK_MONOTONIC, &now);
+				elapsed = (now.tv_sec - start.tv_sec) * 1000L +
+					  (now.tv_nsec - start.tv_nsec) / 1000000L;
+				if (elapsed >= XDG_MIME_TIMEOUT_MS) {
+					timed_out = true;
+					break;
+				}
+				ready = poll(&pfd_read, 1, (int)(XDG_MIME_TIMEOUT_MS - elapsed));
+				if (ready < 0 && errno == EINTR)
+					continue;
+				if (ready <= 0) {
+					timed_out = true;
+					break;
+				}
+				n = read(pfd[0], buf + total, sizeof(buf) - 1 - total);
+				if (n < 0 && errno == EINTR)
+					continue;
+				if (n <= 0)
+					break;
 				total += (size_t)n;
+				if (total == sizeof(buf) - 1) {
+					/* An answer this long is no desktop entry name. */
+					timed_out = true;
+					break;
+				}
+			}
+			if (timed_out) {
+				kill(-pid, SIGKILL);
+				kill(pid, SIGKILL);
+				total = 0;
+			}
 			buf[total] = '\0';
-			waitpid(pid, NULL, 0);
+			while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+				;
 		}
 		close(pfd[0]);
 	}
@@ -294,6 +341,20 @@ static const char *query_default_app(const char *mime,
 	(*cache)[*cache_len].app = xstrdup(buf);
 	(*cache_len)++;
 	return (*cache)[*cache_len - 1].app;
+}
+
+/* A JSON number with the fewest digits that read back as the same double. */
+static void print_json_number(double value)
+{
+	char text[40];
+	int precision;
+
+	for (precision = 1; precision <= 17; precision++) {
+		snprintf(text, sizeof(text), "%.*g", precision, value);
+		if (strtod(text, NULL) == value)
+			break;
+	}
+	fputs(text, stdout);
 }
 
 static void print_json_str(const char *s)
@@ -464,7 +525,9 @@ int main(int argc, char **argv)
 		print_json_str(base);
 		fputs(", \"folder\": ", stdout);
 		print_json_str(folder);
-		printf(", \"time\": %.6g, \"app\": ", rows[i].timestamp);
+		fputs(", \"time\": ", stdout);
+		print_json_number(rows[i].timestamp);
+		fputs(", \"app\": ", stdout);
 		print_json_str(app);
 		putchar('}');
 	}

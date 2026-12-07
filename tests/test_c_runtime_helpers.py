@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -97,6 +98,46 @@ class CRuntimeHelpersTests(unittest.TestCase):
             self.assertEqual(rows[0]["folder"], "~/Documents")
             self.assertEqual(rows[1]["name"], "hello world.txt")
             self.assertGreater(rows[0]["time"], rows[1]["time"])
+            # Full precision, as the Python helper printed it.
+            self.assertEqual(rows[0]["time"], 1796558400)
+            self.assertEqual(rows[1]["time"], 1796119200)
+
+    def recent_with_xdg_mime(self, script):
+        """Run the recent list with a stand-in xdg-mime first on PATH."""
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        tdp = Path(td.name)
+        home = tdp / "home"
+        home.mkdir()
+        (home / "a.txt").write_text("a")
+        data = tdp / "share"
+        data.mkdir()
+        (data / "recently-used.xbel").write_text(
+            '<xbel xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">'
+            f'<bookmark href="file://{home}/a.txt" added="2026-12-01T10:00:00.25Z">'
+            '<info><metadata><mime:mime-type type="text/plain"/></metadata></info></bookmark></xbel>')
+        bin_dir = tdp / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "xdg-mime"
+        fake.write_text("#!/bin/sh\n" + script)
+        fake.chmod(0o755)
+        env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(data),
+               "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
+        start = time.monotonic()
+        r = subprocess.run([self.bins["omarchy-launcher-recent-files"]], env=env,
+                           capture_output=True, text=True, check=True, timeout=20)
+        return json.loads(r.stdout), time.monotonic() - start
+
+    def test_launcher_recent_files_names_the_default_app(self):
+        rows, _ = self.recent_with_xdg_mime('[ "$3" = text/plain ] && echo org.example.Editor.desktop\n')
+        self.assertEqual(rows[0]["app"], "org.example.Editor.desktop")
+        self.assertEqual(rows[0]["time"], 1796119200.25)
+
+    def test_launcher_recent_files_gives_up_on_a_hung_xdg_mime(self):
+        # Like the Python helper: 3 s, then no app, and the list still comes.
+        rows, took = self.recent_with_xdg_mime("echo partial; exec sleep 30\n")
+        self.assertEqual(rows[0]["app"], "")
+        self.assertLess(took, 10)
 
     def test_render_labwc_theme_and_buttons(self):
         with tempfile.TemporaryDirectory() as td:
@@ -123,6 +164,16 @@ class CRuntimeHelpersTests(unittest.TestCase):
             self.assertIn("window.active.border.color: #44aa88\n", r.stdout)
             self.assertIn("window.button.hover.bg.color: #44aa8833\n", r.stdout)
             self.assertIn("overview.attention.color: #e0af68\n", r.stdout)
+
+            # A gradient is no colour: the border stays the accent, as the Python renderer had it.
+            shell.write_text('[hyprland]\nactive-border = "rgba(33ccffee) rgba(00ff99ee) 45deg"\n')
+            r = subprocess.run([self.bins["omarchy-render-labwc-theme"], str(colors), str(shell)],
+                               capture_output=True, text=True, check=True)
+            self.assertIn("window.active.border.color: #44aa88\n", r.stdout)
+            shell.write_text('[hyprland]\nactive-border = "#a1b2c3d4"\n')
+            r = subprocess.run([self.bins["omarchy-render-labwc-theme"], str(colors), str(shell)],
+                               capture_output=True, text=True, check=True)
+            self.assertIn("window.active.border.color: #a1b2c3\n", r.stdout)
 
             out_dir = tdp / "labwc"
             out_dir.mkdir()
