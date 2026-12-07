@@ -123,12 +123,15 @@ done
 requested+=(omarchy-a)
 # Download into the target's package cache with bounded, retried attempts that
 # move on to the next mirror, then install from that cache.
-"$project/system/pacman-download" --config "$config" --root "$root" --gpgdir "$gpgdir" -Sy --noconfirm "${requested[@]}"
+package_cache="$root/var/cache/pacman/pkg"
+"$project/system/pacman-download" --config "$config" --root "$root" --gpgdir "$gpgdir" \
+  --cachedir "$package_cache" -Sy --noconfirm "${requested[@]}"
 # One transaction for everything: our Mesa is the `mesa` the other packages
 # depend on, so Arch's never arrives and nothing has to be replaced.
 # Before it runs: each of our packages comes from [orchard] (or, built from the
 # packages checkout, from the build's own repository), and nothing else does.
-planned=$(pacman --config "$config" --root "$root" --gpgdir "$gpgdir" -S --print --print-format '%r/%n' "${requested[@]}")
+planned=$(pacman --config "$config" --root "$root" --gpgdir "$gpgdir" --cachedir "$package_cache" \
+  -S --print --print-format '%r/%n' "${requested[@]}")
 expected=$(for name in "${orchard_packages[@]}"; do
   if [[ " ${local_names[*]:-} " == *" $name "* ]]; then echo "omarchy-a-build/$name"; else echo "orchard/$name"; fi
 done | sort)
@@ -141,14 +144,15 @@ grep -qx 'omarchy-a-build/omarchy-a' <<< "$planned" ||
 # closure to the exact recipe revision and package files reviewed in the lock.
 PYTHONPATH="$project" python3 -m release.orchard_packages \
   --policy "$project/system/orchard-packages.lock.json" --architecture "$architecture" \
-  --packages "$root/var/cache/pacman/pkg"
+  --packages "$package_cache"
 # The offline root has no mounted procfs. Run these two systemd hooks on the
 # finished tree with an explicit root, after every catalog source is installed.
 hooks="$build_pacman/offline-hooks"
 mkdir "$hooks"
 ln -s /dev/null "$hooks/21-systemd-tmpfiles.hook"
 ln -s /dev/null "$hooks/25-systemd-catalog.hook"
-pacman --config "$config" --root "$root" --gpgdir "$gpgdir" --hookdir "$hooks" -S --noconfirm "${requested[@]}"
+pacman --config "$config" --root "$root" --gpgdir "$gpgdir" --cachedir "$package_cache" \
+  --hookdir "$hooks" -S --noconfirm "${requested[@]}"
 systemd-tmpfiles --root="$root" --create --boot --exclude-prefix=/dev --exclude-prefix=/proc \
   --exclude-prefix=/sys --exclude-prefix=/run
 journalctl --root="$root" --update-catalog

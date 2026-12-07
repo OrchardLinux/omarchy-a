@@ -140,7 +140,7 @@ class Installation(unittest.TestCase):
             result = bash(script, LOG=str(log), architecture=architecture, release="1.2.3", PLANNED=' '.join(planned), OWNER=owner,
                           CONSISTENT='1' if consistent else '', OURS=ours, BUILT=' '.join(built), project=str(PROJECT),
                           root=tmp + '/r', build_pacman=tmp)
-            calls = [re.sub(r'^(download )?(--(config|root|gpgdir|hookdir) \S+ )+', r'\1', line.replace(tmp, ''))
+            calls = [re.sub(r'^(download )?(--(config|root|gpgdir|cachedir|hookdir) \S+ )+', r'\1', line.replace(tmp, ''))
                      for line in log.read_text().splitlines()]
             return result.returncode, calls, result.stderr
 
@@ -200,6 +200,12 @@ class Installation(unittest.TestCase):
         self.assertIn('cp "$file" "$build_pacman/omarchy-a-build/"', text)
         self.assertIn('repo-add -q "$build_pacman/omarchy-a-build/omarchy-a-build.db.tar.gz" '
                       '"$build_pacman/omarchy-a-build/"*.pkg.tar.zst', text)
+
+    def test_download_verification_and_install_share_the_target_package_cache(self):
+        text = ASSEMBLE.read_text()
+        self.assertIn('package_cache="$root/var/cache/pacman/pkg"', text)
+        self.assertEqual(text.count('--cachedir "$package_cache"'), 3)
+        self.assertIn('--packages "$package_cache"', text)
 
     def test_the_package_list_is_per_architecture(self):
         for architecture, names in ORCHARD.items():
