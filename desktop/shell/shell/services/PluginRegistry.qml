@@ -804,5 +804,5 @@ QtObject {
     return slash === -1 ? relative : relative.slice(0, slash)
   }
 
-  Component.onCompleted: ensureUserDir()
+  property AfterStartup watcherSetup: AfterStartup { onTriggered: registry.ensureUserDir() }
 }

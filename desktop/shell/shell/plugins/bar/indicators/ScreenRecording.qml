@@ -74,8 +74,8 @@ BarIndicator {
     statusProc.running = true
   }
 
-  onBarChanged: refresh()
-  Component.onCompleted: refresh()
+  onBarChanged: if (Startup.ready) refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   Connections {
     target: root.indicatorHost

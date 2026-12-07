@@ -89,8 +89,8 @@ Item {
             width: parent.width * 1.15
             height: parent.height * 1.15
             visible: tile.modelData.preview !== ""
-            source: tile.modelData.preview ? Util.fileUrl(tile.modelData.preview) : ""
-            sourceSize.width: Math.round(page.cell * 2)
+            source: width > 0 && height > 0 && tile.modelData.preview ? Util.fileUrl(tile.modelData.preview) : ""
+            sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: false
