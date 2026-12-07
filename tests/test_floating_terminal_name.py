@@ -9,7 +9,9 @@ from package_tree import mode, tree
 
 PROJECT = Path(__file__).resolve().parents[1]
 ENTRY = PROJECT / 'desktop/shell/applications/org.omarchy.terminal.desktop'
-LAUNCHER = PROJECT / 'desktop/shell/bin/omarchy-launch-floating-terminal-with-presentation'
+# Upstream's omarchy-launch-floating-terminal-with-presentation (which the package
+# takes as it is) and the menu's own terminal entries start them with this app id.
+MENU = PROJECT / 'desktop/shell/default/omarchy/omarchy-menu.jsonc'
 
 
 def entry():
@@ -23,7 +25,9 @@ class FloatingTerminalName(unittest.TestCase):
     def test_the_entry_has_the_windows_app_id(self):
         # labwc's overview and the dock look a window's name up by the desktop
         # entry whose id is its app id, and show the bare id without one.
-        app_id = re.search(r'--app-id=(\S+)', LAUNCHER.read_text()).group(1)
+        app_ids = set(re.findall(r'--app-id=([\w.-]+)', MENU.read_text()))
+        self.assertEqual(len(app_ids), 1, app_ids)
+        app_id = app_ids.pop()
         self.assertEqual(ENTRY.name, app_id + '.desktop')
         self.assertEqual(entry()['StartupWMClass'], app_id)
 
