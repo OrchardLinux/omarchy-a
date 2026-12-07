@@ -1,0 +1,35 @@
+#!/bin/bash
+# Warm the launcher's and dock's on-disk icon cache without mapping a Qt Quick
+# window: each SVG icon rendered once per pixel size the screens use, so an
+# open decodes a small PNG instead of the SVG.
+#
+# usage: raster-icons SIZES PATH...   (SIZES: pixel sizes, comma-separated)
+# prints: PATH<TAB>PIXELS<TAB>PNG for every size that is ready.
+# Without rsvg-convert nothing is printed and the icons stay SVG.
+sizes=$1
+shift
+command -v rsvg-convert >/dev/null || exit 0
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/omarchy/icon-raster
+mkdir -p "$cache" || exit 0
+IFS=, read -ra pixels <<<"$sizes"
+for source in "$@"; do
+  path=$(realpath -e -- "$source" 2>/dev/null) || continue
+  stamp=$(stat -c %Y -- "$path" 2>/dev/null) || continue
+  key=$(printf %s "$path" | sha256sum)
+  key=${key%% *}
+  for size in "${pixels[@]}"; do
+    [[ $size =~ ^[0-9]+$ ]] || continue
+    target=$cache/$key-$stamp-$size.png
+    if [[ ! -s $target ]]; then
+      tmp=$(mktemp "$cache/.render.XXXXXX") || continue
+      # Publish a complete PNG even if the shell restarts mid-render.
+      if rsvg-convert --keep-aspect-ratio -w "$size" -h "$size" -- "$path" >"$tmp" 2>/dev/null && [[ -s $tmp ]]; then
+        mv -f -- "$tmp" "$target"
+      else
+        rm -f -- "$tmp"
+        continue
+      fi
+    fi
+    printf '%s\t%s\t%s\n' "$source" "$size" "$target"
+  done
+done

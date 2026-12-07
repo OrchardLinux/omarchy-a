@@ -116,6 +116,7 @@ Item {
   property string pendingTooltipText: ""
   property bool tooltipShown: false
   property int tooltipRequest: 0
+  property bool screenRecording: false
   property var activePopout: null
   // Where the open panel's card stands, and in which section of the bar, so
   // a panel taking over in the same section can start its card from there.

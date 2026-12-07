@@ -31,8 +31,8 @@ Item {
   // Over an app it takes the keyboard: the app's text field going off must
   // not put the on-screen keyboard away, which stays, under the control
   // center (omarchy-keyboard hold … release).
+  KeyboardSession { action: "hold"; active: root.mapped }
   onMappedChanged: {
-    run([omarchy("omarchy-keyboard"), mapped ? "hold" : "release"])
     if (!mapped) keyboardForTyping = false
   }
   property real reveal: 0
