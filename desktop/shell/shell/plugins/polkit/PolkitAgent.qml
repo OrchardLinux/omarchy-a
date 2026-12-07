@@ -41,15 +41,19 @@ Item {
   property int shakeOffset: 0
 
   readonly property bool dialogVisible: polkitAgent.isActive || closing
+  // The window takes the on-screen keyboard along when it goes (cancelled,
+  // answered or timed out), whoever brought it up, as a notification reply
+  // does when it is done: nothing is left to type into.
+  onDialogVisibleChanged: if (!dialogVisible) Util.execArgv(["omarchy-keyboard", "hide"])
   // We show one method at a time. Fingerprint owns the dialog while PAM is
   // waiting on the reader (lid open, sensor enrolled); the moment PAM asks for
   // a password — including immediately when the lid is shut and the clamshell
   // gate skips pam_fprintd — we switch to the password field instead.
   readonly property bool fingerprintMode: fingerprintConfigured && !laptopClosed && dialogVisible && !responseRequired && !submitted && !errorFlash
-  readonly property int cardHeight: panel.height > 0 ? Math.min(fieldHeight + contentMargin * 2, panel.height - Style.gapsOut * 2) : fieldHeight + contentMargin * 2
+  readonly property int cardHeight: !panel ? 0 : panel.height > 0 ? Math.min(fieldHeight + contentMargin * 2, panel.height - Style.gapsOut * 2) : fieldHeight + contentMargin * 2
   // Password mode is a wide field; fingerprint mode collapses to a square that
   // just frames the centered sensor icon.
-  readonly property int cardWidth: fingerprintMode ? cardHeight : Math.min(Style.space(312), Math.max(Style.space(260), panel.width - Style.gapsOut * 2))
+  readonly property int cardWidth: !panel ? 0 : fingerprintMode ? cardHeight : Math.min(Style.space(312), Math.max(Style.space(260), panel.width - Style.gapsOut * 2))
 
   function authorizationLabel(message) {
     return message ? PolkitModel.authorizationLabel(message, I18n.t) : I18n.t("polkit.authenticationNeeded")
@@ -72,7 +76,7 @@ Item {
     failed = false
     errorFlash = false
     submitted = false
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
   }
 
   function syncFromFlow() {
@@ -90,10 +94,11 @@ Item {
   }
 
   function beginFlow() {
+    windowLoader.load()
     closeTimer.stop()
     closing = false
     submitted = false
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     refreshLidState()
     syncFromFlow()
     Qt.callLater(refocus)
@@ -113,13 +118,13 @@ Item {
     submitted = true
     errorFlash = false
     flow.submit(passwordInput.text)
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     keyCatcher.forceActiveFocus()
   }
 
   function cancelRequest() {
     var flow = polkitAgent.flow
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     submitted = false
     closing = true
     closeTimer.restart()
@@ -129,7 +134,7 @@ Item {
   function triggerFailureFeedback() {
     submitted = false
     errorFlash = true
-    passwordInput.text = ""
+    if (passwordInput) passwordInput.text = ""
     errorTimer.restart()
     shakeAnimation.restart()
     Qt.callLater(refocus)
@@ -194,7 +199,7 @@ Item {
 
     function onIsResponseRequiredChanged() {
       root.syncFromFlow()
-      if (!polkitAgent.flow || !polkitAgent.flow.isResponseRequired) passwordInput.text = ""
+      if (passwordInput && (!polkitAgent.flow || !polkitAgent.flow.isResponseRequired)) passwordInput.text = ""
       Qt.callLater(root.refocus)
     }
 
@@ -219,8 +224,14 @@ Item {
     }
   }
 
-  PanelWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var keyCatcher: panel ? panel.keyCatcher : null
+  readonly property var passwordInput: panel ? panel.passwordInput : null
+  OnDemandLoader { id: windowLoader; requested: root.dialogVisible; sourceComponent: windowComponent }
+  property Component windowComponent: PanelWindow {
     id: panel
+    property alias keyCatcher: keyCatcher
+    property alias passwordInput: passwordInput
     // Right-to-left languages read this window mirrored.
     Binding { target: panel.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
     Binding { target: panel.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
@@ -238,9 +249,11 @@ Item {
       color: root.scrim
     }
 
+    // A tap beside the card cancels, as Escape does (a tap on the card keeps
+    // the field).
     MouseArea {
       anchors.fill: parent
-      onClicked: root.refocus()
+      onClicked: root.cancelRequest()
     }
 
     BorderSurface {
@@ -363,7 +376,15 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
             enabled: passwordInput.visible
-            onClicked: passwordInput.forceActiveFocus()
+            // A tap on the field asks for the on-screen keyboard, also after the
+            // person put it away, as the shell's other fields do (Ui/FilterInput):
+            // Qt asks only when it thinks the keyboard is hidden and is not told
+            // of a swipe, so hide first; the keyboard policy decides.
+            onClicked: {
+              passwordInput.forceActiveFocus()
+              Qt.inputMethod.hide()
+              Qt.inputMethod.show()
+            }
           }
         }
       }

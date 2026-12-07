@@ -260,10 +260,17 @@ Item {
   property int refsRevision: 0
   property int keySeed: 0
 
+  property bool bannerRequested: false
+  Timer {
+    interval: 1500
+    running: service.bannerRequested && toasts.count === 0
+    onTriggered: service.bannerRequested = false
+  }
   ListModel {
     id: toasts
     onCountChanged: {
-      if (count === 0) service.deckDisplayName = ""
+      if (count > 0) service.bannerRequested = true
+      else service.deckDisplayName = ""
       if (service.keyboardMode) Qt.callLater(function() { service.keepSelection(0) })
     }
   }
@@ -1618,7 +1625,8 @@ Item {
     onExited: function(code) { service.storeReady = code === 0 }
   }
 
-  Component.onCompleted: { storePrepare.running = true; stackModeProc.running = true }
+  Component.onCompleted: storePrepare.running = true // quiet.json supplies the lock's Focus icon.
+  AfterStartup { onTriggered: stackModeProc.running = true }
   // A reload or a clean exit inside the save delay still writes.
   Component.onDestruction: flushStore()
 
@@ -1793,12 +1801,14 @@ Item {
   // ------------------------------------------------------------- surface
   //
   // One fixed-size layer per output, so the compositor never scales a stale
-  // buffer; the mask makes everything outside the deck click-through. It stays
-  // mapped while idle (remapping re-evaluates focus and drags a scrolling
-  // layout's viewport), except where it steps aside for a fullscreen window.
+  // buffer; the mask makes everything outside the deck click-through. It is
+  // mapped only while a banner shows: an empty full-screen layer still costs
+  // the compositor a blended pass on every frame of the windows under it. The
+  // surfaces stay across a burst; once the last toast has left, they and
+  // their buffers are given back.
   Variants {
     id: surfaceVariants
-    model: Quickshell.screens
+    model: service.bannerRequested ? Quickshell.screens : []
 
     PanelWindow {
       id: surface
@@ -1810,7 +1820,7 @@ Item {
       readonly property bool hasSomethingToShow: showingNotifications && toasts.count > 0
       // Under the open notification center no banner shows: it is listed there.
       readonly property bool centerOpen: !!service.shell && !!service.shell.notificationCenter && service.shell.notificationCenter.mapped
-      visible: (!stepAside || hasSomethingToShow) && !centerOpen
+      visible: hasSomethingToShow && !centerOpen
       color: "transparent"
 
       WlrLayershell.namespace: "omarchy-notifications"

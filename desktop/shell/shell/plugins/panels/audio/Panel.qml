@@ -16,8 +16,8 @@ Panel {
 
   readonly property var sink: Pipewire.defaultAudioSink
   readonly property var source: Pipewire.defaultAudioSource
-  readonly property var nodes: Pipewire.nodes ? Pipewire.nodes.values : []
-  readonly property var mprisPlayers: Mpris.players ? Mpris.players.values : []
+  readonly property var nodes: (Startup.ready || opened) && Pipewire.nodes ? Pipewire.nodes.values : []
+  readonly property var mprisPlayers: opened && Mpris.players ? Mpris.players.values : []
   readonly property var mediaService: bar?.shell?.firstPartyServiceFor("omarchy.media")
   readonly property var activeMediaPlayer: mediaService ? mediaService.activePlayer : null
 
@@ -157,11 +157,11 @@ Panel {
   // Re-resolve whenever the selected output changes, and when nodes or links
   // come and go: a tuning being applied or removed underneath us, or a DSP sink
   // rerouted to another output, shows up as exactly that.
-  onSinkChanged: resolveVolumeSink()
-  onNodesChanged: volumeSinkResolveTimer.restart()
+  onSinkChanged: if (Startup.ready || opened) resolveVolumeSink()
+  onNodesChanged: if (Startup.ready || opened) volumeSinkResolveTimer.restart()
 
   Connections {
-    target: Pipewire.linkGroups
+    target: Startup.ready || root.opened ? Pipewire.linkGroups : null
     function onValuesChanged() { volumeSinkResolveTimer.restart() }
   }
 
@@ -179,6 +179,7 @@ Panel {
       volumeSinkName = String(sink.name)
       return
     }
+    if (!ShellFacts.hasReader("omarchy-audio-output-sink")) return
     if (volumeSinkProc.running) {
       volumeSinkStale = true
       return
@@ -369,6 +370,7 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
+      resolveVolumeSink()
       refreshDisplayAudioModels()
       focusSection = "output"
       selectedIndex = -1  // first keyboard cursor reveal starts on the output slider
@@ -705,7 +707,7 @@ Panel {
 
   Timer {
     interval: 5000
-    running: root.opened
+    running: root.opened && ShellFacts.hasReader("omarchy-audio-sink-availability")
     repeat: true
     triggeredOnStart: true
     onTriggered: {
@@ -724,7 +726,11 @@ Panel {
     onTriggered: root.resolveVolumeSink()
   }
 
-  Component.onCompleted: root.resolveVolumeSink()
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.resolveVolumeSink() }
+  }
+  AfterStartup { onTriggered: root.resolveVolumeSink() }
 
   Timer {
     id: audioModelRefreshTimer
@@ -756,7 +762,7 @@ Panel {
   // The content, for a host that shows it as a page (the control center).
   readonly property Component pageContent: panel.content
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root

@@ -7,4 +7,4 @@ export LC_ALL=${LC_ALL:-C.UTF-8}
 # on-screen keyboard over the details as the terminal's text input comes on.
 omarchy-keyboard quiet 2>/dev/null || true
 exec foot --app-id=org.omarchy.about -W 89x34 -e bash -lc \
-  'fastfetch --config "$HOME/.config/fastfetch/config.jsonc"; exec bash -i'
+  'if command -v fastfetch >/dev/null; then fastfetch --config "$HOME/.config/fastfetch/config.jsonc"; else omarchy-version; uname -srm; free -h; fi; exec bash -i'

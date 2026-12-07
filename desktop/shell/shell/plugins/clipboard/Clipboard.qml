@@ -35,8 +35,8 @@ Item {
   property int contentMargin: Style.spacing.panelPadding
   property int headerHeight: Math.max(Style.space(34), Style.font.title + Style.spacing.controlPaddingY * 2)
   property int contentSpacing: Style.spacing.md
-  property int cardWidth: Math.min(Style.space(875), panel.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(Style.space(600), panel.height - Style.gapsOut * 2)
+  property int cardWidth: !panel ? 0 : Math.min(Style.space(875), panel.width - Style.gapsOut * 2)
+  property int cardHeight: !panel ? 0 : Math.min(Style.space(600), panel.height - Style.gapsOut * 2)
   property int rowHeight: Math.max(Style.space(50), Style.font.body + Style.font.caption + Style.spacing.rowPaddingX * 2)
   property int historyLimit: 500
 
@@ -246,7 +246,7 @@ Item {
     Quickshell.execDetached([root.omarchyPath + "/bin/omarchy-clipboard-open", "--history-index", String(row.historyIndex)])
   }
 
-  Component.onCompleted: initProc.running = true
+  Component.onCompleted: Qt.callLater(function() { initProc.running = true })
 
   ListModel { id: displayModel }
 
@@ -319,9 +319,19 @@ Item {
     }
   }
 
-  OverlayWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var card: panel ? panel.card : null
+  readonly property var resultList: panel ? panel.resultList : null
+  readonly property var keyCatcher: panel ? panel.keyCatcher : null
+  readonly property var clearConfirm: panel ? panel.clearConfirm : null
+  OnDemandLoader { id: windowLoader; requested: root.opened; sourceComponent: windowComponent }
+  property Component windowComponent: OverlayWindow {
     id: panel
-    shown: root.opened
+    property alias card: card
+    property alias resultList: resultList
+    property alias keyCatcher: keyCatcher
+    property alias clearConfirm: clearConfirm
+    shown: !!windowLoader.item && root.opened
     WlrLayershell.namespace: "omarchy-clipboard"
 
     Rectangle {

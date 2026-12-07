@@ -537,7 +537,9 @@ function guardPackageSnapshot() {
 }
 
 function guardHelpers() {
-  return 'declare -A __omarchy_pkgs=()\n'
+  return 'omarchy-toggle-enabled() { [[ $# == 1 && $1 =~ ^[a-z0-9-]+$ && -e $HOME/.local/state/omarchy/toggles/$1 ]]; }\n'
+    + 'omarchy-hyprland-toggle-enabled() { [[ -f $HOME/.local/state/omarchy/toggles/hypr/$1.lua ]]; }\n'
+    + 'declare -A __omarchy_pkgs=()\n'
     + guardPackageSnapshot()
     + 'for __omarchy_pkg in "${__omarchy_pkg_names[@]}"; do __omarchy_pkgs[$__omarchy_pkg]=1; done\n'
     + '__omarchy_pkg_has() { [[ -n ${__omarchy_pkgs[$1]-} ]] && return 0; '
@@ -620,14 +622,31 @@ var GUARD_GROUPS = 8
 // has left its remaining rows unanswered, and the menu keeps the last full
 // set only when the batch fails. So each group is waited for by pid, and the
 // batch's status is nonzero if any of them was.
-function guardScript(items) {
+// Only fold the simple predicates used by the shipped menu. A custom shell
+// expression can depend on stdout or compose commands and must run as written.
+function cachedGuard(expr, hardware) {
+  var match = /^(! )?(omarchy-hw-[a-z0-9-]+)(?= && |$)/.exec(expr)
+  if (match && !/[|;\n]/.test(expr) && hardware && typeof hardware[match[2]] === "boolean") {
+    var ok = hardware[match[2]] !== !!match[1]
+    if (!ok) return "false"
+    return expr.slice(match[0].length + 4) || "true"
+  }
+  return expr
+}
+
+function guardScript(items, hardware, hypr, incompatible) {
   var lines = []
   var ids = Object.keys(items || {})
 
   for (var i = 0; i < ids.length; i++) {
     var entry = items[ids[i]]
     if (!entry) continue
-    if (entry.when) lines.push(guardLine(ids[i], "w", entry.when))
+    var when = cachedGuard(entry.when || "", hardware)
+    // Skip Hyprland-only commands and their state readers outside that session.
+    if (hypr === false && (/\b(?:hyprctl|omarchy-hyprland-[\w-]+)/.test([entry.action, entry.when, entry.checked].join(" "))
+        || (incompatible && incompatible[String(entry.action || "").split(" ")[0]]))) when = "false"
+    if (when) lines.push(guardLine(ids[i], "w", when))
+    if (when === "false") continue
     if (entry.checked) lines.push(guardLine(ids[i], "c", entry.checked))
     if (entry.disabled) lines.push(guardLine(ids[i], "d", entry.disabled))
   }

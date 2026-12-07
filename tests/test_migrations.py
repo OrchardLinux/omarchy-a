@@ -154,12 +154,18 @@ class UpdateRestart(unittest.TestCase):
         self.assertLess(update.index('omarchy-update-system-pkgs'), update.index('omarchy-migrate'))
         self.assertIn('-Syu', (BIN / 'omarchy-update-system-pkgs').read_text())
         self.assertIn('exec omarchy-update "$@"', (BIN / 'omarchy').read_text())
-        # The menu's Update > Omarchy runs it through upstream's terminal launcher, which is here.
+        # AUR packages are updated after the migrations, with upstream's command, as upstream's update does.
+        self.assertLess(update.index('  omarchy-migrate\n'), update.index('  omarchy-update-aur-pkgs\n'))
+        # The menu's Update > Omarchy runs it through upstream's terminal launcher, which is upstream's
+        # own now that gum is installed: no copy of ours replaces it.
         menu = (PROJECT / 'desktop/shell/default/omarchy/omarchy-menu.jsonc').read_text()
         self.assertIn('"action":"omarchy-launch-floating-terminal-with-presentation omarchy-update"', menu)
-        launcher = (BIN / 'omarchy-launch-floating-terminal-with-presentation').read_text()
-        self.assertIn('foot', launcher)
-        for name in ('omarchy-launch-floating-terminal-with-presentation', 'omarchy-update', 'omarchy-update-lock', 'omarchy-update-pacman', 'omarchy-update-confirm',
+        self.assertFalse((BIN / 'omarchy-launch-floating-terminal-with-presentation').exists())
+        # The confirmation is upstream's gum prompt, pointing at Omarchy A's changelog.
+        confirm = (BIN / 'omarchy-update-confirm').read_text()
+        self.assertIn('gum confirm', confirm)
+        self.assertIn('OrchardLinux/omarchy-a/blob/main/CHANGELOG.md', confirm)
+        for name in ('omarchy-update', 'omarchy-update-lock', 'omarchy-update-pacman', 'omarchy-update-confirm',
                      'omarchy-update-system-pkgs', 'omarchy-update-restart', 'omarchy-migrate',
                      'omarchy-refresh-config', 'omarchy-dev-add-migration'):
             self.assertTrue(os.access(BIN / name, os.X_OK), name)

@@ -3,7 +3,6 @@ import Quickshell
 import Quickshell.Services.Pipewire
 import qs.Commons
 import qs.Commons as Commons
-import "../panels/network" as Network
 import "../panels/bluetooth" as BluetoothStatus
 import "../panels/power" as Power
 
@@ -22,14 +21,19 @@ Row {
   property int glyphSize: Style.font.body
   property int textSize: Style.font.bodySmall
   property bool interactive: false
+  // The width the cluster may take; 0 for no limit. In less, the battery
+  // drops its percentage first, then the least important icons go, in this
+  // order, until it fits. The battery glyph always stays.
+  property real maxWidth: 0
+  readonly property var dropOrder: ["focus", "stayAwake", "rotation", "microphone", "bluetooth", "network"]
   signal activated(string module)
 
   spacing: Style.space(10)
 
-  Network.Status { id: network }
+  readonly property var network: SessionStatus.network
   BluetoothStatus.Status { id: bluetooth }
   Power.Status { id: battery }
-  RotationLock { id: rotation }
+  readonly property var rotation: SessionStatus.rotation
 
   readonly property var source: Pipewire.defaultAudioSource
   PwObjectTracker { objects: root.source ? [root.source] : [] }
@@ -49,12 +53,44 @@ Row {
       label: battery.displayedPercentage === null ? "" : Commons.I18n.formatNumber(battery.displayedPercentage) + "%" }
   ]
 
+  // What fits in maxWidth: whether the percentage shows, and the modules left out.
+  readonly property var plan: {
+    var rows = []
+    for (var i = 0; i < entries.count; i++) {
+      var row = entries.itemAt(i)
+      if (row && row.available) rows.push(row)
+    }
+    var labels = true
+    var dropped = []
+    function total() {
+      var sum = 0
+      var count = 0
+      rows.forEach(function(row) {
+        if (dropped.indexOf(row.modelData.module) !== -1) return
+        sum += labels ? row.fullWidth : row.iconWidth
+        count++
+      })
+      return sum + Math.max(0, count - 1) * root.spacing
+    }
+    if (root.maxWidth > 0) {
+      if (total() > root.maxWidth) labels = false
+      for (var d = 0; d < root.dropOrder.length && total() > root.maxWidth; d++) {
+        if (rows.some(function(row) { return row.modelData.module === root.dropOrder[d] })) dropped.push(root.dropOrder[d])
+      }
+    }
+    return { labels: labels, dropped: dropped }
+  }
+
   Repeater {
+    id: entries
     model: root.items
     Item {
       id: entry
       required property var modelData
-      visible: modelData.shown && modelData.glyph !== ""
+      readonly property bool available: modelData.shown && modelData.glyph !== ""
+      readonly property real iconWidth: glyph.implicitWidth
+      readonly property real fullWidth: iconWidth + (label.text !== "" ? label.implicitWidth + entryRow.spacing : 0)
+      visible: available && root.plan.dropped.indexOf(modelData.module) === -1
       height: Math.max(glyph.implicitHeight, label.implicitHeight)
       width: entryRow.implicitWidth
       Row {
@@ -64,7 +100,7 @@ Row {
         Text {
           id: label
           anchors.verticalCenter: parent.verticalCenter
-          visible: text !== ""
+          visible: text !== "" && root.plan.labels
           textFormat: Text.PlainText
           text: entry.modelData.label || ""
           color: root.color

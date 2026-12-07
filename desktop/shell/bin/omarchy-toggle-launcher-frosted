@@ -2,7 +2,7 @@
 
 # omarchy:summary=Show the launcher on the frosted wallpaper, or on the theme's plain background
 # Opaque by default. Turned on, the launcher-frosted flag says so; the
-# launcher reads it each time it opens.
+# shell watches it for changes.
 set -euo pipefail
 [[ $# == 0 ]] || { echo 'Usage: omarchy-toggle-launcher-frosted' >&2; exit 2; }
 toggles=$HOME/.local/state/omarchy/toggles

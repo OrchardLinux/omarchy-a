@@ -152,7 +152,12 @@ jobs:
         run: bash ci/dependencies --tools-only
         env:
           ORCHARD_REF: main
+      # powerd talks to logind through sd-bus; its tests build it with
+      # libsystemd as the package does and run it against a private bus.
+      - run: pkg-config --exists libsystemd || { sudo apt-get update && sudo apt-get install -y libsystemd-dev; }
       - run: .venv/bin/python -m unittest discover -s tests -v
+        env:
+          OMARCHY_TEST_REQUIRE_SD_BUS: '1'
   supported-devices:
     # The README's chips and devices (between its supported markers) follow
     # orchard main's compatibility table. Checked for every nightly and

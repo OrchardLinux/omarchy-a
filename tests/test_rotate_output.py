@@ -1,7 +1,7 @@
-"""desktop/configuration/rotate-output: iio-sensor-proxy orientations to output transforms."""
+"""desktop/configuration/rotate-output.c: iio-sensor-proxy orientations to output transforms."""
+import atexit
+import functools
 import os
-import sys
-import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,7 +9,24 @@ import tempfile
 import threading
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'desktop/configuration/rotate-output'
+SOURCE = Path(__file__).resolve().parents[1] / 'desktop/configuration/rotate-output.c'
+
+
+@functools.lru_cache(maxsize=1)
+def compiled_binary():
+    tmp = Path(tempfile.mkdtemp(prefix='omarchy-rotate-output-test-'))
+    atexit.register(shutil.rmtree, tmp, True)
+    binary = tmp / 'arch-ipad-rotate-output'
+    cc = os.environ.get('CC', 'cc')
+    subprocess.run(
+        [cc, '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE), '-lm', '-o', str(binary)],
+        check=True,
+    )
+    return binary
+
+
+def setUpModule():
+    compiled_binary()
 
 RANDR = '''#!/bin/sh
 if [ "$#" -eq 0 ]; then
@@ -55,7 +72,7 @@ class RotateOutput(unittest.TestCase):
                    'XDG_CONFIG_HOME': str(config), 'RANDR_LOG': str(log), 'ROTATE_SETTLE': '0.1',
                    'ROTATE_COOLDOWN': '0',
                    **(extra_env or {})}
-            subprocess.run([sys.executable, str(SCRIPT)], env=env, check=True, timeout=timeout)
+            subprocess.run([str(compiled_binary())], env=env, check=True, timeout=timeout)
             return log.read_text().splitlines() if log.exists() else []
 
     def test_held_orientations_become_transforms_of_the_panel(self):
@@ -152,16 +169,100 @@ class RotateOutput(unittest.TestCase):
         self.assertEqual(lines, ['--output Unknown-1 --transform 90'])
 
 
+class TestHarness:
+    def __init__(self):
+        self._proc = subprocess.Popen(
+            [str(compiled_binary()), '--test'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+
+    def ask(self, cmd):
+        self._proc.stdin.write(cmd + '\n')
+        self._proc.stdin.flush()
+        reply = self._proc.stdout.readline()
+        if not reply:
+            raise AssertionError('rotate-output --test exited unexpectedly')
+        reply = reply.rstrip('\n')
+        if reply == 'NONE':
+            return None
+        if reply.startswith('VAL '):
+            return reply[4:]
+        if reply == 'OK':
+            return True
+        raise AssertionError(f'Unexpected reply: {reply!r}')
+
+    def close(self):
+        if self._proc.stdin and not self._proc.stdin.closed:
+            self._proc.stdin.close()
+        if self._proc.stdout and not self._proc.stdout.closed:
+            self._proc.stdout.close()
+        self._proc.wait(timeout=5)
+
+
+class COrientation:
+    def __init__(self, harness, settle=0.4, cooldown=0.75, hold=0.6, lag=1.2):
+        self._h = harness
+        self._h.ask(f'orient_init {settle} {cooldown} {hold} {lag}')
+
+    def observe(self, value, now):
+        self._h.ask(f'observe {value} {now}')
+
+    def committed(self, value, now):
+        self._h.ask(f'committed {value} {now}')
+
+    def ready(self, now, locked=False, turning=False, facing=None):
+        return self._h.ask(
+            f'ready {now} {1 if locked else 0} {1 if turning else 0} {facing or "none"}'
+        )
+
+
+class CTurning:
+    def __init__(self, harness):
+        self._h = harness
+        self._h.ask('turning_reset')
+        self.read = None
+
+    @property
+    def matrix(self):
+        raise NotImplementedError
+
+    @matrix.setter
+    def matrix(self, rows):
+        flat = [v for row in rows for v in row]
+        self._h.ask('turning_matrix ' + ' '.join(str(v) for v in flat))
+
+    def sample(self, now):
+        x, y, z = self.read()
+        self._h.ask(f'turning_sample {now} {x} {y} {z}')
+
+    def judged(self, applied):
+        self._h.ask(f'turning_judged {applied}')
+
+    def trusted_facing(self):
+        return self._h.ask('turning_facing')
+
+    def turning(self):
+        return self._h.ask('turning_is') == '1'
+
+
 class RotationPolicy(unittest.TestCase):
+    def setUp(self):
+        self.harness = TestHarness()
+
+    def tearDown(self):
+        self.harness.close()
+
     def test_monitor_sensor_tilt_suffix_is_not_part_of_orientation(self):
-        parse = runpy.run_path(str(SCRIPT))['orientation']
+        parse = lambda line: self.harness.ask('parse ' + line)
         self.assertEqual(parse('=== Has accelerometer (orientation: normal, tilt: face-up)'), 'normal')
         self.assertEqual(parse('Accelerometer orientation changed: left-up, tilt: upright'), 'left-up')
         self.assertEqual(parse('Accelerometer orientation changed: undefined'), 'undefined')
         self.assertIsNone(parse('Accelerometer tilt changed: face-up'))
 
-    def policy(self):
-        return runpy.run_path(str(SCRIPT))['Orientation']()
+    def policy(self, **kwargs):
+        return COrientation(self.harness, **kwargs)
 
     def test_repeated_messages_do_not_restart_stability_window(self):
         p = self.policy()
@@ -187,8 +288,7 @@ class RotationPolicy(unittest.TestCase):
         self.assertEqual(p.ready(6, locked=False), 'right-up')
 
     def test_still_turning_holds_a_settled_reading_for_a_bounded_time(self):
-        module = type("M", (), runpy.run_path(str(SCRIPT)))
-        state = module.Orientation(settle=0.4, cooldown=0, hold=0.6)
+        state = self.policy(settle=0.4, cooldown=0, hold=0.6)
         state.observe('left-up', 0.0)
         self.assertEqual(state.ready(0.45, turning=False), 'left-up')
         self.assertIsNone(state.ready(0.45, turning=True))
@@ -201,8 +301,7 @@ class RotationPolicy(unittest.TestCase):
     def test_report_lagging_behind_gravity_is_waited_for(self):
         # J71b, 2026-11-10: half turn over the side, gravity at the final
         # orientation at 0.3 s, the proxy still said right-up until 0.9 s later.
-        module = type("M", (), runpy.run_path(str(SCRIPT)))
-        state = module.Orientation(settle=0.4, cooldown=0, hold=0.6, lag=1.2)
+        state = self.policy(settle=0.4, cooldown=0, hold=0.6, lag=1.2)
         state.observe('right-up', 0.0)
         self.assertIsNone(state.ready(0.5, facing='normal'))
         self.assertEqual(state.ready(0.5, facing='right-up'), 'right-up')
@@ -212,8 +311,7 @@ class RotationPolicy(unittest.TestCase):
         self.assertEqual(state.ready(1.65, facing='normal'), 'normal')
 
     def test_facing_follows_the_mount_matrix_and_gives_up_when_never_agreeing(self):
-        module = type("M", (), runpy.run_path(str(SCRIPT)))
-        motion = module.Turning('/nonexistent')
+        motion = CTurning(self.harness)
         motion.matrix = [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]  # J71b
         for raw, name in (((2000, 65000, 3000), 'normal'), ((1000, -66000, 600), 'bottom-up'),
                           ((57000, -2000, 9000), 'right-up'), ((-60000, 900, 9000), 'left-up')):
@@ -225,19 +323,18 @@ class RotationPolicy(unittest.TestCase):
         self.assertIsNone(motion.trusted_facing())
 
     def test_turning_is_read_from_the_gravity_angle(self):
-        module = type("M", (), runpy.run_path(str(SCRIPT)))
-        motion = module.Turning('/nonexistent')
+        motion = CTurning(self.harness)
         readings = iter([(65000, 0, 3000), (60000, 25000, 3000), (46000, 46000, 3000)])
         motion.read = lambda: next(readings)
         for now in (0.0, 0.1, 0.2):
             motion.sample(now)
         self.assertTrue(motion.turning())
-        still = module.Turning('/nonexistent')
+        still = CTurning(self.harness)
         still.read = lambda: (65000, 200, 3000)
         for now in (0.0, 0.1, 0.2):
             still.sample(now)
         self.assertFalse(still.turning())
-        flat = module.Turning('/nonexistent')
+        flat = CTurning(self.harness)
         flat.read = lambda: (5000, 1300, 65900)
         for now in (0.0, 0.1, 0.2):
             flat.sample(now)
