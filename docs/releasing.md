@@ -3,7 +3,8 @@
 Build and validate a coherent local release using [BUILD.md](../BUILD.md). Its
 root and orchard's files must come from that build. The arm64 and the 32-bit
 (armv7h) release are two releases of the same shape, each its root as a block
-image; the 32-bit one is not published by the workflow below yet.
+image. Each architecture is built into its own release directory. Publication
+can stage both directories under one tag and one index.
 
 ## Releases
 
@@ -48,21 +49,44 @@ Public release/manual builds attest all final assets, including `SHA256SUMS`, an
 
 ## Prepare hosted assets
 
-From `omarchy-a/`:
+Build each root through orchard with the same version. Since a distribution
+build writes `out/releases/VERSION`, preserve the first directory before
+building the other architecture:
 
 ```sh
+version=0.1.0-orchard.3
+orchard build --version "$version" --platform all
+mv "out/releases/$version" "out/releases/$version-aarch64"
+orchard build --version "$version" --platform apple-armv7
+```
+
+The second build stays at its normal path, so `out/releases/latest.json`
+continues to name an existing local release. It names the ARMv7 build after
+these commands.
+
+Then stage both roots from `omarchy-a/`:
+
+```sh
+version=0.1.0-orchard.3
 python3 -m release.publish \
-  --release-dir out/releases/0.1.0-orchard.3 \
-  --tag v0.1.0-orchard.3 \
-  --output out/publication/v0.1.0-orchard.3
+  --release-dir "out/releases/$version-aarch64" \
+  --release-dir "out/releases/$version" \
+  --tag "v$version" \
+  --output "out/publication/v$version"
 ```
 
 Use the intended immutable GitHub release tag. The tool:
 
-1. Verifies the local index, manifests, and artifact receipts.
+1. Verifies each local index, manifest, and artifact receipt.
 2. Rewrites manifest artifact references as versioned GitHub HTTPS URLs.
-3. Recomputes each manifest's size/hash in the hosted index.
+3. Recomputes each manifest's size and hash in the hosted index.
 4. Stages the images and metadata in a new output directory, leaving local metadata unchanged.
+
+The combined index keeps the AArch64 manifest under `[release]` and places the
+32-bit manifest under `[releases.armv7]`. Files whose names collide get an
+architecture suffix, including `release-armv7.toml`,
+`root-armv7.blocks.zst`, and `root-armv7.map.json`. A single
+`--release-dir` remains valid for an architecture-specific publication.
 
 Image files are hardlinked when possible, copied otherwise. Treat the staged files and original release as immutable. This prepares assets; it neither uploads nor qualifies a build on hardware.
 
