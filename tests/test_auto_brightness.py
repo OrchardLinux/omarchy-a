@@ -1,106 +1,224 @@
-"""Ported ALS policy and power-daemon cooperation, with no hardware access."""
-import importlib.machinery
-import importlib.util
+"""Ported ALS policy and power-daemon cooperation, tested against the C99 binary."""
+import atexit
+import functools
 import math
 import os
 from pathlib import Path
+import shutil
+import socket
+import subprocess
 import tempfile
+import threading
 import unittest
-from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
-loader = importlib.machinery.SourceFileLoader('auto_brightness', str(PROJECT/'desktop/configuration/auto-brightness'))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-a = importlib.util.module_from_spec(spec); loader.exec_module(a)
+SOURCE = PROJECT / 'desktop/configuration/auto-brightness.c'
+
+
+@functools.lru_cache(maxsize=1)
+def compiled_binary():
+    tmp = Path(tempfile.mkdtemp(prefix='omarchy-auto-brightness-test-'))
+    atexit.register(shutil.rmtree, tmp, True)
+    binary = tmp / 'arch-ipad-auto-brightness'
+    cc = os.environ.get('CC', 'cc')
+    subprocess.run(
+        [cc, '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE), '-lm', '-o', str(binary)],
+        check=True,
+    )
+    return binary
+
+
+def setUpModule():
+    compiled_binary()
+
+
+class MockPowerd:
+    """Minimal Unix-socket powerd stand-in recording requests and replying."""
+
+    def __init__(self, path, reply='lit'):
+        self.path = str(path)
+        self.reply = reply
+        self.requests = []
+        self._stop = False
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(self.path)
+        self._sock.listen(5)
+        self._sock.settimeout(0.05)
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stop:
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                data = conn.recv(256).decode().strip()
+                self.requests.append(data)
+                if self.reply:
+                    conn.sendall((self.reply + '\n').encode())
+
+    def close(self):
+        self._stop = True
+        self._sock.close()
+        self._thread.join(timeout=2)
+
 
 class AutoBrightness(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name); self.panel = self.root/'backlight/panel'; self.panel.mkdir(parents=True)
-        (self.panel/'max_brightness').write_text('1000\n'); self.set_raw(500)
-        self.env = patch.dict(os.environ, {'XDG_CONFIG_HOME':str(self.root/'config'),
-            'XDG_STATE_HOME':str(self.root/'state'), 'XDG_RUNTIME_DIR':str(self.root),
-            'IPAD_ALS_BACKLIGHT_ROOT':str(self.root/'backlight')})
-        self.env.start(); self.addCleanup(self.env.stop)
-        self.conf = a.load_conf()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.panel = self.root / 'backlight/panel'
+        self.panel.mkdir(parents=True)
+        (self.panel / 'max_brightness').write_text('1000\n')
+        self.set_raw(500)
+        self.sock_path = self.root / 'powerd.sock'
+        self.env = {
+            **os.environ,
+            'XDG_CONFIG_HOME': str(self.root / 'config'),
+            'XDG_STATE_HOME': str(self.root / 'state'),
+            'XDG_RUNTIME_DIR': str(self.root),
+            'IPAD_ALS_BACKLIGHT_ROOT': str(self.root / 'backlight'),
+            'IPAD_ALS_POWER_SOCKET': str(self.sock_path),
+        }
 
-    def set_raw(self, value): (self.panel/'brightness').write_text(str(value)+'\n')
+    def set_raw(self, value):
+        (self.panel / 'brightness').write_text(str(value) + '\n')
+
+    def run_cli(self, *args):
+        return subprocess.run(
+            [str(compiled_binary()), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+
+    def run_harness(self, *commands):
+        res = subprocess.run(
+            [str(compiled_binary()), '--test'],
+            input='\n'.join(commands) + '\n',
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        return res.stdout.splitlines()
 
     def test_default_off_and_persisted_switch(self):
-        self.assertFalse(a.is_enabled(self.conf))
-        a.set_state('auto_brightness','on'); self.assertTrue(a.is_enabled(self.conf))
-        a.set_state('auto_brightness','off'); self.assertFalse(a.is_enabled(self.conf))
+        self.assertEqual(self.run_cli('enabled').returncode, 1)
+        self.assertEqual(self.run_cli('on').returncode, 0)
+        self.assertEqual(self.run_cli('enabled').returncode, 0)
+        self.assertEqual(self.run_cli('off').returncode, 0)
+        self.assertEqual(self.run_cli('enabled').returncode, 1)
 
     def test_curve_and_median_ignore_one_spike(self):
-        points = a.parse_curve(a.DEFAULT_CURVE)
-        self.assertEqual(a.curve_pct(points, 80), 58)
-        self.assertEqual(a.curve_pct(points, 100000), 100)
-        smooth = a.Smoother(0)
-        for i, lux in enumerate((20,20,20,20000,20)): smooth.feed(lux,float(i))
-        self.assertAlmostEqual(smooth.lux,20)
+        out = self.run_harness(
+            'curve_pct 80',
+            'curve_pct 100000',
+            'smoother_init 0 0 0',
+            'smoother_feed 20 0',
+            'smoother_feed 20 1',
+            'smoother_feed 20 2',
+            'smoother_feed 20000 3',
+            'smoother_feed 20 4',
+        )
+        self.assertAlmostEqual(float(out[0].split()[1]), 58.0)
+        self.assertAlmostEqual(float(out[1].split()[1]), 100.0)
+        self.assertAlmostEqual(float(out[-1].split()[1]), 20.0)
 
     def test_brightening_is_fast_and_darkening_slow(self):
         # Hands-on test 2026-11-08: a flashlight took seconds to register, then moved in steps.
-        up=a.Smoother(3.0,tau_up=0.4); down=a.Smoother(3.0,tau_up=0.4)
-        for t in (0.0,0.25,0.5): up.feed(20,t); down.feed(2000,t)
-        for t in (0.75,1.0,1.25,1.5): up.feed(2000,t); down.feed(20,t)
-        self.assertGreater(up.lux,800)     # most of the way within ~1 s of a flashlight
-        self.assertGreater(down.lux,300)   # a shadow does not dim at once
-        policy=a.Policy(self.conf); policy.ref_level=0.0; policy.last_move=10.0
-        class S: level=math.log1p(1000); lux=1000
-        self.assertIsNotNone(policy.decide(S,10.3,30.0))   # brighter: 0.25 s spacing
-        policy.last_move=10.0
-        class D: level=math.log1p(0.5); lux=0.5
-        policy.ref_level=math.log1p(1000)
-        self.assertIsNone(policy.decide(D,10.3,90.0))      # darker: keeps the 2 s spacing
+        up_out = self.run_harness(
+            'smoother_init 3.0 1 0.4',
+            *[f'smoother_feed 20 {t}' for t in (0.0, 0.25, 0.5)],
+            *[f'smoother_feed 2000 {t}' for t in (0.75, 1.0, 1.25, 1.5)],
+        )
+        down_out = self.run_harness(
+            'smoother_init 3.0 1 0.4',
+            *[f'smoother_feed 2000 {t}' for t in (0.0, 0.25, 0.5)],
+            *[f'smoother_feed 20 {t}' for t in (0.75, 1.0, 1.25, 1.5)],
+        )
+        self.assertGreater(float(up_out[-1].split()[1]), 800)    # most of the way within ~1 s of a flashlight
+        self.assertGreater(float(down_out[-1].split()[1]), 300)  # a shadow does not dim at once
+
+        pol_out = self.run_harness(
+            'policy_reset',
+            'policy_state 0.0 10.0',
+            'policy_decide 1000 10.3 30.0',
+            f'policy_state {math.log1p(1000):.9f} 10.0',
+            'policy_decide 0.5 10.3 90.0',
+        )
+        self.assertTrue(pol_out[2].startswith('VAL '))  # brighter: 0.25 s spacing
+        self.assertEqual(pol_out[4], 'NONE')            # darker: keeps the 2 s spacing
 
     def test_powerd_missing_or_dark_is_a_hold(self):
-        for reply in ('','dark'):
-            with patch.object(a,'power_request',return_value=reply): self.assertEqual(a.holds(),['powerd'])
-        with patch.object(a,'power_request',return_value='lit'): self.assertEqual(a.holds(),[])
+        # Missing socket -> hold
+        self.assertEqual(self.run_harness('holds'), ['VAL powerd'])
+        # Dark reply -> hold
+        dark = MockPowerd(self.sock_path, reply='dark')
+        try:
+            self.assertEqual(self.run_harness('holds'), ['VAL powerd'])
+        finally:
+            dark.close()
+            self.sock_path.unlink(missing_ok=True)
+        # Lit reply -> no hold
+        lit = MockPowerd(self.sock_path, reply='lit')
+        try:
+            self.assertEqual(self.run_harness('holds'), ['VAL '])
+        finally:
+            lit.close()
 
     def test_automatic_write_is_compare_and_set_through_powerd(self):
-        panel=a.Backlight('panel')
-        with patch.object(a,'power_request',return_value='ok') as request:
-            self.assertTrue(panel.write(600,expected=500))
-            request.assert_called_once_with('brightness panel 600 500')
-        for raw in (0,501):
-            self.set_raw(raw)
-            with patch.object(a,'power_request') as request:
-                self.assertFalse(panel.write(600,expected=500)); request.assert_not_called()
+        srv = MockPowerd(self.sock_path, reply='ok')
+        try:
+            self.assertEqual(self.run_harness('bl_write panel 600 500'), ['VAL 1'])
+            self.assertEqual(srv.requests, ['brightness panel 600 500'])
+            for raw in (0, 501):
+                self.set_raw(raw)
+                self.assertEqual(self.run_harness('bl_write panel 600 500'), ['VAL 0'])
+            self.assertEqual(len(srv.requests), 1)
+        finally:
+            srv.close()
 
     def test_hysteresis_and_manual_override(self):
-        panel=a.Backlight('panel'); self.conf['enabled']=True
-        daemon=a.Daemon(self.conf,type('Source',(),{'kind':'test'})(),panel,False,False)
-        daemon.last_written=500; self.set_raw(300); daemon.latest=1500
-        with patch.object(a,'holds',return_value=[]), patch.object(panel,'write') as write:
-            daemon.tick(10.0)
-            self.assertGreater(daemon.override_until,10.0); write.assert_not_called()
+        self.set_raw(300)
+        out = self.run_harness('override_test panel 500 1500 10.0')
+        _, override_until, moves = out[0].split()
+        self.assertGreater(float(override_until), 10.0)
+        self.assertEqual(int(moves), 0)
 
     def test_ramp_is_a_smooth_perceptual_fade(self):
-        panel=a.Backlight('panel'); self.conf['enabled']=True
-        daemon=a.Daemon(self.conf,type('Source',(),{'kind':'test'})(),panel,False,False)
-        self.set_raw(100); daemon.goal_raw=800; daemon.start_ramp(100,0.0)
-        self.assertGreaterEqual(daemon.ramp_secs,a.RAMP_MIN_SECS); self.assertLessEqual(daemon.ramp_secs,a.RAMP_MAX_SECS)
-        written=[]
-        def fake_write(new,expected=None):
-            self.assertEqual(expected,int((self.panel/'brightness').read_text())); self.set_raw(new); written.append(new); return True
-        with patch.object(panel,'write',side_effect=fake_write):
-            t=0.0
-            while daemon.ramping() and t<10:
-                daemon.step(int((self.panel/'brightness').read_text()),t); t+=a.RAMP_TICK
-        self.assertEqual(written[-1],800); self.assertFalse(daemon.ramping())
-        self.assertEqual(written,sorted(written))  # monotonic, no overshoot
-        self.assertGreater(len(written),10)  # a fade of many small steps, not a few jumps
-        p=[daemon.perceived(w) for w in [100]+written]
-        steps=[b-c for c,b in zip(p,p[1:])]
-        self.assertLess(max(steps),0.08)  # no single step brighter than ~8% perceived
-        self.assertLess(steps[0],max(steps))  # eased in: starts gentler than the middle
+        self.set_raw(100)
+        out = self.run_harness('ramp_test panel 100 800')
+        ramp_secs = float(out[0].split()[1])
+        self.assertGreaterEqual(ramp_secs, 0.3)
+        self.assertLessEqual(ramp_secs, 3.0)
+        written = []
+        perceived = [pow(100 / 1000.0, 1.0 / 2.2)]
+        for line in out[1:]:
+            if line.startswith('STEP '):
+                _, raw_s, p_s = line.split()
+                written.append(int(raw_s))
+                perceived.append(float(p_s))
+        self.assertEqual(written[-1], 800)
+        self.assertEqual(written, sorted(written))  # monotonic, no overshoot
+        self.assertGreater(len(written), 10)  # a fade of many small steps, not a few jumps
+        steps = [b - c for c, b in zip(perceived, perceived[1:])]
+        self.assertLess(max(steps), 0.08)  # no single step brighter than ~8% perceived
+        self.assertLess(steps[0], max(steps))  # eased in: starts gentler than the middle
 
     def test_the_package_stages_the_helper_and_the_session_starts_it(self):
-        install=(PROJECT/'desktop/install-tree').read_text()
-        self.assertIn('$config/auto-brightness usr/libexec/arch-ipad-auto-brightness 755',install)
-        self.assertIn('exec /usr/libexec/arch-ipad-auto-brightness',(PROJECT/'desktop/shell/bin/omarchy-auto-brightness').read_text())
-        self.assertIn('/usr/libexec/arch-ipad-auto-brightness',(PROJECT/'desktop/shell/default/labwc/autostart').read_text())
+        install = (PROJECT / 'desktop/install-tree').read_text()
+        self.assertIn('put "$build/arch-ipad-auto-brightness" "$root/usr/libexec/arch-ipad-auto-brightness" 755', install)
+        self.assertIn('exec /usr/libexec/arch-ipad-auto-brightness', (PROJECT / 'desktop/shell/bin/omarchy-auto-brightness').read_text())
+        self.assertIn('/usr/libexec/arch-ipad-auto-brightness', (PROJECT / 'desktop/shell/default/labwc/autostart').read_text())
 
-if __name__=='__main__': unittest.main()
+
+if __name__ == '__main__':
+    unittest.main()

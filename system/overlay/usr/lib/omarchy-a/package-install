@@ -15,7 +15,9 @@ set -euo pipefail
 # orchard-usb-network are not here: restarting them would cut the SSH or USB
 # link an update may be running over, and what keeps running in them is
 # dropbear and busybox, not code of this package. The others are oneshots.
-SERVICES=(omarchy-powerd.service)
+# omarchy-nand-rootcheck runs only where the root is on Apple's raw NAND;
+# try-restart leaves it alone everywhere else.
+SERVICES=(omarchy-powerd.service omarchy-nand-rootcheck.service)
 
 # Only on a running system: in a chroot or an image build there is no PID 1 of
 # its own to ask, and the services start fresh at the first boot anyway.
@@ -31,6 +33,19 @@ restart_services() {
   # transaction never waits on it.
   systemctl --no-block try-restart "${SERVICES[@]}" ||
     echo "omarchy-a: restart ${SERVICES[*]} by hand, or restart the tablet" >&2
+}
+
+# Tablets already installed never went through assemble-rootfs's enable, and
+# Arch does not enable systemd-oomd by default. Only once: on an install, or
+# on the upgrade from a version before it (0.4.11), so a tablet whose owner
+# turned it off keeps it off. Skip the ARMv7 kernel, which has no PSI; there
+# systemd's own unit conditions keep the service idle anyway.
+enable_oomd() {
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  [[ -e /proc/pressure/memory ]] || return 0
+  systemctl enable --now systemd-oomd.service ||
+    echo "omarchy-a: enable systemd-oomd by hand, or restart the tablet" >&2
 }
 
 post_install() {
@@ -56,17 +71,22 @@ post_install() {
   rmdir /usr/local/share/applications 2>/dev/null || true
   # The image's copy of the services may be running.
   restart_services
+  enable_oomd
 }
 
 post_upgrade() {
+  local old=${1:-}
   # The login screen is gone (the session starts locked): its copies of the
   # theme, which the tablet user published for it, have no reader any more.
   rm -rf -- /var/lib/omarchy-greeter-theme
   restart_services
+  if [[ -n $old ]] && (( $(vercmp "$old" 0.4.11) < 0 )); then
+    enable_oomd
+  fi
 }
 
 case "${1:-}" in
   post-install) post_install ;;
-  post-upgrade) post_upgrade ;;
+  post-upgrade) post_upgrade "${3:-}" ;;
   *) echo "Usage: package-install post-install|post-upgrade" >&2; exit 2 ;;
 esac
