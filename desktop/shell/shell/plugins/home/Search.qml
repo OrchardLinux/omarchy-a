@@ -304,18 +304,14 @@ Item {
     root.opened = false
     appMenu.close()
     Qt.inputMethod.hide()
-    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "unwant"])
     settle.stop()
     leaveOut.restart()
   }
 
-  // The field takes the keyboard once the surface has it. In touch mode it
-  // wants the on-screen keyboard (focus alone does not raise it): the
-  // keyboard's policy opens it as for a tap on a field, so not while a
-  // physical keyboard is typed on (omarchy-keyboard want).
+  // The field takes focus once the surface has the keyboard. Whether the
+  // on-screen keyboard comes up is the keyboard service's call, not ours.
   function focusField() {
     searchField.forceActiveFocus()
-    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "want"])
   }
 
   function setQuery(text) {
@@ -457,13 +453,7 @@ Item {
             anchors.topMargin: -Math.max(0, (root.touchMin - parent.height) / 2)
             anchors.bottomMargin: -Math.max(0, (root.touchMin - parent.height) / 2)
             cursorShape: Qt.IBeamCursor
-            // A tap on the field once it has focus asks for the on-screen
-            // keyboard, after typing on a physical one too; the first tap
-            // only gives it focus, as opening the search does.
-            onClicked: {
-              if (searchField.activeFocus && Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "show"])
-              else root.focusField()
-            }
+            onClicked: root.focusField()
           }
 
           Text {

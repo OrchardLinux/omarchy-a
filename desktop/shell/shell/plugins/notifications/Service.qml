@@ -143,19 +143,12 @@ Item {
   property bool replyKeyboard: false
   function beginReply(byTouch) {
     replying = true
-    if (byTouch && !replyKeyboard) {
-      replyKeyboard = true
-      // As a tap on a field: not while a physical keyboard is typed on.
-      Util.execArgv(["omarchy-keyboard", "want"])
-    }
+    if (byTouch && !replyKeyboard) replyKeyboard = true
   }
   function endReply() {
     replyPaused = false
     replying = false
-    if (replyKeyboard) {
-      replyKeyboard = false
-      Util.execArgv(["omarchy-keyboard", "unwant"])
-    }
+    replyKeyboard = false
   }
   function replyOf(key, revision) {
     var ref = refs[key]

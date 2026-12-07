@@ -822,6 +822,7 @@ enum button_result {
 	BTN_HOME,
 	BTN_HOME_UP,
 	BTN_SCREENSHOT,
+	BTN_POWER_LONG,
 };
 
 struct buttons {
@@ -918,7 +919,9 @@ static enum button_result buttons_edge(struct buttons *b, int key_code, bool dow
 	buttons_both_up(b);
 	if (ev != BTN_NONE || b->has_combo || b->spoiled)
 		return ev;
-	return is_short ? BTN_POWER : BTN_NONE;
+	/* Held on a lit screen: the menu with System (lock, log out, restart,
+	 * power off) and the actions (omarchy-power-hold). */
+	return is_short ? BTN_POWER : BTN_POWER_LONG;
 }
 
 /* Minimal JSON helpers for pw-dump (`streams_running`), lock status, and test monitor */
@@ -3006,6 +3009,15 @@ static void home_action(struct daemon *d, double when)
 	log_msg("t=%.6f home-up: omarchy-home-button", when);
 }
 
+static void power_hold_action(double when)
+{
+	struct user_info u;
+	if (!get_session_user(&u))
+		return;
+	spawn_as_user(&u, "omarchy-power-hold", NULL);
+	log_msg("t=%.6f power-long: omarchy-power-hold", when);
+}
+
 static void start_uevents(struct daemon *d)
 {
 	DIR *dir = opendir(d->power_supplies_dir);
@@ -3470,6 +3482,10 @@ static void daemon_run(struct daemon *d)
 					home_action(d, when);
 					continue;
 				}
+				if (br == BTN_POWER_LONG) {
+					power_hold_action(when);
+					continue;
+				}
 				enum pevent pev = (br == BTN_POWER) ? EV_POWER : EV_HOME;
 				if (d->machine.inflight && d->has_lit_at && when <= d->lit_at)
 					log_msg("t=%.6f %s: consumed by the wake", when, EVENT_NAMES[pev]);
@@ -3687,7 +3703,8 @@ static int run_test_mode(void)
 				const char *rn = r == BTN_POWER ? "power"
 					: r == BTN_HOME ? "home"
 					: r == BTN_HOME_UP ? "home-up"
-					: r == BTN_SCREENSHOT ? "screenshot" : "none";
+					: r == BTN_SCREENSHOT ? "screenshot"
+					: r == BTN_POWER_LONG ? "power-long" : "none";
 				printf("B %s %d %d\n", rn, btns.home_in_combo ? 1 : 0, btns.home_woke ? 1 : 0);
 			} else {
 				printf("ERR\n");

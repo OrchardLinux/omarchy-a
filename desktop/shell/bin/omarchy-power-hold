@@ -1,0 +1,9 @@
+#!/bin/bash
+
+# omarchy:summary=Power held: the Omarchy menu, with System (lock, log out, restart, power off) and the actions
+# omarchy:hidden=true
+
+# omarchy-powerd runs this when Power comes up after a long hold on a lit
+# screen. The menu's own top level holds System and every action, as the
+# launcher's Actions and System pages did.
+exec omarchy-shell shell toggle omarchy.menu '{"menu":"root"}'

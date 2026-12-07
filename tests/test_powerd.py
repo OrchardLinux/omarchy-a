@@ -559,8 +559,8 @@ class Buttons(unittest.TestCase):
                  ('power', True, 3.0), ('power', False, 3.2)]
         self.assertEqual(self.events(edges), ['home', 'screenshot', 'power'])
 
-    def test_a_long_hold_does_nothing(self):
-        self.assertEqual(self.events([('power', True, 1.0), ('power', False, 2.6)]), [])
+    def test_a_long_hold_opens_the_menu_with_system_and_the_actions(self):
+        self.assertEqual(self.events([('power', True, 1.0), ('power', False, 2.6)]), ['power-long'])
 
     def test_a_dark_screen_wakes_on_the_press(self):
         self.assertEqual(self.events([('power', True, 1.0), ('power', False, 1.1)], lit=False), ['power'])
