@@ -23,6 +23,9 @@ Item {
   property bool opened: false
   property bool mapped: false
   property real reveal: 0
+  // shell.qml keeps this center loaded while its window is kept alive, so a
+  // reopen reuses the window instead of rebuilding it (OverlayWindow.keepAlive).
+  readonly property bool retainWindow: panel.keepAlive
 
   readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
   readonly property real screenWidth: panel.width > 0 ? panel.width : 1024
@@ -390,6 +393,7 @@ Item {
 
   OverlayWindow {
     id: panel
+    reuseOnHide: true
     shown: root.mapped
     // Above everything, the on-screen keyboard included, except while a
     // reply is typed: then under it, so the keyboard is there to type with.

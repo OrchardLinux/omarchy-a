@@ -4,9 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons as Commons
 
-// Map a fresh fullscreen surface on each open. Keep its first frames
-// transparent until Qt receives the output's scale, so it opens sharp without
-// retaining a parked surface that can be closed when a monitor disconnects.
+// Reveal the fullscreen overlay after Qt receives the output's geometry and scale.
 PanelWindow {
   id: window
 
@@ -27,6 +25,17 @@ PanelWindow {
   readonly property bool keepAliveAvailable: supportsKeepAlive && !usingHyprland
     && Quickshell.env("OMARCHY_OVERLAY_KEEP_ALIVE") !== "0"
     && Quickshell.env("QS_LAYERSHELL_KEEP_ALIVE") !== "0"
+  // Only the two centres budget RAM for a hidden window.
+  property bool reuseOnHide: false
+  // Recreating graphics on reopen cost 11–44 ms on 2026-12-07. Keeping both
+  // centres cost 44 MB of Quickshell PSS on the iPad 5 (2026-12-08), with
+  // pre-warm. Set OMARCHY_OVERLAY_KEEP_ALIVE=0 to release that memory on hide.
+  property bool keepAlive: keepAliveAvailable && reuseOnHide
+  Binding {
+    target: window.supportsKeepAlive ? window.layerShell : null
+    property: "keepAlive"
+    value: window.keepAlive
+  }
   // Once geometry is ready, show a visible first animation frame instead of
   // spending another frame fully transparent. Measured with kept windows only,
   // so only with them. Set to 0 to compare reveal timing.
@@ -72,7 +81,8 @@ PanelWindow {
   // Live monitor scaling does not emit a Hyprland monitor event, so its cached
   // scale can lag behind Qt. Refresh on opening and on scale changes while open.
   onShownChanged: {
-    targetScreen = shown ? focusedScreen() : null
+    if (shown) targetScreen = focusedScreen()
+    else if (!keepAlive) targetScreen = null
     if (shown && usingHyprland) Hyprland.refreshMonitors()
   }
   onDevicePixelRatioChanged: if (shown && usingHyprland) Hyprland.refreshMonitors()
@@ -80,8 +90,9 @@ PanelWindow {
   Connections {
     target: Quickshell
     function onScreensChanged() {
-      if (window.shown && Quickshell.screens.indexOf(window.targetScreen) < 0) {
+      if (Quickshell.screens.indexOf(window.targetScreen) < 0) {
         window.targetScreen = null
+        if (!window.shown) return
         // Let the removed output finish closing its old window before mapping
         // a replacement, rather than recreating it during Qt's teardown.
         Qt.callLater(function() {

@@ -43,6 +43,8 @@ ShellRoot {
     function openApps(): void { Quickshell.execDetached(["labwc", "--home"]) }
   }
 
+  // A center whose window is kept alive (retainWindow) stays loaded: its
+  // window then survives closing. Otherwise it is released 1.5 s after.
   component CenterLoader: OnDemandLoader {
     id: center
     required property string noteName
@@ -75,7 +77,7 @@ ShellRoot {
 
   readonly property CenterLoader controlCenter: CenterLoader {
     id: controlCenterLoader
-    keepAlive: !!item && item.writingBrightness
+    keepAlive: !!item && (item.writingBrightness || item.retainWindow)
     noteName: "omarchy-control-center-open"
     readonly property var rootShell: shell
     readonly property bool popupStyle: !!item && item.popupStyle
@@ -91,6 +93,7 @@ ShellRoot {
   }
   readonly property CenterLoader notificationCenter: CenterLoader {
     id: notificationCenterLoader
+    keepAlive: !!item && item.retainWindow
     noteName: "omarchy-notification-center-open"
     readonly property var rootShell: shell
     OnDemandLoader {
