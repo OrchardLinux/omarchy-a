@@ -58,10 +58,6 @@ release is checked here and released on by hand.
 
 ### Desktop
 
-- The menu's floating terminal windows (Install > Web App, Update > Firmware
-  and the like) are named Terminal, with foot's icon, in the overview and the
-  dock instead of `org.omarchy.terminal` (jannyg).
-
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
   the first time they open, wallpapers are decoded at the screen's size, and
@@ -149,6 +145,10 @@ release is checked here and released on by hand.
 - Apps that run in a terminal, and the menu's Install or Remove Package
   entries, open in foot. They did nothing before: xdg-terminal-exec was
   called but not installed, and no default terminal was named (ozz1ee-dev).
+
+- The menu's floating terminal windows (Install > Web App, Update > Firmware
+  and the like) are named Terminal, with foot's icon, in the overview and the
+  dock instead of `org.omarchy.terminal` (jannyg).
 
 - A shell that crashes comes back by itself within seconds, with its bar,
   lock screen and Home gesture, and Restart shell works, from a terminal or
