@@ -12,8 +12,15 @@ SESSION = PROJECT / 'desktop/configuration/login-session'
 FIREFOX_CFG = PROJECT / 'desktop/configuration/firefox.cfg'
 
 GMP_DIR = '/var/lib/widevine/gmp-widevinecdm/system-installed'
-# Set on every board, outside any condition (test_gpu_video_session).
-CODEC_PREFS = {'media.av1.enabled': False, 'media.mediasource.vp9.enabled': False}
+# Set on every board, outside any condition (test_gpu_video_session,
+# test_firefox_memory).
+CODEC_PREFS = {
+    'media.av1.enabled': False, 'media.mediasource.vp9.enabled': False,
+    'dom.ipc.processPrelaunch.fission.number': 1, 'browser.newtab.preload': False,
+    'dom.ipc.keepProcessesAlive.privilegedabout': 0, 'browser.sessionhistory.max_total_viewers': 2,
+    'browser.low_commit_space_threshold_mb': 64, 'browser.low_commit_space_threshold_percent': 3,
+    'browser.tabs.min_inactive_duration_before_unload': 60000,
+}
 DRM_UA = (
     'Mozilla/5.0 (X11; CrOS aarch64 15329.44.0) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36'
