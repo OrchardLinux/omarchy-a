@@ -76,6 +76,7 @@ Item {
             model: root.entries
             MenuRow {
               required property var modelData
+              large: true
               text: modelData.text
               icon: modelData.icon
               iconFont: modelData.iconFont || Style.font.menuFamily
