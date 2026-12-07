@@ -3,7 +3,8 @@
 # package: wlroots with fast rotated software compositing, Labwc with the tablet
 # patches, Omafox, Omactivity (the touch task manager), Files, upstream
 # Omarchy's file manager (Folio) with the touch mode OrchardLinux/folio adds,
-# and yay, the AUR helper upstream Omarchy installs (the omarchy-a package
+# Omaweb (a very light browser for the boards Firefox is too heavy for; Firefox
+# stays the default browser), and yay, the AUR helper upstream Omarchy installs (the omarchy-a package
 # depends on it; upstream publishes it for 64-bit only, [orchard] for every
 # board).
 # With a packages checkout (orchard build --packages), tools/build.py builds those
@@ -15,6 +16,7 @@ labwc
 omafox
 omactivity
 folio-touch
+omaweb
 yay
 # Mesa from OrchardLinux's fork in the place of Arch's, with the login's GPU probe: on 64-bit
 # boards OpenGL through Zink or in software and the PowerVR GPU's Vulkan driver, on 32-bit boards

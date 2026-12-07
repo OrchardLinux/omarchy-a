@@ -94,6 +94,10 @@ class PackageStagingTests(unittest.TestCase):
             self.assertEqual((omarchy / 'icons' / name / 'firefox.svg.tpl').read_bytes(),
                              (HERE / 'icons' / name / 'firefox.svg.tpl').read_bytes())
         self.assertEqual(os.readlink(omarchy / 'icons/papercraft/omactivity.svg.tpl'), 'btop.svg.tpl')
+        # Firefox stays the default browser beside Omaweb (which shows upstream's own browser icon).
+        defaults = (target / 'etc/xdg/mimeapps.list').read_text()
+        for kind in ('x-scheme-handler/http', 'x-scheme-handler/https', 'text/html'):
+            self.assertIn(f'{kind}=firefox.desktop\n', defaults)
         self.assertIn('omarchy-theme-set-icons', (target / 'usr/libexec/arch-ipad-first-theme').read_text())
         first_theme = (target / 'usr/libexec/arch-ipad-first-theme').read_text()
         self.assertIn('themes/tokyo-night"', first_theme)
