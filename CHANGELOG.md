@@ -58,6 +58,11 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Menu: Update > Channel offers Stable and Nightly, Omarchy A's own channels,
+  instead of upstream's that could not work here. Update > Password > Drive
+  Encryption shows only where the drive is encrypted, and browsers that cannot
+  install on the device are no longer offered (17xande).
+
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
   the first time they open, wallpapers are decoded at the screen's size, and
