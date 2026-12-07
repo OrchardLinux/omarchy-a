@@ -7,9 +7,6 @@
  * reading waits a little longer while the tablet is still being turned, or while
  * gravity already points at another orientation than the one reported (the
  * sensor proxy reports the final orientation up to a second late).
- *
- * Only a pending turn runs a clock. Idle or locked, it sleeps until the sensor,
- * the lock or the compositor changes, so unlocking turns the screen at once.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -843,8 +840,7 @@ static void seed_speaker_transform(const char *path)
 	free(buf);
 }
 
-/* The panel's name, once found: a turn then runs one wlr-randr, not two.
- * Forgotten when a request fails, so the next try looks it up again. */
+/* The panel's name, cached so a turn runs one wlr-randr; cleared when a request fails. */
 static char panel[64];
 
 /* Returns: 1 applied, 0 no eligible output, -1 error */
@@ -1079,8 +1075,7 @@ static double env_double(const char *name, double def)
 	return (end != v && isfinite(parsed)) ? parsed : def;
 }
 
-/* Events in place of clocks: these return -1 where the kernel has no such
- * event, and the loop then checks the lock or the compositor once a second. */
+/* These return -1 without kernel support; the loop then polls once a second. */
 
 /* The lock is a file that comes and goes, so watch the directory it lives in. */
 static int watch_lock_dir(const char *lock_path)
@@ -1105,8 +1100,7 @@ static int watch_lock_dir(const char *lock_path)
 #endif
 }
 
-/* Drains the watch; false once it no longer watches the lock's directory:
- * removed, or moved away (a watch follows its directory, not the path). */
+/* False once the watched directory is removed or moved away. */
 static bool lock_watch_alive(int fd)
 {
 #ifdef __linux__
@@ -1233,9 +1227,7 @@ int main(int argc, char **argv)
 				break;
 		}
 
-		/* A pending, unlocked turn samples the accelerometer every 100 ms
-		 * and wakes the moment its settle time and cooldown have passed.
-		 * Everything else is an event, except where the kernel offers none. */
+		/* Only a pending, unlocked turn runs a clock; everything else waits on events. */
 		bool waiting = orientation_waiting(&state);
 		int wait_ms = -1;
 		if (eof) {
@@ -1349,8 +1341,7 @@ int main(int argc, char **argv)
 					printf("rotation failed\n");
 					fflush(stdout);
 				}
-				/* Retry at the cooldown's pace, also when no output
-				 * fits: not a wlr-randr every 100 ms. */
+				/* Retry at the cooldown's pace, even when no output fits. */
 				state.last_apply = now;
 			}
 		}

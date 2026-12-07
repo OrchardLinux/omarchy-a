@@ -154,8 +154,7 @@ class RotateOutput(unittest.TestCase):
 
     @unittest.skipUnless(Path('/proc/self/status').exists(), 'counts wakeups in /proc (Linux)')
     def test_locked_or_idle_it_sleeps_and_unlocking_turns_at_once(self):
-        # A turn held back by the lock used to be sampled ten times a second
-        # for as long as the lock stayed on.
+        # A locked, pending turn used to wake ten times a second.
         sensor = monitor([(0, '=== Has accelerometer (orientation: normal)'),
                           (0, '    Accelerometer orientation changed: left-up')], hold=True)
         with compositor(30) as labwc, \
@@ -185,8 +184,7 @@ class RotateOutput(unittest.TestCase):
 
     @unittest.skipUnless(Path('/proc/self/status').exists(), 'inotify (Linux)')
     def test_a_moved_config_directory_still_follows_the_lock(self):
-        # `mv ~/.config/omarchy ~/.config/omarchy.bak`: the watch goes with the
-        # old directory, so the helper must check the lock's path itself.
+        # A watch follows a renamed directory, so the lock's path must be rechecked.
         sensor = monitor([(0, '=== Has accelerometer (orientation: normal)'),
                           (0, '    Accelerometer orientation changed: left-up'),
                           (1.2, '    Accelerometer orientation changed: bottom-up')], hold=True)
