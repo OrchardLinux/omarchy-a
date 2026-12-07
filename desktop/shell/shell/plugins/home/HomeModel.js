@@ -40,7 +40,8 @@ function uniqueIds(list) {
 // The dock without a home.dock of the user's: a settings file is copied
 // into a home once, when the tablet is set up, so one from before the home
 // screen has none, and its dock would be empty.
-var DOCK = ["firefox", "foot", "folio", "org.omarchy.settings"]
+// Three, so there is room to add more (a dock holds five).
+var DOCK = ["folio", "foot", "org.omarchy.settings"]
 
 // The dock's apps, as desktop ids, at most one row of them.
 function dockIds(config, columns) {

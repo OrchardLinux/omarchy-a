@@ -293,6 +293,7 @@
   "diskSpeedtest.write": "WRITE",
   "dock.autoHide": "Auto-hide",
   "dock.keepInDock": "Keep in Dock",
+  "dock.addToDock": "Add to Dock",
   "dock.newWindow": "New Window",
   "dock.noAppsMatch": "No apps match “%1”",
   "dock.open": "Open",

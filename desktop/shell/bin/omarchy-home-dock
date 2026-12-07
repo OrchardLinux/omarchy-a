@@ -1,0 +1,13 @@
+#!/bin/bash
+
+# omarchy:summary=Set the apps in the home screen's dock, in order (desktop ids)
+# omarchy:args=<desktop-id>...
+# omarchy:examples=omarchy home-dock firefox foot org.omarchy.settings
+# omarchy:hidden=true
+
+# The home screen's Keep in Dock and Remove from Dock write the whole dock
+# here, as home.dock in the shell's config; no ids leaves an empty dock.
+set -euo pipefail
+source "$OMARCHY_PATH/bin/omarchy-shell-config"
+ids=$(printf '%s\n' "$@" | jq -R . | jq -s 'map(select(length > 0))')
+commit '.home = ((.home // {}) | if type == "object" then . else {} end) | .home.dock = $ids' --argjson ids "$ids"

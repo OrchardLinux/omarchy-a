@@ -11,8 +11,7 @@ import qs.Ui
 // on its icons; it fills its host and places itself beside the app.
 //
 // Taken from the launcher's own menu (Launcher.qml), which moves onto this
-// one when the home screen absorbs the launcher. Keep in Dock comes with the
-// home screen's dock editing.
+// one when the home screen absorbs the launcher.
 Item {
   id: root
 
@@ -21,11 +20,42 @@ Item {
   // A dark layer under the menu, as in the launcher. The home screen has
   // none: the menu sits on the wallpaper like everything else there.
   property bool scrim: false
+  // Keep in Dock / Remove from Dock, where there is a dock: anything with
+  // isPinned(id) and setPinned(id, pinned).
+  property var dock: null
 
   property var app: null
   // The app's icon, in this item's coordinates: the menu goes beside it.
   property rect source
-  readonly property bool open: !!root.app && menu.entries.length > 0
+  // Whether each app may be uninstalled, asked of pacman once for all of
+  // them (prefetch) so a menu opens at once and complete. An app not asked
+  // yet is asked when its menu opens; the menu waits a moment for it rather
+  // than growing a row later.
+  property var removableById: ({})
+  property bool ready: false
+  readonly property bool open: !!root.app && root.ready && menu.entries.length > 0
+
+  function prefetch(ids) {
+    var wanted = ids.filter(function(id) { return id && root.removableById[id] === undefined })
+    if (wanted.length === 0 || prefetchProc.running) return
+    prefetchProc.command = ["bash", "-c", root.removableScript, "bash"].concat(wanted)
+    prefetchProc.running = true
+  }
+  Process {
+    id: prefetchProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var next = ({})
+        for (var key in root.removableById) next[key] = root.removableById[key]
+        var lines = text.split("\n")
+        for (var i = 0; i < lines.length; i++) {
+          var parts = lines[i].split(" ")
+          if (parts.length === 2) next[parts[0]] = parts[1] === "removable"
+        }
+        root.removableById = next
+      }
+    }
+  }
 
   readonly property var omarchyMenu: {
     var loaders = root.shell ? root.shell.panelLoaders : null
@@ -34,12 +64,18 @@ Item {
   }
 
   function show(app, source) {
+    var id = String(app.id || "")
     root.source = source
-    root.removable = false
+    var known = root.removableById[id]
+    root.removable = known === true
+    root.ready = known !== undefined
     root.app = app
-    removableProc.running = false
-    removableProc.command = ["bash", "-c", root.removableScript, "bash", String(app.id || "")]
-    removableProc.running = true
+    if (known === undefined) {
+      readyAnyway.restart()
+      removableProc.running = false
+      removableProc.command = ["bash", "-c", root.removableScript, "bash", id]
+      removableProc.running = true
+    }
   }
   function close() { root.app = null }
 
@@ -82,23 +118,35 @@ Item {
   property bool removable: false
   // Whether an app may be uninstalled from here: not when its desktop file
   // comes from omarchy-a itself or a package omarchy-a depends on.
+  // Prints "ID removable" or "ID kept" for each desktop id it is given.
   readonly property string removableScript: '
-id=${1%.desktop}.desktop
 IFS=: read -ra dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-file=""
-for dir in "${dirs[@]}"; do [[ -f $dir/applications/$id ]] && { file=$dir/applications/$id; break; }; done
-[[ -n $file ]] || { echo kept; exit; }
-pkg=$(pacman -Qqo "$file" 2>/dev/null | head -1)
-[[ -n $pkg ]] || { echo removable; exit; }
-[[ $pkg != omarchy-a ]] || { echo kept; exit; }
-LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Optional Deps/ { on = 0 } on { sub(/^Depends On *: /, ""); print }\' \\
-  | tr -s " " "\\n" | sed "s/[<>=].*//" | grep -qxF -- "$pkg" && echo kept || echo removable
+deps=$(LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Optional Deps/ { on = 0 } on { sub(/^Depends On *: /, ""); print }\' \\
+  | tr -s " " "\\n" | sed "s/[<>=].*//")
+for arg; do
+  id=${arg%.desktop}.desktop
+  file=""
+  for dir in "${dirs[@]}"; do [[ -f $dir/applications/$id ]] && { file=$dir/applications/$id; break; }; done
+  if [[ -z $file ]]; then echo "$arg kept"; continue; fi
+  pkg=$(pacman -Qqo "$file" 2>/dev/null | head -1)
+  if [[ -z $pkg ]]; then echo "$arg removable"
+  elif [[ $pkg == omarchy-a ]] || grep -qxF -- "$pkg" <<<"$deps"; then echo "$arg kept"
+  else echo "$arg removable"; fi
+done
 '
   Process {
     id: removableProc
     stdout: StdioCollector {
-      onStreamFinished: root.removable = text.trim() === "removable"
+      onStreamFinished: {
+        root.removable = text.trim().split(" ").pop() === "removable"
+        root.ready = true
+      }
     }
+  }
+  Timer {
+    id: readyAnyway
+    interval: 400
+    onTriggered: root.ready = true
   }
 
   function trigger(e) {
@@ -112,6 +160,8 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         root.omarchyMenu.runAction(e.entry.action)
         guardRefresh.restart()
       }
+    } else if (e.kind === "dock") {
+      if (root.dock && app) root.dock.setPinned(String(app.id || ""), !root.dock.isPinned(String(app.id || "")))
     } else if (e.kind === "uninstall") {
       uninstallConfirm.selectedIndex = 1
       root.uninstallEntry = app
@@ -149,7 +199,8 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       return out
     }
     readonly property var defaults: root.defaultRowsFor(app)
-    // The app's own actions, then the defaults it can be, then Uninstall.
+    readonly property bool pinned: !!app && !!root.dock && root.dock.isPinned(String(app.id || ""))
+    // The app's own actions, then the defaults it can be, the dock, Uninstall.
     readonly property var entries: {
       var out = []
       for (var i = 0; i < desktopActions.length; i++)
@@ -157,6 +208,9 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       var own = out.length
       for (var d = 0; d < defaults.length; d++)
         out.push({ kind: "default", text: defaults[d].label, checked: defaults[d].checked, entry: defaults[d].entry })
+      // Add to Dock only while it has room (a dock holds five).
+      if (root.dock && (pinned || typeof root.dock.canAdd !== "function" || root.dock.canAdd()))
+        out.push({ kind: "dock", text: pinned ? Commons.I18n.t("dock.removeFromDock") : Commons.I18n.t("dock.addToDock") })
       if (root.removable)
         out.push({ kind: "uninstall", text: Commons.I18n.t("dock.uninstall") })
       if (own > 0 && out.length > own) out[own].separatorAbove = true

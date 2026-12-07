@@ -57,13 +57,30 @@ Item {
   function iconSizeOn(screen) {
     return screen ? LauncherModel.iconSize(screen.width, screen.height, Style) : Style.space(56)
   }
+  // The dock holds five apps, or a tablet grid's whole row where it is wider.
   readonly property int dockColumns: {
-    var most = 0
+    var most = 5
     for (var i = 0; i < root.screens.length; i++) most = Math.max(most, root.columnsOn(root.screens[i]))
-    return most || 4
+    return most
   }
 
-  readonly property var dockEntries: entriesFor(HomeModel.dockIds(root.config, root.dockColumns))
+  readonly property var dockIds: HomeModel.dockIds(root.config, root.dockColumns)
+  readonly property var dockEntries: entriesFor(root.dockIds)
+
+  // The dock as the app menu edits it: Keep in Dock adds an app at the end,
+  // Remove from Dock takes it out (omarchy-home-dock writes home.dock).
+  QtObject {
+    id: homeDock
+    function isPinned(id) { return root.dockIds.indexOf(HomeModel.normalizeId(id)) >= 0 }
+    // A full dock takes no more.
+    function canAdd() { return root.dockIds.length < root.dockColumns }
+    function setPinned(id, pinned) {
+      var key = HomeModel.normalizeId(id)
+      var ids = root.dockIds.filter(function(other) { return other !== key })
+      if (pinned) ids.push(key)
+      Quickshell.execDetached(["omarchy-home-dock"].concat(ids))
+    }
+  }
   readonly property var pageIds: HomeModel.pageIds(root.config)
 
   // Today's cards: Agents, Weather and the calendar unless home.today says
@@ -326,6 +343,8 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         orientation: ListView.Horizontal
+        // A finger that opened an app's menu moves within the menu, not the pages.
+        interactive: !appMenu.open
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
         boundsBehavior: Flickable.StopAtBounds
@@ -480,7 +499,8 @@ Item {
             delegate: AppIcon {
               required property var modelData
               entry: modelData
-              width: (dock.width - 8) / home.columns
+              // Its icons share the width: a fifth fits a phone's four columns.
+              width: (dock.width - 8) / Math.max(home.columns, root.dockEntries.length)
               iconSize: home.iconSize
               menuHost: appMenu
               height: dock.height
@@ -499,6 +519,16 @@ Item {
         shell: root.shell
         appLibrary: root.appLibrary
         scrim: false
+        dock: homeDock
+        // Every app's uninstall answer up front, so menus open at once.
+        Component.onCompleted: prefetchAll()
+        function prefetchAll() {
+          prefetch(root.dockEntries.concat(root.looseEntries).map(function(e) { return String(e.id || "") }))
+        }
+        Connections {
+          target: root
+          function onLooseEntriesChanged() { appMenu.prefetchAll() }
+        }
       }
     }
   }
