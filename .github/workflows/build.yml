@@ -629,9 +629,13 @@ jobs:
           gh release upload pacman-nightly repo/omarchy-a-nightly.db repo/omarchy-a-nightly.files --clobber
           gh release edit pacman-nightly --notes "$notes"$'\n\n'"Last published: omarchy-a $VERSION ($GITHUB_SHA, run $GITHUB_RUN_ID)."
           # Older packages go; the newest three stay for runs publishing at the same time.
+          # Such a run may remove the same old package first: one already gone counts as removed.
           gh api "repos/$GH_REPO/releases/tags/pacman-nightly" \
             --jq '.assets | map(select(.name | endswith(".pkg.tar.zst"))) | sort_by(.created_at) | reverse | .[3:] | .[] | "\(.id) \(.name)"' |
             while read -r id name; do
-              [[ $name == "$package" ]] || { echo "Removing $name"; gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"; }
+              [[ $name == "$package" ]] && continue
+              echo "Removing $name"
+              gh api -X DELETE "repos/$GH_REPO/releases/assets/$id" && continue
+              if gh api "repos/$GH_REPO/releases/assets/$id" >/dev/null 2>&1; then exit 1; fi
             done
           echo "omarchy-a $VERSION: https://github.com/$GH_REPO/releases/download/pacman-nightly" >> "$GITHUB_STEP_SUMMARY"
