@@ -13,7 +13,6 @@ if test "${OMA_INPUT_ARTIFACT_ONLY:-0}" = 1; then
 else
     mkdir -p /candidate/usr/lib/omarchy-bluetooth
     cp -a /source/dbus_next /candidate/usr/lib/omarchy-bluetooth/
-    cp /source/policy.py /candidate/usr/lib/omarchy-bluetooth/policy.py
     cp /source/agent /candidate/usr/libexec/omarchy-bluetooth-pair
     chmod 755 /candidate/usr/libexec/omarchy-bluetooth-pair
     ui=/source/ui/shell.qml

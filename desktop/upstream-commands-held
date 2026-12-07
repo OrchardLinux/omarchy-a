@@ -25,7 +25,6 @@ omarchy-capture-screenrecording	plugins/bar/indicators/ScreenRecording.qml
 omarchy-clipboard-open	plugins/clipboard/Clipboard.qml
 omarchy-clipboard-paste-file	plugins/clipboard/Clipboard.qml
 omarchy-clipboard-paste-text	plugins/clipboard/Clipboard.qml
-omarchy-disk-speedtest	plugins/panels/disk-speedtest/Panel.qml
 omarchy-dock	launcher/Launcher.qml
 omarchy-font-set	bin/omarchy-display-text-size Commons/Style.qml
 omarchy-hw-display	services/BrightnessKeys.qml

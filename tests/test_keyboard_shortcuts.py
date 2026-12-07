@@ -41,7 +41,7 @@ class KeyboardShortcutTests(unittest.TestCase):
 
     def test_omarchy_style_shortcuts(self):
         self.assertEqual(self.action('W-Return').get('command'), 'uwsm-app -- foot')
-        self.assertEqual(self.action('W-S-b').get('command'), 'uwsm-app -- firefox')
+        self.assertEqual(self.action('W-S-b').get('command'), 'omarchy-launch-browser')
         self.assertEqual(self.action('W-S-t').get('command'), 'omarchy-launch-or-focus omactivity')
         self.assertEqual(self.action('W-space').get('command'), 'omarchy-shell omarchy.dock apps')
         self.assertIn('"menu":"root"', self.action('W-A-space').get('command'))
@@ -67,7 +67,7 @@ class KeyboardShortcutTests(unittest.TestCase):
         changed = (PROJECT / 'desktop/shell/bin/omarchy-overview-changed').read_text()
         self.assertIn('omarchy.dock closeApps', changed)
         self.assertIn('omarchy-keyboard hide', changed)
-        self.assertIn('mode == "hide"', (PROJECT / 'desktop/shell/bin/omarchy-keyboard').read_text())
+        self.assertIn('strcmp(mode, "hide") == 0', (PROJECT / 'desktop/configuration/keyboard.c').read_text())
         home = (PROJECT / 'desktop/shell/bin/omarchy-home-button').read_text()
         self.assertIn('labwc --overview', home)
         # One press waits for a second before the drawer opens: two presses

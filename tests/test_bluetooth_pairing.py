@@ -1,69 +1,226 @@
-import asyncio
 import json
 from pathlib import Path
-import runpy
+import shutil
+import subprocess
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-policy = runpy.run_path(str(PROJECT / 'system/overlay/usr/lib/omarchy-bluetooth/policy.py'))
-PromptBroker, Rejected = policy['PromptBroker'], policy['Rejected']
+SOURCE = PROJECT / 'desktop/configuration/bluetooth-pair.c'
+
+HARNESS = r'''
+#include "bluetooth-pair.c"
+
+#include <assert.h>
+
+static void test_passkey_and_pin_validation(void)
+{
+	uint32_t pk = 999;
+
+	/* Passkey: valid */
+	assert(validate_passkey("0", &pk) && pk == 0);
+	assert(validate_passkey("000042", &pk) && pk == 42);
+	assert(validate_passkey("999999", &pk) && pk == 999999);
+
+	/* Passkey: invalid */
+	assert(!validate_passkey(NULL, &pk));
+	assert(!validate_passkey("", &pk));
+	assert(!validate_passkey("1234567", &pk));
+	assert(!validate_passkey("-1", &pk));
+	assert(!validate_passkey("1.5", &pk));
+	assert(!validate_passkey("123a", &pk));
+	assert(!validate_passkey("\x80", &pk));
+
+	/* PIN: valid */
+	assert(validate_pin("0000"));
+	assert(validate_pin("1234567890abcdef"));
+	assert(validate_pin(" !~"));
+
+	/* PIN: invalid */
+	assert(!validate_pin(NULL));
+	assert(!validate_pin(""));
+	assert(!validate_pin("aaaaaaaaaaaaaaaaa")); /* 17 chars */
+	assert(!validate_pin("\n"));
+	assert(!validate_pin("\x7f"));
+	assert(!validate_pin("\x80"));
+}
+
+static void test_needs_repair_and_mac(void)
+{
+	struct dev_props p;
+
+	memset(&p, 0, sizeof(p));
+	assert(!needs_repair(&p));
+
+	p.paired = true;
+	p.bonded = false;
+	assert(needs_repair(&p));
+
+	memset(&p, 0, sizeof(p));
+	p.trusted = true;
+	p.bonded = false;
+	assert(needs_repair(&p));
+
+	memset(&p, 0, sizeof(p));
+	p.paired = true;
+	p.trusted = true;
+	p.bonded = true;
+	assert(!needs_repair(&p));
+
+	assert(is_valid_mac("AA:BB:CC:DD:EE:FF"));
+	assert(is_valid_mac("aa:bb:cc:dd:ee:ff"));
+	assert(!is_valid_mac("AA:BB:CC:DD:EE"));
+	assert(!is_valid_mac("AA-BB-CC-DD-EE-FF"));
+	assert(!is_valid_mac("GG:BB:CC:DD:EE:FF"));
+	assert(!is_valid_mac(""));
+}
+
+static void test_stdin_json_parsing(void)
+{
+	struct stdin_msg m;
+	uint32_t pk = 0;
+
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"abc\",\"accept\":true,\"value\":\"000042\"}", &m));
+	assert(strcmp(m.action, "reply") == 0);
+	assert(strcmp(m.id, "abc") == 0);
+	assert(m.has_accept && m.accept);
+	assert(m.has_value_str && strcmp(m.value, "000042") == 0);
+
+	assert(parse_stdin_json("{\"action\":\"cancel\"}", &m));
+	assert(strcmp(m.action, "cancel") == 0);
+	assert(!m.has_accept && !m.has_value_str);
+
+	/* Non-string values (null, true, number) must not be accepted as string codes */
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"x\",\"accept\":true,\"value\":null}", &m));
+	assert(!m.has_value_str);
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"x\",\"accept\":true,\"value\":true}", &m));
+	assert(!m.has_value_str);
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"x\",\"accept\":true,\"value\":42}", &m));
+	assert(!m.has_value_str);
+
+	/* Arabic-Indic digit \u0661 must be rejected as non-ASCII passkey */
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"x\",\"accept\":true,\"value\":\"\\u0661\"}", &m));
+	assert(m.has_value_str);
+	assert(!validate_passkey(m.value, &pk));
+
+	/* Malformed JSON */
+	assert(!parse_stdin_json("not json", &m));
+	assert(!parse_stdin_json("{\"action\":\"reply\"", &m));
+}
+
+static void test_prompt_broker_confirmation_and_stale_reply(void)
+{
+	struct session s;
+	struct stdin_msg m;
+
+	memset(&s, 0, sizeof(s));
+	s.prompt_kind = PROMPT_CONFIRM;
+	snprintf(s.prompt_id, sizeof(s.prompt_id), "req123");
+
+	/* Stale reply does nothing */
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"stale\",\"accept\":true}", &m));
+	handle_reply(&s, &m);
+	assert(s.prompt_kind == PROMPT_CONFIRM);
+
+	/* Matching reply approves and clears */
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"req123\",\"accept\":true}", &m));
+	handle_reply(&s, &m);
+	assert(s.prompt_kind == PROMPT_NONE);
+}
+
+static void test_prompt_broker_rejection_and_cancel(void)
+{
+	struct session s;
+	struct stdin_msg m;
+
+	memset(&s, 0, sizeof(s));
+	s.prompt_kind = PROMPT_AUTHORIZE;
+	snprintf(s.prompt_id, sizeof(s.prompt_id), "auth1");
+
+	/* Reject clears pending */
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"auth1\",\"accept\":false}", &m));
+	handle_reply(&s, &m);
+	assert(s.prompt_kind == PROMPT_NONE);
+
+	/* Cancel clears pending */
+	s.prompt_kind = PROMPT_AUTHORIZE;
+	snprintf(s.prompt_id, sizeof(s.prompt_id), "auth2");
+	clear_prompt(&s, true);
+	assert(s.prompt_kind == PROMPT_NONE);
+}
+
+static void test_invalid_passkey_can_be_corrected_without_leaking(void)
+{
+	struct session s;
+	struct stdin_msg m;
+
+	memset(&s, 0, sizeof(s));
+	s.prompt_kind = PROMPT_PASSKEY;
+	snprintf(s.prompt_id, sizeof(s.prompt_id), "pk1");
+
+	/* Invalid passkey leaves prompt pending and emits validation_error without value */
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"pk1\",\"accept\":true,\"value\":\"9999999\"}", &m));
+	handle_reply(&s, &m);
+	assert(s.prompt_kind == PROMPT_PASSKEY);
+
+	/* Valid passkey clears prompt */
+	assert(parse_stdin_json("{\"action\":\"reply\",\"id\":\"pk1\",\"accept\":true,\"value\":\"000042\"}", &m));
+	handle_reply(&s, &m);
+	assert(s.prompt_kind == PROMPT_NONE);
+}
+
+static void test_device_names_escape_every_utf8_width(void)
+{
+	/* 1-, 2-, 3- and 4-byte UTF-8 (an emoji), then a name cut inside an emoji. */
+	emit_msg("device", "name", "A \xc3\x9c \xe2\x9c\x93 \xf0\x9f\x8e\xa7");
+	emit_msg("device", "name", "cut \xf0\x9f\x8e");
+}
+
+int main(void)
+{
+	test_passkey_and_pin_validation();
+	test_device_names_escape_every_utf8_width();
+	test_needs_repair_and_mac();
+	test_stdin_json_parsing();
+	test_prompt_broker_confirmation_and_stale_reply();
+	test_prompt_broker_rejection_and_cancel();
+	test_invalid_passkey_can_be_corrected_without_leaking();
+	return 0;
+}
+'''
 
 
-class PairingPolicyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_confirmation_never_auto_approves_and_stale_replies_do_nothing(self):
-        events = []
-        broker = PromptBroker(events.append)
-        task = asyncio.create_task(broker.request('confirm', code='123456'))
-        await asyncio.sleep(0)
-        self.assertFalse(task.done())
-        self.assertFalse(broker.reply({'id': 'stale', 'accept': True}))
-        self.assertFalse(task.done())
-        self.assertTrue(broker.reply({'id': events[0]['id'], 'accept': True}))
-        self.assertIsNone(await task)
-        self.assertEqual(events[-1], {'event': 'clear'})
+def _has_libsystemd():
+    if not shutil.which('cc') or not shutil.which('pkg-config'):
+        return False
+    return subprocess.run(['pkg-config', '--exists', 'libsystemd'],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
-    async def test_rejection_cancellation_and_concurrent_request(self):
-        for cancel in (False, True):
-            events = []
-            broker = PromptBroker(events.append)
-            task = asyncio.create_task(broker.request('authorize'))
-            await asyncio.sleep(0)
-            with self.assertRaises(Rejected):
-                await broker.request('confirm')
-            if cancel:
-                broker.cancel()
-            else:
-                broker.reply({'id': events[0]['id'], 'accept': False})
-            with self.assertRaises(Rejected):
-                await task
-            self.assertIsNone(broker.pending)
 
-    async def test_invalid_passkey_can_be_corrected_without_leaking_value(self):
-        events = []
-        broker = PromptBroker(events.append)
-        task = asyncio.create_task(broker.request('passkey'))
-        await asyncio.sleep(0)
-        request = events[0]['id']
-        self.assertFalse(broker.reply({'id': request, 'accept': True, 'value': '9999999'}))
-        self.assertFalse(task.done())
-        self.assertNotIn('9999999', json.dumps(events))
-        broker.reply({'id': request, 'accept': True, 'value': '000042'})
-        self.assertEqual(await task, 42)
-
-    def test_codes_and_incomplete_pairing_policy(self):
-        for value in ('', '1234567', '-1', '1.5', '\u0661', None, True):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                policy['response_value']('passkey', value)
-        self.assertEqual(policy['response_value']('pin', '0000'), '0000')
-        for value in ('', 'a' * 17, '\n', '\u0000'):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                policy['response_value']('pin', value)
-        self.assertTrue(policy['needs_repair']({'Paired': True, 'Bonded': False}))
-        self.assertTrue(policy['needs_repair']({'Trusted': True, 'Bonded': False}))
-        self.assertFalse(policy['needs_repair']({'Paired': True, 'Trusted': True, 'Bonded': True}))
-        self.assertFalse(policy['needs_repair']({}))
+@unittest.skipUnless(_has_libsystemd(), 'cc and libsystemd development headers are required')
+class PairingPolicyTests(unittest.TestCase):
+    def test_c_pairing_policy_and_prompt_broker(self):
+        cflags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libsystemd'], text=True).split()
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp) / 'test_bt.c'
+            binary = Path(tmp) / 'test_bt'
+            harness.write_text(HARNESS)
+            subprocess.run(
+                ['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-std=c99',
+                 '-DBLUETOOTH_PAIR_TEST', '-I', str(SOURCE.parent),
+                 str(harness), '-o', str(binary), *cflags],
+                check=True,
+            )
+            result = subprocess.run([str(binary)], capture_output=True, text=True, check=True)
+            lines = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+            self.assertIn({'event': 'clear'}, lines)
+            self.assertIn({'event': 'validation_error', 'message': 'Enter up to six digits'}, lines)
+            self.assertNotIn('9999999', result.stdout)
+            self.assertIn({'event': 'device', 'name': 'A \u00dc \u2713 \U0001f3a7'}, lines)
+            self.assertIn('\\ud83c\\udfa7', result.stdout)
+            self.assertIn({'event': 'device', 'name': 'cut \ufffd\ufffd\ufffd'}, lines)
 
 
 class PairingPackagingTests(unittest.TestCase):
@@ -94,15 +251,7 @@ class PairingPackagingTests(unittest.TestCase):
         from package_tree import system_files
         files = system_files()
         self.assertEqual(files['usr/libexec/omarchy-bluetooth-pair'][1], 0o755)
-        self.assertEqual(files['usr/lib/omarchy-bluetooth/policy.py'][1], 0o644)
-
-    def test_the_library_is_installed_from_its_wheel(self):
-        # The recipe fetches the pinned wheel; desktop/install-tree takes every module of it.
-        from package_tree import system_files
-        files = system_files()
-        for name in ('usr/lib/omarchy-bluetooth/dbus_next/__init__.py', 'usr/lib/omarchy-bluetooth/dbus_next/aio/__init__.py',
-                     'usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE'):
-            self.assertEqual(files[name][1], 0o644, name)
+        self.assertFalse(any(k.startswith('usr/lib/omarchy-bluetooth/') for k in files))
 
 
 class Reconnect(unittest.TestCase):

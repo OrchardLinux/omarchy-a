@@ -75,8 +75,11 @@ measured as 3.36 s); the key timestamps can. It:
   cover is closed while any sensor says so: closing it is a `lock`, opening
   it a `wake`. The kernel wakes the iPad from sleep when the cover opens;
   the sensors are polled and report the opening right after resume;
-- owns the backlight: brightness 0 is dark. The display pipeline stays on, so
-  lighting it again needs no modeset and shows the lock screen it last showed;
+- owns the backlight: it fades to brightness 0, then blanks through `bl_power`
+  where available so panels that clamp brightness to a lit minimum also go
+  dark. It clears any brightness set while blanked before unblanking and
+  raising brightness. The display pipeline stays on, so lighting it again
+  needs no modeset and shows the lock screen it last showed;
 - remembers the last lit level in `/var/lib/omarchy-powerd/brightness` each
   time the screen goes dark and at shutdown, and restores it once per boot (half
   brightness if nothing is remembered, never below 5%). `systemd-backlight` is
@@ -93,9 +96,13 @@ measured as 3.36 s); the key timestamps can. It:
 
 No state is inferred from brightness or files. After a restart the state is
 `ON` and the panel is lit: it fails towards a visible, locked-or-not screen.
-An update of the package restarts the daemon (`package-install`); the old one
-leaves the panel at the user's level (not dimmed, not halfway through a fade),
-and a dark panel is lit to the level of the last dark.
+An update of the package restarts the daemon (`package-install`). When stopped
+normally with the screen lit, the old daemon leaves it at the user's level
+(not dimmed, not halfway through a fade). When stopped with the screen dark,
+it finishes any dark fade and leaves OLED and LCD panels black until the
+daemon restarts or the system boots. A brightness write while dark no longer
+replaces the saved level at shutdown, even on an LCD; the next start restores
+the last lit level.
 
 ## States and their invariants
 
@@ -143,7 +150,7 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 | `settle` | settle timer |
 | `grace-ended` | eight-second idle grace timer |
 | `lock-ok`, `lock-failed` | the shell's answer to the lock request |
-| `playing`, `not-playing` | playback check, once a second while dark |
+| `playing`, `not-playing` | playback watch while dark: PipeWire's changes as they come, logind's inhibitors every 10 s |
 | `sleep-signal` | logind `PrepareForSleep(true)`, someone else's suspend |
 | `sleep-ended` | logind's `PrepareForSleep(false)`, or `systemd-suspend.service` finished; the kernel's `suspend_stats` say how it went |
 | `sleep-aborted` | as `sleep-ended`, but `suspend_stats` counted only failed kernel attempts |
@@ -155,8 +162,12 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 
 **Playing** means: logind reports a **block** inhibitor for `sleep`
 (`BlockInhibited`; also what a package update or a test takes), or PipeWire
-(`pw-dump`, as the session's user) has a `Stream/Output/*` node in state
-`running`. Test without audio: `systemd-inhibit --what=sleep sleep 60`.
+has a `Stream/Output/*` node in state `running`. While the screen is dark,
+powerd keeps one `pw-dump --monitor` open as the session's user, which
+prints the whole graph and then each change as it happens; it asks logind
+again every 10 s. If pw-dump ends (no session, PipeWire restarting), it
+starts again 10 s later, and only the inhibitor counts meanwhile. Test
+without audio: `systemd-inhibit --what=sleep sleep 60`.
 
 During `GRACE`, activity (`omarchy-powerctl input`) wakes without requesting a
 lock. After grace expires, dark-screen taps are ignored (`input` answers
@@ -220,6 +231,7 @@ instant, and sleep only follows 10 s after the last one left it dark.
 | Idle lock grace | 8 s | Quick wake does not require a new PIN; explicit lock is unchanged |
 | Screen fade | 240 ms | Smoothstep easing, reversible immediately; event loop never sleeps for animation |
 | Settle (lock requested → sleep) | 10 s | After Power immediately, or after the idle grace expires |
+| Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake |
 | Desktop idle → dark | 5 min | the shell's `idle.lock` |
 | Lock screen idle → dark | 30 s | the lock's blank timer, sent as `idle` |
 | Playback check | 1 s, only while dark | `SETTLING` is longer, so it is seen first |

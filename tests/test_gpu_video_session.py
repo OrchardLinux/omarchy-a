@@ -44,7 +44,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|OMARCHY_VULKAN)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
@@ -142,12 +142,6 @@ class Session(unittest.TestCase):
         # A board with simpledrm alone leaves wlroots its own choice.
         self.assertEqual(self.run_session({'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}), self.SOFTWARE)
 
-    def test_firefox_is_told_of_a_vulkan_driver_on_the_gpu_desktop_only(self):
-        # Firefox offers WebGPU where the desktop draws on a GPU with a Vulkan driver (firefox.cfg).
-        self.assertEqual(self.run_session(self.GPU)['OMARCHY_VULKAN'], '1')
-        self.assertNotIn('OMARCHY_VULKAN', self.run_session(self.GPU, probe='exit 1'))
-        self.assertIn('getenv("OMARCHY_VULKAN") == "1"', (PROJECT / 'desktop/configuration/firefox.cfg').read_text())
-
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
         # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.
@@ -210,10 +204,43 @@ class Session(unittest.TestCase):
         self.assertTrue(config.startswith('//'))  # AutoConfig skips the first line
         condition = 'if (getenv("MOZ_DISABLE_RDD_SANDBOX") == "1" && getenv("LIBVA_DRIVER_NAME") == "v4l2_request") {'
         self.assertIn(condition, config)
-        # Every preference sits inside that condition, as a default the user can change.
-        body = config[config.index(condition):]
-        self.assertEqual(config.count('Pref('), body.count('defaultPref('))
+        # Every preference is a default the user can change.
+        self.assertEqual(config.count('Pref('), config.count('defaultPref('))
+        # VA-API decoding is on only inside that condition.
+        block = config[config.index(condition):config.index('\n}\n', config.index(condition))]
+        self.assertIn('defaultPref("media.ffmpeg.vaapi.enabled", true);', block)
+        self.assertIn('defaultPref("media.hardware-video-decoding.force-enabled", true);', block)
 
+    def test_firefox_never_offers_av1_or_vp9(self):
+        # No board has an AV1 or VP9 decoder: adaptive players get H.264 on every
+        # board, whatever the session found. Plain lines in omarchy-a.cfg, so they
+        # hold however and whenever Firefox was installed; no session probe.
+        config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
+        for line in ('defaultPref("media.av1.enabled", false);',
+                     'defaultPref("media.mediasource.vp9.enabled", false);'):
+            self.assertIn('\n' + line + '\n', config)
+        session = (PROJECT / 'desktop/configuration/login-session').read_text()
+        self.assertNotIn('OMARCHY_HW_VIDEO', session)
+        self.assertNotIn('OMARCHY_HW_VIDEO', config)
+
+
+    def test_firefox_offers_webgpu_on_a_gpu_desktop_with_a_vulkan_driver_only(self):
+        # Firefox keeps WebGPU off on drivers it does not know. firefox.cfg turns it on where the
+        # session draws on the GPU (WLR_RENDERER=gles2) and the image has the GPU's Vulkan manifest,
+        # the same manifests the session checks for; the SGX desktop (OpenGL ES only) has none.
+        config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
+        session = (PROJECT / 'desktop/configuration/login-session').read_text()
+        self.assertEqual(self.run_session(self.GPU)['WLR_RENDERER'], 'gles2')
+        self.assertNotEqual(self.run_session({}).get('WLR_RENDERER'), 'gles2')
+        block = config[config.index('hasVulkanDriver ='):config.index('Cu.reportError', config.index('hasVulkanDriver ='))]
+        self.assertIn('getenv("WLR_RENDERER") == "gles2" && hasVulkanDriver', block)
+        self.assertIn('"/usr/share/vulkan/icd.d/" + name', block)
+        for icd in ('powervr_mesa_icd.json', 'asahi_icd.json'):
+            self.assertIn(f'"{icd}"', block)
+            self.assertIn(f'/usr/share/vulkan/icd.d/{icd}', session)
+        for pref in ('defaultPref("dom.webgpu.enabled", true);', 'defaultPref("gfx.webgpu.ignore-blocklist", true);'):
+            self.assertIn(pref, block)
+        self.assertNotIn('webgpu', session.lower())
 
 if __name__ == '__main__':
     unittest.main()
