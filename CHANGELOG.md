@@ -58,11 +58,6 @@ release is checked here and released on by hand.
 
 ### Desktop
 
-- Menu: Update > Channel offers Stable and Nightly, Omarchy A's own channels,
-  instead of upstream's that could not work here. Update > Password > Drive
-  Encryption shows only where the drive is encrypted, and browsers that cannot
-  install on the device are no longer offered (17xande).
-
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
   the first time they open, wallpapers are decoded at the screen's size, and
@@ -123,6 +118,11 @@ release is checked here and released on by hand.
 - Setup > Defaults > Browser can install a browser that isn't there yet,
   and upstream Omarchy commands also work in SSH and console logins
   (17xande).
+
+- Menu: Update > Channel offers Stable and Nightly, Omarchy A's own channels,
+  instead of upstream's that could not work here. Update > Password > Drive
+  Encryption shows only where the drive is encrypted, and browsers that cannot
+  install on the device are no longer offered (17xande).
 
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
