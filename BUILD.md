@@ -84,7 +84,8 @@ Python 3.11.
 - `system/build-rootfs --package DIR`: signed Arch Linux ARM base and package receipt; see [system/README.md](system/README.md). It installs `omarchy-a` and, as its dependencies, the platform's packages from the Orchard package repository.
 - orchard supplies the kernel, DTBs and modules of every platform, its platform layer, and the static BusyBox/Dropbear recipes; see [orchard's build instructions](https://github.com/OrchardLinux/orchard/blob/main/BUILD.md). Local assembly builds or reuses each platform's kernel through orchard's shared cache. Build the static tools separately; supply explicit kernel bundles only when overriding that default.
 - `python boot/build-artwork --output DIR`: the Omarchy mark: `splash` (480 px, painted for an installed boot entry) and `logo.bin` (256 and 128 px).
-- No loader is built here: a release names orchard's loaders as orchard's index lists them (arm64: Pongo and m1n1).
+- No loader is built here: a release names orchard's loaders as orchard's index lists them (arm64: Pongo and m1n1;
+  ARMv7: shared 32-bit m1n1 and each board's Cascadia loader).
 
 Retain each component's receipt. Do not change hardware activation or timing as part of presentation changes.
 
@@ -222,7 +223,7 @@ python -m release.audit out/releases/0.1.0-orchard.3/release.toml
 PYTHONPATH=$ORCHARD_CHECKOUT/src python -m orchard.manifests --verify-local out/releases/0.1.0-orchard.3/index.toml
 ```
 
-The auditor checks the block image, map, logo, loaders and install tools, the
+The auditor checks the block image, map, architecture-specific shared and board loaders, and install tools, the
 platform layers against their receipts and SHA256SUMS, every file of the `omarchy-a` package as pacman recorded it (and its hook's and `/etc/skel`'s work),
 package privileges, that the desktop helpers are of the root's architecture,
 and the absence of private session and firmware data.

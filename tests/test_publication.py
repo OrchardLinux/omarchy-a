@@ -86,6 +86,7 @@ class HostedPublication(unittest.TestCase):
             self.assertEqual(hosted_arm64['root']['url'], base + 'root.blocks.zst')
             self.assertEqual(hosted_armv7['root']['url'], base + 'root-armv7.blocks.zst')
             self.assertEqual(hosted_armv7['root']['map']['url'], base + 'root-armv7.map.json')
+            self.assertEqual(hosted_armv7['m1n1']['url'], base + 'm1n1-armv7.macho')
             self.assertEqual(hosted_armv7['cascadia']['p105']['url'], base + 'cascadia-p105.bin')
             self.assertEqual({path: path.read_bytes() for path in originals}, originals)
 

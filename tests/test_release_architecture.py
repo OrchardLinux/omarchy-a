@@ -42,8 +42,9 @@ class ReleaseArchitecture(unittest.TestCase):
                 public_root.build(root / 'base.gz', receipt, root / 'out', 'test', architecture='armv7h')
             self.assertFalse((root / 'out').exists())
 
-    def test_armv7_manifest_names_the_32_bit_loaders_without_pongo(self):
+    def test_armv7_manifest_names_shared_m1n1_and_the_board_loaders(self):
         from test_release_contracts import armv7_files
+        from release.audit import verify_loaders
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             block, offered = armv7_files(root)
@@ -51,9 +52,15 @@ class ReleaseArchitecture(unittest.TestCase):
                                    architecture='armv7h')
             record = manifests.read_release(path)
             self.assertEqual(record['boot_method'], 'recovery-autogo')
-            self.assertEqual(sorted(record['loaders']), ['cascadia p105'])
+            self.assertEqual(sorted(record['loaders']), ['cascadia p105', 'm1n1'])
+            self.assertEqual(record['m1n1']['file'], 'm1n1-armv7.macho')
             self.assertIsNone(record['pongo'])
             self.assertIsNone(record['logo'])
+            verify_loaders(record, 'armv7h')
+            del record['loaders']['m1n1']
+            record['m1n1'] = None
+            with self.assertRaisesRegex(ValueError, 'shared m1n1'):
+                verify_loaders(record, 'armv7h')
 
 
 if __name__ == '__main__':

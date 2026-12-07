@@ -23,10 +23,13 @@ SNAPSHOT = Path(orchard.__file__).resolve().parents[2]
 def armv7_files(output):
     """What orchard's 32-bit index offers, in its shape as assumed here: loaders, install tools, platforms."""
     root, _ = release_files(output)
-    for name in ('cascadia-p105.bin', 'install-tools-armv7.tar.gz', 'platform-apple-armv7.tar.gz'):
+    for name in ('m1n1-armv7.macho', 'cascadia-p105.bin', 'install-tools-armv7.tar.gz',
+                 'platform-apple-armv7.tar.gz'):
         (output / name).write_bytes(name.encode())
-    # orchard's platforms-armv7.toml: a Cascadia loader per board.
-    offered = {'architecture': 'arm', 'loaders': {'cascadia': {'p105': manifests.receipt(output / 'cascadia-p105.bin')}},
+    # orchard's platforms-armv7.toml: shared m1n1 and a Cascadia loader per board.
+    offered = {'architecture': 'arm',
+               'loaders': {'m1n1': manifests.receipt(output / 'm1n1-armv7.macho'),
+                           'cascadia': {'p105': manifests.receipt(output / 'cascadia-p105.bin')}},
                'install_tools': manifests.receipt(output / 'install-tools-armv7.tar.gz'),
                'platforms': {'apple-armv7': {**manifests.receipt(output / 'platform-apple-armv7.tar.gz'),
                                              'compression': 'gzip', 'expanded_bytes': 10, 'members': 2,
@@ -115,7 +118,9 @@ class ReleaseContracts(unittest.TestCase):
         self.assertEqual(document['root']['format'], 'blocks')
         self.assertEqual(document['boot_method'], 'recovery-autogo')
         self.assertEqual(document['cascadia']['p105']['file'], 'cascadia-p105.bin')
-        for absent in ('pongo', 'm1n1', 'logo'):
+        self.assertEqual(document['m1n1']['file'], 'm1n1-armv7.macho')
+        validate(document, schema=True)
+        for absent in ('pongo', 'logo'):
             self.assertNotIn(absent, document)
         self.assertEqual(document['platforms']['apple-armv7']['boards'], ['p105'])
         self.assertNotIn('boot', document['platforms']['apple-armv7'], 'no recovery')

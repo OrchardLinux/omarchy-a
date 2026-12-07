@@ -59,9 +59,9 @@ def write(output, version, root, offered, orchard, *, architecture='aarch64'):
         document += table('pongo', offered['loaders']['pongo'])
         document += table('m1n1', offered['loaders']['m1n1'])
     else:
-        for kind in ('cascadia', 'm1n1_armv7'):
-            for board, row in sorted(offered['loaders'].get(kind, {}).items()):
-                document += table(f'{kind}.{board}', row)
+        document += table('m1n1', offered['loaders']['m1n1'])
+        for board, row in sorted(offered['loaders'].get('cascadia', {}).items()):
+            document += table(f'cascadia.{board}', row)
     document += table('install_tools', offered['install_tools'])
     if 'board_data' in offered:     # orchard's board data, for installers that read only the release
         document += table('board_data', offered['board_data'])
@@ -83,8 +83,7 @@ def read_release(manifest):
     if value.get('schema') != 2 or value.get('kind') != 'orchard.install' or value.get('distro') != 'omarchy-a':
         raise ValueError('Expected an Omarchy Orchard installation manifest')
     loaders = {name: value[name] for name in ('pongo', 'm1n1') if name in value}
-    for kind in ('cascadia', 'm1n1_armv7'):
-        loaders.update((f'{kind} {board}', row) for board, row in value.get(kind, {}).items())
+    loaders.update((f'cascadia {board}', row) for board, row in value.get('cascadia', {}).items())
     return {'schema': value['schema'], 'protocol': value['protocol'], 'release': value['version'],
             'boot_method': value['boot_method'], 'root': value['root'], 'loaders': loaders,
             'pongo': value.get('pongo'), 'm1n1': value.get('m1n1'),
