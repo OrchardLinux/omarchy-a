@@ -15,8 +15,20 @@ from release.manifests import read_release
 
 from .public_root import sha
 
-# The two compiled helpers of the omarchy-a package, of the root's architecture.
+# The compiled helpers of the omarchy-a package, of the root's architecture.
 HELPERS = {'usr/libexec/omarchy-wtype': 'startup cursor helper',
+           'usr/libexec/omarchy-powerd': 'power, lock and sleep daemon',
+           'usr/libexec/omarchy-bluetooth-pair': 'Bluetooth pairing helper',
+           'usr/libexec/omarchy-mute-switch': 'mute switch helper',
+           'usr/libexec/omarchy-powerctl': 'power control client',
+           'usr/share/omarchy/bin/omarchy-keyboard': 'on-screen keyboard controller',
+           'usr/libexec/arch-ipad-rotate-output': 'screen rotation daemon',
+           'usr/libexec/arch-ipad-auto-brightness': 'ambient-light auto-brightness daemon',
+           'usr/libexec/omarchy-desktop-ready': 'desktop readiness helper',
+           'usr/share/omarchy/bin/omarchy-rotation-lock': 'rotation lock helper',
+           'usr/share/omarchy/bin/omarchy-launcher-recent-files': 'launcher recent files helper',
+           'usr/libexec/omarchy-render-labwc-theme': 'labwc theme renderer',
+           'usr/libexec/omarchy-render-labwc-buttons': 'labwc button renderer',
            'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state': 'on-screen keyboard'}
 
 def private_firmware(orchard=None):
@@ -79,8 +91,8 @@ def audit(manifest, orchard=None):
     if architecture == 'aarch64' and not ({'pongo', 'm1n1'} <= record['loaders'].keys() and record['logo']):
         raise ValueError('An arm64 release boots with orchard\'s Pongo and m1n1, and has a logo')
     if architecture == 'armv7h' and (record['boot_method'] != 'recovery-autogo' or record['logo'] or
-                                     not all(name.startswith('cascadia ') for name in record['loaders'])):
-        raise ValueError('A 32-bit release boots with each board\'s Cascadia loader, and has no logo')
+                                     not all(name.startswith(('cascadia ', 'm1n1_armv7 ')) for name in record['loaders'])):
+        raise ValueError('A 32-bit release supplies board loaders and has no logo')
     for role, item in (('root image', record['root']), ('root map', record['root']['map']),
                        *((('logo', record['logo']),) if record['logo'] else ()),
                        *record['loaders'].items(), ('install tools', record['install_tools'])):
@@ -174,7 +186,6 @@ def audit(manifest, orchard=None):
         check_elf(headers[name], architecture, label)
     if 'usr/share/licenses/omarchy-wtype/LICENSE' not in hashes:
         raise ValueError('Missing startup cursor helper license')
-    verify_bluetooth(hashes, modes, owners, groups)
     if 'usr/share/omarchy/shell/bluetooth-pairing/shell.qml' not in desktop:
         raise ValueError('Pairing UI is absent from the omarchy-a package')
     verify_package_setup(desktop, hashes)
@@ -227,18 +238,6 @@ def verify_package_setup(entries, hashes):
     marked = {name.removeprefix(markers) for name in entries if name.startswith(markers)} - {''}
     if migrations != marked:
         raise ValueError('/etc/skel does not mark exactly the package\'s migrations as done')
-
-
-def verify_bluetooth(hashes, modes, owners, groups):
-    """The Bluetooth helper's D-Bus library, root's and readable by all."""
-    library = [name for name in hashes if name.startswith('usr/lib/omarchy-bluetooth/dbus_next/')]
-    for name in ('usr/lib/omarchy-bluetooth/dbus_next/__init__.py',
-                 'usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE'):
-        if name not in hashes:
-            raise ValueError('Missing Bluetooth dependency file: ' + name)
-    for name in library + ['usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE']:
-        if (modes.get(name), owners.get(name), groups.get(name)) != (0o644, 0, 0):
-            raise ValueError('Bluetooth dependency metadata differs: ' + name)
 
 
 def verify_reachable(hashes, links):

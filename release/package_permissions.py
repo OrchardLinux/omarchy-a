@@ -62,9 +62,16 @@ def parse_mtree(text, every=False):
 
 def privileged_entries(base):
     result = {}
+    journal_gid = None
     with tarfile.open(base, 'r|gz') as archive:
         for member in archive:
             name = member.name.removeprefix('./')
+            if name == 'etc/group' and member.isfile():
+                for group in archive.extractfile(member):
+                    fields = group.rstrip(b'\n').split(b':')
+                    if len(fields) == 4 and fields[0] == b'systemd-journal':
+                        journal_gid = int(fields[2])
+                        break
             if not (name.startswith('var/lib/pacman/local/') and name.endswith('/mtree') and member.isfile()):
                 continue
             if member.size > 16 * 1024 * 1024:
@@ -76,6 +83,11 @@ def privileged_entries(base):
                 if path in result and result[path] != record:
                     raise ValueError('Conflicting package permission metadata: ' + path)
                 result[path] = record
+    # The package creates the journal directory before sysusers allocates its
+    # group. The tmpfiles rule assigns the installed system's journal GID.
+    journal = result.get('var/log/journal')
+    if journal and journal['type'] == 'dir' and journal_gid is not None:
+        journal['gid'] = journal_gid
     sudo = result.get('usr/bin/sudo', {})
     if sudo.get('uid') != 0 or sudo.get('mode') != 0o4755:
         raise ValueError('Missing package-defined sudo privilege contract')

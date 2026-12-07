@@ -16,11 +16,45 @@ release is checked here and released on by hand.
 
 ### System
 
+- Less battery drain with the screen off on every board: the power daemon
+  learns from PipeWire when sound starts or stops, through one process that
+  stays open, instead of starting a new check every second the screen is
+  dark. Music playing with the screen off still keeps the tablet awake, and
+  it sleeps as before once the music stops (idea from brkosebay).
+
+- Compressed swap and the boot partition are there after a slow boot: the
+  system waits up to 3 minutes instead of 90 s for storage that is late to
+  answer. On an iPad mini 2 whose storage paused about 100 s at boot, both
+  were missing until the next boot (theChristopher16).
+
+- 32-bit boards with their root on the internal NAND (iPhone 5 and the
+  others with Apple's raw NAND): writes go out in small bursts instead of
+  stalling the desktop, reads stream with a larger read-ahead, and a device
+  whose NAND stops answering restarts by itself instead of hanging
+  (brkosebay).
+
 - When memory runs out, the tablet closes the heaviest app instead of
   freezing: systemd-oomd is on, and it passes over the desktop itself
   (compositor, shell, keyboard) as long as an app is left to close. On a
   1 GB iPad Air, Firefox or a large terminal program used to lock the whole
   device until a hard reboot (ozz1ee-dev).
+
+- Less CPU goes to swapping when memory is tight: pages are compressed
+  quickly with lz4 as they go to swap, and pages left untouched for 10
+  minutes are recompressed with zstd at idle priority, which makes them
+  about 40% smaller (brkosebay).
+
+- New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
+  and every other device got as well. Installed devices keep their name (li0nic).
+
+- Fewer stalls and less idle memory on 1 GB devices: transparent huge pages
+  are off (they caused tens of thousands of compaction stalls), the first
+  boot's gpg-agent ends after the keyring setup, and session programs keep
+  fewer malloc arenas (tcballard).
+
+- The ring/silent switch's helper is a small C program instead of Python:
+  about 9 MiB more free memory, and it waits longer between retries while no
+  audio output is there (tcballard).
 
 ### Desktop
 
@@ -31,6 +65,79 @@ release is checked here and released on by hand.
   driver (brkosebay).
 - There the shell (lock screen, bar, panels) and the apps draw with Qt Quick
   on the GPU too, instead of Qt's software renderer (brkosebay).
+
+- iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
+  screen: much dimmer in the dark, full brightness only in direct sunlight,
+  once its backlight driver is in. A panel can now bring its own curve this
+  way, chosen by its device tree (brkosebay).
+
+- iPads Pro with a ProMotion screen (10.5 and 12.9 inch, 2017), and any
+  screen with several refresh rates: after 5 s without a touch the desktop
+  drops to the lowest rate (24 Hz) and returns to full speed at the next
+  touch. About 0.5 W less than at 60 Hz, enough for an idle iPad Pro 10.5
+  to charge on a 500 mA port. Video, games and Stay Awake keep the full
+  rate (grierj).
+
+- YouTube and other web video players in Firefox send H.264 on every board,
+  which is far cheaper to play than the AV1 or VP9 the CPU had to decode on
+  boards without a hardware video decoder. It holds for a Firefox installed
+  later with pacman too (brkosebay).
+
+- iPhone X, XS, XS Max and XR: setting the ring/silent switch to silent
+  mutes once instead of toggling the mute on and off again and again
+  (17xande).
+
+- The power button turns OLED iPhone screens fully black instead of only
+  dim, and wake brings back the previous brightness (17xande).
+
+- Setup > Defaults > Browser can install a browser that isn't there yet,
+  and upstream Omarchy commands also work in SSH and console logins
+  (17xande).
+
+- The power, lock and sleep daemon is a small C program instead of Python:
+  about 18 MiB more free memory on every board, with the same behaviour
+  (tcballard).
+
+- Lock, idle and brightness commands answer faster: the power control
+  command is a small C program instead of Python (tcballard).
+
+- The on-screen keyboard shows and hides without a start-up delay, and
+  about 11 MiB more memory is free: its controller is a small C program
+  instead of Python (tcballard).
+
+- Screen rotation follows the device with less memory in use: the rotation
+  daemon is a small C program instead of Python (tcballard).
+
+- Automatic brightness uses less memory: its daemon is a small C program
+  instead of Python (tcballard).
+
+- Upstream's commands show their texts instead of raw keys like
+  `webapp.intro`, in every language upstream has, and Install > Browser
+  gets past its browser policy step (jannyg).
+
+- iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
+
+- Apps that run in a terminal, and the menu's Install or Remove Package
+  entries, open in foot. They did nothing before: xdg-terminal-exec was
+  called but not installed, and no default terminal was named (ozz1ee-dev).
+
+- A shell that crashes comes back by itself within seconds, with its bar,
+  lock screen and Home gesture, and Restart shell works, from a terminal or
+  over SSH too; before, both left the tablet with no shell. The idle shell
+  also uses 22-33 MB less memory (brkosebay).
+
+- The shell starts without the GTK3 Qt platform theme (apps keep it), saving
+  about 20 MiB of RAM; its icons stay the same (tcballard).
+
+- The on-screen keyboard releases its shared-memory drawing buffers while
+  hidden, freeing about 9 MiB of RAM at idle (tcballard).
+
+- The shell stops waking the tablet several times a second to check the
+  battery and the rotation lock: both now update when they change (grierj).
+
+- The on-screen keyboard can be put away again after an update installed
+  while the desktop was running, and it no longer opens a second copy of
+  itself (nyg).
 
 ## [0.4.10] - 2026-12-05
 
@@ -56,6 +163,14 @@ Built on orchard 0.3.24.
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
 
+- Updates no longer break the lock screen. An update that arrives while the
+  tablet is locked waits until you unlock it; before, it could leave the
+  screen locked with no way to enter the PIN. An update while the tablet is in
+  use no longer locks it.
+
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
+
 ## [0.4.8] - 2026-12-03
 
 ### Desktop
@@ -70,6 +185,10 @@ Built on orchard 0.3.24.
 
 ### Desktop
 
+- The shell no longer keeps an idle wallpaper transition mask texture
+  allocated, skips rescanning `/usr/share/icons` on every launcher and menu
+  open once icons are indexed, and stops retrying the absent
+  `omarchy-agent-local` command.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
