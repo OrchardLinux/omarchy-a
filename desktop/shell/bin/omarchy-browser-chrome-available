@@ -1,0 +1,7 @@
+#!/bin/sh
+# Orchard: Chrome is in the [omarchy] repository on aarch64, not armv7.
+case $(uname -m) in
+  x86_64) exit 0 ;;
+  aarch64|arm64) grep -qx '\[omarchy\]' /etc/pacman.conf ;;
+  *) exit 1 ;;
+esac
