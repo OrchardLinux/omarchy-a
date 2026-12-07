@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+
 ### System
 
 - Less battery drain with the screen off on every board: the power daemon
@@ -61,6 +62,8 @@ release is checked here and released on by hand.
   audio output is there (tcballard).
 
 ### Desktop
+
+- Firefox's icon is upstream Omarchy's own drawing, in Papercraft and Arcade.
 
 - A home screen on every touch screen, phone and tablet, behind every
   window: the apps in pages from the first one, a Today page with widgets

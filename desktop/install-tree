@@ -102,8 +102,9 @@ cp -RP "$upstream/icons" "$omarchy/icons"
 # Upstream's glassy-bar toggle: labwc never reads it, but omarchy-bar puts it
 # where Hyprland would, and refuses the Glassy background without it.
 put "$upstream/default/hypr/toggles/bar-glassy.lua" "$omarchy/default/hypr/toggles/bar-glassy.lua"
-# Our drawings for the tablet's own apps, in upstream's sets: Firefox, the
-# default browser, which upstream's sets do not draw.
+# Drawings for the tablet's own apps, in upstream's sets: Firefox, the
+# default browser, is upstream's own drawing from its quattro branch
+# (a5874a35ffd4), which our pinned version does not have yet.
 cp -R "$here/icons/." "$omarchy/icons/"
 # Omactivity, the task manager, takes the drawing of the role it fills in
 # upstream's launcher: Activity (btop).
