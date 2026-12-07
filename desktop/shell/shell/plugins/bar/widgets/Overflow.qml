@@ -11,7 +11,8 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  readonly property bool turned: !!bar && bar.overflowPage > 0
+  property var pager: bar
+  readonly property bool turned: !!pager && pager.overflowPage > 0
 
   BarIconButton {
     id: button
@@ -21,8 +22,8 @@ BarWidget {
     text: root.turned ? "󰅖" : "󰇘"
     onPressed: function(mouseButton) {
       // Later: the press must not rebuild the section it is delivered in.
-      if (mouseButton === Qt.LeftButton && root.bar && typeof root.bar.cycleOverflow === "function")
-        Qt.callLater(root.bar.cycleOverflow)
+      if (mouseButton === Qt.LeftButton && root.pager && typeof root.pager.cycleOverflow === "function")
+        Qt.callLater(root.pager.cycleOverflow)
     }
   }
 }

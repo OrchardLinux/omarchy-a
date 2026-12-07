@@ -1,0 +1,3 @@
+# The tablet's terminal is foot. Desktop entries with Terminal=true, and
+# menu actions that call xdg-terminal-exec, use this list.
+foot.desktop

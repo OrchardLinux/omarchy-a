@@ -24,10 +24,16 @@ Panel {
   property int profileIndex: 0
   property bool cursorActive: false
   readonly property bool showPercentage: setting("showPercentage", true) === true
+  // Orchard: a tight bar (a phone's notch ears) asks for the icon alone, and measures
+  // the widget at both widths to decide.
+  property bool compact: false
+  readonly property bool showText: showPercentage && !compact
+  readonly property real naturalWidth: Style.bar.iconSlot * (showPercentage && !button.vertical ? 2 : 1)
+  readonly property real compactWidth: Style.bar.iconSlot
   // With the percentage shown the button paints a text block wider than an
   // icon, so the open-panel mark takes the painted width instead of the
   // icon-sized fraction of the slot the fallback assumes.
-  readonly property real openPanelIndicatorWidth: showPercentage && !button.vertical ? button.glyphPaintedWidth : 0
+  readonly property real openPanelIndicatorWidth: showText && !button.vertical ? button.glyphPaintedWidth : 0
   readonly property var batteryDevice: status.batteryDevice
   readonly property bool batteryPresent: status.batteryPresent
   readonly property var displayedPercentage: status.displayedPercentage
@@ -158,7 +164,7 @@ Panel {
 
   function refresh() {
     status.refresh()
-    if (!profilesProc.running) profilesProc.running = true
+    if (ShellFacts.hasReader("powerprofilesctl") && !profilesProc.running && !root.profiles.length) profilesProc.running = true
   }
 
   function updateProfiles(raw) {
@@ -220,10 +226,10 @@ Panel {
 
   onBatteryPresentChanged: {
     if (!batteryPresent && !hosted) close()
-    else Qt.callLater(root.refresh)
+    else if (Startup.ready || opened) Qt.callLater(root.refresh)
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   visible: batteryPresent
   implicitWidth: batteryPresent ? button.implicitWidth : 0
@@ -237,16 +243,24 @@ Panel {
 
   Process {
     id: actionProc
-    onExited: root.refresh()
+    onExited: refreshProfiles.restart()
   }
 
+  // Get the installed list once. PowerProfiles delivers external changes
+  // (including the performance profile becoming available) over D-Bus.
+  Connections {
+    target: ShellFacts.hasReader("powerprofilesctl") ? PowerProfiles : null
+    function onProfileChanged() { refreshProfiles.restart() }
+    function onHasPerformanceProfileChanged() { refreshProfiles.restart() }
+  }
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.refresh() }
+  }
   Timer {
-    interval: 1000
-    // The battery reading is Status.qml's own; open, the profiles too.
-    running: root.opened
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.refresh()
+    id: refreshProfiles
+    interval: 100
+    onTriggered: if (profilesProc.running) restart(); else profilesProc.running = true
   }
 
   // Rotate the status phrase while the panel is open and we're in a
@@ -297,10 +311,10 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.batteryIcon()
-    labelText: root.showPercentage && !vertical && root.displayedPercentage !== null
+    labelText: root.showText && !vertical && root.displayedPercentage !== null
       ? Commons.I18n.formatNumber(root.displayedPercentage) + "%" : ""
     labelFontSize: Math.max(13, Style.font.body)
-    slotSize: Style.bar.iconSlot * (root.showPercentage && !vertical ? 2 : 1)
+    slotSize: Style.bar.iconSlot * (root.showText && !vertical ? 2 : 1)
     tooltipText: ""
     onPressed: function(b) {
       if (!root.batteryPresent) return
@@ -312,7 +326,7 @@ Panel {
   // The content, for a host that shows it as a page (the control center).
   readonly property Component pageContent: panel.content
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root

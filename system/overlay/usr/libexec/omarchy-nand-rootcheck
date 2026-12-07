@@ -1,0 +1,38 @@
+#!/bin/bash
+# omarchy-nand-rootcheck: feed systemd's watchdog for omarchy-nand-rootcheck.service
+# only while the root's NAND (applesftl) still answers reads. PID 1 lives in RAM
+# and keeps running when the root is gone, so its liveness proves nothing.
+# Every 10 s this reads one 4 KiB block of the root device past the page cache
+# (O_DIRECT, or a flushed buffer cache where the device refuses O_DIRECT) and
+# then notifies WATCHDOG=1. A read stuck in D state leaves the notify out and
+# WatchdogSec fails the unit; an I/O error (a command that can no longer be
+# loaded from the root, or the NAND controller stopped) exits non-zero and
+# fails it at once. FailureAction=reboot-force then restarts the device instead
+# of leaving it frozen with a dead root.
+# It only reads: rewriting a stamp file every 10 s would be 8640 page programs
+# a day and an always-open translation-layer block on the NAND.
+# udev starts it when an applesftl disk appears; a root elsewhere (a RAM boot,
+# another disk) leaves it nothing to watch, and it ends at once, successfully.
+set -u
+dev=$(findmnt -no SOURCE /) || dev=
+case $dev in
+  /dev/applesftl*) ;;
+  *) echo "omarchy-nand-rootcheck: the root (${dev:-none}) is not on the NAND; nothing to watch"
+     systemd-notify --ready
+     exit 0 ;;
+esac
+[ -b "$dev" ] || { echo "omarchy-nand-rootcheck: the root ($dev) is no block device"; exit 1; }
+blocks=$(($(blockdev --getsize64 "$dev") / 4096))
+[ "$blocks" -gt 0 ] || exit 1
+direct=iflag=direct
+dd if="$dev" of=/dev/null bs=4096 count=1 $direct status=none 2> /dev/null || direct=
+echo "omarchy-nand-rootcheck: probing $dev ($blocks blocks of 4 KiB) every 10 s, ${direct:-buffered after flushbufs}"
+systemd-notify --ready
+while :; do
+	blk=$(((RANDOM * 32768 + RANDOM) % blocks))
+	[ -n "$direct" ] || blockdev --flushbufs "$dev" 2> /dev/null
+	dd if="$dev" of=/dev/null bs=4096 count=1 skip=$blk $direct status=none ||
+		{ echo "omarchy-nand-rootcheck: reading block $blk of $dev failed"; exit 1; }
+	systemd-notify WATCHDOG=1
+	sleep 10
+done

@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Commons
 import Quickshell
 import Quickshell.Io
 import qs.Ui
@@ -15,7 +16,12 @@ BarIndicator {
   activeTooltipText: tooltip
   inactiveTooltipText: tooltip
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.refresh() }
+  }
   function refresh() {
+    if (!ShellFacts.hasReader("omarchy-reminder")) return
     if (!jsonProc.running) jsonProc.running = true
   }
 
@@ -29,7 +35,7 @@ BarIndicator {
     tooltip = String(data.tooltip || "")
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   Connections {
     target: root.indicatorHost
