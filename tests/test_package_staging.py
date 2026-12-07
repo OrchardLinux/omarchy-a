@@ -98,6 +98,10 @@ class PackageStagingTests(unittest.TestCase):
         defaults = (target / 'etc/xdg/mimeapps.list').read_text()
         for kind in ('x-scheme-handler/http', 'x-scheme-handler/https', 'text/html'):
             self.assertIn(f'{kind}=firefox.desktop\n', defaults)
+        # Camera (omacam) is drawn in both of our sets, in every theme's colours.
+        for name in ('papercraft', 'arcade'):
+            self.assertEqual((omarchy / 'icons' / name / 'org.orchardlinux.camera.svg.tpl').read_bytes(),
+                             (HERE / 'icons' / name / 'org.orchardlinux.camera.svg.tpl').read_bytes())
         self.assertIn('omarchy-theme-set-icons', (target / 'usr/libexec/arch-ipad-first-theme').read_text())
         first_theme = (target / 'usr/libexec/arch-ipad-first-theme').read_text()
         self.assertIn('themes/tokyo-night"', first_theme)

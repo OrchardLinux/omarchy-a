@@ -114,6 +114,12 @@ release is checked here and released on by hand.
   with Omarchy's browser icon, and Firefox stays the default browser.
   Omaweb grew out of brkosebay's prototype, Omarchy Web.
 
+- Camera, the camera app, is on every board: the live picture of the
+  device's cameras full screen, a shutter that saves full-size photos to
+  Pictures, the switch between the front and back cameras and a 1×/2×
+  button for the telephoto, with its own icon in every theme. It is a Qt
+  rewrite of johnbeatty's camera app.
+
 - Tapping Sign in for a Wi-Fi network in the control center closes it, so
   the sign-in window is no longer hidden behind it (tcballard).
 
