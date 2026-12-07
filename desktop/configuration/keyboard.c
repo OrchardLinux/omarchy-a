@@ -1,6 +1,7 @@
 /* Session controller for the theme-matched Wayland keyboard, and its policy.
  *
- *     omarchy-keyboard show|hide|toggle   what the person asks for (swipe up, bar button)
+ *     omarchy-keyboard show|hide|toggle   what the person asks for (the keyboard button,
+ *                                         a tap on a field that already has focus)
  *     omarchy-keyboard want|unwant        a shell surface opened with its field focused
  *                                         (the home screen's search): as a tap on a field,
  *                                         not while a physical keyboard is typed on
@@ -453,6 +454,11 @@ static void policy_fact(struct policy *p, const char *line)
 		   parse_nonneg_int(words[2], &v2)) {
 		p->pressing = false;
 		if (v1 <= POLICY_TAP_MS && v2 <= POLICY_TAP_PX) {
+			/* A tap on a field that already has focus is the person
+			 * asking for the keyboard again, after typing on a physical
+			 * one too; a tap that only moves focus to a field is not. */
+			if (p->field > 0)
+				p->hardware = false;
 			p->touched_until = now + POLICY_TOUCH_WINDOW;
 			p->tapped_until = now + POLICY_TOUCH_WINDOW;
 			if (p->field > 0 && p->field < 2)

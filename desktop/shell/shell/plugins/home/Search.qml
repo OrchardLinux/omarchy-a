@@ -215,7 +215,8 @@ Item {
       contentFade.stop()
       root.contentIn = 0
       contentFade.start()
-    } else {
+    } else if (!root.leaving) {
+      // Leaving, they stay and go with the rest (leaveOut resets them).
       contentFade.stop()
       root.contentIn = 0
     }
@@ -245,9 +246,13 @@ Item {
     duration: root.gpu ? Style.duration(120) : 0
     easing.type: Easing.InCubic
     onFinished: {
+      contentFade.stop()
+      root.contentIn = 0
       root.progress = 0
       root.leaving = false
       root.leave = 0
+      // The field lets go of the keyboard, so the next pull has no caret.
+      keyCatcher.forceActiveFocus()
     }
   }
 
@@ -295,8 +300,6 @@ Item {
     if (!root.opened) return
     root.opened = false
     appMenu.close()
-    // The field lets go of the keyboard, so the next pull has no caret.
-    keyCatcher.forceActiveFocus()
     Qt.inputMethod.hide()
     if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "unwant"])
     settle.stop()
@@ -449,7 +452,13 @@ Item {
             anchors.topMargin: -Math.max(0, (root.touchMin - parent.height) / 2)
             anchors.bottomMargin: -Math.max(0, (root.touchMin - parent.height) / 2)
             cursorShape: Qt.IBeamCursor
-            onClicked: root.focusField()
+            // A tap on the field once it has focus asks for the on-screen
+            // keyboard, after typing on a physical one too; the first tap
+            // only gives it focus, as opening the search does.
+            onClicked: {
+              if (searchField.activeFocus && Quickshell.env("OMARCHY_TOUCH_MODE") === "1") Util.execArgv(["omarchy-keyboard", "show"])
+              else root.focusField()
+            }
           }
 
           Text {
@@ -482,7 +491,7 @@ Item {
           Rectangle {
             id: caret
             // Only once the search is open: not while it is pulled in.
-            visible: searchField.activeFocus && root.opened && !root.following
+            visible: searchField.activeFocus && (root.opened || root.leaving) && !root.following
             x: searchField.text === "" ? searchField.x - width - Style.space(3)
               : searchField.x + Math.min(searchField.contentWidth, searchField.width) + Style.space(1)
             anchors.verticalCenter: searchField.verticalCenter
