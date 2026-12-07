@@ -38,6 +38,10 @@ Not working on any device yet: cameras.
 
 
 class SupportedDevices(unittest.TestCase):
+    def test_linked_device_names_are_named_plainly(self):
+        table = TABLE.replace('| iPad Air (Wi-Fi) |', '| [iPad Air (Wi-Fi)](devices/j71.md) |')
+        self.assertIn(('iPad Air (Wi-Fi)', 'A7', '✅', '❌'), list(supported.rows(table)))
+
     def test_model_drops_the_variant_only(self):
         self.assertEqual(supported.model('iPad Air (Wi-Fi)'), 'iPad Air')
         self.assertEqual(supported.model('iPad Pro 2 (12.9-inch, Wi-Fi)'), 'iPad Pro 2 (12.9-inch)')

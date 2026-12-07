@@ -8,8 +8,9 @@ class ControlCenterSignIn(unittest.TestCase):
     def test_sign_in_closes_the_control_center(self):
         # The sign-in window opens under the control center, so a page that
         # opens it closes the whole control center, not only itself.
-        center = (SHELL / 'controlcenter/ControlCenter.qml').read_text()
-        self.assertIn('function dismiss() { root.close() }', center)
+        # The pages' host (the control center builds them on demand).
+        host = (SHELL / 'controlcenter/ControlCenterModules.qml').read_text()
+        self.assertIn('function dismiss() { if (root.center) root.center.close() }', host)
         network = (SHELL / 'plugins/panels/network/Panel.qml').read_text()
         start = network.index('  function openCaptivePortal() {\n')
         body = network[start:network.index('\n  }\n', start)]

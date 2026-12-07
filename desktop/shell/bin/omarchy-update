@@ -9,8 +9,9 @@
 # Upstream Omarchy's update, for a tablet: the system's packages (the desktop
 # itself is the omarchy-a package, each release of it in [orchard]), then the
 # migrations that changes in it need. A plain `sudo pacman -Syu` updates the
-# same packages; its migrations then run at the next login. Upstream's
-# snapshots, keyring refresh, dev checkout, mise, AUR packages and boot
+# same packages; its migrations then run at the next login. Then the AUR
+# packages, as upstream's update does, with upstream's omarchy-update-aur-pkgs.
+# Upstream's snapshots, keyring refresh, dev checkout, mise and boot
 # verification have nothing to do on a tablet: Omarchy A has none of them.
 
 set -e
@@ -88,6 +89,7 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
   # them, so everything below waits on this finishing.
   omarchy-update-system-pkgs
   omarchy-migrate
+  omarchy-update-aur-pkgs
   after=$(pacman -Q omarchy-a 2>/dev/null || true)
   end_update_authorization
 

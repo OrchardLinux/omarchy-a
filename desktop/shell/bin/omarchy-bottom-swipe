@@ -9,10 +9,10 @@
 # still come here over one (an older labwc), it puts that one away. Over an
 # app it brings the keyboard up.
 runtime="${XDG_RUNTIME_DIR:-/run/user/$UID}"
-if [[ -e $runtime/omarchy-notification-center-open ]]; then
+if [[ -s $runtime/omarchy-notification-center-open ]]; then
   exec omarchy-shell omarchy.notificationcenter close
 fi
-if [[ -e $runtime/omarchy-control-center-open ]]; then
+if [[ -s $runtime/omarchy-control-center-open ]]; then
   exec omarchy-shell omarchy.controlcenter close
 fi
 exec omarchy-keyboard show

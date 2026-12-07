@@ -22,7 +22,7 @@ Item {
 
   FileView {
     id: localModelFile
-    path: root.home + "/.local/state/omarchy/agent-local/status.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/status.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -40,7 +40,7 @@ Item {
 
   FileView {
     id: localRecipesFile
-    path: root.home + "/.local/state/omarchy/agent-local/list.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/list.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -54,10 +54,45 @@ Item {
     }
   }
 
+  // omarchy-agent-local is held out of omarchy-a; probe PATH once before
+  // spawning it repeatedly on every panel refresh.
+  property bool localToolChecked: false
+  property bool localToolAvailable: false
+  property bool localRefreshQueued: false
+  property bool networkRefreshQueued: false
+
+  Process {
+    id: localToolProbe
+    command: ["sh", "-c", "command -v omarchy-agent-local >/dev/null 2>&1"]
+    onExited: function(code) {
+      root.localToolChecked = true
+      root.localToolAvailable = (code === 0)
+      if (!root.localToolAvailable) {
+        root.localRefreshQueued = false
+        root.networkRefreshQueued = false
+        return
+      }
+      if (root.localRefreshQueued) {
+        root.localRefreshQueued = false
+        root.refreshLocal()
+      }
+      if (root.networkRefreshQueued) {
+        root.networkRefreshQueued = false
+        root.refreshNetwork()
+      }
+    }
+  }
+
   // Rewrites the listing and status, which a package upgrade may have
   // changed. On a fresh account neither file exists until this first run, and
   // a missing file can't be watched, so both are loaded once it finishes.
   function refreshLocal() {
+    if (!root.localToolChecked) {
+      root.localRefreshQueued = true
+      if (!localToolProbe.running) localToolProbe.running = true
+      return
+    }
+    if (!root.localToolAvailable) return
     if (!localRefresh.running) localRefresh.running = true
   }
 
@@ -83,7 +118,7 @@ Item {
 
   FileView {
     id: networkFile
-    path: root.home + "/.local/state/omarchy/agent-local/network.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/network.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -97,7 +132,7 @@ Item {
 
   FileView {
     id: clientsFile
-    path: root.home + "/.local/state/omarchy/agent-local/clients.json"
+    path: Startup.ready ? root.home + "/.local/state/omarchy/agent-local/clients.json" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -120,6 +155,12 @@ Item {
   }
 
   function refreshNetwork() {
+    if (!root.localToolChecked) {
+      root.networkRefreshQueued = true
+      if (!localToolProbe.running) localToolProbe.running = true
+      return
+    }
+    if (!root.localToolAvailable) return
     if (!networkRefresh.running) networkRefresh.running = true
   }
 
@@ -452,9 +493,11 @@ Item {
     else limitsRetry.stop()
   }
 
-  Component.onCompleted: {
-    rescanAgents()
-    if (syncConfigured()) scheduleSync()
+  AfterStartup {
+    onTriggered: {
+      root.rescanAgents()
+      if (root.syncConfigured()) root.scheduleSync()
+    }
   }
 
   // -------------------------------------------------------------- refresh
@@ -484,7 +527,7 @@ Item {
 
   Timer {
     interval: root.nearLimit ? Math.min(180, root.refreshIntervalSec) * 1000 : root.refreshIntervalSec * 1000
-    running: true
+    running: Startup.ready
     repeat: true
     triggeredOnStart: true
     onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")
@@ -660,7 +703,7 @@ Item {
 
   FileView {
     id: orderFile
-    path: root.orderPath
+    path: Startup.ready ? root.orderPath : ""
     watchChanges: true
     atomicWrites: true
     printErrors: false
@@ -840,7 +883,7 @@ Item {
 
   FileView {
     id: syncSnapshotFile
-    path: root.syncSnapshotPath
+    path: Startup.ready ? root.syncSnapshotPath : ""
     watchChanges: false
     atomicWrites: true
     printErrors: false
@@ -848,7 +891,7 @@ Item {
 
   FileView {
     id: hostnameFile
-    path: "/etc/hostname"
+    path: Startup.ready ? "/etc/hostname" : ""
     watchChanges: false
     printErrors: false
     onLoaded: root.detectedHostname = String(text() || "").trim()
@@ -881,6 +924,7 @@ Item {
   }
 
   function scheduleSync() {
+    if (!Startup.ready) return
     if (!syncConfigured()) return
     syncDebounce.restart()
   }

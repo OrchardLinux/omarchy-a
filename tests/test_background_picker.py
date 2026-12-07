@@ -14,17 +14,23 @@ SCRIPTS = PROJECT / 'desktop/shell/bin'
 QML = PROJECT / 'desktop/shell/shell/plugins/image-picker/ImagePicker.qml'
 
 
+# The tests run the scripts with only the system's own directories on PATH.
+SYSTEM_PATH = '/usr/bin:/bin'
+
+
 def _bash_major():
     try:
-        out = subprocess.run(['bash', '-c', 'echo ${BASH_VERSINFO[0]}'], capture_output=True, text=True)
+        out = subprocess.run(['bash', '-c', 'echo ${BASH_VERSINFO[0]}'], capture_output=True, text=True,
+                             env={**os.environ, 'PATH': SYSTEM_PATH})
         return int(out.stdout.strip() or 0)
     except (OSError, ValueError):
         return 0
 
 
 # The scripts target the image: bash 4+, coreutils timeout, and stubs run by
-# /usr/bin/python3. macOS hosts (bash 3.2, no timeout) skip them.
-@unittest.skipUnless(_bash_major() >= 4 and shutil.which('timeout') and Path('/usr/bin/python3').exists(),
+# /usr/bin/python3, found on the system PATH the tests give them. macOS hosts
+# (bash 3.2 and no timeout there, whatever else is installed) skip them.
+@unittest.skipUnless(_bash_major() >= 4 and shutil.which('timeout', path=SYSTEM_PATH) and Path('/usr/bin/python3').exists(),
                      'needs bash 4+, coreutils timeout and /usr/bin/python3, as in the image')
 class PickerScripts(unittest.TestCase):
     def setUp(self):
@@ -39,7 +45,7 @@ class PickerScripts(unittest.TestCase):
         self.env = {**os.environ, 'HOME': str(self.root), 'XDG_CACHE_HOME': str(self.root / 'cache'),
                     'XDG_RUNTIME_DIR': str(self.root), 'TMPDIR': str(self.root / 'tmp'),
                     'OMARCHY_PATH': str(PROJECT / 'desktop/shell'),
-                    'PATH': f'{self.bin}:/usr/bin:/bin', 'TEST_ROOT': str(self.root)}
+                    'PATH': f'{self.bin}:{SYSTEM_PATH}', 'TEST_ROOT': str(self.root)}
 
     def script(self, name, body):
         path = self.bin / name
@@ -226,6 +232,9 @@ print(Path(os.environ['TEST_ROOT'], 'picker-pid').read_text())
                 try: os.kill(int(pid_file.read_text()), signal.SIGTERM)
                 except ProcessLookupError: pass
 
+
+class PickerPackaging(unittest.TestCase):
+    # Reads the script only: runs on every host.
     def test_thumbnail_dependencies_are_packaged(self):
         # The omarchy-a recipe (OrchardLinux/packages, packages/omarchy-a/arch) depends on them.
         script=(PROJECT/'desktop/shell/bin/omarchy-menu-images').read_text()

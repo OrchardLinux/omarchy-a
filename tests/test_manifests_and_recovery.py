@@ -8,6 +8,7 @@ import stat
 import tempfile
 import unittest
 
+import orchard_source  # noqa: F401 (makes orchard importable outside CI)
 from orchard.hardware import firmware_path
 from orchard.image.initramfs import record
 from release import manifests

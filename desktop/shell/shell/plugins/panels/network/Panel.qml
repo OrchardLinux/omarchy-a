@@ -71,7 +71,7 @@ Panel {
   readonly property string connectionPhrase: connectionPhrases[connectionPhraseIndex % connectionPhrases.length]
   // Orchard: the connection state lives in Status.qml, which the status
   // cluster and the lock share; these names stay the panel's.
-  Status { id: status }
+  readonly property var status: SessionStatus.network
   readonly property bool networkManagerAvailable: status.networkManagerAvailable
   readonly property var networkDevices: status.networkDevices
   readonly property var wifiDevice: status.wifiDevice
@@ -570,12 +570,13 @@ Panel {
   function refresh(scanWifi) {
     checkConnectivity()
     if (scanWifi === undefined) scanWifi = false
+    if (!opened) return
     if (!detailsProc.running) detailsProc.running = true
     if (!dnsProc.running) {
-      dnsProc.command = ["bash", "-c", root.dnsCommand("")]
+      dnsProc.command = ["omarchy-dns"]
       dnsProc.running = true
     }
-    if (!bandProc.running) {
+    if (wifiDevice && !bandProc.running) {
       bandProc.command = ["omarchy-network-band"]
       bandProc.running = true
     }
@@ -752,12 +753,6 @@ Panel {
     bar.shell.summon("omarchy.speedtest", connection ? JSON.stringify({ connection: connection }) : "{}")
   }
 
-  function dnsCommand(provider) {
-    var command = "omarchy-dns"
-    if (provider) command += " " + Util.shellQuote(provider)
-    return command
-  }
-
   function setDns(provider) {
     if (!root.bar || !provider || actionProc.running) return
 
@@ -772,7 +767,7 @@ Panel {
     // The panel stays open, so the choice can be seen taking hold and another
     // tried without reopening it.
     root.pendingDnsProvider = provider
-    actionProc.command = ["bash", "-c", root.dnsCommand(provider)]
+    actionProc.command = ["omarchy-dns", provider]
     actionProc.running = true
   }
 
@@ -946,8 +941,8 @@ Panel {
   implicitWidth: networkManagerAvailable ? button.implicitWidth : 0
   implicitHeight: networkManagerAvailable ? button.implicitHeight : 0
 
-  Component.onCompleted: if (networkManagerAvailable) refresh()
-  onNetworkManagerAvailableChanged: if (networkManagerAvailable) refresh()
+  AfterStartup { onTriggered: if (root.networkManagerAvailable) root.refresh() }
+  onNetworkManagerAvailableChanged: if (networkManagerAvailable && (Startup.ready || opened)) refresh()
 
   // Pulls everything we want about the active route's interface in one shot.
   Process {
@@ -1001,7 +996,7 @@ Panel {
     id: bandPoll
     interval: 4000
     repeat: true
-    running: root.opened
+    running: root.opened && !!root.wifiDevice
     onTriggered: {
       if (bandProc.running) return
       bandProc.command = ["omarchy-network-band"]
@@ -1126,7 +1121,7 @@ Panel {
   // The content, for a host that shows it as a page (the control center).
   readonly property Component pageContent: panel.content
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root
