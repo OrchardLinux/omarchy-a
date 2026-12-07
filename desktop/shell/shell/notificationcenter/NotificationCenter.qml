@@ -6,7 +6,6 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../plugins/panels/weather" as Weather
 
 // The notification center (SHELL-SPEC, step 3): "Today" (a large clock, the
 // date, the weather) and the notifications, over upstream's notification
@@ -24,8 +23,6 @@ Item {
   property bool opened: false
   property bool mapped: false
   property real reveal: 0
-  // Opened once: the weather is fetched from then on, not from shell start.
-  property bool everOpened: false
 
   readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
   readonly property real screenWidth: panel.width > 0 ? panel.width : 1024
@@ -125,47 +122,7 @@ Item {
     return Qt.locale(I18n.formatLocale).toString(new Date(ts * 1000), "ddd")
   }
 
-  // The weather panel, hosted for its data only (never shown).
-  QtObject {
-    id: weatherHost
-    readonly property color foreground: root.text
-    readonly property color barForeground: root.text
-    readonly property color urgent: Commons.Color.urgent
-    readonly property string fontFamily: Style.font.family
-    readonly property var shell: root.shell
-    readonly property string position: "top"
-    readonly property bool vertical: false
-    readonly property int barSize: Style.bar.sizeHorizontal
-    readonly property var activePopout: null
-    readonly property bool foregroundAnimationEnabled: false
-    readonly property int sizeHorizontal: Style.bar.sizeHorizontal
-    readonly property int iconFont: Style.font.icon
-    readonly property int iconSize: Style.font.icon
-    readonly property int iconSlot: Style.space(28)
-    readonly property bool iconCanvas: false
-    readonly property var clickTargets: []
-    function barSizeFor() { return Style.bar.sizeHorizontal }
-    function showTooltip() {}
-    function hideTooltip() {}
-    function requestPopout() { return false }
-    function releasePopout() {}
-    function notePopoutCard() {}
-    function popoutCardFor() { return null }
-    function targetBelongsToWindow() { return false }
-    function run(command) { Quickshell.execDetached(["sh", "-c", command]) }
-    function switchPanelFrom(panel, direction) { return false }
-    function showPage(panel) {}
-    function leavePage(panel) {}
-  }
-  Item {
-    visible: false
-    Loader {
-      id: weatherLoader
-      active: root.everOpened
-      sourceComponent: Weather.Panel { host: weatherHost; bar: weatherHost; moduleName: "omarchy.weather" }
-    }
-  }
-  readonly property var weather: weatherLoader.item
+  property var weather: null
   readonly property bool hasWeather: !!weather && weather.reportTempNum !== ""
   readonly property string weatherHighLow: {
     if (!weather || !weather.forecastDays || weather.forecastDays.length === 0) return ""
@@ -195,7 +152,6 @@ Item {
 
   function show() {
     root.clearOthers()
-    root.everOpened = true
     // Stacks open closed again, and the list starts at the top.
     root.openGroups = ({})
     root.markAllSeen()
@@ -219,33 +175,8 @@ Item {
   function togglePopup() { root.toggle() }
   function animateIn() { root.settle(1, 0) }
 
-  // While open, a note for the Home button (omarchy-home-button closes it),
-  // written by one writer until it matches.
-  readonly property string openNote: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omarchy-notification-center-open"
-  property bool noteWritten: true
-  function writeOpenNote() {
-    if (noteWriter.running || root.noteWritten === root.opened) return
-    noteWriter.writing = root.opened
-    noteWriter.command = root.opened ? ["touch", root.openNote] : ["rm", "-f", root.openNote]
-    noteWriter.running = true
-  }
-  Process {
-    id: noteWriter
-    property bool writing: false
-    onExited: { root.noteWritten = writing; root.writeOpenNote() }
-  }
-  Component.onCompleted: { writeOpenNote(); syncGroups() }
-  onOpenedChanged: {
-    writeOpenNote()
-    if (!opened && typing) endReply()
-  }
-
-  ShellIpc {
-    target: "omarchy.notificationcenter"
-    function toggle(): void { root.toggle() }
-    function open(): void { if (!root.opened) root.open() }
-    function close(): void { root.close() }
-  }
+  Component.onCompleted: syncGroups()
+  onOpenedChanged: if (!opened && typing) endReply()
 
   // ------------------------------------------------------------ the pull
 
@@ -263,7 +194,6 @@ Item {
     spring.running = false
     if (!root.opened) {
       root.clearOthers()
-      root.everOpened = true
       root.openGroups = ({})
       root.markAllSeen()
       scroller.contentY = 0
@@ -439,19 +369,14 @@ Item {
   // finger) lies over the center then, and goes with the reply.
   property bool typing: false
   property bool replyKeyboard: false
+  KeyboardSession { action: "show"; active: root.replyKeyboard }
   function beginReply(byTouch) {
     root.typing = true
-    if (byTouch && !root.replyKeyboard) {
-      root.replyKeyboard = true
-      Quickshell.execDetached([(Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy") + "/bin/omarchy-keyboard", "show"])
-    }
+    if (byTouch) root.replyKeyboard = true
   }
   function endReply() {
     root.typing = false
-    if (root.replyKeyboard) {
-      root.replyKeyboard = false
-      Quickshell.execDetached([(Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy") + "/bin/omarchy-keyboard", "hide"])
-    }
+    root.replyKeyboard = false
     keyCatcher.forceActiveFocus()
   }
 
@@ -1053,8 +978,8 @@ Item {
               anchors.fill: parent
               visible: card.iconUrl !== ""
               source: card.iconUrl
-              sourceSize.width: width * 2
-              sourceSize.height: height * 2
+              sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+              sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
               fillMode: Image.PreserveAspectFit
               asynchronous: true
             }

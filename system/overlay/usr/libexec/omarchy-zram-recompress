@@ -1,0 +1,13 @@
+#!/bin/sh
+# Recompress the zram pages left untouched for 10 minutes with zram0's recompression algorithm
+# (zstd, zram-generator.conf), so swap is written fast with lz4 and kept small with zstd.
+# Exits quietly where the kernel has no recompression, none is set, or zram0 is not in use.
+zram=/sys/block/zram0
+[ -w "$zram/recompress" ] || exit 0
+# recomp_algorithm marks a configured algorithm as "[zstd]"; nothing in brackets means none is set.
+grep -q '\[' "$zram/recomp_algorithm" 2>/dev/null || exit 0
+# Marking by age needs CONFIG_ZRAM_TRACK_ENTRY_ACTIME and an initialised device. Never fall back to
+# "all": that would recompress the pages in use as well.
+{ echo 600 > "$zram/idle"; } 2>/dev/null || exit 0
+# A failed recompression is a real error: it reaches the journal and fails the unit.
+echo type=idle > "$zram/recompress"

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import qs.Ui
 import qs.Commons
 import "DockModel.js" as DockModel
 
@@ -34,6 +35,7 @@ Item {
   // Entries that can claim a terminal app's window: those run in a terminal,
   // and those that hand the terminal an app id of their own.
   readonly property var terminalEntries: {
+    if (!Startup.ready) return []
     var values = DesktopEntries.applications.values
     var out = []
     for (var i = 0; i < values.length; i++) {
@@ -54,6 +56,7 @@ Item {
   // A pinned app that is not installed has nothing to launch, so it is left
   // out until it is. Windows are matched to the desktop entry that claims them.
   readonly property var items: {
+    if (!Startup.ready) return []
     var appsRevision = DesktopEntries.applications.values.length
     var pinned = (root.pendingPins || DockModel.pinnedIds(dockConfig, defaultDockConfig)).filter(function(id) {
       return !!DesktopEntries.byId(id)
@@ -134,14 +137,19 @@ Item {
       var launch = root.launches[key]
       var item = root.itemsByKey[key]
       var windows = item ? item.windows.length : 0
-      if (windows > launch.windows || now - launch.at > root.launchTimeout) changed = true
+      if (windows > launch.windows || now - launch.at >= root.launchTimeout) changed = true
       else next[key] = launch
     }
     if (changed) root.launches = next
   }
 
   Timer {
-    interval: 1000
+    interval: {
+      var deadline = Infinity
+      for (var key in root.launches)
+        deadline = Math.min(deadline, root.launches[key].at + root.launchTimeout)
+      return isFinite(deadline) ? Math.max(1, deadline - Date.now()) : root.launchTimeout
+    }
     repeat: true
     running: Object.keys(root.launches).length > 0
     onTriggered: root.settleLaunches()
@@ -151,10 +159,23 @@ Item {
     return item ? DesktopEntries.byId(item.key) : null
   }
 
-  function iconFor(item) {
+  function iconName(item) {
     var entry = entryFor(item)
-    var icon = entry && entry.icon ? entry.icon : (item ? item.key : "")
-    return root.appLibrary ? root.appLibrary.iconSource(icon) : Quickshell.iconPath(icon, true)
+    return entry && entry.icon ? entry.icon : (item ? item.key : "")
+  }
+
+  // Include pinned and running apps without a matching desktop entry in the
+  // background raster pass. A window count change keeps the same name list.
+  Binding {
+    target: root.appLibrary
+    when: !!root.appLibrary
+    property: "dockIconNames"
+    value: JSON.stringify(root.items.map(root.iconName).sort())
+  }
+
+  function iconFor(item, pixels) {
+    var icon = iconName(item)
+    return root.appLibrary ? root.appLibrary.rasterSource(icon, pixels) : Quickshell.iconPath(icon, true)
   }
 
   function launch(item) {
@@ -221,7 +242,7 @@ Item {
   }
 
   function openApps() {
-    appGrid.open()
+    appGrid.load().open()
   }
 
   readonly property var pinnedKeys: root.pendingPins || DockModel.pinnedIds(root.dockConfig, root.defaultDockConfig)
@@ -287,7 +308,7 @@ Item {
   }
 
   function readMode(workspaceId) {
-    if (!(workspaceId >= 1) || root.readModes[workspaceId]) return
+    if (!Startup.ready || !(workspaceId >= 1) || root.readModes[workspaceId]) return
     root.readModes[workspaceId] = true
     root.pendingModes.push(workspaceId)
     root.readNextMode()
@@ -316,9 +337,9 @@ Item {
   }
 
   Component.onCompleted: {
-    refresh()
     syncItemModel()
   }
+  AfterStartup { onTriggered: root.refresh() }
 
   Process {
     id: modeProc
@@ -360,9 +381,9 @@ Item {
 
     // The layout commands call this after changing a workspace's mode.
     function refresh(): void { root.refresh() }
-    function apps(): void { appGrid.toggle() }
-    function closeApps(): void { if (appGrid.opened) appGrid.close() }
-    function openApps(): void { if (!appGrid.opened) appGrid.open() }
+    function apps(): void { appGrid.load().toggle() }
+    function closeApps(): void { if (appGrid.item && appGrid.item.opened) appGrid.item.close() }
+    function openApps(): void { if (!appGrid.item || !appGrid.item.opened) appGrid.load().open() }
   }
 
   // An app dragged out of the app grid: the grid holds the pointer and
@@ -408,9 +429,9 @@ Item {
     }
   }
 
-  AppGrid {
+  OnDemandLoader {
     id: appGrid
-    appLibrary: root.appLibrary
-    dock: root
+    keepAlive: true
+    sourceComponent: AppGrid { appLibrary: root.appLibrary; dock: root }
   }
 }

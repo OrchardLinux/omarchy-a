@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Ui
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pam
@@ -72,7 +73,6 @@ Item {
   property int failedAttempts: 0
   property string backgroundPath: ""
   property string videoPosterPath: ""
-  property int backgroundVersion: 0
   // The wallpaper file's mtime and size. The lock caches its wallpaper by
   // version, so a file overwritten in place must bump the version too.
   property string backgroundSignature: ""
@@ -83,6 +83,44 @@ Item {
   property bool strandedLockResolved: false
 
   readonly property bool locked: lockRequested || sessionLock.locked || sessionLock.secure
+
+  // A reload (a shell file changed: an update of the package) destroys the
+  // session lock without unlocking it, which the compositor takes for a
+  // protocol error: it disconnects the shell and the session stays locked with
+  // nothing to unlock it (Labwc; Hyprland shows its crashed-lock fallback).
+  // So the shell does not watch its files while locked, and reloads once
+  // after the unlock if any of them changed meanwhile.
+  readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
+  readonly property string reloadStampPath: runtimeDir + "/omarchy-shell-reload-stamp"
+  property bool reloadsHeld: false
+  onLockedChanged: holdReloads(locked)
+
+  function holdReloads(hold) {
+    if (hold === reloadsHeld) return
+    reloadsHeld = hold
+    Quickshell.watchFiles = !hold
+    if (hold) reloadStamp.running = true
+    else changedWhileLocked.running = true
+  }
+
+  Process {
+    id: reloadStamp
+    command: ["sh", "-c", ": > \"$1\"", "sh", root.reloadStampPath]
+  }
+
+  Process {
+    id: changedWhileLocked
+    // ctime: a package's files keep their build-time mtime when installed.
+    command: ["sh", "-c", "[ -e \"$2\" ] && find \"$1\" -cnewer \"$2\" -print -quit 2>/dev/null", "sh", Quickshell.shellDir, root.reloadStampPath]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (String(text || "").trim() === "" || root.currentlyLocked()) return
+        root.logEvent("reload: shell files changed while locked")
+        Quickshell.reload(false)
+      }
+    }
+  }
 
   // Decisions read the lock state afresh. A property binding that missed a change
   // notification once reported locked after an unlock, and a lock request before
@@ -148,6 +186,10 @@ Item {
       return
     }
 
+    if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")) {
+      strandedLockResolved = true
+      return
+    }
     strandedLockCheckProc.running = true
   }
 
@@ -159,8 +201,23 @@ Item {
     beginLock()
   }
 
+  // Watch the link and its current target, including an overwrite in place.
+  // Never preload the wallpaper into a FileView just to watch its metadata.
+  FileView {
+    path: root.stateHome + "/omarchy/current"
+    preload: false
+    watchChanges: true
+    onFileChanged: { reload(); root.refreshBackground() }
+  }
+  FileView {
+    path: root.backgroundPath
+    preload: false
+    watchChanges: true
+    onFileChanged: { reload(); root.refreshBackground() }
+  }
   function refreshBackground() {
-    if (!readlinkProc.running) readlinkProc.running = true
+    if (readlinkProc.running) readlinkProc.pending = true
+    else readlinkProc.running = true
   }
 
   function refreshPoster() {
@@ -174,7 +231,20 @@ Item {
   }
 
   function refreshFingerprintStatus() {
-    if (!fingerprintCheckProc.running) fingerprintCheckProc.running = true
+    fingerprintConfig.reload()
+    fingerprintConfig.text()
+  }
+  FileView {
+    id: fingerprintConfig
+    path: "/etc/pam.d/omarchy-lock-fingerprint"
+    printErrors: false
+    preload: false
+    // An enrollment change can happen outside the shell. Only ask fprintd
+    // on machines configured to use it.
+    onLoaded: if (!fingerprintCheckProc.running) fingerprintCheckProc.running = true
+    onLoadFailed: function(error) {
+      root.applyFingerprintProbe(error === FileViewError.FileNotFound ? "no" : "")
+    }
   }
 
   // Only definitive enrollment results may disable authentication.
@@ -247,7 +317,6 @@ Item {
     queueSessionLock()
 
     Qt.callLater(function() {
-      root.refreshBackground()
       root.refreshFingerprintStatus()
     })
 
@@ -541,9 +610,11 @@ Item {
       LockView {
         id: lockView
         anchors.fill: parent
+        panelScreen: lockSurface.screen
         backgroundPath: root.backgroundPath
         videoPosterPath: root.videoPosterPath
-        backgroundVersion: root.backgroundVersion
+        backgroundVersion: Wallpaper.revision
+        nativeWallpaperSize: root.lockWallpaperSize
         fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
         fingerprintUnavailable: root.fingerprintUnavailable
         authenticatingPassword: root.authenticatingPassword
@@ -573,7 +644,8 @@ Item {
     }
   }
 
-  PanelWindow {
+  OnDemandLoader { id: windowLoader; requested: root.previewVisible; sourceComponent: windowComponent }
+  property Component windowComponent: PanelWindow {
     id: previewWindow
     // Right-to-left languages read this window mirrored.
     Binding { target: previewWindow.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
@@ -589,9 +661,11 @@ Item {
 
     LockView {
       anchors.fill: parent
+      panelScreen: previewWindow.screen
       backgroundPath: root.backgroundPath
       videoPosterPath: root.videoPosterPath
-      backgroundVersion: root.backgroundVersion
+      backgroundVersion: Wallpaper.revision
+      nativeWallpaperSize: root.lockWallpaperSize
       fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
       fingerprintUnavailable: root.fingerprintUnavailable
       authenticatingPassword: false
@@ -655,22 +729,25 @@ Item {
   // suspending right after locking froze that decode partway: waking showed
   // the password field on a bare background, then the wallpaper popped in.
   // Keep each screen's lock wallpaper decoded in the image cache ahead of
-  // time, as the lock view requests it (same URL, the screen's logical size,
+  // time, as the lock view requests it (same URL, the screen's physical size,
   // PreserveAspectCrop), so the lock draws it on its first frame.
   readonly property string lockWallpaperPath: videoBackground ? videoPosterPath : backgroundPath
+  readonly property var backgroundService: shell ? shell.firstPartyServiceFor("omarchy.background") : null
+  readonly property var lockWallpaperSize: backgroundService && backgroundService.nativeSizes
+    ? backgroundService.nativeSizes[lockWallpaperPath] : null
   readonly property string lockWallpaperUrl: lockWallpaperPath && !Util.isVideoPath(lockWallpaperPath)
-    ? Util.fileUrl(lockWallpaperPath) + (backgroundVersion ? "?v=" + backgroundVersion : "")
+    ? Util.fileUrl(lockWallpaperPath) + (Wallpaper.revision ? "?v=" + Wallpaper.revision : "")
     : ""
 
   Variants {
-    model: Quickshell.screens
+    model: !root.startLocked || root.startupLifted ? Quickshell.screens : []
 
     Image {
       required property var modelData
       visible: false
       source: root.lockWallpaperUrl
-      sourceSize.width: modelData.width
-      sourceSize.height: modelData.height
+      sourceSize: Wallpaper.decodeSize(root.lockWallpaperSize, Math.ceil(modelData.width * modelData.devicePixelRatio),
+                                       Math.ceil(modelData.height * modelData.devicePixelRatio))
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
       cache: true
@@ -733,6 +810,8 @@ Item {
 
   Process {
     id: readlinkProc
+    property bool pending: false
+    onExited: if (pending) { pending = false; Qt.callLater(root.refreshBackground) }
     command: ["bash", "-c", "path=$(readlink -f -- \"$1\") && printf '%s\\n%s\\n' \"$path\" \"$(stat -Lc %Y:%s -- \"$path\" 2>/dev/null)\"", "_", root.currentBackgroundLink]
     stdout: StdioCollector {
       waitForEnd: true
@@ -744,10 +823,10 @@ Item {
           root.videoPosterPath = ""
           root.backgroundPath = next
           root.backgroundSignature = signature
-          root.backgroundVersion += 1
+          Wallpaper.revision++
         } else if (signature !== root.backgroundSignature) {
           root.backgroundSignature = signature
-          root.backgroundVersion += 1
+          Wallpaper.revision++
         }
         root.refreshPoster()
       }
@@ -815,12 +894,12 @@ Item {
 
   Process {
     id: wakeProcess
-    command: ["bash", "-c", Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? "/usr/libexec/omarchy-powerctl wake" : "omarchy-system-wake"]
+    command: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? ["/usr/libexec/omarchy-powerctl", "wake"] : ["omarchy-system-wake"]
   }
 
   Process {
     id: blankProcess
-    command: ["bash", "-c", Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? "/usr/libexec/omarchy-powerctl idle" : "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
+    command: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? ["/usr/libexec/omarchy-powerctl", "idle"] : ["bash", "-c", "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
   }
 
   Timer {
@@ -939,14 +1018,40 @@ Item {
     checkStrandedLock()
   }
 
+  // The start lock is the session's, taken once by each shell process: a
+  // reload (an update while the tablet is in use) builds this service anew
+  // and must not lock the screen again. A shell started anew (a crash, a
+  // restart) does take it.
+  FileView {
+    id: startLockMark
+    path: root.runtimeDir + "/omarchy-start-lock-pid"
+    printErrors: false
+    blockLoading: true
+  }
+
   function takeStartLock() {
     if (!startLocked || startLockTaken || !passwordPamConfigured) return
+    var taken = ""
+    try { taken = String(startLockMark.text() || "").trim() } catch (e) { taken = "" }
+    if (taken === String(Quickshell.processId)) {
+      startLockTaken = true
+      return
+    }
     startLockTaken = beginLock()
-    if (startLockTaken) logEvent("start-locked")
+    if (startLockTaken) {
+      startLockMark.setText(Quickshell.processId + "\n")
+      logEvent("start-locked")
+    }
   }
 
   // The lock is on screen: lift Labwc's startup cover, and record for the
   // installer that the PIN screen is on (omarchy-desktop-ready pin-screen).
+  Binding {
+    target: Startup
+    property: "drawingLock"
+    value: root.startLocked && root.lockRequested && !root.startupLifted
+  }
+
   function liftStartup() {
     if (startupLifted) return
     startupLifted = true
@@ -983,7 +1088,6 @@ Item {
 
     function woke(): string {
       if (root.currentlyLocked()) {
-        root.displaysBlank = false
         root.armBlankTimer()
         root.resumeFingerprint()
       }
@@ -1012,7 +1116,6 @@ Item {
     }
 
     function preview(): string {
-      root.refreshBackground()
       root.refreshFingerprintStatus()
       root.previewVisible = true
       return "ok"

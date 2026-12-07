@@ -116,6 +116,7 @@ Item {
   property string pendingTooltipText: ""
   property bool tooltipShown: false
   property int tooltipRequest: 0
+  property bool screenRecording: false
   property var activePopout: null
   // Where the open panel's card stands, and in which section of the bar, so
   // a panel taking over in the same section can start its card from there.
@@ -726,46 +727,13 @@ Item {
   readonly property bool vertical: position === "left" || position === "right"
   readonly property int barSize: vertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal
 
-  // Display cutouts (a camera notch) the platform's own package describes in
-  // the fixed platform root, which no environment variable moves. Most machines
-  // have none. It is read as the shell starts (blockLoading), so a bar surface
-  // knows before it maps whether its screen may have one. See
-  // BarModel.parseCutouts.
-  // Read synchronously at startup (the FileView blocks loading, so the bar
-  // knows before it maps whether its screen may have a cutout), then kept
-  // current by its load handlers below. Binding this to the missing flag
-  // the handlers write — as it was — loops on every shell start.
-  property var displayCutouts: BarModel.parseCutouts(displayCutoutsFile.text())
-  FileView {
-    id: displayCutoutsFile
+  // Display cutouts and output modes: the PanelGeometry singleton, shared
+  // with the lock screen.
+  readonly property var displayCutouts: PanelGeometry.displayCutouts
+  readonly property var outputModes: PanelGeometry.outputModes
 
-    // A file that went away describes nothing, whatever text() still holds.
-    property bool missing: false
-
-    path: "/usr/share/omarchy-platform/display-cutouts.json"
-    blockLoading: true
-    watchChanges: true
-    printErrors: false
-    onLoaded: {
-      missing = false
-      root.displayCutouts = BarModel.parseCutouts(text())
-    }
-    onLoadFailed: {
-      missing = true
-      root.displayCutouts = []
-    }
-    onFileChanged: reload()
-  }
-
-  // The physical mode Hyprland reports for a screen, as hyprctl monitors does.
-  // Qt's whole-number devicePixelRatio can't rebuild it at a fractional scale.
   function panelModeFor(screen) {
-    var monitor = screen ? Hyprland.monitorFor(screen) : null
-    return monitor ? ({
-      width: monitor.width,
-      height: monitor.height,
-      transform: monitor.lastIpcObject ? monitor.lastIpcObject.transform : 0
-    }) : null
+    return PanelGeometry.modeFor(screen)
   }
 
   // How thick the bar is on a screen. A top bar shorter than a panel's camera
@@ -813,7 +781,7 @@ Item {
     // background, so a glassy one stays glassy until then rather than
     // flashing opaque. Once clear, transparent wins over a stale glassy.
     if (look !== "none") glassy = look === "glassy"
-    if (look !== glassSyncedLook) {
+    if (ShellFacts.hypr && look !== glassSyncedLook) {
       glassSyncedLook = look
       Util.execDetached("omarchy-bar sync-glass")
     }
@@ -852,14 +820,15 @@ Item {
   // monitor's copy of the same widget.
   function panelNavigationSlots(region, window) {
     var regions = BarModel.navigationRegions(region)
+    var pool = notchPoolFor(window && window.screen ? window.screen.name : focusedScreenName())
     var slots = []
     for (var r = 0; r < regions.length; r++) {
-      var entries = layoutEntries(regions[r])
+      var entries = pool ? pool.shownSections[regions[r]] : layoutEntries(regions[r])
       for (var i = 0; i < entries.length; i++) {
-        var id = entryId(entries[i])
         for (var j = 0; j < moduleSlots.length; j++) {
           var slot = moduleSlots[j]
-          if (!slot || slot.region !== regions[r] || slot.moduleName !== id) continue
+          if (!slot || slot.region !== regions[r]) continue
+          if (pool ? slot.pool !== pool || slot.widgetKey !== entries[i] : slot.moduleName !== entryId(entries[i])) continue
           if (window && !sameWindow(slotWindow(slot), window)) continue
           var item = slot.activeItem
           if (!item || item.visible !== true || slot.visible !== true || slot.width <= 0 || slot.height <= 0) continue
@@ -947,6 +916,14 @@ Item {
     return monitor ? String(monitor.name || "") : ""
   }
 
+  function notchPoolFor(screenName) {
+    for (var i = 0; i < widgetHosts.length; i++) {
+      var pool = widgetHosts[i].pool
+      if (pool && pool.ears && (!screenName || pool.panel.screen.name === screenName)) return pool
+    }
+    return null
+  }
+
   // Resolve the live bar-widget instance for a plugin id (e.g. "omarchy.bluetooth").
   // Only widgets that expose popup open/close methods count; plain indicators
   // (clock, workspaces, tray) return null. Used by shell.summon/toggle so
@@ -975,10 +952,16 @@ Item {
     if (!item || typeof item.open !== "function") {
       // A narrow bar may have the widget on another page: turn to it, and
       // open the panel once the widget is there.
-      var page = narrow ? BarModel.narrowPageOf(configuredLayout, String(pluginId || "")) : -1
-      if (page < 0 || page === overflowPage) return false
-      overflowPage = page
-      applyLayout()
+      var pool = notchPoolFor(focusedScreenName())
+      var page = pool ? pool.pageOf(String(pluginId || "")) : -1
+      if (page >= 0 && page !== pool.overflowPage) {
+        pool.overflowPage = page
+      } else {
+        page = narrow ? BarModel.narrowPageOf(configuredLayout, String(pluginId || "")) : -1
+        if (page < 0 || page === overflowPage) return false
+        overflowPage = page
+        applyLayout()
+      }
       pageSummon.pluginId = String(pluginId)
       pageSummon.tries = 0
       pageSummon.restart()
@@ -1524,6 +1507,7 @@ Item {
   function refreshTransparentForeground() {
     if (!requestedTransparent || transparentForegroundProc.running) return
 
+    if (!ShellFacts.hasReader("omarchy-bar-text-color")) return
     transparentForegroundProc.command = [
       "omarchy-bar-text-color",
       root.position,
@@ -1534,6 +1518,10 @@ Item {
     transparentForegroundProc.running = true
   }
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.scheduleTransparentForegroundRefresh() }
+  }
   onRequestedTransparentChanged: scheduleTransparentForegroundRefresh()
   onPositionChanged: scheduleTransparentForegroundRefresh()
   onThemeForegroundChanged: scheduleTransparentForegroundRefresh()
@@ -1644,18 +1632,16 @@ Item {
   // Presence of the `bar-off` flag = bar hidden. Watching the parent toggles
   // directory because FileView can't observe a file that doesn't exist yet,
   // and the flag is created/removed by `omarchy-toggle-bar`.
-  Process {
-    id: barHiddenProbe
-    running: true
-    command: ["bash", "-c", "[[ -f $HOME/.local/state/omarchy/toggles/bar-off ]] && echo yes || echo no"]
-    stdout: SplitParser { onRead: function(line) { root.barHidden = String(line).trim() === "yes" } }
-  }
   FileView {
-    path: root.home + "/.local/state/omarchy/toggles"
+    id: barHiddenFlag
     watchChanges: true
+    onFileChanged: reload()
+    path: root.home + "/.local/state/omarchy/toggles/bar-off"
     printErrors: false
-    onFileChanged: barHiddenProbe.running = true
+    onLoaded: root.barHidden = true
+    onLoadFailed: root.barHidden = false
   }
+
 
   // The directory watch can permanently stop delivering events after flag
   // changes land in quick succession, stranding the bar off screen until the
@@ -1668,7 +1654,7 @@ Item {
     // directory watch after the flag flipped, so its answer is current, and
     // killing it here can swallow the result entirely.
     function syncHidden(): void {
-      barHiddenProbe.running = true
+      barHiddenFlag.reload()
     }
   }
 
@@ -1694,7 +1680,7 @@ Item {
   }
 
   Variants {
-    model: Quickshell.screens
+    model: root.barDragSource || root.barPoof ? Quickshell.screens : []
 
     delegate: Component {
       DragGhostPanel {
@@ -1707,7 +1693,7 @@ Item {
   }
 
   Variants {
-    model: Quickshell.screens
+    model: root.barMoveActive ? Quickshell.screens : []
 
     delegate: Component {
       BarMoveGhostPanel {
@@ -1728,7 +1714,7 @@ Item {
     // textures — which measures ~150ms against ~20ms to tear down. Parking
     // keeps the surface alive, so showing is only a margin change.
     //
-    // A top bar that can't tell its notch floor yet waits for Hyprland's mode
+    // A top bar that can't tell its notch floor yet waits for the output mode
     // before it maps (see BarModel.cutoutPending), so it maps at its floor
     // instead of growing once the windows are laid out. The wait ends once, for
     // good: when the mode settles it, or after two seconds without one.
@@ -1788,6 +1774,13 @@ Item {
 
     // The same thickness the bar publishes for its screen (screenBarSizes).
     readonly property int thickness: root.thicknessFor(screen)
+
+    // Orchard: keep the ends of the bar inside the panel's rounded corners.
+    readonly property real cornerInset: BarModel.cornerInset(root.displayCutouts, screen.name, screen.width, screen.height,
+      screen.devicePixelRatio, panelMode, thickness, Style.bar.iconCanvas, root.vertical)
+    readonly property int horizontalInset: Math.max(Style.space(4), Math.ceil(cornerInset) + Style.space(2))
+    readonly property var notchEars: BarModel.notchEars(root.displayCutouts, root.position, screen.name, screen.width,
+      screen.height, screen.devicePixelRatio, panelMode, horizontalInset)
 
     // The surface spans its screen at all times, transparent past the strip
     // it paints; a drag toggles only its input region. Growing the surface
@@ -1850,7 +1843,7 @@ Item {
 
       Loader {
         anchors.fill: parent
-        sourceComponent: root.vertical ? verticalBar : horizontalBar
+        sourceComponent: root.vertical ? verticalBar : (barWindow.notchEars ? notchedBar : horizontalBar)
       }
 
       // Orchard: a finger pulling down from the top edge's right third pulls
@@ -1901,10 +1894,14 @@ Item {
       }
     }
 
-    PopupWindow {
+    OnDemandLoader {
+      id: tooltipLoader
+      requested: root.tooltipShown && root.tooltipTarget !== null && root.tooltipText !== "" && root.targetBelongsToWindow(root.tooltipTarget, barWindow)
+      sourceComponent: barWindow.tooltipComponent
+    }
+    property Component tooltipComponent: PopupWindow {
       id: tooltipWindow
-
-      visible: root.tooltipShown && root.tooltipTarget !== null && root.tooltipText !== "" && root.targetBelongsToWindow(root.tooltipTarget, barWindow)
+      visible: tooltipLoader.requested
       color: "transparent"
       implicitWidth: Math.ceil(tooltipBubble.implicitWidth)
       implicitHeight: Math.ceil(tooltipBubble.implicitHeight)
@@ -1996,7 +1993,7 @@ Item {
           window: barWindow
           pool: horizontalPool
           anchors.left: parent.left
-          anchors.leftMargin: Style.space(4)
+          anchors.leftMargin: barWindow.horizontalInset
           anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -2005,7 +2002,7 @@ Item {
           pool: horizontalPool
           id: rightModules
           anchors.right: parent.right
-          anchors.rightMargin: Style.space(4)
+          anchors.rightMargin: barWindow.horizontalInset
           anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -2030,11 +2027,81 @@ Item {
           window: barWindow
           pool: horizontalPool
           active: barWindow.centerBesideRight
-          besideRight: true
+          inlineEdge: "end"
           anchors.right: rightModules.left
           anchors.rightMargin: Style.space(4)
           anchors.top: parent.top
           anchors.bottom: parent.bottom
+        }
+      }
+    }
+
+    Component {
+      id: notchedBar
+
+      Item {
+        readonly property var ears: barWindow.notchEars
+
+        WidgetPool {
+          id: notchedPool
+          panel: barWindow
+          ears: parent.ears
+        }
+
+        CenterGestureArea { anchors.fill: parent }
+
+        // Clip while widget sizes change and for a widget wider than an ear.
+        Item {
+          x: ears ? ears.left.x : 0
+          width: ears ? ears.left.width : 0
+          height: parent.height
+          clip: true
+
+          LeftModules {
+            id: notchedLeft
+            window: barWindow
+            pool: notchedPool
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          CenterSections {
+            window: barWindow
+            pool: notchedPool
+            inlineEdge: "start"
+            anchors.left: notchedLeft.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+          }
+        }
+
+        Item {
+          x: ears ? ears.right.x : 0
+          width: ears ? ears.right.width : 0
+          height: parent.height
+          clip: true
+
+          RightModules {
+            id: notchedRight
+            window: barWindow
+            pool: notchedPool
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          // Status icons still take pointer clicks only. Leave the overflow
+          // button out of the touch shield so a finger can turn the page.
+          Item {
+            x: notchedRight.x
+            y: notchedRight.y
+            width: Math.max(0, notchedRight.width - (notchedPool.overflowOnRight ? Style.bar.iconSlot : 0))
+            height: notchedRight.height
+
+            TapHandler {
+              acceptedDevices: PointerDevice.TouchScreen
+              gesturePolicy: TapHandler.WithinBounds
+            }
+          }
         }
       }
     }
@@ -2057,7 +2124,7 @@ Item {
           window: barWindow
           pool: verticalPool
           anchors.top: parent.top
-          anchors.topMargin: Style.space(8)
+          anchors.topMargin: Math.max(Style.space(8), Math.ceil(barWindow.cornerInset) + Style.space(2))
           anchors.horizontalCenter: parent.horizontalCenter
         }
 
@@ -2065,7 +2132,7 @@ Item {
           window: barWindow
           pool: verticalPool
           anchors.bottom: parent.bottom
-          anchors.bottomMargin: Style.space(8)
+          anchors.bottomMargin: Math.max(Style.space(8), Math.ceil(barWindow.cornerInset) + Style.space(2))
           anchors.horizontalCenter: parent.horizontalCenter
         }
       }
@@ -2324,13 +2391,13 @@ Item {
   }
 
   component LeftModules: ModuleList {
-    keys: root.layoutWidgets.sections.left
+    keys: pool ? pool.shownSections.left : []
     region: "left"
     fixedEdge: "start"
   }
 
   component RightModules: ModuleList {
-    keys: root.layoutWidgets.sections.right
+    keys: pool ? pool.shownSections.right : []
     region: "right"
     fixedEdge: "end"
   }
@@ -2358,8 +2425,8 @@ Item {
 
   // The center box and the two sections hanging off its edges. In the middle
   // of the bar the box is centered, and centerBegin and centerEnd grow away
-  // from it. Beside the right section the three run on as one, growing toward
-  // the start of the bar. Placed by hand rather than by a Row or Column, which
+  // from it. Beside an edge section the three run on as one. Placed by hand
+  // rather than by a Row or Column, which
   // cannot center one child and hang the others off it.
   component CenterSections: Item {
     id: sections
@@ -2369,29 +2436,29 @@ Item {
     // Only one set of center sections per bar surface is active; the other
     // shows nothing.
     property bool active: true
-    property bool besideRight: false
+    property string inlineEdge: ""
 
     implicitWidth: root.vertical ? root.barSize : beginList.width + centerBox.width + endList.width
     implicitHeight: root.vertical ? beginList.height + centerBox.height + endList.height : root.barSize
 
     ModuleList {
       id: beginList
-      keys: sections.active ? root.layoutWidgets.sections.centerBegin : []
+      keys: sections.active && pool ? pool.shownSections.centerBegin : []
       window: sections.active ? sections.window : null
       pool: sections.pool
       region: "centerBegin"
-      fixedEdge: "end"
+      fixedEdge: sections.inlineEdge || "end"
       x: root.vertical ? Math.round((sections.width - width) / 2) : centerBox.x - width
       y: root.vertical ? centerBox.y - height : Math.round((sections.height - height) / 2)
     }
 
     ModuleList {
       id: endList
-      keys: sections.active ? root.layoutWidgets.sections.centerEnd : []
+      keys: sections.active && pool ? pool.shownSections.centerEnd : []
       window: sections.active ? sections.window : null
       pool: sections.pool
       region: "centerEnd"
-      fixedEdge: sections.besideRight ? "end" : "start"
+      fixedEdge: sections.inlineEdge || "start"
       x: root.vertical ? Math.round((sections.width - width) / 2) : centerBox.x + centerBox.width
       y: root.vertical ? centerBox.y + centerBox.height : Math.round((sections.height - height) / 2)
     }
@@ -2401,9 +2468,9 @@ Item {
       window: sections.window
       pool: sections.pool
       active: sections.active
-      fixedEdge: sections.besideRight ? "end" : "center"
+      fixedEdge: sections.inlineEdge || "center"
       crossSize: root.vertical ? sections.width : sections.height
-      x: root.vertical ? 0 : (sections.besideRight ? beginList.width : Math.round((sections.width - width) / 2))
+      x: root.vertical ? 0 : (sections.inlineEdge ? beginList.width : Math.round((sections.width - width) / 2))
       y: root.vertical ? Math.round((sections.height - height) / 2) : 0
     }
   }
@@ -2436,7 +2503,7 @@ Item {
 
     ModuleList {
       id: boxList
-      keys: box.active ? root.layoutWidgets.sections.center : []
+      keys: box.active && pool ? pool.shownSections.center : []
       window: box.active ? box.window : null
       pool: box.pool
       region: "center"
@@ -2679,7 +2746,7 @@ Item {
     id: traySectionComponent
 
     ModuleList {
-      keys: root.layoutWidgets.sections.tray
+      keys: pool ? pool.shownSections.tray : []
       region: "tray"
     }
   }
@@ -2698,6 +2765,63 @@ Item {
     // Key -> its WidgetHost, and the ModuleSlot showing it.
     property var hosts: ({})
     property var slots: ({})
+    property var panel: null
+    property var ears: null
+    property var notchMemo: ({})
+    readonly property var layout: ears
+      ? BarModel.layoutWidgets(BarModel.notchWidgetLayout(root.configuredLayout), notchMemo)
+      : root.layoutWidgets
+    property int hostRevision: 0
+    // Orchard: the pages for the measured widths. `pages` keeps its previous
+    // value when a recount (a minute's tick, a width settling) gives the same
+    // pages, so nothing downstream re-evaluates.
+    readonly property var measuredPages: {
+      if (!ears) return []
+      var revision = hostRevision
+      return BarModel.notchPages(layout, ears, function(key) {
+        return hosts[key] ? hosts[key].naturalWidth : 0
+      }, function(key) {
+        return hosts[key] ? hosts[key].compactWidth : 0
+      })
+    }
+    property var pages: []
+    onMeasuredPagesChanged: {
+      if (JSON.stringify(measuredPages) !== JSON.stringify(pages)) pages = measuredPages
+    }
+    Component.onCompleted: pages = measuredPages
+    property int overflowPage: 0
+    readonly property var shownSections: ears && pages.length
+      ? pages[BarModel.overflowPageIndex(overflowPage, pages.length)]
+      : layout.sections
+    readonly property bool overflowOnRight: !!ears &&
+      shownSections.right.indexOf(layout.sections.right[layout.sections.right.length - 1]) !== -1
+    onPagesChanged: {
+      if (overflowPage >= pages.length) overflowPage = 0
+      // OMARCHY_BAR_DEBUG=1 logs the widths the pages were made from.
+      if (ears && Quickshell.env("OMARCHY_BAR_DEBUG") === "1") {
+        var widths = Object.keys(hosts).map(function(key) {
+          var host = hosts[key]
+          return root.entryId(layout.entries[key]) + "=" + Math.round(host.naturalWidth * 10) / 10 +
+            "/" + Math.round(host.compactWidth * 10) / 10
+        })
+        console.log("notch-pages ears=" + Math.round(ears.left.width) + "+" + Math.round(ears.right.width) +
+          " natural/compact: " + widths.join(" ") + " pages=" + JSON.stringify(pages))
+      }
+    }
+
+    function cycleOverflow() {
+      if (pages.length) overflowPage = (overflowPage + 1) % pages.length
+    }
+
+    function pageOf(id) {
+      for (var i = 0; i < pages.length; i++) {
+        var page = pages[i]
+        if (Object.keys(page).some(function(region) {
+          return page[region].some(function(key) { return root.entryId(layout.entries[key]) === id })
+        })) return i
+      }
+      return -1
+    }
 
     width: 0
     height: 0
@@ -2728,6 +2852,7 @@ Item {
       var slot = slots[host.key] || null
       host.owner = slot
       if (slot) slot.host = host
+      if (ears) hostRevision++
     }
 
     function removeHost(host) {
@@ -2735,12 +2860,13 @@ Item {
       delete hosts[host.key]
       var slot = slots[host.key]
       if (slot) slot.host = null
+      if (ears) hostRevision++
     }
 
     // Keys alone, in a fixed order: a widget's row never moves or changes,
     // and is added and removed with its entry.
     Instantiator {
-      model: ScriptModel { values: root.layoutWidgets.keys }
+      model: ScriptModel { values: widgetPool.layout.keys }
       delegate: WidgetHost { pool: widgetPool }
     }
   }
@@ -2754,7 +2880,10 @@ Item {
     required property string modelData
     property var pool: null
     readonly property string key: modelData
-    readonly property var entry: root.layoutWidgets.entries[key] || null
+    readonly property var entry: pool ? pool.layout.entries[key] || null : null
+    // Keep candidate widgets loaded to measure their live implicit widths,
+    // including on other pages. Tray contents still load only in a slot.
+    readonly property bool measure: pool && !!pool.ears && pool.layout.sections.tray.indexOf(key) === -1
     // The slot showing it, set by the pool; null while it waits there.
     property var owner: null
     // Whether a slot has held it yet. The widget is loaded only then, so it
@@ -2762,7 +2891,7 @@ Item {
     property bool placed: false
     readonly property bool dragSource: !!owner && owner.dragSource
     // The edge it grows from, as the slot that last held it says.
-    property string fixedEdge: "center"
+    property string fixedEdge: measure && pool.layout.sections.right.indexOf(key) !== -1 ? "end" : (measure ? "start" : "center")
     // Whether that slot is in the tray's drawer.
     property bool inTraySection: false
     readonly property string moduleName: root.entryId(entry)
@@ -2790,6 +2919,14 @@ Item {
     }
     readonly property real widgetWidth: activeItem && activeItem.visible ? (root.vertical ? root.barSize : activeItem.implicitWidth) : 0
     readonly property real widgetHeight: activeItem && activeItem.visible ? activeItem.implicitHeight : 0
+    // What a bar with little room measures: the width without compacting, and
+    // the width of the widget's compact form (0 for a widget without one).
+    readonly property real naturalWidth: activeItem && activeItem.visible && typeof activeItem.naturalWidth === "number"
+      ? activeItem.naturalWidth : widgetWidth
+    readonly property real compactWidth: activeItem && activeItem.visible && typeof activeItem.compactWidth === "number"
+      ? activeItem.compactWidth : 0
+    readonly property bool compact: !!pool && !!pool.ears && !!pool.shownSections.compact &&
+      pool.shownSections.compact.indexOf(key) !== -1
 
     parent: owner ? owner.widgetHolder : pool
     width: widgetWidth
@@ -2831,7 +2968,7 @@ Item {
 
     Loader {
       id: componentLoader
-      active: host.placed && !host.qmlCustom && !host.registered
+      active: (host.placed || host.measure) && !host.qmlCustom && !host.registered
       sourceComponent: host.commandCustom ? customCommandModuleComponent : emptyModuleComponent
       width: host.widgetWidth
       height: host.widgetHeight
@@ -2844,7 +2981,7 @@ Item {
 
     Loader {
       id: registryLoader
-      active: host.placed && host.registered
+      active: (host.placed || host.measure) && host.registered
       sourceComponent: host.registered ? host.registryComponent : null
       width: host.widgetWidth
       height: host.widgetHeight
@@ -2857,7 +2994,7 @@ Item {
 
     Loader {
       id: qmlLoader
-      active: host.placed && host.qmlCustom
+      active: (host.placed || host.measure) && host.qmlCustom
       source: host.qmlCustom ? root.customModuleSource(host.entry) : ""
       width: host.widgetWidth
       height: host.widgetHeight
@@ -2872,6 +3009,7 @@ Item {
     onModuleSettingsChanged: injectProps()
     onFixedEdgeChanged: injectProps()
     onInTraySectionChanged: injectProps()
+    onCompactChanged: injectProps()
 
     function injectProps() {
       var target = activeItem
@@ -2880,8 +3018,11 @@ Item {
       // a bar, as the indicators do by reporting which are already active.
       if ("fixedEdge" in target) target.fixedEdge = fixedEdge
       if ("inTraySection" in target) target.inTraySection = inTraySection
+      if ("compact" in target) target.compact = compact
       if ("bar" in target) target.bar = firstParty
         ? root : root.pluginBarApiFor(pluginApiId, moduleName, registered)
+      if (moduleName === "omarchy.overflow" && "pager" in target)
+        target.pager = pool && pool.ears ? pool : root
       if ("moduleName" in target) target.moduleName = moduleName
       if ("settings" in target) target.settings = moduleSettings
     }
@@ -3121,7 +3262,7 @@ Item {
       // Finger jitter must not reorder a tablet's status bar. Mouse-based
       // customization remains available in the VM/desktop session.
       // A narrow bar shows a derived layout, whose places are not shell.json's.
-      readonly property bool canReorder: Quickshell.env("OMARCHY_TOUCH_MODE") !== "1" && !root.narrow && root.shell && typeof root.shell.mutateShellConfig === "function"
+      readonly property bool canReorder: Quickshell.env("OMARCHY_TOUCH_MODE") !== "1" && !root.narrow && !(slot.pool && slot.pool.ears) && root.shell && typeof root.shell.mutateShellConfig === "function"
       readonly property real dragThreshold: Style.space(4)
 
       anchors.fill: parent
@@ -3288,7 +3429,7 @@ Item {
 
     Timer {
       interval: Math.max(1, Number(customRoot.setting("interval", 5))) * 1000
-      running: String(customRoot.setting("exec", "")) !== ""
+      running: Startup.ready && String(customRoot.setting("exec", "")) !== ""
       repeat: true
       triggeredOnStart: true
       onTriggered: root.runProcess(customProc)

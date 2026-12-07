@@ -45,7 +45,7 @@
     <keybind key="A-W-h">
       <action name="HideCursor" />
     </keybind>
-    <!-- Physical gpio-keys: volume, in 5% steps with the shell's OSD.
+    <!-- Volume keys: 5% steps with the shell's OSD.
          Brightness is in the Control Center. The side mute switch is
          omarchy-mute-switch's, and so are keyboards' Mute keys on such a
          device: mute-key toggles only without one. -->
@@ -82,7 +82,7 @@
       <action name="Execute" command="uwsm-app -- foot" />
     </keybind>
     <keybind key="W-S-b">
-      <action name="Execute" command="uwsm-app -- firefox" />
+      <action name="Execute" command="omarchy-launch-browser" />
     </keybind>
     <!-- Activity: upstream opens btop here, which has no touch path. -->
     <keybind key="W-S-t">
