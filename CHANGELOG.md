@@ -135,6 +135,13 @@ release is checked here and released on by hand.
   while the desktop was running, and it no longer opens a second copy of
   itself (nyg).
 
+- Notched iPhones (X, XS, XS Max, XR, 11, 11 Pro, 11 Pro Max): the clock and
+  status icons sit beside the notch instead of under it, on the bar and on
+  the lock screen; widgets that don't fit move to further bar pages, and the
+  clock and battery take compact forms. On every phone and iPad with rounded
+  screen corners the bar's ends stay clear of the corners. The shape is
+  Apple's own, from orchard's screen data for the board (17xande).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.

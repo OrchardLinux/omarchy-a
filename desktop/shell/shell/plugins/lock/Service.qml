@@ -579,6 +579,7 @@ Item {
       LockView {
         id: lockView
         anchors.fill: parent
+        panelScreen: lockSurface.screen
         backgroundPath: root.backgroundPath
         videoPosterPath: root.videoPosterPath
         backgroundVersion: root.backgroundVersion
@@ -627,6 +628,7 @@ Item {
 
     LockView {
       anchors.fill: parent
+      panelScreen: previewWindow.screen
       backgroundPath: root.backgroundPath
       videoPosterPath: root.videoPosterPath
       backgroundVersion: root.backgroundVersion
