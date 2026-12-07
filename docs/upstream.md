@@ -96,12 +96,15 @@ browser policy helper (`install/helpers/as-root.sh`, `browser-policy.sh`) and
 what it installs (`default/chromium/`, `default/firefox/policies.json`,
 `config/chromium-flags.conf`), for Install > Browser. Upstream's other
 `install/helpers` serve its installer and pacman channels and stay out.
+The package sets `OMARCHY_PATH` for login shells in `/etc/profile.d/omarchy.sh`,
+as upstream does. Omarchy A needs neither `/etc/omarchy.conf` nor mise, so
+its profile does not load upstream's `env-bootstrap`.
 
 **Our own files** (no upstream counterpart): the control center
 (`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`, fitted to the notch's ear on the lock screen's row), the launcher
-(`shell/launcher/`, `bin/omarchy-launcher-recent-files`,
+(`shell/launcher/`, `configuration/launcher-recent-files.c`,
 `bin/omarchy-launcher-backdrop`), the labwc config, theme renderer
-and window buttons (`labwc-*`, `render-labwc-*.py`), the on-screen keyboard
+and window buttons (`labwc-*`, `configuration/render-labwc-*.c`), the on-screen keyboard
 (`bin/omarchy-keyboard`, `shell/plugins/keyboard/`), the bar's Overflow widget,
 the screen flash, the Home button and overview, rotation lock, auto-brightness,
 volume keys, the background picker process, Bluetooth pairing window,

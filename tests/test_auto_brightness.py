@@ -213,6 +213,61 @@ class AutoBrightness(unittest.TestCase):
         self.assertLess(max(steps), 0.08)  # no single step brighter than ~8% perceived
         self.assertLess(steps[0], max(steps))  # eased in: starts gentler than the middle
 
+    def with_board(self, *compatibles, profiles=PROJECT / 'desktop/configuration/auto-brightness'):
+        compatible = self.root / 'compatible'
+        compatible.write_bytes(b''.join(c.encode() + b'\0' for c in compatibles))
+        self.env['IPAD_ALS_COMPATIBLE_FILE'] = str(compatible)
+        self.env['IPAD_ALS_PROFILE_DIR'] = str(profiles)
+
+    def test_the_iphone_5_takes_its_profile_on_both_models(self):
+        profile = PROJECT / 'desktop/configuration/auto-brightness/iphone-5.conf'
+        for board in ('apple,n41ap', 'apple,n42ap'):
+            self.with_board(board, 'apple,s5l8950x', 'apple,arm-platform')
+            self.assertEqual(self.run_harness('profile')[0], f'VAL {profile}')
+        # iOS's curve, as a share of the 465-nit product maximum: 5.81 nits
+        # dark, 100 at 30 lux, 287.6 at 2000 lux, the maximum at 3234 lux.
+        lux = (0, 30, 2000, 100000)
+        goals = [float(v.split()[1]) for v in self.run_harness(*(f'goal {x}' for x in lux))]
+        for got, nits in zip(goals, (5.81, 100.0, 287.62, 465.0)):
+            self.assertAlmostEqual(got, nits / 465 * 100, delta=0.1)
+        # Between the points the helper interpolates in log lux; the iOS
+        # pieces are straight in lux. They stay within a point of each other.
+        for x, nits in ((12, 5.81 + (100 - 5.81) * 12 / 30), (1200, 100 + 1170 * 40 / 420),
+                        (2700, 287.62 / 2000 * 2700)):
+            got = float(self.run_harness(f'goal {x}')[0].split()[1])
+            self.assertAlmostEqual(got, nits / 465 * 100, delta=1.0)
+
+    def test_other_boards_keep_the_generic_curve(self):
+        self.with_board('apple,j71bap', 'apple,t8010', 'apple,arm-platform')
+        self.assertEqual(self.run_harness('profile', 'curve_pct 80'), ['VAL ', 'VAL 58.000000000'])
+        self.env['IPAD_ALS_COMPATIBLE_FILE'] = str(self.root / 'missing')
+        self.assertEqual(self.run_harness('profile', 'curve_pct 80'), ['VAL ', 'VAL 58.000000000'])
+
+    def test_the_users_settings_override_the_board_profile(self):
+        self.with_board('apple,n42ap')
+        config = self.root / 'config/omarchy'
+        config.mkdir(parents=True)
+        (config / 'als-brightness.conf').write_text('curve = 0:40, 100:60\nmin_pct = 30\n')
+        self.assertEqual(self.run_harness('goal 0', 'goal 100'), ['VAL 40.000000000', 'VAL 60.000000000'])
+        # An unreadable curve of the user's falls back to the board's, not the generic one.
+        (config / 'als-brightness.conf').write_text('curve = nonsense\n')
+        self.assertAlmostEqual(float(self.run_harness('goal 30')[0].split()[1]), 21.5, delta=0.1)
+
+    def test_the_most_specific_compatible_picks_the_profile(self):
+        profiles = self.root / 'profiles'
+        profiles.mkdir()
+        (profiles / 'a-chip.conf').write_text('compatible = apple,s5l8950x\ncurve = 0:10, 100:20\n')
+        (profiles / 'b-board.conf').write_text('compatible = apple,n42ap\ncurve = 0:30, 100:40\n')
+        self.with_board('apple,n42ap', 'apple,s5l8950x', profiles=profiles)
+        self.assertEqual(self.run_harness('profile', 'curve_pct 0'),
+                         [f'VAL {profiles / "b-board.conf"}', 'VAL 30.000000000'])
+
+    def test_the_package_ships_the_board_profiles(self):
+        install = (PROJECT / 'desktop/install-tree').read_text()
+        for profile in (PROJECT / 'desktop/configuration/auto-brightness').glob('*.conf'):
+            self.assertIn(f'$config/auto-brightness/{profile.name} usr/share/omarchy/auto-brightness/{profile.name} 644',
+                          install)
+
     def test_the_package_stages_the_helper_and_the_session_starts_it(self):
         install = (PROJECT / 'desktop/install-tree').read_text()
         self.assertIn('put "$build/arch-ipad-auto-brightness" "$root/usr/libexec/arch-ipad-auto-brightness" 755', install)
