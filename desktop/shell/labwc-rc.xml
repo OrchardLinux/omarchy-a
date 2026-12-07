@@ -10,6 +10,10 @@
     <!-- At boot (no picture to take over): the boot splash m1n1 painted,
          held over the starting lock until the PIN screen has drawn (labwc/0012). -->
     <startupPicture>/usr/share/orchard/splash</startupPicture>
+    <!-- Keep two full-screen buffers (the one on screen and a spare) once the
+         screen is still for a second, not every one a rotation needed at once
+         (labwc/0015): 24 MiB of the GPU's shared RAM on the iPad 5. -->
+    <releaseIdleBuffers>yes</releaseIdleBuffers>
   </core>
   <theme>
     <name>Omarchy-Current</name>
