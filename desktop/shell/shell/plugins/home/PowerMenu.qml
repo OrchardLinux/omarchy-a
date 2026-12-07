@@ -54,12 +54,13 @@ Item {
       BorderSurface {
         id: card
         anchors.centerIn: parent
-        width: Math.max(Style.space(240), column.implicitWidth) + padding * 2
+        // The Omarchy menu's card: its width, padding and row spacing.
+        width: Math.min(Style.space(300), parent.width - Style.gapsOut * 2)
         height: column.implicitHeight + padding * 2
         radius: Style.cornerRadius
         color: Commons.Color.popups.background
         borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Style.normalBorderWidth)
-        padding: Style.spacing.sm
+        padding: Style.spacing.panelPadding
 
         MouseArea { anchors.fill: parent }
 
@@ -68,6 +69,7 @@ Item {
           x: card.contentLeftInset
           y: card.contentTopInset
           width: card.width - card.contentLeftInset - card.contentRightInset
+          spacing: Style.spacing.xs
 
           Repeater {
             model: root.entries

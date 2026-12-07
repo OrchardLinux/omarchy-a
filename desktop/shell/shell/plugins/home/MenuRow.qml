@@ -18,7 +18,8 @@ Rectangle {
   signal triggered()
 
   width: parent ? parent.width : 0
-  height: visible ? Math.max(Style.spacing.popupRowHeight, Style.space(44)) : 0
+  // The Omarchy menu's row: at least 50 points, its icon in a 36-point column.
+  height: visible ? Math.max(Style.space(50), Style.font.body + Style.spacing.rowPaddingX * 2) : 0
   radius: Style.cornerRadius
   color: menuRowMouse.pressed ? Style.pressedFillFor(Commons.Color.popups.text, Commons.Color.accent)
     : (keyed ? Commons.Color.menu.selectedBackground : (menuRowHover.hovered ? Style.hoverFill : "transparent"))
@@ -30,8 +31,8 @@ Rectangle {
     visible: menuRow.icon !== ""
     anchors.verticalCenter: parent.verticalCenter
     anchors.left: parent.left
-    anchors.leftMargin: Style.spacing.controlPaddingX
-    width: visible ? Style.space(28) : 0
+    anchors.leftMargin: Style.space(8)
+    width: visible ? Style.space(36) : 0
     horizontalAlignment: Text.AlignHCenter
     text: menuRow.icon
     color: menuRow.tint
@@ -42,7 +43,7 @@ Rectangle {
   Text {
     anchors.verticalCenter: parent.verticalCenter
     anchors.left: glyph.right
-    anchors.leftMargin: glyph.visible ? Style.space(14) : Style.spacing.controlPaddingX
+    anchors.leftMargin: glyph.visible ? Style.space(6) : Style.space(18)
     anchors.right: check.left
     textFormat: Text.PlainText
     text: menuRow.text
