@@ -25,7 +25,7 @@ def detection():
 
 
 class Session(unittest.TestCase):
-    def run_session(self, devices, icd=True, probe=PASS, ticks=None):
+    def run_session(self, devices, icd=True, probe=PASS, ticks=None, **overrides):
         """devices: {sysfs class path: (device path, driver name)}; probe: the probe's shell text, None for no probe."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -44,9 +44,9 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|QSG_RHI_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|GST_|QSG_RHI_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
-                   **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
+                   **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {}), **overrides}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
                                     timeout=30)
             read = lambda name: (root / name).read_text() if (root / name).exists() else None
@@ -206,6 +206,7 @@ class Session(unittest.TestCase):
     def test_decoder_without_gpu_keeps_firefox_sandboxed(self):
         # A software desktop: VA-API applications get the decoder, Firefox (software-drawn) keeps its sandbox.
         env = self.run_session(self.DECODER)
+        self.assertIn('v4l2slh264dec:MAX', env['GST_PLUGIN_FEATURE_RANK'])
         self.assertEqual(env['LIBVA_DRIVER_NAME'], 'v4l2_request')
         self.assertEqual(env['WLR_RENDERER'], 'pixman')
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
@@ -217,6 +218,13 @@ class Session(unittest.TestCase):
     def test_decoder_on_the_gpu_desktop(self):
         env = self.run_session({**self.GPU, **self.DECODER})
         self.assertEqual((env['LIBVA_DRIVER_NAME'], env['MOZ_DISABLE_RDD_SANDBOX']), ('v4l2_request', '1'))
+
+        self.assertEqual(env['GST_PLUGIN_FEATURE_RANK'],
+                         'v4l2slh264dec:MAX,vp9dec:NONE,avdec_vp9:NONE,dav1ddec:NONE,av1dec:NONE')
+        self.assertEqual(self.run_session(self.DECODER, OMARCHY_ALLOW_SW_VP9_AV1='1')['GST_PLUGIN_FEATURE_RANK'],
+                         'v4l2slh264dec:MAX')
+        for rank in ('', 'v4l2slh264dec:NONE'):
+            self.assertEqual(self.run_session(self.DECODER, GST_PLUGIN_FEATURE_RANK=rank)['GST_PLUGIN_FEATURE_RANK'], rank)
 
     def test_firefox_defaults_follow_the_session(self):
         config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
