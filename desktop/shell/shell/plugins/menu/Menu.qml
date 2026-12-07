@@ -1262,7 +1262,7 @@ Item {
       return
     }
     guardProc.collected = ""
-    guardProc.command = ["bash", "-lc", script]
+    guardProc.command = ["nice", "-n", "19", "bash", "-lc", script]
     guardProc.running = true
   }
 

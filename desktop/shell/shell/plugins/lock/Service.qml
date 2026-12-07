@@ -85,6 +85,44 @@ Item {
 
   readonly property bool locked: lockRequested || sessionLock.locked || sessionLock.secure
 
+  // A reload (a shell file changed: an update of the package) destroys the
+  // session lock without unlocking it, which the compositor takes for a
+  // protocol error: it disconnects the shell and the session stays locked with
+  // nothing to unlock it (Labwc; Hyprland shows its crashed-lock fallback).
+  // So the shell does not watch its files while locked, and reloads once
+  // after the unlock if any of them changed meanwhile.
+  readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
+  readonly property string reloadStampPath: runtimeDir + "/omarchy-shell-reload-stamp"
+  property bool reloadsHeld: false
+  onLockedChanged: holdReloads(locked)
+
+  function holdReloads(hold) {
+    if (hold === reloadsHeld) return
+    reloadsHeld = hold
+    Quickshell.watchFiles = !hold
+    if (hold) reloadStamp.running = true
+    else changedWhileLocked.running = true
+  }
+
+  Process {
+    id: reloadStamp
+    command: ["sh", "-c", ": > \"$1\"", "sh", root.reloadStampPath]
+  }
+
+  Process {
+    id: changedWhileLocked
+    // ctime: a package's files keep their build-time mtime when installed.
+    command: ["sh", "-c", "[ -e \"$2\" ] && find \"$1\" -cnewer \"$2\" -print -quit 2>/dev/null", "sh", Quickshell.shellDir, root.reloadStampPath]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (String(text || "").trim() === "" || root.currentlyLocked()) return
+        root.logEvent("reload: shell files changed while locked")
+        Quickshell.reload(false)
+      }
+    }
+  }
+
   // Decisions read the lock state afresh. A property binding that missed a change
   // notification once reported locked after an unlock, and a lock request before
   // suspend then took that for done and never locked the session.
@@ -941,10 +979,30 @@ Item {
     checkStrandedLock()
   }
 
+  // The start lock is the session's, taken once by each shell process: a
+  // reload (an update while the tablet is in use) builds this service anew
+  // and must not lock the screen again. A shell started anew (a crash, a
+  // restart) does take it.
+  FileView {
+    id: startLockMark
+    path: root.runtimeDir + "/omarchy-start-lock-pid"
+    printErrors: false
+    blockLoading: true
+  }
+
   function takeStartLock() {
     if (!startLocked || startLockTaken || !passwordPamConfigured) return
+    var taken = ""
+    try { taken = String(startLockMark.text() || "").trim() } catch (e) { taken = "" }
+    if (taken === String(Quickshell.processId)) {
+      startLockTaken = true
+      return
+    }
     startLockTaken = beginLock()
-    if (startLockTaken) logEvent("start-locked")
+    if (startLockTaken) {
+      startLockMark.setText(Quickshell.processId + "\n")
+      logEvent("start-locked")
+    }
   }
 
   // The lock is on screen: lift Labwc's startup cover, and record for the

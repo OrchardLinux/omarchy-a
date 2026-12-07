@@ -1796,9 +1796,9 @@ Item {
   // ------------------------------------------------------------- surface
   //
   // One fixed-size layer per output, so the compositor never scales a stale
-  // buffer; the mask makes everything outside the deck click-through. It stays
-  // mapped while idle (remapping re-evaluates focus and drags a scrolling
-  // layout's viewport), except where it steps aside for a fullscreen window.
+  // buffer; the mask makes everything outside the deck click-through. It is
+  // mapped only while a banner shows: an empty full-screen layer still costs
+  // the compositor a blended pass on every frame of the windows under it.
   Variants {
     id: surfaceVariants
     model: service.bannerRequested ? Quickshell.screens : []
@@ -1813,7 +1813,7 @@ Item {
       readonly property bool hasSomethingToShow: showingNotifications && toasts.count > 0
       // Under the open notification center no banner shows: it is listed there.
       readonly property bool centerOpen: !!service.shell && !!service.shell.notificationCenter && service.shell.notificationCenter.mapped
-      visible: (!stepAside || hasSomethingToShow) && !centerOpen
+      visible: hasSomethingToShow && !centerOpen
       color: "transparent"
 
       WlrLayershell.namespace: "omarchy-notifications"

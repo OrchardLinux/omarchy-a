@@ -258,7 +258,7 @@ Item {
     if (UntypedInput.active) { if (UntypedInput.known) UntypedInput.setMuted(!UntypedInput.muted) }
     else if (source && source.audio) source.audio.muted = !source.audio.muted
   }
-  function toggleRotation() { run([omarchy("omarchy-rotation-lock"), rotation.locked ? "off" : "on"]); rotation.locked = !rotation.locked }
+  function toggleRotation() { rotation.toggle() }
   function toggleAwake() { if (idleService) idleService.setIdleEnabled(root.stayAwake) }
   function showKeyboard() { root.close(); run([omarchy("omarchy-keyboard"), "toggle"]) }
   function setVolume(value) {
@@ -385,6 +385,7 @@ Item {
   // ----------------------------------------------------------- lifecycle
 
   function prepare() {
+    battery.refresh()
     if (!brightnessRead.running) brightnessRead.running = true
     if (!autoRead.running) autoRead.running = true
     root.focusKey = ""

@@ -15,7 +15,9 @@ set -euo pipefail
 # orchard-usb-network are not here: restarting them would cut the SSH or USB
 # link an update may be running over, and what keeps running in them is
 # dropbear and busybox, not code of this package. The others are oneshots.
-SERVICES=(omarchy-powerd.service)
+# omarchy-nand-rootcheck runs only where the root is on Apple's raw NAND;
+# try-restart leaves it alone everywhere else.
+SERVICES=(omarchy-powerd.service omarchy-nand-rootcheck.service)
 
 # Only on a running system: in a chroot or an image build there is no PID 1 of
 # its own to ask, and the services start fresh at the first boot anyway.

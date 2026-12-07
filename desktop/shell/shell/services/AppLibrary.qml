@@ -96,10 +96,14 @@ Item {
 
   // The shell may start before first-install packages have finished placing
   // their icons; consumers call this when they open so icons appear live.
-  // A request during a scan queues one more, since the running scan may have
-  // listed icons before they changed.
-  function refreshIcons() {
+  // Once the index is populated, skip re-walking /usr/share/icons on every
+  // open unless forced (theme change); app installs still rescan through
+  // DesktopEntries.applications.onValuesChanged. A request during a scan
+  // queues one more, since the running scan may have listed icons before they
+  // changed. Before the shell has finished starting, a request starts the index.
+  function refreshIcons(force) {
     if (!indexActive) { indexRequested = true; return }
+    if (!force && Object.keys(root.iconIndex).length > 0) return
     if (iconIndexScan.running) root.iconRescanQueued = true
     else iconIndexScan.running = true
   }
@@ -350,7 +354,7 @@ Item {
     printErrors: false
     onFileChanged: {
       root.themeRevision++
-      root.refreshIcons()
+      root.refreshIcons(true)
     }
   }
 

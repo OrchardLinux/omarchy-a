@@ -54,8 +54,8 @@ Item {
 
   // ------------------------------------------------------------- geometry
 
-  readonly property real screenWidth: panel.width
-  readonly property real screenHeight: panel.height
+  readonly property real screenWidth: backdropScreen ? backdropScreen.width : panel.width
+  readonly property real screenHeight: backdropScreen ? backdropScreen.height : panel.height
   readonly property bool phone: Model.isPhone(screenWidth, screenHeight)
   readonly property bool landscape: screenWidth > screenHeight
   readonly property int columns: Model.columnsFor(screenWidth, screenHeight, phone)

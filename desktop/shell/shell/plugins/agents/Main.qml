@@ -54,10 +54,45 @@ Item {
     }
   }
 
+  // omarchy-agent-local is held out of omarchy-a; probe PATH once before
+  // spawning it repeatedly on every panel refresh.
+  property bool localToolChecked: false
+  property bool localToolAvailable: false
+  property bool localRefreshQueued: false
+  property bool networkRefreshQueued: false
+
+  Process {
+    id: localToolProbe
+    command: ["sh", "-c", "command -v omarchy-agent-local >/dev/null 2>&1"]
+    onExited: function(code) {
+      root.localToolChecked = true
+      root.localToolAvailable = (code === 0)
+      if (!root.localToolAvailable) {
+        root.localRefreshQueued = false
+        root.networkRefreshQueued = false
+        return
+      }
+      if (root.localRefreshQueued) {
+        root.localRefreshQueued = false
+        root.refreshLocal()
+      }
+      if (root.networkRefreshQueued) {
+        root.networkRefreshQueued = false
+        root.refreshNetwork()
+      }
+    }
+  }
+
   // Rewrites the listing and status, which a package upgrade may have
   // changed. On a fresh account neither file exists until this first run, and
   // a missing file can't be watched, so both are loaded once it finishes.
   function refreshLocal() {
+    if (!root.localToolChecked) {
+      root.localRefreshQueued = true
+      if (!localToolProbe.running) localToolProbe.running = true
+      return
+    }
+    if (!root.localToolAvailable) return
     if (!localRefresh.running) localRefresh.running = true
   }
 
@@ -120,6 +155,12 @@ Item {
   }
 
   function refreshNetwork() {
+    if (!root.localToolChecked) {
+      root.networkRefreshQueued = true
+      if (!localToolProbe.running) localToolProbe.running = true
+      return
+    }
+    if (!root.localToolAvailable) return
     if (!networkRefresh.running) networkRefresh.running = true
   }
 
