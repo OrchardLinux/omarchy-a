@@ -7,19 +7,36 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
+import tomllib
 import unittest
 
+import fake_screens
 import orchard_source  # noqa: F401  (makes orchard importable)
 from test_monitor_state import IPAD
 
 PROJECT = Path(__file__).resolve().parents[1]
 BAR = PROJECT / 'desktop/shell/shell/plugins/bar'
 MODEL = BAR / 'BarModel.js'
-CUTOUTS = PROJECT / 'system/overlay/usr/share/omarchy-platform/display-cutouts.json'
+# Every fake board's own panel in one list (each read as on its own board),
+# so one script measures them all. The iPhone X shares the XS's mode and is
+# measured on its own.
+BOARD_CUTOUTS = r'''
+const screensText = require('node:fs').readFileSync(process.argv[%d], 'utf8');
+const cutouts = JSON.parse(screensText).screens.map(s => s.compatible).filter(c => c !== 'apple,d22')
+  .flatMap(c => model.parseScreens(screensText, [c, 'apple,soc']));
+'''
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is required for bar model validation')
 class BarCutoutTests(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.screens = fake_screens.write(Path(work.name) / 'screens.json')
+
     def node(self, script, *args):
         result = subprocess.run(['node', '-e', script, str(MODEL), *map(str, args)],
                                 capture_output=True, text=True, timeout=5)
@@ -51,8 +68,7 @@ console.log(JSON.stringify(model.parseCutouts(JSON.stringify({panels: [
     def test_notch_floor_and_wait_at_whole_and_fractional_scales(self):
         results = self.node(r'''
 const model = require(process.argv[1]);
-const cutouts = model.parseCutouts(require('node:fs').readFileSync(process.argv[2], 'utf8'));
-const mode = {width: 1242, height: 2688, transform: 0};
+''' + BOARD_CUTOUTS % 2 + r'''const mode = {width: 1242, height: 2688, transform: 0};
 const measure = (w, h, dpr, mode, position = 'top', name = 'Unknown-1', panels = cutouts) => [
   model.cutoutTop(panels, name, w, h, dpr, mode),
   model.cutoutPending(panels, position, name, w, h, dpr, mode),
@@ -75,7 +91,7 @@ console.log(JSON.stringify({
   macFloor: model.notchFloor([{connector: 'eDP', width: 3024, height: 1964, top: 64}],
     'top', 'eDP-1', 1512, 982, 2, null, 36),
 }));
-''', CUTOUTS)
+''', self.screens)
         self.assertEqual(results, {
             'whole': [30, False, False],
             'fractionalBeforeMode': [0, True, False],
@@ -86,9 +102,11 @@ console.log(JSON.stringify({
             'noNotch': [0, False, False],
             'plainIpad': [0, False, False],
             'fractionalIpadPro': [0, False, False],
-            'xr': [34, False, False],
+            'xr': [33, False, False],  # Apple's mask: the XR's notch is 66 px deep.
             'cornerOnlyUnmatched': [0, False, False],
-            'external': [0, False, False],
+            # The built-in panel is known by its mode, whatever the connector:
+            # a screen of its shape waits for its mode like the panel does.
+            'external': [0, True, False],
             'bottom': [0, False, False],
             'macFloor': 36,
         })
@@ -96,8 +114,7 @@ console.log(JSON.stringify({
     def test_notch_ears_use_the_current_scale_and_only_the_top_edge(self):
         results = self.node(r'''
 const model = require(process.argv[1]);
-const cutouts = model.parseCutouts(require('node:fs').readFileSync(process.argv[2], 'utf8'));
-const measure = (width, height, scale, w, h, transform = 0, edge = 'top') => {
+''' + BOARD_CUTOUTS % 2 + r'''const measure = (width, height, scale, w, h, transform = 0, edge = 'top') => {
   const dpr = Math.ceil(scale);
   const mode = {width, height, transform, scale};
   const thickness = Math.max(26, model.notchFloor(cutouts, edge, 'Unknown-1', w, h, dpr, mode));
@@ -119,10 +136,10 @@ console.log(JSON.stringify({
   cornerOnly: measure(1668, 2388, 2, 834, 1194),
   mac: [model.notchEars(mac, ...macArgs, 4), model.centerBesideRight(mac, ...macArgs)],
 }));
-''', CUTOUTS)
+''', self.screens)
         self.assertEqual(results, {
             'xs': [[19, 75, 320, 75], [20, 93, 384, 92], [22, 119, 480, 119]],
-            'xr': [[14, 41, 221, 41], [17, 49, 265, 49], [18, 65, 331, 65]],
+            'xr': [[14, 41, 221, 41], [17, 49, 265, 49], [19, 64, 331, 64]],
             'moved': [None] * 6, 'flipped': [19, 52, 300, 56],
             'upside': None, 'bottom': None, 'cornerOnly': None, 'mac': [None, True],
         })
@@ -170,8 +187,7 @@ console.log(JSON.stringify({
         # overflow button; the battery goes compact before anything is paged out.
         results = self.node(r'''
 const model = require(process.argv[1]);
-const cutouts = model.parseCutouts(require('node:fs').readFileSync(process.argv[3], 'utf8'));
-const config = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+''' + BOARD_CUTOUTS % 3 + r'''const config = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
 const widgets = model.layoutWidgets(model.notchWidgetLayout(config.bar.layout));
 const id = key => widgets.entries[key].id;
 // Widget widths: icon slot 27; the clock's 39 px of text plus 2 x 5 px of
@@ -193,10 +209,10 @@ console.log(JSON.stringify({
   xs3: run(1242, 2688, 3), xs25: run(1242, 2688, 2.5), xs2: run(1242, 2688, 2),
   xr2: run(828, 1792, 2), xr3: run(828, 1792, 3),
 }));
-''', PROJECT / 'desktop/shell/config/omarchy/shell.json', CUTOUTS)
+''', PROJECT / 'desktop/shell/config/omarchy/shell.json', self.screens)
         first = {name: result['pages'][0] for name, result in results.items()}
         self.assertEqual({name: result['widths'] for name, result in results.items()}, {
-            'xs3': [75, 75], 'xs25': [93, 92], 'xs2': [119, 119], 'xr2': [65, 65], 'xr3': [41, 41]})
+            'xs3': [75, 75], 'xs25': [93, 92], 'xs2': [119, 119], 'xr2': [64, 64], 'xr3': [41, 41]})
         # 75 px: menu + clock (compact, 68 px) on the left, the compact battery
         # and the button on the right. Natural widths do not fit: the menu and
         # clock make 76 px, and the clock and battery 76 px in the other ear.
@@ -208,8 +224,8 @@ console.log(JSON.stringify({
             self.assertEqual(first[name][:2], [['omarchy.menu'], ['omarchy.clock']], name)
             self.assertEqual(first[name][2][-2:], ['omarchy.power', 'omarchy.overflow'], name)
             self.assertEqual(first[name][3], [], name)
-        # 65 px: menu, clock and battery cannot all be there with the button
-        # (122 px of the 130); the clock outranks the battery, so the clock
+        # 64 px: menu, clock and battery cannot all be there with the button
+        # (122 px of the 128); the clock outranks the battery, so the clock
         # takes the right ear and the button the left, and the battery moves on.
         self.assertEqual(first['xr2'], [['omarchy.overflow', 'omarchy.menu'], [], ['omarchy.clock'], []])
         self.assertTrue(any('omarchy.power' in page[2] for page in results['xr2']['pages'][1:]))
@@ -224,8 +240,7 @@ console.log(JSON.stringify({
     def test_lock_status_row_clears_the_corner_and_notch(self):
         results = self.node(r'''
 const model = require(process.argv[1]);
-const cutouts = model.parseCutouts(require('node:fs').readFileSync(process.argv[2], 'utf8'));
-// The lock's row: a 24 px band, a row about 20 px high, margin 12 on a phone.
+''' + BOARD_CUTOUTS % 2 + r'''// The lock's row: a 24 px band, a row about 20 px high, margin 12 on a phone.
 const lock = (w, h, scale) => {
   const mode = {width: w, height: h, transform: 0, scale};
   const lw = Math.floor(w / scale), lh = Math.floor(h / scale), dpr = Math.ceil(scale);
@@ -234,7 +249,7 @@ const lock = (w, h, scale) => {
   return [inset, ears.right.x, ears.right.width];
 };
 console.log(JSON.stringify({xs3: lock(1242, 2688, 3), xs25: lock(1242, 2688, 2.5), xr2: lock(828, 1792, 2)}));
-''', CUTOUTS)
+''', self.screens)
         # The row ends `inset` px from the right edge (past the rounded
         # corner, not at the old 12 px) and starts right of the notch.
         self.assertEqual(results, {'xs3': [29, 320, 65], 'xs25': [36, 384, 76], 'xr2': [31, 331, 52]})
@@ -308,8 +323,7 @@ console.log(JSON.stringify(bad));
     def test_corner_insets_use_the_physical_radius_at_each_scale_and_rotation(self):
         results = self.node(r'''
 const model = require(process.argv[1]);
-const cutouts = model.parseCutouts(require('node:fs').readFileSync(process.argv[2], 'utf8'));
-const mode = {width: 1242, height: 2688, transform: 0};
+''' + BOARD_CUTOUTS % 2 + r'''const mode = {width: 1242, height: 2688, transform: 0};
 const inset = (w, h, dpr, mode, thickness, name = 'Unknown-1') =>
   model.cornerInset(cutouts, name, w, h, dpr, mode, thickness, 16);
 console.log(JSON.stringify({
@@ -323,9 +337,9 @@ console.log(JSON.stringify({
   verticalRotated: model.cornerInset(cutouts, 'Unknown-1', 1075, 496, 3,
     {...mode, transform: 1}, 36, 16, true),
   tall: inset(414, 896, 3, null, 100),
-  external: inset(414, 896, 3, mode, 30, 'HDMI-A-1'),
+  external: inset(414, 896, 3, {width: 1920, height: 1080, transform: 0}, 30, 'HDMI-A-1'),
 }));
-''', CUTOUTS)
+''', self.screens)
         for panel, expected in {'xsMax': 16.71, 'fractional': 17.84, 'xr': 15.69, 'ipad': 5.55,
                                 'rotated': 16.71, 'swapped': 16.71, 'vertical': 17.88,
                                 'verticalRotated': 17.84, 'tall': 0, 'external': 0}.items():
@@ -351,39 +365,76 @@ console.log(JSON.stringify([model.parseRandrModes(process.argv[2]), model.parseR
             'Unknown-2': {'width': 1242, 'height': 2688, 'transform': 7, 'scale': 2.5},
         }, {}])
 
-    def test_the_shared_2048_by_2732_mode_needs_a_rounded_ipad_compatible(self):
+    def test_reads_this_boards_screen_from_orchards_data(self):
         results = self.node(r'''
 const model = require(process.argv[1]);
-const cutouts = model.parseCutouts(require('node:fs').readFileSync(process.argv[2], 'utf8'));
-const inset = compatibles => model.cornerInset(cutouts, 'Unknown-1', 1024, 1366, 2, null, 26, 16,
-  false, compatibles);
-const measure = boards => boards.map(board => inset(['apple,soc', 'apple,' + board]));
+const text = require('node:fs').readFileSync(process.argv[2], 'utf8');
+const read = (...compatibles) => model.parseScreens(text, compatibles);
+const entry = JSON.parse(text).screens.find(s => s.compatible === 'apple,d331p');
+const variant = change => JSON.stringify({schema: 1, screens: [{...entry, ...change}]});
 console.log(JSON.stringify({
-  rounded: measure(['j320', 'j320x', 'j321', 'j321x', 'j420', 'j421']),
-  square: measure(['j98a', 'j99a', 'j120', 'j121']),
-  missing: inset([]),
+  xsMax: read('apple,d331p', 'apple,t8020'),
+  xr: read('apple,n841', 'apple,t8020'),
+  ipad: read('apple,j317', 'apple,t8027'),
+  iphoneX: read('apple,d22', 'apple,t8015'),
+  squareIpadPro: read('apple,j98a', 'apple,t8011'),
+  mostSpecificFirst: read('apple,j320', 'apple,d331p'),
+  noCompatibles: model.parseScreens(text, []),
+  notJson: model.parseScreens('not JSON', ['apple,d331p']),
+  otherSchema: model.parseScreens(JSON.stringify({schema: 2, screens: [entry]}), ['apple,d331p']),
+  noSize: model.parseScreens(variant({width: undefined}), ['apple,d331p']),
+  badNotch: model.parseScreens(variant({notch: {left: 959, right: 283, bottom: 90}}), ['apple,d331p']),
+  noShape: model.parseScreens(variant({notch: undefined, corner_radius: undefined}), ['apple,d331p']),
 }));
-''', CUTOUTS)
-        for inset in results['rounded']:
-            self.assertAlmostEqual(inset, 5.55, places=2)
-        self.assertEqual(results['square'], [0, 0, 0, 0])
-        self.assertEqual(results['missing'], 0)
+''', self.screens)
+        self.assertEqual(results['xsMax'], [{'connector': '', 'width': 1242, 'height': 2688, 'top': 90,
+                                             'corner': 117, 'notchLeft': 283, 'notchRight': 959}])
+        self.assertEqual(results['xr'], [{'connector': '', 'width': 828, 'height': 1792, 'top': 66,
+                                          'corner': 83, 'notchLeft': 167, 'notchRight': 661}])
+        self.assertEqual(results['ipad'], [{'connector': '', 'width': 1668, 'height': 2388, 'top': 0, 'corner': 36}])
+        # Apple's device tree gives the iPhone X no radius: the notch only.
+        self.assertEqual(results['iphoneX'], [{'connector': '', 'width': 1125, 'height': 2436, 'top': 90,
+                                               'notchLeft': 226, 'notchRight': 911}])
+        self.assertEqual(results['mostSpecificFirst'][0]['width'], 2048)
+        self.assertEqual(results['badNotch'], [{'connector': '', 'width': 1242, 'height': 2688, 'top': 0, 'corner': 117}])
+        for name in ('squareIpadPro', 'noCompatibles', 'notJson', 'otherSchema', 'noSize', 'noShape'):
+            self.assertEqual(results[name], [], name)
 
-    def test_shipped_panel_dimensions(self):
-        panels = self.node(r'''
+    def test_the_12_9_inch_ipad_pros_are_told_apart_by_their_board(self):
+        # The rounded and the square 12.9-inch iPad Pros share a mode; only the
+        # rounded ones have an entry in orchard's data.
+        results = self.node(r'''
 const model = require(process.argv[1]);
 const text = require('node:fs').readFileSync(process.argv[2], 'utf8');
-console.log(JSON.stringify(model.parseCutouts(text)));
-''', CUTOUTS)
-        self.assertEqual(panels, json.loads(CUTOUTS.read_text())['panels'])
-        fields = ('connector', 'width', 'height', 'top', 'corner', 'notchLeft', 'notchRight')
-        self.assertCountEqual([tuple(panel.get(field) for field in fields) for panel in panels], [
-            ('Unknown', 1242, 2688, 90, 117, 283, 959),
-            ('Unknown', 1125, 2436, 90, 117, 226, 911),
-            ('Unknown', 828, 1792, 67, 83, 166, 662),  # Round up the XR/11 outline's 66.196 px depth.
-            ('Unknown', 1668, 2388, 0, 36, None, None),
-            ('Unknown', 2048, 2732, 0, 36, None, None),
-        ])
+const inset = board => model.cornerInset(model.parseScreens(text, ['apple,' + board, 'apple,soc']),
+  'Unknown-1', 1024, 1366, 2, null, 26, 16, false);
+console.log(JSON.stringify({rounded: inset('j320'), square: ['j98a', 'j99a', 'j120', 'j121'].map(inset)}));
+''', self.screens)
+        self.assertAlmostEqual(results['rounded'], 5.55, places=2)
+        self.assertEqual(results['square'], [0, 0, 0, 0])
+
+    def test_the_iphone_x_gets_its_notch_without_corner_margins(self):
+        results = self.node(r'''
+const model = require(process.argv[1]);
+const text = require('node:fs').readFileSync(process.argv[2], 'utf8');
+const cutouts = model.parseScreens(text, ['apple,d22', 'apple,t8015']);
+const mode = {width: 1125, height: 2436, transform: 0, scale: 3};
+const ears = model.notchEars(cutouts, 'top', 'Unknown-1', 375, 812, 3, mode, 4);
+console.log(JSON.stringify({
+  floor: model.notchFloor(cutouts, 'top', 'Unknown-1', 375, 812, 3, mode),
+  corner: model.cornerInset(cutouts, 'Unknown-1', 375, 812, 3, mode, 30, 16),
+  ears: [ears.left.x, ears.left.width, ears.right.x, ears.right.width],
+}));
+''', self.screens)
+        self.assertEqual(results, {'floor': 30, 'corner': 0, 'ears': [4, 71, 304, 67]})
+
+    def test_the_shipped_shell_reads_orchards_screens_by_board(self):
+        geometry = (BAR.parent.parent / 'Commons/PanelGeometry.qml').read_text()
+        self.assertIn('path: "/usr/lib/orchard/screens.json"', geometry)
+        self.assertIn('BarModel.parseScreens(screensText, geometry.panelCompatibles)', geometry)
+        self.assertIn('path: "/sys/firmware/devicetree/base/compatible"', geometry)
+        # No table of panels of its own any more.
+        self.assertFalse((PROJECT / 'system/overlay/usr/share/omarchy-platform/display-cutouts.json').exists())
 
     def test_turned_notched_panel_reserves_the_notch_on_its_edge(self):
         results = self.node(r"""
@@ -440,44 +491,33 @@ console.log(JSON.stringify(out));
 
 
 class BarCutoutIntegrationTests(unittest.TestCase):
-    def test_shipped_panels_match_orchards_screen_data(self):
+    def test_the_fake_screens_match_orchards_screen_data(self):
         # Orchard's devices/ is in a source checkout only (orchard_source finds
         # it beside this one, or beside the main checkout of a worktree). CI
         # installs orchard as a package, which has no devices/, so this skips
         # there.
         orchard = Path(os.environ['ORCHARD_CHECKOUT']).expanduser() if os.environ.get('ORCHARD_CHECKOUT') \
             else Path(importlib.util.find_spec('orchard').origin).parents[2]
-        screens = list((orchard / 'devices').glob('*/screen.json'))
+        screens = {}
+        for path in (orchard / 'devices').glob('*/screen.json'):
+            device = tomllib.loads((path.parent / 'device.toml').read_text())['device']
+            # A board whose Linux device tree orchard lacks yet has no compatible.
+            for compatible in device.get('dt_compatible', ['apple,' + path.parent.name]):
+                screens[compatible] = json.loads(path.read_text())
         if not screens:
             self.skipTest(f'No Orchard screen data in {orchard}; set ORCHARD_CHECKOUT to its checkout')
-        rounded = set()
-        for path in screens:
-            screen = json.loads(path.read_text())
-            if screen.get('corner_radius'):
-                rounded.add((screen['width'], screen['height'], screen['corner_radius'] * screen['scale']))
-        panels = json.loads(CUTOUTS.read_text())['panels']
-        self.assertEqual({(p['width'], p['height'], p['corner']) for p in panels}, rounded)
-        notched = {(p['width'], p['height']): (p['notchLeft'], p['notchRight']) for p in panels if p['top']}
-        checked = set()
-        for path in screens:
-            screen = json.loads(path.read_text())
-            mode = (screen['width'], screen['height'])
-            if mode not in notched:
-                continue
-            with self.subTest(device=path.parent.name):
-                # The two straight top-edge segments end at the corners and
-                # the notch. The XR/11 outline's top edge is at y=0.017.
-                previous = None
-                left, right = [], []
-                for command, coords in re.findall(r'([MLC])([^A-Z]+)', screen['outline']):
-                    point = tuple(map(float, coords.split()[-2:]))
-                    if command == 'L' and abs(previous[1]) < 0.02 and abs(point[1]) < 0.02:
-                        xs = (previous[0], point[0])
-                        (left if max(xs) < screen['width'] / 2 else right).extend(xs)
-                    previous = point
-                self.assertEqual((math.floor(max(left)), math.ceil(min(right))), notched[mode])
-                checked.add(mode)
-        self.assertEqual(checked, set(notched))
+        layer = orchard / 'producers/platform_layer.py'
+        spec = importlib.util.spec_from_file_location('orchard_platform_layer', layer)
+        platform_layer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(platform_layer)
+        for entry in fake_screens.ENTRIES:
+            with self.subTest(compatible=entry['compatible']):
+                screen = screens[entry['compatible']]
+                for key in ('scale', 'corner_radius', 'width', 'height'):
+                    self.assertEqual(entry.get(key), screen.get(key), key)
+                if hasattr(platform_layer, 'outline_notch'):
+                    self.assertEqual(entry.get('notch'), platform_layer.outline_notch(
+                        screen['outline'], screen['width'], screen['height']))
 
     def test_bar_uses_output_modes_and_corner_margins(self):
         bar = (BAR / 'Bar.qml').read_text()
@@ -488,7 +528,7 @@ class BarCutoutIntegrationTests(unittest.TestCase):
         self.assertIn('return geometry.outputModes[screen.name]', panel_mode)
         self.assertIn('return PanelGeometry.modeFor(screen)', bar)
         self.assertRegex(bar, r'BarModel\.cornerInset\([^)]*,\s*Style\.bar\.iconCanvas,\s*'
-                              r'root\.vertical,\s*root\.panelCompatibles\)')
+                              r'root\.vertical\)')
         self.assertIn('Math.ceil(cornerInset) + Style.space(2)', bar)
         for edge in ('top', 'bottom'):
             with self.subTest(edge=edge):

@@ -830,9 +830,9 @@ function dragDistanceOutside(point, width, height) {
 // whose mode is width x height physical pixels; `top` is how many physical rows
 // at its top the cutout covers. Anything malformed is dropped.
 // Orchard: `corner` is an optional physical radius; panels with corners
-// but no notch have `top: 0`. `cornerCompatibles` limits the radius to the
-// listed device-tree compatibles when square panels share the same mode.
-// `notchLeft` and `notchRight` bound a notch horizontally in physical pixels.
+// but no notch have `top: 0`. `notchLeft` and `notchRight` bound a notch
+// horizontally in physical pixels. Orchard's boards get the same shape from
+// orchard's own screen data instead (parseScreens).
 function parseCutouts(text) {
   var parsed
   try {
@@ -858,13 +858,55 @@ function parseCutouts(text) {
       cutout.notchRight = Number(panel.notchRight)
     }
     if (corner > 0) cutout.corner = corner
-    if (panel.cornerCompatibles !== undefined) {
-      if (!Array.isArray(panel.cornerCompatibles)) continue
-      cutout.cornerCompatibles = panel.cornerCompatibles
-    }
     cutouts.push(cutout)
   }
   return cutouts
+}
+
+// Orchard: the shape of this board's own screen, from the screen data orchard
+// installs on every system, /usr/lib/orchard/screens.json (orchard's
+// producers/platform_layer.py). It comes from Apple: the device tree's corner
+// radius, in points (`scale` physical pixels each), and Xcode's screen mask,
+// whose notch orchard gives as { left, right, bottom } in physical pixels of
+// the upright panel. Entries are keyed by device-tree compatible; the board's
+// own list (/sys/firmware/devicetree/base/compatible, most specific first)
+// picks the first one described. The built-in panel is then the output whose
+// physical mode is that screen's size, whatever its connector is called, so
+// the result has the cutouts' shape (parseCutouts) with an empty connector. A
+// board orchard describes no shape for, or a file without the fields, gives
+// nothing, and its bar stays as it is.
+function parseScreens(text, compatibles) {
+  var parsed
+  try {
+    parsed = JSON.parse(String(text || ""))
+  } catch (error) {
+    return []
+  }
+  if (!parsed || parsed.schema !== 1 || !Array.isArray(parsed.screens)) return []
+  var board = Array.isArray(compatibles) ? compatibles : []
+  for (var i = 0; i < board.length; i++) {
+    var compatible = String(board[i] || "")
+    if (compatible === "") continue
+    var screen = parsed.screens.find(function(entry) { return !!entry && entry.compatible === compatible })
+    if (!screen) continue
+    var width = Number(screen.width)
+    var height = Number(screen.height)
+    if (!isFinite(width) || !isFinite(height) || !(width > 0) || !(height > 0)) return []
+    var cutout = { connector: "", width: width, height: height, top: 0 }
+    var corner = Number(screen.corner_radius) * Number(screen.scale)
+    if (isFinite(corner) && corner > 0) cutout.corner = corner
+    var notch = screen.notch || {}
+    var left = Number(notch.left)
+    var right = Number(notch.right)
+    var bottom = Number(notch.bottom)
+    if (bottom > 0 && bottom < height && left > 0 && left < right && right < width) {
+      cutout.top = bottom
+      cutout.notchLeft = left
+      cutout.notchRight = right
+    }
+    return cutout.top > 0 || cutout.corner > 0 ? [cutout] : []
+  }
+  return []
 }
 
 // Orchard: Match the physical mode for both the notch and the corners.
@@ -913,11 +955,9 @@ function cutoutTop(cutouts, screenName, logicalWidth, logicalHeight, devicePixel
 
 // Orchard: The lit edge moves inward toward each corner. Measure the inset
 // at the edge of the centered icon canvas closest to the edge of the bar.
-function cornerInset(cutouts, screenName, logicalWidth, logicalHeight, devicePixelRatio, mode, thickness, content, vertical, compatibles) {
+function cornerInset(cutouts, screenName, logicalWidth, logicalHeight, devicePixelRatio, mode, thickness, content, vertical) {
   var match = matchPanel(cutouts, screenName, logicalWidth, logicalHeight, devicePixelRatio, mode, true)
   if (!match || !match.panel.corner) return 0
-  var required = match.panel.cornerCompatibles
-  if (required && !required.some(function(value) { return compatibles && compatibles.indexOf(value) !== -1 })) return 0
   var scale = vertical ? logicalHeight / match.height : logicalWidth / match.width
   var radius = match.panel.corner * scale
   var depth = Math.max(0, (thickness - content) / 2)
@@ -1076,6 +1116,7 @@ if (typeof module !== "undefined") {
     notchSafeArea: notchSafeArea,
     notchFloor: notchFloor,
     parseCutouts: parseCutouts,
+    parseScreens: parseScreens,
     parseRandrModes: parseRandrModes,
     pickDrawnSlot: pickDrawnSlot,
     pickPanelSlot: pickPanelSlot,
