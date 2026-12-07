@@ -16,6 +16,17 @@ release is checked here and released on by hand.
 
 ### System
 
+- Less battery drain with the screen off on every board: the power daemon
+  learns from PipeWire when sound starts or stops, through one process that
+  stays open, instead of starting a new check every second the screen is
+  dark. Music playing with the screen off still keeps the tablet awake, and
+  it sleeps as before once the music stops (idea from brkosebay).
+
+- Compressed swap and the boot partition are there after a slow boot: the
+  system waits up to 3 minutes instead of 90 s for storage that is late to
+  answer. On an iPad mini 2 whose storage paused about 100 s at boot, both
+  were missing until the next boot (theChristopher16).
+
 - 32-bit boards with their root on the internal NAND (iPhone 5 and the
   others with Apple's raw NAND): writes go out in small bursts instead of
   stalling the desktop, reads stream with a larger read-ahead, and a device
@@ -46,6 +57,67 @@ release is checked here and released on by hand.
   audio output is there (tcballard).
 
 ### Desktop
+
+- The shell starts faster and holds less memory on every board: the
+  launcher, control center, notification center, menus and pickers are built
+  the first time they open, wallpapers are decoded at the screen's size, and
+  background checks wait until the desktop is up (brkosebay).
+
+- The launcher opens faster: its app list and icons stay ready between
+  opens, SVG icons are rendered once at the sizes the screen uses, and the
+  menu's checks and the frosted background follow changes instead of being
+  redone at every open. Home and the bottom swipe no longer start a process
+  to see whether a center is open (brkosebay).
+
+- Settings opens in a fraction of a second instead of seconds on slow
+  boards (about 0.12 s instead of 4 s on the iPhone 5): its pages are built
+  when first shown and what they read is kept between opens. Panels that
+  sit idle give their memory back, and Home reaches the shell through a
+  small native client instead of several commands (brkosebay).
+
+- Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
+  has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
+  It can be turned off in about:config (brkosebay).
+
+- Menu entries that need gum or yay work as in upstream Omarchy, on every
+  board, 32-bit ones included: gum and yay are installed everywhere. Install >
+  AUR and the entries that build from the AUR (Install > Browser > Brave and
+  others) install, Install > Style > Icons and Remove > Icons ask in the
+  terminal as upstream's do, and Update > Omarchy shows upstream's prompt and
+  its Done/Failed screen, then also updates packages installed from the AUR.
+  Thanks to jannyg, whose reports and pull requests (#277, #290) showed which
+  entries were missing them.
+
+- There the shell (lock screen, bar, panels) and the apps draw with Qt Quick
+  on the GPU too, instead of Qt's software renderer (brkosebay).
+
+- iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
+  screen: much dimmer in the dark, full brightness only in direct sunlight,
+  once its backlight driver is in. A panel can now bring its own curve this
+  way, chosen by its device tree (brkosebay).
+
+- iPads Pro with a ProMotion screen (10.5 and 12.9 inch, 2017), and any
+  screen with several refresh rates: after 5 s without a touch the desktop
+  drops to the lowest rate (24 Hz) and returns to full speed at the next
+  touch. About 0.5 W less than at 60 Hz, enough for an idle iPad Pro 10.5
+  to charge on a 500 mA port. Video, games and Stay Awake keep the full
+  rate (grierj).
+
+- YouTube and other web video players in Firefox send H.264 on every board,
+  which is far cheaper to play than the AV1 or VP9 the CPU had to decode on
+  boards without a hardware video decoder. It holds for a Firefox installed
+  later with pacman too (brkosebay).
+
+- iPhone X, XS, XS Max and XR: setting the ring/silent switch to silent
+  mutes once instead of toggling the mute on and off again and again
+  (17xande).
+
+- The power button turns OLED iPhone screens fully black instead of only
+  dim, and wake brings back the previous brightness (17xande).
+
+- Setup > Defaults > Browser can install a browser that isn't there yet,
+  and upstream Omarchy commands also work in SSH and console logins
+  (17xande).
 
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
@@ -87,6 +159,35 @@ release is checked here and released on by hand.
 
 - The shell stops waking the tablet several times a second to check the
   battery and the rotation lock: both now update when they change (grierj).
+
+- The on-screen keyboard can be put away again after an update installed
+  while the desktop was running, and it no longer opens a second copy of
+  itself (nyg).
+
+- Notched iPhones (X, XS, XS Max, XR, 11, 11 Pro, 11 Pro Max): the clock and
+  status icons sit beside the notch instead of under it, on the bar and on
+  the lock screen; widgets that don't fit move to further bar pages, and the
+  clock and battery take compact forms. On every phone and iPad with rounded
+  screen corners the bar's ends stay clear of the corners. The shape is
+  Apple's own, from orchard's screen data for the board (17xande).
+
+- On-screen keyboard on phones and iPads with rounded screen corners: the
+  bottom row stays inside the corners, with a thin strip below it, so its
+  outer keys are no longer cut off. The corner size is Apple's own, from
+  orchard's screen data for the board (17xande).
+
+- Notched iPhones turned sideways: maximized windows stop at the notch
+  instead of running under it, on whichever side the notch is (17xande).
+
+- Notched iPhones turned sideways: the on-screen keyboard keeps its keys
+  out of the notch, and lays itself out again when the phone turns
+  (17xande).
+
+- On the 32-bit iPads and iPhones with the SGX543 GPU (A5, A5X, A6), the
+  desktop composites on the GPU once the board's GPU firmware is installed
+  and the GPU check at login passes; otherwise it keeps drawing on the CPU.
+  The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
+  driver (brkosebay).
 
 ## [0.4.10] - 2026-12-05
 

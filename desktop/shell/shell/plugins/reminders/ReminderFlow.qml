@@ -27,8 +27,8 @@ Item {
   readonly property int cornerRadius: Style.cornerRadius
   property int contentMargin: Style.spacing.panelPadding
   property int headerHeight: Math.max(Style.space(34), Style.font.title + Style.spacing.controlPaddingY * 2)
-  property int cardWidth: Math.min(Style.space(300), panel.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(contentMargin * 2 + headerHeight, panel.height - Style.gapsOut * 2)
+  property int cardWidth: !panel ? 0 : Math.min(Style.space(300), panel.width - Style.gapsOut * 2)
+  property int cardHeight: !panel ? 0 : Math.min(contentMargin * 2 + headerHeight, panel.height - Style.gapsOut * 2)
   readonly property string promptText: root.step === "message" ? I18n.t("reminders.messagePrompt") : I18n.t("reminders.minutesPrompt")
 
   function open(payloadJson) {
@@ -93,9 +93,13 @@ Item {
     }
   }
 
-  OverlayWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var keyCatcher: panel ? panel.keyCatcher : null
+  OnDemandLoader { id: windowLoader; requested: root.opened; sourceComponent: root.windowComponent }
+  property Component windowComponent: OverlayWindow {
     id: panel
-    shown: root.opened
+    property alias keyCatcher: keyCatcher
+    shown: !!windowLoader.item && root.opened
     WlrLayershell.namespace: "omarchy-reminders"
 
     Rectangle {

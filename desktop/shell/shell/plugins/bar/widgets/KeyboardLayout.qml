@@ -56,6 +56,7 @@ BarWidget {
   property bool refreshPending: false
 
   function refresh() {
+    if (!ShellFacts.hypr) return
     if (queryProc.running) {
       refreshPending = true
       return
@@ -109,7 +110,7 @@ BarWidget {
     refreshTimer.restart()
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   Connections {
     target: Hyprland

@@ -8,14 +8,8 @@ import Quickshell.Services.UPower
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../plugins/panels/network" as Network
 import "../plugins/panels/bluetooth" as BluetoothStatus
 import "../plugins/panels/bluetooth/Model.js" as BluetoothModel
-import "../plugins/status" as StatusParts
-import "../plugins/panels/monitor" as Monitor
-import "../plugins/panels/network" as NetworkPanel
-import "../plugins/panels/audio" as AudioPanel
-import "../plugins/panels/power" as PowerPanel
 import "../plugins/panels/power/Model.js" as PowerModel
 
 // The control center (SHELL-SPEC, step 2): the main view. States you flip
@@ -31,8 +25,8 @@ Item {
   // Over an app it takes the keyboard: the app's text field going off must
   // not put the on-screen keyboard away, which stays, under the control
   // center (omarchy-keyboard hold … release).
+  KeyboardSession { action: "hold"; active: root.mapped }
   onMappedChanged: {
-    run([omarchy("omarchy-keyboard"), mapped ? "hold" : "release"])
     if (!mapped) keyboardForTyping = false
   }
   property real reveal: 0
@@ -52,9 +46,9 @@ Item {
 
   // ------------------------------------------------------------ state
 
-  Network.Status { id: network }
+  readonly property var network: SessionStatus.network
   BluetoothStatus.Status { id: bluetooth }
-  StatusParts.RotationLock { id: rotation }
+  readonly property var rotation: SessionStatus.rotation
 
   readonly property var idleService: shell ? shell.firstPartyServiceFor("omarchy.idle") : null
   readonly property bool stayAwake: idleService ? idleService.stayAwake === true : false
@@ -92,7 +86,7 @@ Item {
   onKeyboardShownChanged: if (!keyboardShown) keyboardForTyping = false
 
   property int brightness: -1
-  property bool autoBrightness: false
+  readonly property bool autoBrightness: SessionStatus.autoOn
 
   readonly property string wifiSubtitle: {
     if (!network.wifiEnabled) return Commons.I18n.t("controlCenter.off")
@@ -117,8 +111,7 @@ Item {
   // A module's page: its panel's content, pushed in from the right. A
   // module without a page yet opens the bar's panel for it.
   function openPage(module) {
-    var panelForPage = root.modules[module]
-    if (panelForPage) { panelForPage.open(); return }
+    if (root.modules.open(module)) return
     root.close()
     run(["omarchy-shell", "shell", "toggle", module])
   }
@@ -128,57 +121,8 @@ Item {
   // in for the bar it would read its colours and font from, and opening or
   // closing it shows or leaves the page.
 
-  QtObject {
-    id: pageHost
-    readonly property color foreground: root.text
-    readonly property color barForeground: root.text
-    readonly property color urgent: Commons.Color.urgent
-    readonly property string fontFamily: Style.font.family
-    readonly property var shell: root.shell
-    readonly property string position: "top"
-    readonly property bool vertical: false
-    readonly property int barSize: Style.bar.sizeHorizontal
-    // The rest of what a panel's own bar button and popup ask of a bar,
-    // inert here: hosted, neither is ever shown.
-    readonly property var activePopout: null
-    readonly property bool foregroundAnimationEnabled: false
-    readonly property int sizeHorizontal: Style.bar.sizeHorizontal
-    readonly property int iconFont: Style.font.icon
-    readonly property int iconSize: Style.font.icon
-    readonly property int iconSlot: Style.space(28)
-    readonly property bool iconCanvas: false
-    readonly property var clickTargets: []
-    function barSizeFor() { return Style.bar.sizeHorizontal }
-    function showTooltip() {}
-    function hideTooltip() {}
-    function requestPopout() { return false }
-    function releasePopout() {}
-    function notePopoutCard() {}
-    function popoutCardFor() { return null }
-    function targetBelongsToWindow() { return false }
-    function run(command) { Quickshell.execDetached(["sh", "-c", command]) }
-    function switchPanelFrom(panel, direction) { return false }
-    function showPage(panel) { root.showPage(panel) }
-    function leavePage(panel) { root.leavePage(panel) }
-    // How tall a page can be (pageLoader's cap), for content that fills it.
-    readonly property real pageRoom: pageLoader.maxHeight
-  }
-
-  Item {
-    visible: false
-    Monitor.Panel { id: displayModule; host: pageHost; bar: pageHost; moduleName: "omarchy.monitor" }
-    NetworkPanel.Panel { id: networkModule; host: pageHost; bar: pageHost; moduleName: "omarchy.network" }
-    AudioPanel.Panel { id: audioModule; host: pageHost; bar: pageHost; moduleName: "omarchy.audio" }
-    BluetoothStatus.Panel { id: bluetoothModule; host: pageHost; bar: pageHost; moduleName: "omarchy.bluetooth" }
-    PowerPanel.Panel { id: powerModule; host: pageHost; bar: pageHost; moduleName: "omarchy.power" }
-  }
-  readonly property var modules: ({
-    "omarchy.monitor": displayModule,
-    "omarchy.network": networkModule,
-    "omarchy.audio": audioModule,
-    "omarchy.bluetooth": bluetoothModule,
-    "omarchy.power": powerModule
-  })
+  required property var modules
+  readonly property real pageRoom: pageLoader.maxHeight
 
   // The battery: how full, whether it charges, and at how many watts. Its
   // page (the battery panel) has the rest; with no battery found the row
@@ -266,6 +210,7 @@ Item {
   }
   // The screen follows the finger while it drags: one write at a time, and
   // a level moved to during a write is written as soon as that one ends.
+  readonly property bool writingBrightness: brightnessSet.running || brightnessQueued
   property bool brightnessQueued: false
   function setBrightness(percent) {
     root.brightness = Math.max(1, Math.min(100, Math.round(percent)))
@@ -279,24 +224,9 @@ Item {
     id: brightnessSet
     onRunningChanged: if (!running && root.brightnessQueued) root.setBrightness(root.brightness)
   }
-  Process {
-    id: brightnessRead
-    command: ["omarchy-brightness-display"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var value = parseInt(text, 10)
-        root.brightness = isNaN(value) ? -1 : value
-      }
-    }
-  }
-  Process {
-    id: autoRead
-    command: ["omarchy-auto-brightness", "status"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.autoBrightness = /auto-brightness: on/.test(text)
-    }
+  Connections {
+    target: SessionStatus
+    function onBrightnessChanged() { if (!brightnessSet.running) root.brightness = SessionStatus.brightness }
   }
 
   // ------------------------------------------------------------ cells
@@ -386,8 +316,8 @@ Item {
 
   function prepare() {
     battery.refresh()
-    if (!brightnessRead.running) brightnessRead.running = true
-    if (!autoRead.running) autoRead.running = true
+    root.brightness = SessionStatus.brightness
+    SessionStatus.refreshBrightness()
     root.focusKey = ""
   }
 
@@ -439,7 +369,8 @@ Item {
   property bool popupStyle: false
   function togglePopup() {
     if (root.opened) { root.close(); return }
-    root.popupStyle = !root.phone
+    var screen = panel.focusedScreen()
+    root.popupStyle = screen ? Math.min(screen.width, screen.height) >= 600 : !root.phone
     root.show()
   }
   function animateIn() {
@@ -568,41 +499,7 @@ Item {
   // Moving: the spring, a finger, or a popup's fade.
   readonly property bool moving: spring.running || root.pulling || popupIn.running || popupOut.running
 
-  // While open, a note for the Home button (omarchy-home-button closes it).
-  readonly property string openNote: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omarchy-control-center-open"
-  // One writer, run again until the note matches: two detached commands could
-  // finish out of order and leave the note behind a closed control center,
-  // and Home would then only ever "close" it. A note left from an earlier
-  // shell goes at start.
-  property bool noteWritten: true
-  function writeOpenNote() {
-    if (noteWriter.running || root.noteWritten === root.opened) return
-    noteWriter.writing = root.opened
-    noteWriter.command = root.opened ? ["touch", root.openNote] : ["rm", "-f", root.openNote]
-    noteWriter.running = true
-  }
-  Process {
-    id: noteWriter
-    property bool writing: false
-    onExited: {
-      root.noteWritten = writing
-      root.writeOpenNote()
-    }
-  }
-  Component.onCompleted: writeOpenNote()
-  onOpenedChanged: {
-    writeOpenNote()
-    Qt.callLater(notePopupCard)
-  }
-
-  ShellIpc {
-    target: "omarchy.controlcenter"
-    function toggle(): void { root.toggle() }
-    function open(): void { if (!root.opened) root.open() }
-    function close(): void { root.close() }
-    // Open at a module's page: omarchy.monitor, …
-    function page(module: string): void { root.openPage(module) }
-  }
+  onOpenedChanged: Qt.callLater(notePopupCard)
 
   // ------------------------------------------------------------- window
 

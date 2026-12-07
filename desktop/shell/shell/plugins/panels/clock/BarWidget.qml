@@ -74,6 +74,7 @@ BarWidget {
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
 
   function open() {
+    panelLoader.active = true
     if (panelLoader.item) panelLoader.item.open()
   }
 
@@ -82,10 +83,12 @@ BarWidget {
   }
 
   function togglePanel() {
+    panelLoader.active = true
     if (panelLoader.item) panelLoader.item.toggle()
   }
 
   function toggleWeekStart() {
+    panelLoader.active = true
     if (panelLoader.item) panelLoader.item.toggleWeekStart()
   }
 
@@ -115,6 +118,12 @@ BarWidget {
     if ("hostWidget" in target) target.hostWidget = root
   }
 
+  // Orchard: a tight bar (a phone's notch ears) asks for less padding around
+  // the time. Both widths come from the label, not from the current state,
+  // as the power widget's do.
+  property bool compact: false
+  readonly property real naturalWidth: Math.max(12, button.labelWidth + 2 * Style.spaceReal(5))
+  readonly property real compactWidth: Math.max(12, button.labelWidth + 2 * Style.spaceReal(1))
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -129,7 +138,7 @@ BarWidget {
 
   Loader {
     id: panelLoader
-    active: true
+    active: false
     source: Qt.resolvedUrl("Panel.qml")
     visible: false
     onLoaded: {
@@ -159,7 +168,7 @@ BarWidget {
     labelVisible: !root.vertical
     hasVisualContent: root.vertical ? root.verticalLines.length > 0 : text !== ""
     fixedHeight: root.vertical ? root.verticalLines.length * Style.bar.iconSlot : -1
-    horizontalMargin: 5
+    horizontalMargin: root.compact ? 1 : 5
     verticalPadding: 8.75
     fontSize: Math.max(13, Style.font.body)
     tooltipText: I18n.t("clock.toggleFormat")

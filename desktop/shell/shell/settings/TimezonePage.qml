@@ -12,7 +12,7 @@ Item {
 
   property var settings: null
   // The region this page lists, or "" for the regions and the search.
-  readonly property string region: settings && settings.top && settings.top.region ? settings.top.region : ""
+  readonly property string region: settings && settings.currentPage && settings.currentPage.region ? settings.currentPage.region : ""
 
   width: parent ? parent.width : 0
   height: column.height
@@ -20,7 +20,7 @@ Item {
   property var zones: []
   // The list read: Settings shows the page (and slides it in) only then.
   readonly property bool ready: zones.length > 0
-  property string current: ""
+  readonly property string current: settings ? settings.host.timezone : ""
   Process {
     running: true
     command: ["timedatectl", "list-timezones"]
@@ -32,11 +32,7 @@ Item {
       })
     }
   }
-  Process {
-    running: true
-    command: ["timedatectl", "show", "-p", "Timezone", "--value"]
-    stdout: StdioCollector { onStreamFinished: page.current = String(text).trim() }
-  }
+
 
   // "America/Argentina/Buenos_Aires": the city, then where it is.
   function city(zone) { var p = zone.split("/"); return p[p.length - 1].replace(/_/g, " ") }

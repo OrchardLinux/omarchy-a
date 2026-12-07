@@ -39,8 +39,7 @@ Item {
   property int cursor: 0
   property bool cursorShown: false
 
-  property var apps: []
-  property bool appsStale: true
+  readonly property var apps: appLibrary ? appLibrary.entries : []
   property var recentFiles: []
   property double now: Date.now()
 
@@ -54,15 +53,17 @@ Item {
 
   // ------------------------------------------------------------- geometry
 
-  readonly property real screenWidth: backdropScreen ? backdropScreen.width : panel.width
-  readonly property real screenHeight: backdropScreen ? backdropScreen.height : panel.height
+  // The layer surface is recreated on show. Its transient geometry must not
+  // repaginate the phone grid and discard every icon between opens.
+  readonly property var layoutScreen: panel.targetScreen || panel.focusedScreen()
+  readonly property real screenWidth: layoutScreen ? layoutScreen.width : 0
+  readonly property real screenHeight: layoutScreen ? layoutScreen.height : 0
   readonly property bool phone: Model.isPhone(screenWidth, screenHeight)
-  readonly property bool landscape: screenWidth > screenHeight
   readonly property int columns: Model.columnsFor(screenWidth, screenHeight, phone)
-  readonly property int sideMargin: phone ? Style.space(16) : (landscape ? Style.space(56) : Style.space(32))
+  readonly property int sideMargin: Model.sideMargin(screenWidth, screenHeight, Style)
   readonly property int contentWidth: Math.max(0, screenWidth - sideMargin * 2)
   readonly property real cellWidth: contentWidth / Math.max(1, columns)
-  readonly property int iconSize: Math.round(Math.min(Style.space(56), cellWidth * 0.6))
+  readonly property int iconSize: Model.iconSize(screenWidth, screenHeight, Style)
   readonly property int labelLines: 2
   readonly property int cellHeight: Style.space(10) + iconSize + Style.spacing.md + Math.ceil(labelMetrics.height) * labelLines + Style.space(10)
   readonly property int barInset: Style.bar.sizeHorizontal
@@ -560,106 +561,9 @@ Item {
     enabled: root.gpu && root.opened
     NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
   }
-  // The wallpaper the desktop shows (a video one leaves the plain colour).
-  property string wallpaper: ""
-
-  Process {
-    id: wallpaperProc
-    command: ["readlink", "-f", (Quickshell.env("HOME") || "") + "/.local/state/omarchy/current/background"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var path = text.trim()
-        root.wallpaper = path && !Util.isVideoPath(path) ? path : ""
-      }
-    }
-  }
-
-  Component.onCompleted: { wallpaperProc.running = true; opaqueProc.running = true }
-
-  // Orchard: on the theme's plain background by default (no blurred copy
-  // is made then); Trigger > Toggle > Frosted Launcher puts it on the frosted
-  // wallpaper. Read as it opens.
-  property bool opaque: true
-  Process {
-    id: opaqueProc
-    command: ["omarchy-toggle-enabled", "launcher-frosted"]
-    onExited: function(code) { root.opaque = code !== 0 }
-  }
-
-  // The background plugin names the new wallpaper the moment a theme or
-  // background switch sets it, before its own fade: the blurred copy is made
-  // then, not when the launcher next opens.
-  readonly property var backgroundService: root.shell && root.shell.bootIntro ? root.shell.bootIntro.backgroundService : null
-  readonly property string shownWallpaper: backgroundService ? String(backgroundService.currentBackground || "") : ""
-  onShownWallpaperChanged: if (shownWallpaper) root.wallpaper = Util.isVideoPath(shownWallpaper) ? "" : shownWallpaper
-
-  // The frosted background: one file per wallpaper, theme colour and
-  // orientation, in the runtime directory. Both orientations are made
-  // together, so turning the iPad only switches between two ready images.
-  readonly property var backdropScreen: panel.screen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
-  readonly property real backdropScale: backdropScreen ? backdropScreen.devicePixelRatio : 1
-  readonly property int backdropWidth: backdropScreen ? Math.round(backdropScreen.width * backdropScale) : 0
-  readonly property int backdropHeight: backdropScreen ? Math.round(backdropScreen.height * backdropScale) : 0
-  // How much of the theme's menu background lies over the blurred wallpaper.
-  readonly property real backdropTint: 0.8
-  readonly property color backdropColor: Commons.Color.menu.background
-  // Everything but the size: what makes a background outdated.
-  readonly property string backdropLook: wallpaper && !opaque
-    ? ["frosted4", wallpaper, Math.round(backdropColor.r * 255), Math.round(backdropColor.g * 255), Math.round(backdropColor.b * 255), backdropTint].join("|") : ""
-  readonly property string backdropKey: backdropKeyFor(backdropWidth, backdropHeight)
-  readonly property string backdropPath: backdropPathFor(backdropKey)
-  // key -> path of the backgrounds made so far
-  property var backdropSaved: ({})
-  property var backdropQueue: []
-  readonly property bool backdropReady: backdropKey !== "" && !!backdropSaved[backdropKey]
-
-  function backdropKeyFor(width, height) {
-    return root.backdropLook && width > 0 && height > 0 ? root.backdropLook + "|" + width + "x" + height : ""
-  }
-
-  function backdropPathFor(key) {
-    return (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omarchy-launcher-backdrop-" + Qt.md5(key) + ".png"
-  }
-
-  // The orientation on screen first, then the other one.
-  onBackdropKeyChanged: {
-    if (!root.backdropKey) return
-    var wanted = [root.backdropKey, root.backdropKeyFor(root.backdropHeight, root.backdropWidth)]
-    root.backdropQueue = wanted.filter(function(key) { return key && !root.backdropSaved[key] })
-    if (!backdropProc.running) root.makeNextBackdrop()
-  }
-
-  function makeNextBackdrop() {
-    if (root.backdropQueue.length === 0) return
-    var key = root.backdropQueue[0]
-    root.backdropQueue = root.backdropQueue.slice(1)
-    var size = key.substring(key.lastIndexOf("|") + 1).split("x")
-    var look = key.split("|")
-    backdropProc.key = key
-    backdropProc.command = [Quickshell.env("OMARCHY_PATH") + "/bin/omarchy-launcher-backdrop", root.wallpaper,
-      root.backdropPathFor(key), size[0], size[1], look[2], look[3], look[4], look[5]]
-    backdropProc.running = true
-  }
-
-  Process {
-    id: backdropProc
-    property string key: ""
-    onExited: function(exitCode) {
-      if (exitCode === 0) {
-        var saved = ({})
-        for (var k in root.backdropSaved) {
-          // A background of an earlier wallpaper or theme colour is not
-          // needed again; both orientations of the current one are.
-          if (k.indexOf(root.backdropLook + "|") === 0) saved[k] = root.backdropSaved[k]
-          else Quickshell.execDetached(["rm", "-f", root.backdropSaved[k]])
-        }
-        if (key.indexOf(root.backdropLook + "|") === 0) saved[key] = root.backdropPathFor(key)
-        else Quickshell.execDetached(["rm", "-f", root.backdropPathFor(key)])
-        root.backdropSaved = saved
-      }
-      Qt.callLater(root.makeNextBackdrop)
-    }
-  }
+  readonly property int backdropWidth: layoutScreen ? Math.round(screenWidth * layoutScreen.devicePixelRatio) : 0
+  readonly property int backdropHeight: layoutScreen ? Math.round(screenHeight * layoutScreen.devicePixelRatio) : 0
+  readonly property string backdropPath: appLibrary ? appLibrary.backdrop.cachedPath(backdropWidth, backdropHeight) : ""
 
   property bool mapped: false
   NumberAnimation {
@@ -688,13 +592,6 @@ Item {
     if (bar && bar.activePopout && typeof bar.activePopout.close === "function") bar.activePopout.close()
     if (root.shell && root.shell.controlCenter && root.shell.controlCenter.opened) root.shell.controlCenter.close()
     if (root.shell && root.shell.notificationCenter && root.shell.notificationCenter.opened) root.shell.notificationCenter.close()
-    if (root.appLibrary) root.appLibrary.refreshIcons()
-    if (root.appsStale || root.apps.length === 0) root.rebuild()
-    // Stop Screenrecording and the session list follow what is true now.
-    if (root.menu) root.menu.evaluateGuards()
-    // A wallpaper changed since: the next open shows it.
-    wallpaperProc.running = true
-    opaqueProc.running = true
     root.endSearch()
     root.pageIndex = 0
     root.zone = ""
@@ -756,12 +653,6 @@ Item {
     }
   }
 
-  function rebuild() {
-    root.appsStale = false
-    var rows = root.appLibrary ? root.appLibrary.sortedEntries("") : []
-    root.apps = rows.map(function(row) { return row.entry })
-  }
-
   function showTab(name) {
     root.pageIndex = root.firstPage(name)
   }
@@ -778,7 +669,7 @@ Item {
     if (root.searching) return
     root.searching = true
     root.now = Date.now()
-    recentFilesProc.running = true
+    if (Date.now() - recentFilesProc.lastRead >= 30000) recentFilesProc.running = true
   }
 
   // Cancel, Escape, or a tap beside an empty search: back to the tabs.
@@ -852,7 +743,10 @@ Item {
       return
     }
     root.close()
-    if (root.menu) root.menu.runAction(e.action)
+    if (root.menu) {
+      root.menu.runAction(e.action)
+      guardRefresh.restart()
+    }
   }
 
   function runRow(row) {
@@ -996,7 +890,9 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
 
   Process {
     id: recentFilesProc
-    command: ["bash", "-lc", 'exec "$@"', "bash", Quickshell.env("OMARCHY_PATH") + "/bin/omarchy-launcher-recent-files", "6"]
+    property double lastRead: 0
+    command: [Quickshell.env("OMARCHY_PATH") + "/bin/omarchy-launcher-recent-files", "6"]
+    onExited: function(code) { if (code === 0) lastRead = Date.now() }
     stdout: StdioCollector {
       onStreamFinished: {
         try {
@@ -1011,10 +907,6 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
 
   Connections {
     target: root.appLibrary
-    function onAppsChanged() {
-      if (root.opened) root.rebuild()
-      else root.appsStale = true
-    }
     function onRemovalNeedsTerminal() {
       if (root.opened) root.close()
     }
@@ -1059,9 +951,10 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         y: -root.barInset
         width: panel.width
         height: panel.height
-        visible: root.backdropReady
-        source: root.backdropReady ? Util.fileUrl(root.backdropPath) : ""
-        asynchronous: false
+        visible: !!root.backdropPath
+        source: root.backdropPath ? Util.fileUrl(root.backdropPath) : ""
+        sourceSize: Qt.size(root.backdropWidth, root.backdropHeight)
+        asynchronous: true
         cache: false
         smooth: false
       }
@@ -1176,7 +1069,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       x: root.sideMargin
       y: root.barInset + (root.compact ? Style.space(8) : Style.space(root.phone ? 12 : 24))
       width: root.contentWidth
-      height: parent.height - y - (root.compact ? Style.space(4) : Style.space(root.phone ? 16 : 24))
+      height: root.screenHeight - y - (root.compact ? Style.space(4) : Style.space(root.phone ? 16 : 24))
       opacity: root.reveal
       transform: [
         Scale {
@@ -1550,12 +1443,26 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
             Repeater {
               model: root.pages
               Loader {
+                id: pageSlot
                 required property var modelData
                 required property int index
+                // Keep the landing page warm. While swiping, instantiate both
+                // visible pages and the destination of a keyboard/tab jump.
+                active: index === 0 || (root.mapped && (index === root.pageIndex
+                  || (index >= Math.floor(pager.pageFloat) && index <= Math.ceil(pager.pageFloat))))
                 width: pager.width
                 height: pager.height
                 sourceComponent: modelData.tab === "apps" ? (root.phone ? phoneAppsPage : padAppsPage) : groupsPage
-                onLoaded: item.pageData = modelData
+                property real scrollY: 0
+                onLoaded: {
+                  item.pageData = modelData
+                  if ("contentY" in item) item.contentY = scrollY
+                }
+                Connections {
+                  target: pageSlot.item
+                  ignoreUnknownSignals: true
+                  function onContentYChanged() { if (target) pageSlot.scrollY = target.contentY }
+                }
               }
             }
           }
@@ -1665,7 +1572,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
                   text: recentColumn.index === 0 ? Commons.I18n.t("launcher.recentApps") : Commons.I18n.t("launcher.recentFiles")
                 }
                 Repeater {
-                  model: recentColumn.rows
+                  model: recentFlick.visible ? recentColumn.rows : []
                   ResultRow {
                     required property var modelData
                     required property int index
@@ -1788,7 +1695,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         layoutDirection: Qt.LeftToRight
 
         Repeater {
-          model: root.sessionEntries
+          model: root.phone ? [] : root.sessionEntries
           // The shell's button: [controls] fills, borders and focus ring;
           // Shutdown in the theme's urgent colour.
           Button {
@@ -2016,19 +1923,16 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       holds: true
     }
 
-    Image {
+    AppIconImage {
       id: appIcon
       scale: cellSqueeze.value
       anchors.horizontalCenter: parent.horizontalCenter
       y: Style.space(10)
       width: root.iconSize
       height: root.iconSize
-      sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
-      source: cell.app && root.appLibrary ? root.appLibrary.iconSource(cell.app.icon) : ""
-      fillMode: Image.PreserveAspectFit
+      outputScale: root.layoutScreen ? root.layoutScreen.devicePixelRatio : 1
+      source: cell.app && root.appLibrary ? root.appLibrary.rasterSource(cell.app.icon, pixelSize) : ""
       asynchronous: false
-      smooth: true
-      mipmap: true
     }
 
     Text {
@@ -2198,6 +2102,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
       else release()
     }
     function release() {
+      if (!root.gpu) return
       press.stop()
       out.restart()
     }
@@ -2347,15 +2252,12 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         font.family: root.glyphFont(resultRow.menuEntry)
         font.pixelSize: Style.font.heading
       }
-      Image {
+      AppIconImage {
         visible: !resultRow.menuEntry
         anchors.fill: parent
-        sourceSize: Qt.size(width * 2, height * 2)
+        outputScale: root.layoutScreen ? root.layoutScreen.devicePixelRatio : 1
         source: resultRow.menuEntry || !root.appLibrary ? ""
-          : (resultRow.app ? root.appLibrary.iconSource(resultRow.app.icon) : Quickshell.iconPath("text-x-generic", true))
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true
+          : (resultRow.app ? root.appLibrary.rasterSource(resultRow.app.icon, pixelSize) : Quickshell.iconPath("text-x-generic", true))
       }
     }
 
