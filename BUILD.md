@@ -231,10 +231,11 @@ python -m release.smoke_desktop \
 python desktop/test-input --artifact-only \
   --manifest out/releases/0.1.0-orchard.3/release.toml \
   --output out/validation/input \
-  --pointer-helper out/components/validation/wlrctl
+  --pointer-helper out/components/validation/wlrctl \
+  --dbus-next out/validation/dbus_next
 ```
 
-Choose new evidence directories. `wlrctl` is a test-only native AArch64 helper, not installed in the image; both tests can run without it. They use `localhost/orchard-hardware-kernel-toolchain:bookworm`, built from the hardware package's kernel Containerfile. Native SSH/NSS regression uses the Arch builder image from this repository's base producer.
+Choose new evidence directories. The input test's fake BlueZ bus uses dbus-next, which the package does not carry: pass the `dbus_next` directory of the dbus-next wheel. `wlrctl` is a test-only native AArch64 helper, not installed in the image; both tests can run without it. They use `localhost/orchard-hardware-kernel-toolchain:bookworm`, built from the hardware package's kernel Containerfile. Native SSH/NSS regression uses the Arch builder image from this repository's base producer.
 
 `tools/with-source-denied --deny PATH [--allow INPUT_DIRECTORY] -- COMMAND...` optionally verifies that a command does not read a source checkout.
 

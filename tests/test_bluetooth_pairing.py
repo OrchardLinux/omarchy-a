@@ -263,3 +263,19 @@ class Reconnect(unittest.TestCase):
     def test_device_uses_a_private_address(self):
         conf = (PROJECT / 'system/overlay/etc/bluetooth/main.conf').read_text()
         self.assertIn('Privacy = device', conf)
+
+
+class InputValidation(unittest.TestCase):
+    def test_the_wire_tests_bring_their_own_dbus_library_in_both_modes(self):
+        # The package has no /usr/lib/omarchy-bluetooth any more, so
+        # `desktop/test-input --artifact-only` gives the test bus dbus-next
+        # itself, as source mode does.
+        launcher = (PROJECT / 'desktop/test-input').read_text()
+        container = (PROJECT / 'desktop/test-input-in-container').read_text()
+        mapped = launcher.index("args.dbus_next: '/source/dbus_next'")
+        self.assertLess(mapped, launcher.index('if not args.artifact_only:\n        sources.update'))
+        self.assertNotIn('public_root', launcher)
+        self.assertNotIn('/usr/lib/omarchy-bluetooth', container)
+        self.assertLess(container.index('cp -a /source/dbus_next /candidate/tmp/wire-lib/'),
+                        container.index('if test "${OMA_INPUT_ARTIFACT_ONLY:-0}" = 1'))
+        self.assertEqual(container.count('PYTHONPATH=/tmp/wire-lib'), 2)

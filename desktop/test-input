@@ -16,7 +16,11 @@ def main():
     parser.add_argument('--artifact-only', action='store_true', help='audit/test shipped components without source overlays')
     parser.add_argument('--pointer-helper', required=True, type=Path)
     parser.add_argument('--bluetooth-pair', default=PROJECT / 'build/omarchy-bluetooth-pair', type=Path)
-    parser.add_argument('--bluetooth-tools', default=PROJECT / 'out/desktop/bluetooth-tools', type=Path)
+    # The fake BlueZ bus of the wire and GUI tests is written with dbus-next;
+    # the package no longer carries it (omarchy-bluetooth-pair is C), so the
+    # test brings its own: the dbus_next directory of the wheel.
+    parser.add_argument('--dbus-next', default=PROJECT / 'out/desktop/bluetooth-tools/lib/dbus_next', type=Path,
+                        help='the dbus_next package directory the test bus uses (from the dbus-next wheel)')
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Choose a new evidence directory')
@@ -33,12 +37,11 @@ def main():
             digest.update(block)
     if archive.is_symlink() or archive.stat().st_size != item['bytes'] or digest.hexdigest() != item['sha256']:
         parser.error('Public userspace fixture differs from manifest')
+    if not (args.dbus_next / '__init__.py').is_file():
+        parser.error(f'No dbus_next package at {args.dbus_next}: unpack the dbus-next wheel and pass --dbus-next')
     if args.artifact_only:
         from release.audit import audit
         audit(args.manifest)
-    else:
-        from release.public_root import bluetooth_files
-        bluetooth_files(args.bluetooth_tools)
     args.output.mkdir(parents=True)
     output = args.output.resolve()
     sources = {
@@ -47,11 +50,11 @@ def main():
         PROJECT / 'tests/native_bluetooth_pairing.py': '/source/wire-test.py',
         PROJECT / 'tests/native_launcher_keys.py': '/source/key-test.py',
         args.pointer_helper: '/pointer-helper',
+        args.dbus_next: '/source/dbus_next',
     }
     if not args.artifact_only:
         sources.update({
             args.bluetooth_pair: '/source/agent',
-            args.bluetooth_tools / 'lib/dbus_next': '/source/dbus_next',
             PROJECT / 'desktop/shell/shell/bluetooth-pairing': '/source/ui',
             PROJECT / 'desktop/shell/bin/omarchy-bluetooth-device': '/source/pairing-cli.sh',
             PROJECT / 'desktop/shell/labwc-rc.xml': '/source/rc.xml',
