@@ -58,9 +58,6 @@ release is checked here and released on by hand.
 
 ### Desktop
 
-- Coding agents on the device get Omarchy A's skills, among them one for
-  building apps for it as lightweight QML rather than web apps (tcballard).
-
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
   the first time they open, wallpapers are decoded at the screen's size, and
@@ -142,6 +139,9 @@ release is checked here and released on by hand.
 - Upstream's commands show their texts instead of raw keys like
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).
+
+- Coding agents on the device get Omarchy A's skills, among them one for
+  building apps for it as lightweight QML rather than web apps (tcballard).
 
 - iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
 
