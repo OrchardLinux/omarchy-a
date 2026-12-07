@@ -113,5 +113,19 @@ assert.equal(found[0].section, 'appearance');
 ''')
 
 
+class SettingsPageHoldTests(unittest.TestCase):
+    def test_a_page_with_data_to_read_slides_in_once_it_has_it(self):
+        # Pages that read what they show (About, Theme, Wi-Fi network...)
+        # say so with `ready`; Settings holds the page off screen until it
+        # is loaded and ready, or half a second on.
+        settings = ROOT / 'shell/settings'
+        content = (settings / 'SettingsContent.qml').read_text()
+        self.assertIn('nativeLoader.item.ready !== false', content)
+        self.assertIn('if (win.holdPage) { win.navHeld = true; return }', content)
+        self.assertIn('Timer { id: readyCap; interval: 500;', content)
+        pages = [p.name for p in settings.glob('*Page.qml') if 'property bool ready' in p.read_text()]
+        self.assertGreaterEqual(len(pages), 5, pages)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -92,7 +92,7 @@ Item {
   property bool navPhone: false
   property var navPicture: null
   function navigate(direction, change) {
-    if (!win.gpu || direction === 0 || content.width <= 0 || navAnim.running || navWait.running) {
+    if (!win.gpu || direction === 0 || content.width <= 0 || navAnim.running || navWait.running || win.navHeld) {
       if (navAnim.running) navAnim.complete()
       change()
       return
@@ -124,14 +124,29 @@ Item {
       win.navChange()
       win.navChange = null
       win.navT = 0
+      // A page still loading or reading what it shows comes in once it has
+      // it: the old one stays put till then.
+      if (!win.pageReady) { win.holdPage = true; readyCap.restart() }
+      if (win.holdPage) { win.navHeld = true; return }
       navAnim.restart()
     }
   }
+  property bool navHeld: false
+  // A native page with data to read (About's facts, the themes) is shown
+  // only once it is loaded and has them, or half a second on, so it never
+  // comes in empty or short and then grows.
+  readonly property bool pageReady: nativeLoader.pageFile === ""
+    || (!!nativeLoader.item && nativeLoader.item.ready !== false)
+  property bool holdPage: false
+  onPageReadyChanged: if (pageReady) holdPage = false
+  onHoldPageChanged: if (!holdPage && navHeld) { navHeld = false; navAnim.restart() }
+  Timer { id: readyCap; interval: 500; onTriggered: win.holdPage = false }
   NumberAnimation {
     id: navAnim
     target: win; property: "navT"; from: 0; to: 1
     duration: Style.duration(340)
     easing.type: Easing.OutCubic
+    onStopped: win.navHeld = false
     onFinished: {
       if (win.navPicture) { win.navPicture.visible = false; win.navPicture.sourceItem = null }
       win.navPicture = null
@@ -650,6 +665,8 @@ Item {
             y: win.pad
             width: parent.width - win.pad * 2
             spacing: Style.space(14)
+            // Shown in place (a wide window's section) only with its data in.
+            opacity: win.holdPage && win.navDirection === 0 ? 0 : 1
 
             // Back and the title. On a phone the back reads "‹ Settings" at
             // the top of a section.
@@ -757,6 +774,7 @@ Item {
               })[win.nativePage] || ""
               asynchronous: true
               visible: !!item
+              onLoaded: if (!win.pageReady) { win.holdPage = true; if (!readyCap.running) readyCap.restart() }
               property bool initialized: false
               onPageFileChanged: if (initialized) loadPage()
               Component.onCompleted: { initialized = true; loadPage() }
