@@ -942,8 +942,8 @@ Item {
   // screen the field itself takes focus only when tapped, so the menu
   // opening does not bring up the on-screen keyboard; elsewhere it has it.
   function focusFilter() {
-    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") keyCatcher.forceActiveFocus()
-    else filterInput.forceActiveFocus()
+    var target = Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? root.keyCatcher : root.filterInput
+    if (target) target.forceActiveFocus()
   }
 
   function cancelDelete() {
@@ -1364,6 +1364,7 @@ Item {
   }
   readonly property var panel: windowLoader.item
   readonly property var filterInput: panel ? panel.filterInput : null
+  readonly property var keyCatcher: panel ? panel.keyCatcher : null
   readonly property var resultList: panel ? panel.resultList : null
   readonly property var card: panel ? panel.card : null
   readonly property var deleteConfirm: panel ? panel.deleteConfirm : null
@@ -1371,6 +1372,7 @@ Item {
   property Component windowComponent: OverlayWindow {
     id: panel
     property alias filterInput: filterInput
+    property alias keyCatcher: keyCatcher
     property alias resultList: resultList
     property alias card: card
     property alias deleteConfirm: deleteConfirm

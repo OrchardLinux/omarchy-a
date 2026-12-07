@@ -16,6 +16,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The home screen's app names are readable on light themes: they take the
+  theme's text colour with a light shadow there, and stay white on dark ones.
+
 - Without a GPU (the software desktop) the shell no longer animates: menus,
   the search, panels and the home screen change at once, as with animations
   switched off, so the processor does not draw every moving frame. What
