@@ -18,6 +18,15 @@ class OverlayRevealTests(unittest.TestCase):
         self.assertRegex(change, r'if \(contentReady\) Qt.callLater\(function\(\) \{\s+'
                                  r'if \(window.contentReady\) window.contentRevealed = true')
 
+    def test_centers_choose_slide_caches(self):
+        control = (SHELL / 'controlcenter/ControlCenter.qml').read_text()
+        notes = (SHELL / 'notificationcenter/NotificationCenter.qml').read_text()
+        self.assertIn('useLayerCache: Quickshell.env("OMARCHY_CC_LAYER_CACHE") !== "0"', control)
+        self.assertRegex(notes, r'var forced = Quickshell\.env\("OMARCHY_NC_LAYER_CACHE"\)\s+'
+                                r'return forced === "1" \|\| \(forced !== "0" && !panel\.keepAliveAvailable\)')
+        for center in (control, notes):
+            self.assertIn('layer.enabled: root.useLayerCache && root.moving && root.gpu', center)
+
     def test_the_first_animation_frame_has_visible_content_unless_disabled(self):
         for file, animation in (('controlcenter/ControlCenter.qml', 'root.animateIn()'),
                                 ('notificationcenter/NotificationCenter.qml', 'root.animateIn()')):

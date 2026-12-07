@@ -27,6 +27,14 @@ Item {
   // reopen reuses the window instead of rebuilding it (OverlayWindow.keepAlive).
   readonly property bool retainWindow: panel.keepAlive
 
+  // Drawing this ten-draw sheet directly avoids a 12 MiB animation texture.
+  // Measured with kept windows (OverlayWindow.keepAliveAvailable), so only
+  // with them; otherwise it slides from its texture as before. Set to 1 or 0
+  // to choose either.
+  readonly property bool useLayerCache: {
+    var forced = Quickshell.env("OMARCHY_NC_LAYER_CACHE")
+    return forced === "1" || (forced !== "0" && !panel.keepAliveAvailable)
+  }
   readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
   readonly property real screenWidth: panel.width > 0 ? panel.width : 1024
   readonly property real screenHeight: panel.height > 0 ? panel.height : 768
@@ -485,7 +493,7 @@ Item {
       width: parent.width
       height: parent.height - root.barInset
       clip: true
-      layer.enabled: root.moving && root.gpu
+      layer.enabled: root.useLayerCache && root.moving && root.gpu
       layer.smooth: true
       readonly property real follow: Math.min(content.height, height)
       // It slides (pulled, the bottom of what it shows at the finger) and

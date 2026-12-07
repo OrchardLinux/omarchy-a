@@ -35,6 +35,10 @@ Item {
   // reopen reuses the window instead of rebuilding it (OverlayWindow.keepAlive).
   readonly property bool retainWindow: panel.keepAlive
 
+  // The control card has 38 draws in a smaller area. Keep its texture while
+  // sliding; set to 0 to compare drawing the card directly.
+  readonly property bool useLayerCache: Quickshell.env("OMARCHY_CC_LAYER_CACHE") !== "0"
+
   readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
   readonly property real screenWidth: panel.width > 0 ? panel.width : 1024
   readonly property real screenHeight: panel.height > 0 ? panel.height : 768
@@ -654,7 +658,7 @@ Item {
       id: card
       // While it moves, drawn once into a texture that is only scaled, moved
       // and faded (cheap on any GPU); at rest drawn directly, sharp.
-      layer.enabled: root.moving && root.gpu
+      layer.enabled: root.useLayerCache && root.moving && root.gpu
       layer.smooth: true
       x: root.phone ? 0 : parent.width - width - Style.gapsOut
       y: root.phone ? root.barInset : root.barInset + Style.gapsOut
