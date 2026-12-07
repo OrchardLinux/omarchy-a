@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-bluetooth-pair" "$build/omarchy-desktop-ready" "$build/omarchy-rotation-lock" "$build/omarchy-launcher-recent-files" "$build/omarchy-render-labwc-theme" "$build/omarchy-render-labwc-buttons" "$build/omarchy-shell-ipc" "$upstream/themes" "$upstream/bin" \
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-bluetooth-pair" "$build/omarchy-desktop-ready" "$build/omarchy-rotation-lock" "$build/omarchy-launcher-recent-files" "$build/omarchy-render-labwc-theme" "$build/omarchy-render-labwc-buttons" "$build/omarchy-shell-ipc" "$build/uwsm-app-fast" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/tokyo-night/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf"; do
@@ -48,7 +48,9 @@ for script in "$upstream"/bin/*; do
   grep -qxF "${script##*/}" <<<"$held" && continue
   cp -P "$script" "$omarchy/bin/"
 done
-cp -R "$shell/." "$omarchy/"
+for entry in "$shell"/*; do
+  [[ $entry == "$shell/src" ]] || cp -RP "$entry" "$omarchy/"
+done
 # Upstream's command texts at the pin, in each of its languages: the commands
 # above print them through omarchy-i18n, which shows the bare key for a text
 # its catalogs lack. English is upstream's with ours over it, where the
@@ -134,6 +136,7 @@ put "$build/omarchy-rotation-lock" "$omarchy/bin/omarchy-rotation-lock" 755
 put "$build/omarchy-launcher-recent-files" "$omarchy/bin/omarchy-launcher-recent-files" 755
 put "$build/omarchy-render-labwc-theme" "$root/usr/libexec/omarchy-render-labwc-theme" 755
 put "$build/omarchy-render-labwc-buttons" "$root/usr/libexec/omarchy-render-labwc-buttons" 755
+put "$build/uwsm-app-fast" "$root/usr/libexec/omarchy-uwsm-app" 755
 
 # Every command on PATH as /usr/bin/NAME, as upstream's.
 mkdir -p "$root/usr/bin"
