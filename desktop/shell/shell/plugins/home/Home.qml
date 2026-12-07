@@ -344,7 +344,7 @@ Item {
         anchors.bottom: parent.bottom
         orientation: ListView.Horizontal
         // A finger that opened an app's menu moves within the menu, not the pages.
-        interactive: !appMenu.open
+        interactive: !appMenu.open && dock.dragId === ""
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
         boundsBehavior: Flickable.StopAtBounds
@@ -492,19 +492,76 @@ Item {
         // No bar behind it: the home screen sits on the wallpaper as it is.
         color: "transparent"
 
-        Row {
+        // Reordering: a long press opens the app's menu; moving the finger
+        // then closes it and lifts the icon, which follows the finger along
+        // the dock while the others make room. Letting go keeps the order
+        // (omarchy-home-dock). Until the config comes back with it, the new
+        // order is held here, so nothing jumps back.
+        readonly property real slotWidth: (dock.width - 8) / Math.max(home.columns, root.dockEntries.length)
+        property string dragId: ""
+        property real dragX: 0
+        property real grabOffset: 0
+        property var dragOrder: []
+        property var pendingOrder: null
+        readonly property var order: dragId !== "" ? dragOrder : (pendingOrder || root.dockIds)
+        Connections {
+          target: root
+          function onDockIdsChanged() { dock.pendingOrder = null }
+        }
+        function startDrag(id, fingerX) {
+          dock.dragOrder = dock.order.slice()
+          dock.grabOffset = fingerX - dock.dragOrder.indexOf(id) * dock.slotWidth
+          dock.dragX = fingerX - dock.grabOffset
+          dock.dragId = id
+        }
+        function moveDrag(fingerX) {
+          var count = dock.dragOrder.length
+          dock.dragX = Math.max(0, Math.min((count - 1) * dock.slotWidth, fingerX - dock.grabOffset))
+          var target = Math.round(dock.dragX / dock.slotWidth)
+          var from = dock.dragOrder.indexOf(dock.dragId)
+          if (target === from) return
+          var next = dock.dragOrder.slice()
+          next.splice(from, 1)
+          next.splice(target, 0, dock.dragId)
+          dock.dragOrder = next
+        }
+        function endDrag() {
+          var changed = dock.dragOrder.join(" ") !== root.dockIds.join(" ")
+          if (changed) {
+            dock.pendingOrder = dock.dragOrder
+            Quickshell.execDetached(["omarchy-home-dock"].concat(dock.dragOrder))
+          }
+          dock.dragId = ""
+        }
+
+        Item {
+          id: dockRow
           anchors.centerIn: parent
+          width: dock.slotWidth * root.dockEntries.length
+          height: dock.height
           Repeater {
             model: root.dockEntries
             delegate: AppIcon {
+              id: dockIcon
               required property var modelData
+              readonly property string key: HomeModel.normalizeId(modelData.id)
+              readonly property bool lifted: dock.dragId === key
               entry: modelData
-              // Its icons share the width: a fifth fits a phone's four columns.
-              width: (dock.width - 8) / Math.max(home.columns, root.dockEntries.length)
+              width: dock.slotWidth
+              height: dock.height
               iconSize: home.iconSize
               menuHost: appMenu
-              height: dock.height
               showLabel: false
+              reorderable: true
+              z: lifted ? 1 : 0
+              x: lifted ? dock.dragX : Math.max(0, dock.order.indexOf(key)) * dock.slotWidth
+              Behavior on x {
+                enabled: !dockIcon.lifted
+                NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
+              }
+              onDragStarted: function(fingerX) { dock.startDrag(dockIcon.key, fingerX) }
+              onDragMoved: function(fingerX) { dock.moveDrag(fingerX) }
+              onDragEnded: dock.endDrag()
             }
           }
         }
@@ -520,6 +577,7 @@ Item {
         appLibrary: root.appLibrary
         scrim: false
         dock: homeDock
+        below: true
         // Every app's uninstall answer up front, so menus open at once.
         Component.onCompleted: prefetchAll()
         function prefetchAll() {
@@ -539,6 +597,13 @@ Item {
     property bool showLabel: true
     property int iconSize: Style.space(56)
     property var menuHost: null
+    // A long press, then a move, drags it (the dock reorders its icons);
+    // the finger's x is in the icon's parent.
+    property bool reorderable: false
+    property bool dragging: false
+    signal dragStarted(real fingerX)
+    signal dragMoved(real fingerX)
+    signal dragEnded()
 
     Image {
       id: icon
@@ -551,7 +616,7 @@ Item {
       fillMode: Image.PreserveAspectFit
       smooth: true
       mipmap: true
-      scale: tap.pressed ? 0.88 : 1
+      scale: tap.pressed || (reorder.pressed && !cell.dragging) ? 0.88 : 1
       Behavior on scale { NumberAnimation { duration: 90 } }
     }
 
@@ -586,10 +651,57 @@ Item {
     // A press that turns into a swipe never launches; the page takes it.
     TapHandler {
       id: tap
+      enabled: !cell.reorderable
       gesturePolicy: TapHandler.DragThreshold
       onTapped: root.launch(cell.entry)
       onLongPressed: if (cell.menuHost && cell.entry)
         cell.menuHost.show(cell.entry, cell.mapToItem(cell.menuHost, 0, 0, cell.width, cell.height))
+    }
+
+    // The dock's icons: a tap opens, a long press shows the menu, and a move
+    // after it closes the menu and drags the icon.
+    MouseArea {
+      id: reorder
+      enabled: cell.reorderable
+      anchors.fill: parent
+      property point pressedAt
+      property bool held: false
+      property bool moved: false
+      // Once held, the finger is the icon's: the pages must not take it.
+      preventStealing: held
+      onPressed: function(event) {
+        pressedAt = Qt.point(event.x, event.y)
+        held = false
+        moved = false
+        cell.dragging = false
+      }
+      onPressAndHold: {
+        if (moved || !cell.entry) return
+        held = true
+        if (cell.menuHost)
+          cell.menuHost.show(cell.entry, cell.mapToItem(cell.menuHost, 0, 0, cell.width, cell.height))
+      }
+      onPositionChanged: function(event) {
+        var distance = Math.hypot(event.x - pressedAt.x, event.y - pressedAt.y)
+        if (!held) {
+          if (distance > Qt.styleHints.startDragDistance) moved = true
+          return
+        }
+        var fingerX = cell.mapToItem(cell.parent, event.x, event.y).x
+        if (!cell.dragging && distance > Qt.styleHints.startDragDistance) {
+          if (cell.menuHost) cell.menuHost.close()
+          cell.dragging = true
+          cell.dragStarted(fingerX)
+        }
+        if (cell.dragging) cell.dragMoved(fingerX)
+      }
+      onReleased: {
+        if (cell.dragging) { cell.dragging = false; cell.dragEnded() }
+      }
+      onCanceled: {
+        if (cell.dragging) { cell.dragging = false; cell.dragEnded() }
+      }
+      onClicked: if (!held && !moved) root.launch(cell.entry)
     }
   }
 }

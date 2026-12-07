@@ -23,6 +23,9 @@ Item {
   // Keep in Dock / Remove from Dock, where there is a dock: anything with
   // isPinned(id) and setPinned(id, pinned).
   property var dock: null
+  // Always below the app (above when there is no room), centred on it, as
+  // the home screen has it: a menu beside an icon covers its neighbours.
+  property bool below: false
 
   property var app: null
   // The app's icon, in this item's coordinates: the menu goes beside it.
@@ -230,7 +233,7 @@ done
     readonly property real leftX: source.x + overlap - width
     readonly property bool fitsRight: rightX + width + Style.gapsOut <= root.width
     readonly property bool fitsLeft: leftX >= Style.gapsOut
-    readonly property bool stacked: !fitsRight && !fitsLeft
+    readonly property bool stacked: root.below || (!fitsRight && !fitsLeft)
     readonly property bool fitsBelow: source.y + source.height + height + Style.gapsOut <= root.height
     x: stacked
       ? Math.max(Style.gapsOut, Math.min(root.width - width - Style.gapsOut, source.x + source.width / 2 - width / 2))
