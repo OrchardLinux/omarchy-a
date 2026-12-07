@@ -227,7 +227,7 @@ Item {
     property: "contentIn"
     from: 0
     to: 1
-    duration: 520
+    duration: Style.duration(520)
     easing.type: Easing.InOutQuad
   }
   readonly property real fade: root.progress * root.progress

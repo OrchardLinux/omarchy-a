@@ -678,7 +678,7 @@ Item {
       smooth: true
       mipmap: true
       scale: tap.pressed || (reorder.pressed && !cell.dragging) ? 0.88 : 1
-      Behavior on scale { NumberAnimation { duration: 90 } }
+      Behavior on scale { NumberAnimation { duration: Style.duration(90) } }
     }
 
     Text {

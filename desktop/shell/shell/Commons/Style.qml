@@ -360,7 +360,13 @@ QtObject {
   // Off with Hyprland's own animations, as `omarchy toggle animations` turns
   // them off for machines that render on the CPU. Every shell animation runs
   // for Style.duration(ms), which is then 0, so nothing is drawn in between.
-  property bool reduceMotion: false
+  // Animations off: the setting (Hyprland's animations:enabled), or a shell
+  // drawn without a GPU (the session's software desktop, QT_QUICK_BACKEND
+  // software), where every moving frame is the processor's: things change
+  // at once there, and following a finger stays.
+  property bool motionOff: false
+  readonly property bool softwareRendering: Quickshell.env("QT_QUICK_BACKEND") === "software"
+  readonly property bool reduceMotion: motionOff || softwareRendering
 
   function duration(ms) {
     return reduceMotion ? 0 : ms
@@ -481,7 +487,7 @@ QtObject {
       waitForEnd: true
       onStreamFinished: {
         try {
-          root.reduceMotion = JSON.parse(text || "{}").bool === false
+          root.motionOff = JSON.parse(text || "{}").bool === false
         } catch (e) {
           // hyprctl missing / Hyprland not running — leave the previous value.
         }
