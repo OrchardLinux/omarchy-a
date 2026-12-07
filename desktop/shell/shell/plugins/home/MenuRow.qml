@@ -31,12 +31,13 @@ Rectangle {
     anchors.verticalCenter: parent.verticalCenter
     anchors.left: parent.left
     anchors.leftMargin: Style.spacing.controlPaddingX
-    width: visible ? Style.space(24) : 0
+    width: visible ? Style.space(28) : 0
     horizontalAlignment: Text.AlignHCenter
     text: menuRow.icon
     color: menuRow.tint
     font.family: menuRow.iconFont
-    font.pixelSize: Style.font.title
+    // The Omarchy menu's sizes: its rows' icons and text.
+    font.pixelSize: Style.font.iconLarge
   }
   Text {
     anchors.verticalCenter: parent.verticalCenter
@@ -47,7 +48,7 @@ Rectangle {
     text: menuRow.text
     color: menuRow.tint
     font.family: Style.font.menuFamily
-    font.pixelSize: Style.font.body
+    font.pixelSize: Style.font.heading
     elide: Text.ElideRight
   }
   Text {
@@ -58,7 +59,7 @@ Rectangle {
     text: menuRow.checked ? "✓" : ""
     color: Commons.Color.accent
     font.family: Style.font.menuFamily
-    font.pixelSize: Style.font.body
+    font.pixelSize: Style.font.heading
   }
   HoverHandler { id: menuRowHover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad }
   MouseArea {
