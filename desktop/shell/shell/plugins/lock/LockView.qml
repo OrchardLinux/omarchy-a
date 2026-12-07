@@ -192,7 +192,8 @@ Item {
       // lock, so the first frame has the wallpaper.
       cached: true
       constrainDecode: true
-      decodeSize: Qt.size(width, height)
+      asynchronous: false
+      decodeSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
     }
 
     // One even scrim over the whole wallpaper: the theme's lock.scrim (its

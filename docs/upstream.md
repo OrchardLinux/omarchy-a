@@ -34,16 +34,16 @@ Every change carries a comment at the place it differs (`// Orchard:`,
 over wlr-foreign-toplevel), `omarchy-system` (logout ends labwc),
 `omarchy-system-lock` and `-wake` (omarchy-powerd owns the screen),
 `omarchy-battery-status` (measured iPad battery data), the update chain
-(`omarchy-update`, `-confirm`, `-restart`, `-system-pkgs`, `omarchy-migrate`:
-one pacman upgrade of the omarchy-a package, no snapshots, AUR, mise or boot
-verification), `omarchy-launch-floating-terminal-with-presentation` (foot, no
-gum), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
+(`omarchy-update`, `-restart`, `-system-pkgs`, `omarchy-migrate`:
+one pacman upgrade of the omarchy-a package, then upstream's AUR update; no
+snapshots, mise or boot verification), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-toggle-enabled`, `omarchy-menu-images`, `omarchy-bluetooth-device`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
 apps need Chromium).
 
 **Upstream's with one change:** `omarchy-update-firmware` ends well when
-fwupd has nothing to update (its exit status 2).
+fwupd has nothing to update (its exit status 2); `omarchy-update-confirm`
+links Omarchy A's changelog as what's new.
 
 **Taken unchanged** for the launcher's Uninstall: `omarchy-remove-launcher-entry`.
 
