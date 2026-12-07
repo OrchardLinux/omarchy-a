@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import "HomeModel.js" as HomeModel
 import "../../launcher/LauncherModel.js" as LauncherModel
+import "../../launcher" as Launcher
 
 // A phone's home screen: the page behind the apps where they are found and
 // started. The home page is the wallpaper with a dock of a few apps; swiping
@@ -424,6 +425,7 @@ Item {
                 width: home.cellWidth
                 height: home.cellHeight
                 iconSize: home.iconSize
+                menuHost: appMenu
                 showLabel: true
               }
             }
@@ -480,11 +482,23 @@ Item {
               entry: modelData
               width: (dock.width - 8) / home.columns
               iconSize: home.iconSize
+              menuHost: appMenu
               height: dock.height
               showLabel: false
             }
           }
         }
+      }
+
+      // An app's long-press menu, the launcher's (launcher/AppMenu.qml),
+      // without its dark layer: the home screen has none.
+      Launcher.AppMenu {
+        id: appMenu
+        anchors.fill: parent
+        z: 100
+        shell: root.shell
+        appLibrary: root.appLibrary
+        scrim: false
       }
     }
   }
@@ -494,6 +508,7 @@ Item {
     property var entry: null
     property bool showLabel: true
     property int iconSize: Style.space(56)
+    property var menuHost: null
 
     Image {
       id: icon
@@ -543,6 +558,8 @@ Item {
       id: tap
       gesturePolicy: TapHandler.DragThreshold
       onTapped: root.launch(cell.entry)
+      onLongPressed: if (cell.menuHost && cell.entry)
+        cell.menuHost.show(cell.entry, cell.mapToItem(cell.menuHost, 0, 0, cell.width, cell.height))
     }
   }
 }
