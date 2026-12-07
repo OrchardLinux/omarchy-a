@@ -73,7 +73,6 @@ Item {
   property int failedAttempts: 0
   property string backgroundPath: ""
   property string videoPosterPath: ""
-  property int backgroundVersion: 0
   // The wallpaper file's mtime and size. The lock caches its wallpaper by
   // version, so a file overwritten in place must bump the version too.
   property string backgroundSignature: ""
@@ -187,6 +186,10 @@ Item {
       return
     }
 
+    if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")) {
+      strandedLockResolved = true
+      return
+    }
     strandedLockCheckProc.running = true
   }
 
@@ -198,8 +201,23 @@ Item {
     beginLock()
   }
 
+  // Watch the link and its current target, including an overwrite in place.
+  // Never preload the wallpaper into a FileView just to watch its metadata.
+  FileView {
+    path: root.stateHome + "/omarchy/current"
+    preload: false
+    watchChanges: true
+    onFileChanged: { reload(); root.refreshBackground() }
+  }
+  FileView {
+    path: root.backgroundPath
+    preload: false
+    watchChanges: true
+    onFileChanged: { reload(); root.refreshBackground() }
+  }
   function refreshBackground() {
-    if (!readlinkProc.running) readlinkProc.running = true
+    if (readlinkProc.running) readlinkProc.pending = true
+    else readlinkProc.running = true
   }
 
   function refreshPoster() {
@@ -213,7 +231,20 @@ Item {
   }
 
   function refreshFingerprintStatus() {
-    if (!fingerprintCheckProc.running) fingerprintCheckProc.running = true
+    fingerprintConfig.reload()
+    fingerprintConfig.text()
+  }
+  FileView {
+    id: fingerprintConfig
+    path: "/etc/pam.d/omarchy-lock-fingerprint"
+    printErrors: false
+    preload: false
+    // An enrollment change can happen outside the shell. Only ask fprintd
+    // on machines configured to use it.
+    onLoaded: if (!fingerprintCheckProc.running) fingerprintCheckProc.running = true
+    onLoadFailed: function(error) {
+      root.applyFingerprintProbe(error === FileViewError.FileNotFound ? "no" : "")
+    }
   }
 
   // Only definitive enrollment results may disable authentication.
@@ -286,7 +317,6 @@ Item {
     queueSessionLock()
 
     Qt.callLater(function() {
-      root.refreshBackground()
       root.refreshFingerprintStatus()
     })
 
@@ -583,7 +613,8 @@ Item {
         panelScreen: lockSurface.screen
         backgroundPath: root.backgroundPath
         videoPosterPath: root.videoPosterPath
-        backgroundVersion: root.backgroundVersion
+        backgroundVersion: Wallpaper.revision
+        nativeWallpaperSize: root.lockWallpaperSize
         fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
         fingerprintUnavailable: root.fingerprintUnavailable
         authenticatingPassword: root.authenticatingPassword
@@ -633,7 +664,8 @@ Item {
       panelScreen: previewWindow.screen
       backgroundPath: root.backgroundPath
       videoPosterPath: root.videoPosterPath
-      backgroundVersion: root.backgroundVersion
+      backgroundVersion: Wallpaper.revision
+      nativeWallpaperSize: root.lockWallpaperSize
       fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
       fingerprintUnavailable: root.fingerprintUnavailable
       authenticatingPassword: false
@@ -700,8 +732,11 @@ Item {
   // time, as the lock view requests it (same URL, the screen's physical size,
   // PreserveAspectCrop), so the lock draws it on its first frame.
   readonly property string lockWallpaperPath: videoBackground ? videoPosterPath : backgroundPath
+  readonly property var backgroundService: shell ? shell.firstPartyServiceFor("omarchy.background") : null
+  readonly property var lockWallpaperSize: backgroundService && backgroundService.nativeSizes
+    ? backgroundService.nativeSizes[lockWallpaperPath] : null
   readonly property string lockWallpaperUrl: lockWallpaperPath && !Util.isVideoPath(lockWallpaperPath)
-    ? Util.fileUrl(lockWallpaperPath) + (backgroundVersion ? "?v=" + backgroundVersion : "")
+    ? Util.fileUrl(lockWallpaperPath) + (Wallpaper.revision ? "?v=" + Wallpaper.revision : "")
     : ""
 
   Variants {
@@ -711,8 +746,8 @@ Item {
       required property var modelData
       visible: false
       source: root.lockWallpaperUrl
-      sourceSize.width: Math.ceil(modelData.width * modelData.devicePixelRatio)
-      sourceSize.height: Math.ceil(modelData.height * modelData.devicePixelRatio)
+      sourceSize: Wallpaper.decodeSize(root.lockWallpaperSize, Math.ceil(modelData.width * modelData.devicePixelRatio),
+                                       Math.ceil(modelData.height * modelData.devicePixelRatio))
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
       cache: true
@@ -775,6 +810,8 @@ Item {
 
   Process {
     id: readlinkProc
+    property bool pending: false
+    onExited: if (pending) { pending = false; Qt.callLater(root.refreshBackground) }
     command: ["bash", "-c", "path=$(readlink -f -- \"$1\") && printf '%s\\n%s\\n' \"$path\" \"$(stat -Lc %Y:%s -- \"$path\" 2>/dev/null)\"", "_", root.currentBackgroundLink]
     stdout: StdioCollector {
       waitForEnd: true
@@ -786,10 +823,10 @@ Item {
           root.videoPosterPath = ""
           root.backgroundPath = next
           root.backgroundSignature = signature
-          root.backgroundVersion += 1
+          Wallpaper.revision++
         } else if (signature !== root.backgroundSignature) {
           root.backgroundSignature = signature
-          root.backgroundVersion += 1
+          Wallpaper.revision++
         }
         root.refreshPoster()
       }
@@ -857,12 +894,12 @@ Item {
 
   Process {
     id: wakeProcess
-    command: ["bash", "-c", Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? "/usr/libexec/omarchy-powerctl wake" : "omarchy-system-wake"]
+    command: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? ["/usr/libexec/omarchy-powerctl", "wake"] : ["omarchy-system-wake"]
   }
 
   Process {
     id: blankProcess
-    command: ["bash", "-c", Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? "/usr/libexec/omarchy-powerctl idle" : "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
+    command: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? ["/usr/libexec/omarchy-powerctl", "idle"] : ["bash", "-c", "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
   }
 
   Timer {
@@ -1051,7 +1088,6 @@ Item {
 
     function woke(): string {
       if (root.currentlyLocked()) {
-        root.displaysBlank = false
         root.armBlankTimer()
         root.resumeFingerprint()
       }
@@ -1080,7 +1116,6 @@ Item {
     }
 
     function preview(): string {
-      root.refreshBackground()
       root.refreshFingerprintStatus()
       root.previewVisible = true
       return "ok"

@@ -8,7 +8,8 @@
 # The compiles are the on-screen keyboard (wvkbd with this repository's
 # patches) and its controller, the startup cursor helper (wtype), the
 # mute-switch and power-control helpers, the rotation and auto-brightness
-# daemons, the Bluetooth pairing helper, and the power daemon
+# daemons, the shell's socket client (omarchy-shell-ipc), the Bluetooth
+# pairing helper and the power daemon
 # (omarchy-bluetooth-pair and omarchy-powerd, against libsystemd's sd-bus:
 # the recipe's makedepends); desktop/install-tree puts every file in place.
 
@@ -17,7 +18,7 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc
 
 $(BUILD)/omarchy-powerd: desktop/configuration/powerd.c
 	mkdir -p $(BUILD)
@@ -68,6 +69,10 @@ $(BUILD)/omarchy-render-labwc-theme: desktop/configuration/render-labwc-theme.c
 $(BUILD)/omarchy-render-labwc-buttons: desktop/configuration/render-labwc-buttons.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-shell-ipc: desktop/ipc/client.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) -o $@
 
 $(BUILD)/wvkbd-mobintl:
 	@test -d "$(WVKBD)" || { echo 'Set WVKBD to the wvkbd v0.20 source' >&2; exit 1; }

@@ -11,6 +11,12 @@ shift
 command -v rsvg-convert >/dev/null || exit 0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/omarchy/icon-raster
 mkdir -p "$cache" || exit 0
+# Several shell instances can prepare the same cache: admission is serialized
+# so they cannot each spend the same remaining bytes. The cache holds 32 MiB at
+# most; past that, icons stay the display-sized SVG. Published files stay.
+exec 9>>"$cache/.lock" && flock 9 || exit 0
+used=$(find "$cache" -maxdepth 1 -name '*.png' -printf '%s\n' | awk '{ total += $1 } END { print total + 0 }')
+remaining=$((32 * 1024 * 1024 - used))
 IFS=, read -ra pixels <<<"$sizes"
 for source in "$@"; do
   path=$(realpath -e -- "$source" 2>/dev/null) || continue
@@ -21,10 +27,13 @@ for source in "$@"; do
     [[ $size =~ ^[0-9]+$ ]] || continue
     target=$cache/$key-$stamp-$size.png
     if [[ ! -s $target ]]; then
+      ((remaining > 0)) || continue
       tmp=$(mktemp "$cache/.render.XXXXXX") || continue
       # Publish a complete PNG even if the shell restarts mid-render.
-      if rsvg-convert --keep-aspect-ratio -w "$size" -h "$size" -- "$path" >"$tmp" 2>/dev/null && [[ -s $tmp ]]; then
+      if rsvg-convert --keep-aspect-ratio -w "$size" -h "$size" -- "$path" >"$tmp" 2>/dev/null &&
+        bytes=$(stat -c %s -- "$tmp") && ((bytes > 0 && bytes <= remaining)); then
         mv -f -- "$tmp" "$target"
+        remaining=$((remaining - bytes))
       else
         rm -f -- "$tmp"
         continue

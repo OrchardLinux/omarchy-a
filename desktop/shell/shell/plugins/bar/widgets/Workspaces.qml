@@ -156,6 +156,7 @@ BarWidget {
   }
 
   function readMode() {
+    if (!ShellFacts.hypr) return
     if (modeProc.running) {
       root.modeStale = true
       return

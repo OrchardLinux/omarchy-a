@@ -92,7 +92,7 @@ Item {
   Process {
     id: deviceProc
     command: ["omarchy-hw-display"]
-    running: Startup.ready
+    running: Startup.ready && ShellFacts.hypr
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.device = String(text || "").trim()

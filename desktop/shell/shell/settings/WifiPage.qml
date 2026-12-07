@@ -4,7 +4,6 @@ import Quickshell.Io
 import Quickshell.Networking
 import qs.Commons
 import qs.Commons as Commons
-import "../plugins/panels/network" as Network
 import "../plugins/panels/network/Model.js" as NetModel
 
 // Wi-Fi: the switch, the network in use, known and other networks (a tap
@@ -21,7 +20,7 @@ Item {
   width: parent ? parent.width : 0
   height: column.height
 
-  Network.Status { id: status }
+  readonly property var status: SessionStatus.network
 
   readonly property bool wifiOn: status.wifiEnabled
   readonly property bool hasWifi: !!status.wifiDevice

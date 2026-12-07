@@ -69,6 +69,12 @@ release is checked here and released on by hand.
   redone at every open. Home and the bottom swipe no longer start a process
   to see whether a center is open (brkosebay).
 
+- Settings opens in a fraction of a second instead of seconds on slow
+  boards (about 0.12 s instead of 4 s on the iPhone 5): its pages are built
+  when first shown and what they read is kept between opens. Panels that
+  sit idle give their memory back, and Home reaches the shell through a
+  small native client instead of several commands (brkosebay).
+
 - Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
   has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
   It can be turned off in about:config (brkosebay).

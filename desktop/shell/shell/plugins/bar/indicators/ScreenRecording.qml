@@ -68,7 +68,12 @@ BarIndicator {
   activeTooltipText: I18n.t("bar.stopRecording")
   inactiveTooltipText: I18n.t("bar.screenRecording")
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.refresh() }
+  }
   function refresh() {
+    if (!ShellFacts.hasReader("omarchy-capture-screenrecording")) return
     if (!root.bar || statusProc.running) return
     statusProc.command = ["omarchy-capture-screenrecording", "--status"]
     statusProc.running = true

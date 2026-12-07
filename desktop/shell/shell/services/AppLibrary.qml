@@ -388,7 +388,10 @@ Item {
     command: ["bash", "-c", root.desktopEntryScanCommand()]
     stdout: SplitParser { onRead: function(line) { desktopEntryOutput.text += line + "\n" } }
     onStarted: desktopEntryOutput.text = ""
-    onExited: root.loadDesktopEntryScan(desktopEntryOutput.text)
+    onExited: {
+      root.loadDesktopEntryScan(desktopEntryOutput.text)
+      desktopEntryOutput.text = ""
+    }
   }
 
   Process {

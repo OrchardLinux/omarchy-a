@@ -16,7 +16,12 @@ BarIndicator {
   activeTooltipText: tooltip
   inactiveTooltipText: tooltip
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.refresh() }
+  }
   function refresh() {
+    if (!ShellFacts.hasReader("omarchy-reminder")) return
     if (!jsonProc.running) jsonProc.running = true
   }
 

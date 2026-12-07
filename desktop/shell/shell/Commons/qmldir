@@ -15,7 +15,10 @@ singleton TimeZone 1.0 TimeZone.qml
 singleton TimeFormat 1.0 TimeFormat.qml
 singleton UntypedInput 1.0 UntypedInput.qml
 singleton Util 1.0 Util.qml
+singleton Wallpaper 1.0 Wallpaper.qml
 AfterStartup 1.0 AfterStartup.qml
 ShellIpc 1.0 ShellIpc.qml
 Translations 1.0 Translations.qml
 WatchedFile 1.0 WatchedFile.qml
+singleton ShellFacts 1.0 ShellFacts.qml
+singleton SessionStatus 1.0 SessionStatus.qml

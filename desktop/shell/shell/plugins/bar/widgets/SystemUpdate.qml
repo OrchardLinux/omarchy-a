@@ -14,7 +14,12 @@ BarWidget {
   // during a check that started offline) runs once that check exits.
   property bool refreshPending: false
 
+  Connections {
+    target: ShellFacts
+    function onUpdated() { root.refresh() }
+  }
   function refresh() {
+    if (!ShellFacts.hasReader("omarchy-update-available")) return
     if (updateProc.running) refreshPending = true
     else updateProc.running = true
   }

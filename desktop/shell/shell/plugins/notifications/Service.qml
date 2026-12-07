@@ -261,6 +261,11 @@ Item {
   property int keySeed: 0
 
   property bool bannerRequested: false
+  Timer {
+    interval: 1500
+    running: service.bannerRequested && toasts.count === 0
+    onTriggered: service.bannerRequested = false
+  }
   ListModel {
     id: toasts
     onCountChanged: {
@@ -1798,7 +1803,9 @@ Item {
   // One fixed-size layer per output, so the compositor never scales a stale
   // buffer; the mask makes everything outside the deck click-through. It is
   // mapped only while a banner shows: an empty full-screen layer still costs
-  // the compositor a blended pass on every frame of the windows under it.
+  // the compositor a blended pass on every frame of the windows under it. The
+  // surfaces stay across a burst; once the last toast has left, they and
+  // their buffers are given back.
   Variants {
     id: surfaceVariants
     model: service.bannerRequested ? Quickshell.screens : []
