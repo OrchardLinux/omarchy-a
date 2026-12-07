@@ -43,6 +43,11 @@ Item {
   readonly property bool active: root.screens.length > 0
 
   readonly property var appLibrary: shell ? shell.appLibrary : null
+  // A light theme (a light background): the labels take its text colour.
+  readonly property bool lightTheme: {
+    var c = Commons.Color.background
+    return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.5
+  }
   readonly property var config: HomeModel.homeConfig(shell ? shell.shellConfig : null, shell ? shell.defaultsConfig : null)
 
   // The grid is the launcher's: its columns, side margin and icon size for
@@ -689,17 +694,19 @@ Item {
       width: parent.width - 6
       text: cell.entry && root.appLibrary ? root.appLibrary.entryName(cell.entry) : (cell.entry ? String(cell.entry.name || "") : "")
       textFormat: Text.PlainText
-      // White and a soft shadow, so a label reads on any wallpaper without
-      // a panel behind the icons. The software renderer cannot draw the
-      // shadow; a label there stays plain white.
-      color: "white"
+      // White and a soft dark shadow, so a label reads on any wallpaper
+      // without a panel behind the icons; on a light theme (its wallpapers
+      // are light) the theme's own text colour and a light shadow instead.
+      // The software renderer cannot draw the shadow; a label there stays
+      // plain.
+      color: root.lightTheme ? Commons.Color.foreground : "white"
       font.family: Style.font.menuFamily
       font.weight: Font.Medium
       font.pixelSize: Math.max(12, Style.font.body)
       layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
       layer.effect: MultiEffect {
         shadowEnabled: true
-        shadowColor: Qt.rgba(0, 0, 0, 0.6)
+        shadowColor: root.lightTheme ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.6)
         shadowVerticalOffset: 1
         shadowHorizontalOffset: 0
         shadowBlur: 0.25
