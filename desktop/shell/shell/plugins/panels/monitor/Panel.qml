@@ -674,7 +674,7 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   // KeyboardPanel primes focus at open-time, so SUPER-bound IPC summons land
   // with j/k ready to navigate. Keep a default landing point, but don't paint
@@ -857,7 +857,7 @@ Panel {
   // The content, for a host that shows it as a page (the control center).
   readonly property Component pageContent: panel.content
 
-  KeyboardPanel {
+  LazyKeyboardPanel {
     id: panel
     anchorItem: button
     owner: root

@@ -11,6 +11,7 @@ import Quickshell.Io
 
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 
 import "plugins/bar"
 import "launcher"
@@ -34,26 +35,83 @@ ShellRoot {
   // Orchard: the launcher answers the stock Apps menu action
   // (`omarchy-shell omarchy.dock apps`), so Home, Super, Super+Space and the
   // bar's logo open it, without mapping Hyprland's dock.
-  Launcher { id: appGrid; shell: shell; appLibrary: shell.appLibrary }
-  // Orchard: the control center (`omarchy-shell omarchy.controlcenter toggle`).
-  ControlCenter { id: controlCenter; shell: shell }
-  NotificationCenter { id: notificationCenter; shell: shell }
-  Settings { id: settings; shell: shell }
-  // The bar pulls it down from the top edge's right third (Bar.qml).
-  readonly property var controlCenter: controlCenter
-  readonly property var notificationCenter: notificationCenter
-  readonly property var settings: settings
-  readonly property var launcher: appGrid
+  // Lazy panels get the root through their loader: inside the component, `shell`
+  // names the panel's own (still null) shell property, not this object.
+  OnDemandLoader {
+    id: appGrid
+    readonly property var rootShell: shell
+    sourceComponent: Launcher { shell: appGrid.rootShell; appLibrary: appGrid.rootShell.appLibrary }
+  }
+  readonly property var launcher: appGrid.item
   ShellIpc {
     target: "omarchy.dock"
-    function apps(): void { appGrid.toggle() }
-    // For callers that must not toggle: the overview puts the drawer away
-    // when it opens.
-    function closeApps(): void { if (appGrid.opened) appGrid.close() }
-    // The long bottom swipe (labwc's bottomSwipeFarCommand) opens it, and
-    // never closes it.
-    function openApps(): void { if (!appGrid.opened) appGrid.open() }
+    function apps(): void { appGrid.load().toggle() }
+    function closeApps(): void { if (shell.launcher && shell.launcher.opened) shell.launcher.close() }
+    function openApps(): void { if (!shell.launcher || !shell.launcher.opened) appGrid.load().open() }
   }
+
+  component CenterLoader: OnDemandLoader {
+    id: center
+    required property string noteName
+    readonly property bool opened: !!item && item.opened
+    readonly property bool mapped: !!item && item.mapped
+    function open() { if (!opened) load().open() }
+    function close() { if (item) item.close() }
+    function toggle() { load().toggle() }
+    function togglePopup() { load().togglePopup() }
+    function beginPull() { load().beginPull() }
+    function pullTo(distance) { if (item) item.pullTo(distance) }
+    function endPull(velocity) { if (item) item.endPull(velocity) }
+
+    // Clear a stale Home-button marker on shell restart. Serialize writes
+    // so an open arriving during that initial removal wins.
+    readonly property string openNote: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/" + noteName
+    property bool noteWritten: true
+    function writeOpenNote() {
+      if (noteWriter.running || noteWritten === opened) return
+      noteWriter.writing = opened
+      noteWriter.command = opened ? ["touch", openNote] : ["rm", "-f", openNote]
+      noteWriter.running = true
+    }
+    Process {
+      id: noteWriter
+      property bool writing: false
+      onExited: { center.noteWritten = writing; center.writeOpenNote() }
+    }
+    Component.onCompleted: writeOpenNote()
+    onOpenedChanged: writeOpenNote()
+  }
+
+  readonly property CenterLoader controlCenter: CenterLoader {
+    id: controlCenterLoader
+    noteName: "omarchy-control-center-open"
+    readonly property var rootShell: shell
+    readonly property bool popupStyle: !!item && item.popupStyle
+    sourceComponent: ControlCenter { shell: controlCenterLoader.rootShell }
+  }
+  ShellIpc {
+    target: "omarchy.controlcenter"
+    function toggle(): void { shell.controlCenter.toggle() }
+    function open(): void { shell.controlCenter.open() }
+    function close(): void { shell.controlCenter.close() }
+    function page(module: string): void { shell.controlCenter.load().openPage(module) }
+  }
+  readonly property CenterLoader notificationCenter: CenterLoader {
+    id: notificationCenterLoader
+    noteName: "omarchy-notification-center-open"
+    readonly property var rootShell: shell
+    sourceComponent: NotificationCenter { shell: notificationCenterLoader.rootShell }
+  }
+  ShellIpc {
+    target: "omarchy.notificationcenter"
+    function toggle(): void { shell.notificationCenter.toggle() }
+    function open(): void { shell.notificationCenter.open() }
+    function close(): void { shell.notificationCenter.close() }
+  }
+
+  readonly property Settings settings: Settings { shell: shell }
+  // Orchard: the notch's strip on a turned notched panel (services/NotchSafeArea.qml).
+  NotchSafeArea { }
 
   // labwc's long bottom swipe (bottomSwipeFarSocket): lines "p 0.42" while
   // the finger moves past where the overview turns back, then "end 1" (let
@@ -65,8 +123,8 @@ ShellRoot {
       parser: SplitParser {
         onRead: function(line) {
           var parts = String(line).trim().split(" ")
-          if (parts[0] === "p") appGrid.follow(Number(parts[1]) || 0)
-          else if (parts[0] === "end") appGrid.followEnd(parts[1] === "1")
+          if (parts[0] === "p" && (appGrid.item || Number(parts[1]) > 0)) appGrid.load().follow(Number(parts[1]) || 0)
+          else if (parts[0] === "end" && appGrid.item) appGrid.item.followEnd(parts[1] === "1")
         }
       }
     }
@@ -244,9 +302,7 @@ ShellRoot {
     pluginRegistry.firstPartyDir = shell.firstPartyPluginsDir
     pluginRegistry.shellConfigProvider = function() { return shell.shellConfig }
     pluginRegistry.shellConfigMutator = function(mutate) { shell.mutateShellConfig(mutate) }
-    // PluginRegistry.ensureUserDir() runs in its own Component.onCompleted and
-    // chains rescan() once the directory exists. We also kick a scan here in
-    // case the user dir already existed at startup.
+    // Discover the lock, bar and IPC immediately. The user plugin watcher starts later.
     pluginRegistry.rescan()
     shell._syncServices()
   }

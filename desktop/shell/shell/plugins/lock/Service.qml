@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Ui
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pam
@@ -612,7 +613,8 @@ Item {
     }
   }
 
-  PanelWindow {
+  OnDemandLoader { id: windowLoader; requested: root.previewVisible; sourceComponent: windowComponent }
+  property Component windowComponent: PanelWindow {
     id: previewWindow
     // Right-to-left languages read this window mirrored.
     Binding { target: previewWindow.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
@@ -695,7 +697,7 @@ Item {
   // suspending right after locking froze that decode partway: waking showed
   // the password field on a bare background, then the wallpaper popped in.
   // Keep each screen's lock wallpaper decoded in the image cache ahead of
-  // time, as the lock view requests it (same URL, the screen's logical size,
+  // time, as the lock view requests it (same URL, the screen's physical size,
   // PreserveAspectCrop), so the lock draws it on its first frame.
   readonly property string lockWallpaperPath: videoBackground ? videoPosterPath : backgroundPath
   readonly property string lockWallpaperUrl: lockWallpaperPath && !Util.isVideoPath(lockWallpaperPath)
@@ -703,14 +705,14 @@ Item {
     : ""
 
   Variants {
-    model: Quickshell.screens
+    model: !root.startLocked || root.startupLifted ? Quickshell.screens : []
 
     Image {
       required property var modelData
       visible: false
       source: root.lockWallpaperUrl
-      sourceSize.width: modelData.width
-      sourceSize.height: modelData.height
+      sourceSize.width: Math.ceil(modelData.width * modelData.devicePixelRatio)
+      sourceSize.height: Math.ceil(modelData.height * modelData.devicePixelRatio)
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
       cache: true
@@ -1007,6 +1009,12 @@ Item {
 
   // The lock is on screen: lift Labwc's startup cover, and record for the
   // installer that the PIN screen is on (omarchy-desktop-ready pin-screen).
+  Binding {
+    target: Startup
+    property: "drawingLock"
+    value: root.startLocked && root.lockRequested && !root.startupLifted
+  }
+
   function liftStartup() {
     if (startupLifted) return
     startupLifted = true

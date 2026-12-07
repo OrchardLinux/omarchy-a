@@ -219,33 +219,8 @@ Item {
   function togglePopup() { root.toggle() }
   function animateIn() { root.settle(1, 0) }
 
-  // While open, a note for the Home button (omarchy-home-button closes it),
-  // written by one writer until it matches.
-  readonly property string openNote: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omarchy-notification-center-open"
-  property bool noteWritten: true
-  function writeOpenNote() {
-    if (noteWriter.running || root.noteWritten === root.opened) return
-    noteWriter.writing = root.opened
-    noteWriter.command = root.opened ? ["touch", root.openNote] : ["rm", "-f", root.openNote]
-    noteWriter.running = true
-  }
-  Process {
-    id: noteWriter
-    property bool writing: false
-    onExited: { root.noteWritten = writing; root.writeOpenNote() }
-  }
-  Component.onCompleted: { writeOpenNote(); syncGroups() }
-  onOpenedChanged: {
-    writeOpenNote()
-    if (!opened && typing) endReply()
-  }
-
-  ShellIpc {
-    target: "omarchy.notificationcenter"
-    function toggle(): void { root.toggle() }
-    function open(): void { if (!root.opened) root.open() }
-    function close(): void { root.close() }
-  }
+  Component.onCompleted: syncGroups()
+  onOpenedChanged: if (!opened && typing) endReply()
 
   // ------------------------------------------------------------ the pull
 
@@ -1053,8 +1028,8 @@ Item {
               anchors.fill: parent
               visible: card.iconUrl !== ""
               source: card.iconUrl
-              sourceSize.width: width * 2
-              sourceSize.height: height * 2
+              sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+              sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
               fillMode: Image.PreserveAspectFit
               asynchronous: true
             }

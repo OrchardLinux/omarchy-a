@@ -276,7 +276,7 @@ Item {
 
   Component.onCompleted: {
     checked = true
-    if (!startupBackgroundPath && !startupPending) startupBackground.running = true
+    if (cover && !startupBackgroundPath && !startupPending) startupBackground.running = true
     // Orchard: without the cover there is no intro to play or wait for.
     if (cover) introProc.running = true
   }
@@ -294,7 +294,7 @@ Item {
   // retain the current desktop and never map this startup cover.
   Variants {
     id: startupCovers
-    model: Quickshell.screens
+    model: root.startupPending ? Quickshell.screens : []
 
     PanelWindow {
       required property var modelData
@@ -327,7 +327,7 @@ Item {
 
   Variants {
     id: covers
-    model: Quickshell.screens
+    model: root.cover || root.themeBackground !== "" ? Quickshell.screens : []
 
     PanelWindow {
       id: panel

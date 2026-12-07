@@ -67,7 +67,7 @@ Singleton {
     }
   }
 
-  Component.onCompleted: probe.running = true
+  AfterStartup { onTriggered: probe.running = true }
 
   // The proxy may still be starting when the shell does: ask once more.
   Timer {
