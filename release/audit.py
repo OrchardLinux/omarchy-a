@@ -18,6 +18,7 @@ from .public_root import sha
 # The compiled helpers of the omarchy-a package, of the root's architecture.
 HELPERS = {'usr/libexec/omarchy-wtype': 'startup cursor helper',
            'usr/libexec/omarchy-powerd': 'power, lock and sleep daemon',
+           'usr/libexec/omarchy-bluetooth-pair': 'Bluetooth pairing helper',
            'usr/libexec/omarchy-mute-switch': 'mute switch helper',
            'usr/libexec/omarchy-powerctl': 'power control client',
            'usr/share/omarchy/bin/omarchy-keyboard': 'on-screen keyboard controller',
@@ -185,7 +186,6 @@ def audit(manifest, orchard=None):
         check_elf(headers[name], architecture, label)
     if 'usr/share/licenses/omarchy-wtype/LICENSE' not in hashes:
         raise ValueError('Missing startup cursor helper license')
-    verify_bluetooth(hashes, modes, owners, groups)
     if 'usr/share/omarchy/shell/bluetooth-pairing/shell.qml' not in desktop:
         raise ValueError('Pairing UI is absent from the omarchy-a package')
     verify_package_setup(desktop, hashes)
@@ -238,18 +238,6 @@ def verify_package_setup(entries, hashes):
     marked = {name.removeprefix(markers) for name in entries if name.startswith(markers)} - {''}
     if migrations != marked:
         raise ValueError('/etc/skel does not mark exactly the package\'s migrations as done')
-
-
-def verify_bluetooth(hashes, modes, owners, groups):
-    """The Bluetooth helper's D-Bus library, root's and readable by all."""
-    library = [name for name in hashes if name.startswith('usr/lib/omarchy-bluetooth/dbus_next/')]
-    for name in ('usr/lib/omarchy-bluetooth/dbus_next/__init__.py',
-                 'usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE'):
-        if name not in hashes:
-            raise ValueError('Missing Bluetooth dependency file: ' + name)
-    for name in library + ['usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE']:
-        if (modes.get(name), owners.get(name), groups.get(name)) != (0o644, 0, 0):
-            raise ValueError('Bluetooth dependency metadata differs: ' + name)
 
 
 def verify_reachable(hashes, links):
