@@ -58,6 +58,17 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The shell starts faster and holds less memory on every board: the
+  launcher, control center, notification center, menus and pickers are built
+  the first time they open, wallpapers are decoded at the screen's size, and
+  background checks wait until the desktop is up (brkosebay).
+
+- The launcher opens faster: its app list and icons stay ready between
+  opens, SVG icons are rendered once at the sizes the screen uses, and the
+  menu's checks and the frosted background follow changes instead of being
+  redone at every open. Home and the bottom swipe no longer start a process
+  to see whether a center is open (brkosebay).
+
 - Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
   has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
   It can be turned off in about:config (brkosebay).
