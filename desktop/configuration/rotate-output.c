@@ -843,6 +843,10 @@ static void seed_speaker_transform(const char *path)
 	free(buf);
 }
 
+/* The panel's name, once found: a turn then runs one wlr-randr, not two.
+ * Forgotten when a request fails, so the next try looks it up again. */
+static char panel[64];
+
 /* Returns: 1 applied, 0 no eligible output, -1 error */
 static int apply_orientation(enum orient value, const char *speaker_transform)
 {
@@ -851,54 +855,59 @@ static int apply_orientation(enum orient value, const char *speaker_transform)
 	if (!name || !tf)
 		return 0;
 
-	double started = monotonic_now();
-	TRACE("output query start orientation=%s", name);
+	if (!panel[0]) {
+		double started = monotonic_now();
+		TRACE("output query start orientation=%s", name);
 
-	char *qargv[] = { "wlr-randr", NULL };
-	char *buf = NULL;
-	if (run_cmd_capture(qargv, 3.0, &buf, NULL) != 0 || !buf) {
-		free(buf);
-		return -1;
-	}
-
-	char outputs[16][64];
-	char *ptrs[16];
-	int count = 0;
-	char *p = buf;
-	while (*p && count < 16) {
-		char *nl = strchr(p, '\n');
-		if (nl)
-			*nl = '\0';
-		if (*p && !isspace((unsigned char)*p)) {
-			size_t len = 0;
-			while (p[len] && !isspace((unsigned char)p[len]) && len + 1 < sizeof(outputs[0]))
-				len++;
-			memcpy(outputs[count], p, len);
-			outputs[count][len] = '\0';
-			ptrs[count] = outputs[count];
-			count++;
+		char *qargv[] = { "wlr-randr", NULL };
+		char *buf = NULL;
+		if (run_cmd_capture(qargv, 3.0, &buf, NULL) != 0 || !buf) {
+			free(buf);
+			return -1;
 		}
-		if (!nl)
-			break;
-		p = nl + 1;
-	}
-	free(buf);
 
-	const char *output = internal_output(ptrs, count);
-	if (!output)
-		return 0;
+		char outputs[16][64];
+		char *ptrs[16];
+		int count = 0;
+		char *p = buf;
+		while (*p && count < 16) {
+			char *nl = strchr(p, '\n');
+			if (nl)
+				*nl = '\0';
+			if (*p && !isspace((unsigned char)*p)) {
+				size_t len = 0;
+				while (p[len] && !isspace((unsigned char)p[len]) && len + 1 < sizeof(outputs[0]))
+					len++;
+				memcpy(outputs[count], p, len);
+				outputs[count][len] = '\0';
+				ptrs[count] = outputs[count];
+				count++;
+			}
+			if (!nl)
+				break;
+			p = nl + 1;
+		}
+		free(buf);
+
+		const char *output = internal_output(ptrs, count);
+		if (!output)
+			return 0;
+		snprintf(panel, sizeof(panel), "%s", output);
+		TRACE("output query done ms=%.0f", (monotonic_now() - started) * 1000.0);
+	}
 
 	double queried = monotonic_now();
-	TRACE("output query done ms=%.0f; request %s", (queried - started) * 1000.0, tf);
-
-	char *sargv[] = { "wlr-randr", "--output", (char *)output, "--transform", (char *)tf, NULL };
-	if (run_cmd_capture(sargv, 4.0, NULL, NULL) != 0)
+	TRACE("request %s %s", panel, tf);
+	char *sargv[] = { "wlr-randr", "--output", panel, "--transform", (char *)tf, NULL };
+	if (run_cmd_capture(sargv, 4.0, NULL, NULL) != 0) {
+		panel[0] = '\0';
 		return -1;
+	}
 
 	TRACE("output request done ms=%.0f", (monotonic_now() - queried) * 1000.0);
 	if (speaker_transform)
 		publish_speaker_transform(speaker_transform, tf);
-	printf("rotation applied: %s %s -> %s\n", output, name, tf);
+	printf("rotation applied: %s %s -> %s\n", panel, name, tf);
 	fflush(stdout);
 	return 1;
 }

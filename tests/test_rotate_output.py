@@ -132,6 +132,21 @@ class RotateOutput(unittest.TestCase):
             '--output Unknown-1 --transform 180',
         ])
 
+    def test_the_panel_is_looked_up_once_and_again_after_a_failed_turn(self):
+        # The first request fails: the name is forgotten and found anew.
+        randr = ('#!/bin/sh\nif [ "$#" -eq 0 ]; then echo query >> "$RANDR_LOG"; '
+                 'echo \'Unknown-1 "Apple panel"\'; exit 0; fi\necho "$*" >> "$RANDR_LOG"\n'
+                 '[ -e "$RANDR_LOG.failed" ] || { : > "$RANDR_LOG.failed"; exit 1; }\n')
+        events = [(0, '=== Has accelerometer (orientation: normal)'),
+                  (1.5, '    Accelerometer orientation changed: left-up'),
+                  (0.6, '    Accelerometer orientation changed: bottom-up')]
+        self.assertEqual(self.run_script(events, randr=randr), [
+            'query', '--output Unknown-1 --transform normal',
+            'query', '--output Unknown-1 --transform normal',
+            '--output Unknown-1 --transform 90',
+            '--output Unknown-1 --transform 180',
+        ])
+
     def test_lock_holds_the_orientation(self):
         events = [(0, '=== Has accelerometer (orientation: normal)'),
                   (0.3, '    Accelerometer orientation changed: left-up')]
