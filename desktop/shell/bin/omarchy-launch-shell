@@ -39,6 +39,12 @@ if [[ -z ${QS_ICON_THEME:-} ]]; then
   export QS_ICON_THEME=${QS_ICON_THEME:-Adwaita}
 fi
 
+# 1 GB devices decode the wallpaper at half each edge (Commons/Wallpaper.qml); a set value wins.
+if [[ -z ${OMARCHY_WALLPAPER_SCALE:-} ]]; then
+  mem_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null)
+  if (( ${mem_kb:-0} > 0 && mem_kb < 1536 * 1024 )); then export OMARCHY_WALLPAPER_SCALE=0.5; fi
+fi
+
 # The compositor is still there while its Wayland socket accepts connections.
 compositor_alive() {
   local socket="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-wayland-0}"
