@@ -68,6 +68,9 @@ release is checked here and released on by hand.
   mutes once instead of toggling the mute on and off again and again
   (17xande).
 
+- The power button turns OLED iPhone screens fully black instead of only
+  dim, and wake brings back the previous brightness (17xande).
+
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).
