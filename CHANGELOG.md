@@ -47,6 +47,11 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- YouTube and other web video players in Firefox send H.264 on every board,
+  which is far cheaper to play than the AV1 or VP9 the CPU had to decode on
+  boards without a hardware video decoder. It holds for a Firefox installed
+  later with pacman too (brkosebay).
+
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).
