@@ -494,6 +494,51 @@ class SmartCover(unittest.TestCase):
         self.assertEqual(machine.state, ON)
 
 
+class InputEventRecords(unittest.TestCase):
+    @staticmethod
+    def event(code, value, seconds=10):
+        return INPUT_EVENT.pack(seconds, 123456, 1, code, value)
+
+    def test_every_partial_record_boundary_is_reassembled(self):
+        h = shared_harness()
+        payload = self.event(116, 1) + self.event(116, 0)
+        for split in range(1, INPUT_EVENT.size):
+            with self.subTest(split=split):
+                self.assertEqual(h.ask('i_reset'), 'OK')
+                self.assertEqual(h.ask('i_feed ' + payload[:split].hex()), f'I 0 {split}')
+                self.assertEqual(h.ask('i_feed ' + payload[split:].hex()),
+                                 'I 2 0 1:116:1 1:116:0')
+                self.assertEqual(h.ask('i_finish'), 'OK')
+
+    def test_one_read_can_finish_a_partial_record_and_carry_more_records(self):
+        h = shared_harness()
+        events = [self.event(116, 1), self.event(116, 0), self.event(172, 1), self.event(114, 1)]
+        payload = b''.join(events)
+        split = INPUT_EVENT.size // 2
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        self.assertEqual(h.ask('i_feed ' + payload[:split].hex()), f'I 0 {split}')
+        tail = payload[split:-split]
+        self.assertEqual(h.ask('i_feed ' + tail.hex()),
+                         f'I 3 {INPUT_EVENT.size - split} 1:116:1 1:116:0 1:172:1')
+        self.assertEqual(h.ask('i_feed ' + payload[-split:].hex()), 'I 1 0 1:114:1')
+
+    def test_eof_rejects_and_clears_a_truncated_record(self):
+        h = shared_harness()
+        payload = self.event(116, 1)
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        self.assertEqual(h.ask('i_feed ' + payload[:-1].hex()), f'I 0 {INPUT_EVENT.size - 1}')
+        self.assertEqual(h.ask('i_finish'), 'ERR')
+        self.assertEqual(h.ask('i_finish'), 'OK')
+
+    def test_malformed_hex_and_an_oversized_batch_are_refused(self):
+        h = shared_harness()
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        for value in ('0', 'zz'):
+            self.assertEqual(h.ask('i_feed ' + value), 'ERR')
+        oversized = self.event(116, 1) * 65
+        self.assertEqual(h.ask('i_feed ' + oversized.hex()), 'ERR')
+
+
 class Buttons(unittest.TestCase):
     def test_evdev_mask_keeps_only_the_watched_keys_and_drops_motion(self):
         self.assertEqual(shared_harness().ask('input_masks'), 'MASK 1:114,116,143,172, 3: 4: 2:')
@@ -998,6 +1043,19 @@ class EventLoopFixture(unittest.TestCase):
 
 
 class EventLoop(EventLoopFixture):
+    def test_an_input_record_split_across_kernel_reads_is_reassembled(self):
+        when = time.monotonic()
+        up = when + 0.05
+        payload = (INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), 1, 116, 1) +
+                   INPUT_EVENT.pack(int(up), int(up % 1 * 1e6), 1, 116, 0))
+        split = INPUT_EVENT.size - 1
+
+        os.write(self.key_write, payload[:split])
+        self.assertEqual(self.ask('input'), 'lit')
+        os.write(self.key_write, payload[split:])
+
+        self.wait(lambda: self.brightness() == '0')
+
     def test_idle_dim_halves_the_range_and_any_input_restores_the_level(self):
         self.assertEqual(self.ask('dim'), 'ok')
         self.assertEqual(self.brightness(), '1500')
