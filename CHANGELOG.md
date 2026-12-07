@@ -138,6 +138,11 @@ release is checked here and released on by hand.
   screen corners the bar's ends stay clear of the corners. The shape is
   Apple's own, from orchard's screen data for the board (17xande).
 
+- On-screen keyboard on phones and iPads with rounded screen corners: the
+  bottom row stays inside the corners, with a thin strip below it, so its
+  outer keys are no longer cut off. The corner size is Apple's own, from
+  orchard's screen data for the board (17xande).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.

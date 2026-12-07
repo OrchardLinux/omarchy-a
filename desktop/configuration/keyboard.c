@@ -1117,12 +1117,15 @@ done:
 }
 
 /* --------------------------------------------------------------------------
- * Rounded panel corners: the same panel match as the bar (BarModel.js
- * matchPanel: connector prefix, physical mode, either way up) over the shared
- * display-cutouts.json, so the keyboard keeps its last row clear of them.
+ * Rounded panel corners: the screen shape orchard installs for this board
+ * (/usr/lib/orchard/screens.json, from Apple's data, keyed by device-tree
+ * compatible), the same entry the bar reads (BarModel.js parseScreens), and
+ * the same panel match (physical mode, either way up), so the keyboard keeps
+ * its last row clear of them.
  * -------------------------------------------------------------------------- */
 
-#define CUTOUTS_FILE "/usr/share/omarchy-platform/display-cutouts.json"
+#define SCREENS_FILE "/usr/lib/orchard/screens.json"
+#define SCREENS_MAX (1 << 20) /* every board's outline of a platform fits many times over */
 #define COMPATIBLE_FILE "/sys/firmware/devicetree/base/compatible"
 
 enum jtype { J_NULL, J_BOOL, J_NUM, J_STR, J_ARR, J_OBJ };
@@ -1269,34 +1272,39 @@ static double jval_num(const struct jval *v, const char *key)
 	return n && n->type == J_NUM ? n->num : 0.0;
 }
 
-/* Whether a panel's cornerCompatibles allows this board: `compat` is the
- * device tree's NUL separated list. A panel without the list allows any. */
-static bool corner_compatible(const struct jval *panel, const char *compat, size_t compat_len)
+/* This board's entry in orchard's screens.json: the first of the board's
+ * device-tree compatibles (`compat`, NUL separated, most specific first) that
+ * the file describes, or NULL. */
+static const struct jval *board_screen(const struct jval *table, const char *compat, size_t compat_len)
 {
-	const struct jval *need = jval_get(panel, "cornerCompatibles");
-	if (!need || need->type != J_ARR)
-		return true;
-	for (size_t i = 0; i < need->count; i++) {
-		if (need->kids[i].type != J_STR)
+	const struct jval *schema = jval_get(table, "schema");
+	const struct jval *screens = jval_get(table, "screens");
+	if (!schema || schema->type != J_NUM || schema->num != 1.0 || !screens || screens->type != J_ARR)
+		return NULL;
+	for (size_t at = 0; at < compat_len; at += strlen(compat + at) + 1) {
+		if (!compat[at])
 			continue;
-		for (size_t at = 0; at < compat_len; at += strlen(compat + at) + 1)
-			if (strcmp(compat + at, need->kids[i].str) == 0)
-				return true;
+		for (size_t i = 0; i < screens->count; i++) {
+			const struct jval *entry = jval_get(&screens->kids[i], "compatible");
+			if (entry && entry->type == J_STR && strcmp(entry->str, compat + at) == 0)
+				return &screens->kids[i];
+		}
 	}
-	return false;
+	return NULL;
 }
 
 /* The corner radius (physical pixels) and long side of the panel the keyboard
- * opens on: the first enabled output, as phone() uses. 0 when its panel has no
- * rounded corners, or is not in the table. */
-static bool panel_corner(const char *randr, size_t randr_len, const char *cutouts,
-			 size_t cutouts_len, const char *compat, size_t compat_len,
+ * opens on: the first enabled output, as phone() uses. 0 when the board has
+ * no rounded corners in orchard's screen data, or that output is not its
+ * panel. */
+static bool panel_corner(const char *randr, size_t randr_len, const char *screens,
+			 size_t screens_len, const char *compat, size_t compat_len,
 			 double *radius, double *long_side, double *short_side)
 {
 	*radius = *long_side = *short_side = 0.0;
 	struct jval outputs, table;
 	struct json_cursor rc = { randr, randr + randr_len };
-	struct json_cursor cc = { cutouts, cutouts + cutouts_len };
+	struct json_cursor cc = { screens, screens + screens_len };
 	if (!jval_parse(&rc, &outputs, 0)) {
 		jval_free(&outputs);
 		return false;
@@ -1307,9 +1315,12 @@ static bool panel_corner(const char *randr, size_t randr_len, const char *cutout
 		return false;
 	}
 
+	const struct jval *screen = board_screen(&table, compat, compat_len);
+	double pw = screen ? jval_num(screen, "width") : 0.0;
+	double ph = screen ? jval_num(screen, "height") : 0.0;
+	double corner = screen ? jval_num(screen, "corner_radius") * jval_num(screen, "scale") : 0.0;
 	bool found = false;
-	const struct jval *panels = jval_get(&table, "panels");
-	for (size_t i = 0; outputs.type == J_ARR && panels && panels->type == J_ARR &&
+	for (size_t i = 0; outputs.type == J_ARR && pw > 0.0 && ph > 0.0 && corner > 0.0 &&
 			   i < outputs.count && !found; i++) {
 		const struct jval *out = &outputs.kids[i];
 		const struct jval *name = jval_get(out, "name");
@@ -1330,24 +1341,15 @@ static bool panel_corner(const char *randr, size_t randr_len, const char *cutout
 		if (!(w > 0.0) || !(h > 0.0))
 			continue;
 		found = true; /* the first enabled output decides */
-		for (size_t k = 0; k < panels->count; k++) {
-			const struct jval *panel = &panels->kids[k];
-			const struct jval *connector = jval_get(panel, "connector");
-			if (!connector || connector->type != J_STR ||
-			    strncmp(name->str, connector->str, strlen(connector->str)) != 0)
-				continue;
-			double pw = jval_num(panel, "width"), ph = jval_num(panel, "height");
-			/* Logical sizes are rounded: a couple of pixels off still match. */
-			bool upright = near(w, pw) && near(h, ph);
-			bool sideways = near(w, ph) && near(h, pw);
-			double corner = jval_num(panel, "corner");
-			if ((upright || sideways) && corner > 0.0 &&
-			    corner_compatible(panel, compat, compat_len)) {
-				*radius = corner;
-				*long_side = w > h ? w : h;
-				*short_side = w > h ? h : w;
-				break;
-			}
+		/* The board's panel, whatever its connector is called: its mode is
+		 * the screen's size either way up. Logical sizes are rounded: a
+		 * couple of pixels off still match. */
+		bool upright = near(w, pw) && near(h, ph);
+		bool sideways = near(w, ph) && near(h, pw);
+		if (upright || sideways) {
+			*radius = corner;
+			*long_side = w > h ? w : h;
+			*short_side = w > h ? h : w;
 		}
 	}
 	jval_free(&outputs);
@@ -1496,14 +1498,13 @@ static void run_keyboard(void)
 	 * them (desktop/keyboard/orchard-corner.h). It works out the strip from
 	 * the output's scale as it changes, so it is told the physical sizes. */
 	char corner_radius[32], corner_panel[32], corner_short[32];
-	char cutouts[16384], compatible[1024];
-	size_t cutouts_len = 0, compatible_len = 0;
-	if (randr && read_small_file_len(CUTOUTS_FILE, cutouts, sizeof(cutouts), &cutouts_len)) {
-		if (!read_small_file_len(COMPATIBLE_FILE, compatible, sizeof(compatible),
-					 &compatible_len))
-			compatible_len = 0;
+	char compatible[1024];
+	char *screens = malloc(SCREENS_MAX);
+	size_t screens_len = 0, compatible_len = 0;
+	if (randr && screens && read_small_file_len(SCREENS_FILE, screens, SCREENS_MAX, &screens_len) &&
+	    read_small_file_len(COMPATIBLE_FILE, compatible, sizeof(compatible), &compatible_len)) {
 		double radius, long_side, short_side;
-		if (panel_corner(randr, randr_len, cutouts, cutouts_len, compatible,
+		if (panel_corner(randr, randr_len, screens, screens_len, compatible,
 				 compatible_len, &radius, &long_side, &short_side) &&
 		    radius > 0.0) {
 			snprintf(corner_radius, sizeof(corner_radius), "%.0f", radius);
@@ -1517,6 +1518,7 @@ static void run_keyboard(void)
 			args[argc++] = corner_short;
 		}
 	}
+	free(screens);
 	free(randr);
 	args[argc] = NULL;
 
@@ -1632,15 +1634,15 @@ static int run_test_phone(void)
 	return result ? 0 : 1;
 }
 
-/* --test-corner CUTOUTS [COMPATIBLE...]: wlr-randr --json on standard input;
+/* --test-corner SCREENS [COMPATIBLE...]: wlr-randr --json on standard input;
  * prints "radius long-side short-side" (physical pixels) or "none". */
 static int run_test_corner(int argc, char **argv)
 {
 	if (argc < 3)
 		return 2;
-	char cutouts[16384];
-	size_t cutouts_len = 0;
-	if (!read_small_file_len(argv[2], cutouts, sizeof(cutouts), &cutouts_len))
+	static char screens[SCREENS_MAX];
+	size_t screens_len = 0;
+	if (!read_small_file_len(argv[2], screens, sizeof(screens), &screens_len))
 		return 2;
 	char compatible[1024];
 	size_t compatible_len = 0;
@@ -1671,7 +1673,7 @@ static int run_test_corner(int argc, char **argv)
 			break;
 	}
 	double radius, long_side, short_side;
-	bool ok = panel_corner(buf, len, cutouts, cutouts_len, compatible, compatible_len,
+	bool ok = panel_corner(buf, len, screens, screens_len, compatible, compatible_len,
 			       &radius, &long_side, &short_side);
 	free(buf);
 	if (!ok)
