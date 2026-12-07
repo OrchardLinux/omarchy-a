@@ -18,7 +18,11 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-automount $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc
+
+$(BUILD)/omarchy-automount: desktop/configuration/automount.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -o $@
 
 $(BUILD)/omarchy-powerd: desktop/configuration/powerd.c
 	mkdir -p $(BUILD)

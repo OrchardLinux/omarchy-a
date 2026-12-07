@@ -392,6 +392,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
                                               'usr/libexec/omarchy-powerd',
                                               'usr/libexec/omarchy-bluetooth-pair',
+                                              'usr/libexec/omarchy-automount',
                                               'usr/libexec/omarchy-mute-switch',
                                               'usr/libexec/omarchy-powerctl',
                                               'usr/share/omarchy/bin/omarchy-keyboard',
