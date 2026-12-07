@@ -74,8 +74,8 @@ BarIndicator {
     statusProc.running = true
   }
 
-  onBarChanged: refresh()
-  Component.onCompleted: refresh()
+  onBarChanged: if (Startup.ready) refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   Connections {
     target: root.indicatorHost
@@ -87,6 +87,7 @@ BarIndicator {
     id: statusProc
     onExited: function(exitCode) {
       root.recording = exitCode === 0
+      if (root.bar && "screenRecording" in root.bar) root.bar.screenRecording = root.recording
     }
   }
 

@@ -86,7 +86,8 @@ static char *trim_whitespace(char *s)
 	return s;
 }
 
-static bool read_small_file(const char *path, char *buf, size_t cap)
+/* The file's bytes, NUL terminated, and their count in *out_len. */
+static bool read_small_file_len(const char *path, char *buf, size_t cap, size_t *out_len)
 {
 	int fd = open(path, O_RDONLY);
 	if (fd < 0)
@@ -106,7 +107,14 @@ static bool read_small_file(const char *path, char *buf, size_t cap)
 	}
 	close(fd);
 	buf[total] = '\0';
+	*out_len = total;
 	return true;
+}
+
+static bool read_small_file(const char *path, char *buf, size_t cap)
+{
+	size_t len;
+	return read_small_file_len(path, buf, cap, &len);
 }
 
 static bool write_small_file(const char *path, const char *data)
@@ -1001,17 +1009,18 @@ static bool is_phone_json(const char *data, size_t len)
 	}
 }
 
-static bool phone(void)
+/* wlr-randr --json, or NULL: the caller frees it. */
+static char *read_randr(size_t *out_len)
 {
 	int pipefd[2];
 	if (pipe(pipefd) < 0)
-		return false;
+		return NULL;
 
 	pid_t pid = fork();
 	if (pid < 0) {
 		close(pipefd[0]);
 		close(pipefd[1]);
-		return false;
+		return NULL;
 	}
 	if (pid == 0) {
 		close(pipefd[0]);
@@ -1039,7 +1048,7 @@ static bool phone(void)
 		close(pipefd[0]);
 		kill(pid, SIGKILL);
 		waitpid(pid, NULL, 0);
-		return false;
+		return NULL;
 	}
 
 	double deadline = monotonic_now(NULL) + 5.0;
@@ -1099,11 +1108,253 @@ done:
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 		;
 
-	bool result = false;
-	if (!timed_out)
-		result = is_phone_json(buf, len);
-	free(buf);
-	return result;
+	if (timed_out) {
+		free(buf);
+		return NULL;
+	}
+	*out_len = len;
+	return buf;
+}
+
+/* --------------------------------------------------------------------------
+ * Rounded panel corners: the screen shape orchard installs for this board
+ * (/usr/lib/orchard/screens.json, from Apple's data, keyed by device-tree
+ * compatible), the same entry the bar reads (BarModel.js parseScreens), and
+ * the same panel match (physical mode, either way up), so the keyboard keeps
+ * its last row clear of them.
+ * -------------------------------------------------------------------------- */
+
+#define SCREENS_FILE "/usr/lib/orchard/screens.json"
+#define SCREENS_MAX (1 << 20) /* every board's outline of a platform fits many times over */
+#define COMPATIBLE_FILE "/sys/firmware/devicetree/base/compatible"
+
+enum jtype { J_NULL, J_BOOL, J_NUM, J_STR, J_ARR, J_OBJ };
+
+struct jval {
+	enum jtype type;
+	bool b;
+	double num;
+	char *str;
+	struct jval *kids; /* array items, or an object's values */
+	char **keys;       /* an object's names */
+	size_t count;
+};
+
+static void jval_free(struct jval *v)
+{
+	free(v->str);
+	for (size_t i = 0; i < v->count; i++) {
+		jval_free(&v->kids[i]);
+		if (v->keys)
+			free(v->keys[i]);
+	}
+	free(v->kids);
+	free(v->keys);
+	memset(v, 0, sizeof(*v));
+}
+
+static bool jval_parse(struct json_cursor *c, struct jval *v, int depth)
+{
+	memset(v, 0, sizeof(*v));
+	json_skip_ws(c);
+	if (depth > 16 || c->p >= c->end)
+		return false;
+	if (*c->p == '"') {
+		size_t cap = (size_t)(c->end - c->p) + 1;
+		v->str = malloc(cap);
+		if (!v->str)
+			return false;
+		v->type = J_STR;
+		if (!json_parse_string(c, v->str, cap))
+			return false;
+		char *fit = realloc(v->str, strlen(v->str) + 1); /* the buffer was sized for the rest of the input */
+		if (fit)
+			v->str = fit;
+		return true;
+	}
+	if (*c->p == '[' || *c->p == '{') {
+		bool object = *c->p == '{';
+		char close = object ? '}' : ']';
+		v->type = object ? J_OBJ : J_ARR;
+		c->p++;
+		json_skip_ws(c);
+		if (c->p < c->end && *c->p == close) {
+			c->p++;
+			return true;
+		}
+		for (;;) {
+			char *key = NULL;
+			if (object) {
+				json_skip_ws(c);
+				size_t cap = (size_t)(c->end - c->p) + 1;
+				key = malloc(cap);
+				if (!key || !json_parse_string(c, key, cap)) {
+					free(key);
+					return false;
+				}
+				char *fit = realloc(key, strlen(key) + 1);
+				if (fit)
+					key = fit;
+				json_skip_ws(c);
+				if (c->p >= c->end || *c->p != ':') {
+					free(key);
+					return false;
+				}
+				c->p++;
+			}
+			struct jval *kids = realloc(v->kids, (v->count + 1) * sizeof(*kids));
+			if (!kids) {
+				free(key);
+				return false;
+			}
+			v->kids = kids;
+			if (object) {
+				char **keys = realloc(v->keys, (v->count + 1) * sizeof(*keys));
+				if (!keys) {
+					free(key);
+					return false;
+				}
+				v->keys = keys;
+				v->keys[v->count] = key;
+			}
+			if (!jval_parse(c, &v->kids[v->count], depth + 1)) {
+				jval_free(&v->kids[v->count]); /* what it built before failing */
+				if (object)
+					free(v->keys[v->count]);
+				return false;
+			}
+			v->count++;
+			json_skip_ws(c);
+			if (c->p >= c->end)
+				return false;
+			if (*c->p == close) {
+				c->p++;
+				return true;
+			}
+			if (*c->p != ',')
+				return false;
+			c->p++;
+		}
+	}
+	if (json_parse_number(c, &v->num)) {
+		v->type = J_NUM;
+		return true;
+	}
+	if (json_parse_bool(c, &v->b)) {
+		v->type = J_BOOL;
+		return true;
+	}
+	if (c->end - c->p >= 4 && memcmp(c->p, "null", 4) == 0) {
+		c->p += 4;
+		return true;
+	}
+	return false;
+}
+
+static bool near(double a, double b)
+{
+	return (a > b ? a - b : b - a) <= 4.0;
+}
+
+static const struct jval *jval_get(const struct jval *v, const char *key)
+{
+	if (v->type != J_OBJ)
+		return NULL;
+	for (size_t i = 0; i < v->count; i++)
+		if (strcmp(v->keys[i], key) == 0)
+			return &v->kids[i];
+	return NULL;
+}
+
+static double jval_num(const struct jval *v, const char *key)
+{
+	const struct jval *n = jval_get(v, key);
+	return n && n->type == J_NUM ? n->num : 0.0;
+}
+
+/* This board's entry in orchard's screens.json: the first of the board's
+ * device-tree compatibles (`compat`, NUL separated, most specific first) that
+ * the file describes, or NULL. */
+static const struct jval *board_screen(const struct jval *table, const char *compat, size_t compat_len)
+{
+	const struct jval *schema = jval_get(table, "schema");
+	const struct jval *screens = jval_get(table, "screens");
+	if (!schema || schema->type != J_NUM || schema->num != 1.0 || !screens || screens->type != J_ARR)
+		return NULL;
+	for (size_t at = 0; at < compat_len; at += strlen(compat + at) + 1) {
+		if (!compat[at])
+			continue;
+		for (size_t i = 0; i < screens->count; i++) {
+			const struct jval *entry = jval_get(&screens->kids[i], "compatible");
+			if (entry && entry->type == J_STR && strcmp(entry->str, compat + at) == 0)
+				return &screens->kids[i];
+		}
+	}
+	return NULL;
+}
+
+/* The corner radius (physical pixels) and long side of the panel the keyboard
+ * opens on: the first enabled output, as phone() uses. 0 when the board has
+ * no rounded corners in orchard's screen data, or that output is not its
+ * panel. */
+static bool panel_corner(const char *randr, size_t randr_len, const char *screens,
+			 size_t screens_len, const char *compat, size_t compat_len,
+			 double *radius, double *long_side, double *short_side)
+{
+	*radius = *long_side = *short_side = 0.0;
+	struct jval outputs, table;
+	struct json_cursor rc = { randr, randr + randr_len };
+	struct json_cursor cc = { screens, screens + screens_len };
+	if (!jval_parse(&rc, &outputs, 0)) {
+		jval_free(&outputs);
+		return false;
+	}
+	if (!jval_parse(&cc, &table, 0)) {
+		jval_free(&outputs);
+		jval_free(&table);
+		return false;
+	}
+
+	const struct jval *screen = board_screen(&table, compat, compat_len);
+	double pw = screen ? jval_num(screen, "width") : 0.0;
+	double ph = screen ? jval_num(screen, "height") : 0.0;
+	double corner = screen ? jval_num(screen, "corner_radius") * jval_num(screen, "scale") : 0.0;
+	bool found = false;
+	for (size_t i = 0; outputs.type == J_ARR && pw > 0.0 && ph > 0.0 && corner > 0.0 &&
+			   i < outputs.count && !found; i++) {
+		const struct jval *out = &outputs.kids[i];
+		const struct jval *name = jval_get(out, "name");
+		const struct jval *enabled = jval_get(out, "enabled");
+		const struct jval *modes = jval_get(out, "modes");
+		if (!name || name->type != J_STR || !enabled || !enabled->b ||
+		    !modes || modes->type != J_ARR)
+			continue;
+		double w = 0.0, h = 0.0;
+		for (size_t m = 0; m < modes->count; m++) {
+			const struct jval *cur = jval_get(&modes->kids[m], "current");
+			if (cur && cur->type == J_BOOL && cur->b) {
+				w = jval_num(&modes->kids[m], "width");
+				h = jval_num(&modes->kids[m], "height");
+				break;
+			}
+		}
+		if (!(w > 0.0) || !(h > 0.0))
+			continue;
+		found = true; /* the first enabled output decides */
+		/* The board's panel, whatever its connector is called: its mode is
+		 * the screen's size either way up. Logical sizes are rounded: a
+		 * couple of pixels off still match. */
+		bool upright = near(w, pw) && near(h, ph);
+		bool sideways = near(w, ph) && near(h, pw);
+		if (upright || sideways) {
+			*radius = corner;
+			*long_side = w > h ? w : h;
+			*short_side = w > h ? h : w;
+		}
+	}
+	jval_free(&outputs);
+	jval_free(&table);
+	return true;
 }
 
 /* --------------------------------------------------------------------------
@@ -1210,7 +1461,7 @@ static void run_keyboard(void)
 	if (!load_colors(colors_path, &colors))
 		exit(1);
 
-	char *args[26];
+	char *args[36];
 	int argc = 0;
 	args[argc++] = g_binary;
 	args[argc++] = "--hidden";
@@ -1236,10 +1487,39 @@ static void run_keyboard(void)
 
 	/* Upright on a phone: ten keys across under a short row of terminal keys,
 	 * and 123 and #+= for the rest (desktop/keyboard/friendly-layout.py). */
-	if (phone()) {
+	size_t randr_len = 0;
+	char *randr = read_randr(&randr_len);
+	if (randr && is_phone_json(randr, randr_len)) {
 		args[argc++] = "-l";
 		args[argc++] = "phone,phonenum,phonesym";
 	}
+
+	/* A panel with rounded corners: the keyboard keeps its last row clear of
+	 * them (desktop/keyboard/orchard-corner.h). It works out the strip from
+	 * the output's scale as it changes, so it is told the physical sizes. */
+	char corner_radius[32], corner_panel[32], corner_short[32];
+	char compatible[1024];
+	char *screens = malloc(SCREENS_MAX);
+	size_t screens_len = 0, compatible_len = 0;
+	if (randr && screens && read_small_file_len(SCREENS_FILE, screens, SCREENS_MAX, &screens_len) &&
+	    read_small_file_len(COMPATIBLE_FILE, compatible, sizeof(compatible), &compatible_len)) {
+		double radius, long_side, short_side;
+		if (panel_corner(randr, randr_len, screens, screens_len, compatible,
+				 compatible_len, &radius, &long_side, &short_side) &&
+		    radius > 0.0) {
+			snprintf(corner_radius, sizeof(corner_radius), "%.0f", radius);
+			snprintf(corner_panel, sizeof(corner_panel), "%.0f", long_side);
+			args[argc++] = "--corner-radius";
+			args[argc++] = corner_radius;
+			snprintf(corner_short, sizeof(corner_short), "%.0f", short_side);
+			args[argc++] = "--corner-panel";
+			args[argc++] = corner_panel;
+			args[argc++] = "--corner-panel-short";
+			args[argc++] = corner_short;
+		}
+	}
+	free(screens);
+	free(randr);
 	args[argc] = NULL;
 
 	if (!write_small_file(g_state_file, "0\n")) {
@@ -1354,6 +1634,59 @@ static int run_test_phone(void)
 	return result ? 0 : 1;
 }
 
+/* --test-corner SCREENS [COMPATIBLE...]: wlr-randr --json on standard input;
+ * prints "radius long-side short-side" (physical pixels) or "none". */
+static int run_test_corner(int argc, char **argv)
+{
+	if (argc < 3)
+		return 2;
+	static char screens[SCREENS_MAX];
+	size_t screens_len = 0;
+	if (!read_small_file_len(argv[2], screens, sizeof(screens), &screens_len))
+		return 2;
+	char compatible[1024];
+	size_t compatible_len = 0;
+	for (int i = 3; i < argc; i++) {
+		size_t n = strlen(argv[i]) + 1;
+		if (compatible_len + n > sizeof(compatible))
+			return 2;
+		memcpy(compatible + compatible_len, argv[i], n);
+		compatible_len += n;
+	}
+	size_t cap = 16384, len = 0;
+	char *buf = malloc(cap);
+	if (!buf)
+		return 2;
+	for (;;) {
+		if (len + 4096 > cap) {
+			cap *= 2;
+			char *nb = realloc(buf, cap);
+			if (!nb) {
+				free(buf);
+				return 2;
+			}
+			buf = nb;
+		}
+		size_t n = fread(buf + len, 1, cap - len, stdin);
+		len += n;
+		if (n == 0)
+			break;
+	}
+	double radius, long_side, short_side;
+	bool ok = panel_corner(buf, len, screens, screens_len, compatible, compatible_len,
+			       &radius, &long_side, &short_side);
+	free(buf);
+	if (!ok)
+		return 1;
+	if (radius > 0.0)
+		printf("%.0f %.0f %.0f\n", radius, long_side, short_side);
+	else
+		printf("none\n");
+	return 0;
+}
+
+static int run_mode(const char *mode);
+
 int main(int argc, char **argv)
 {
 	if (argc > 0 && argv[0])
@@ -1365,6 +1698,26 @@ int main(int argc, char **argv)
 		return run_test_policy();
 	if (strcmp(mode, "--test-phone") == 0)
 		return run_test_phone();
+	if (strcmp(mode, "--test-corner") == 0)
+		return run_test_corner(argc, argv);
+
+	return run_mode(mode);
+}
+
+static int run_mode(const char *mode)
+{
+	/* The shell's KeyboardSession: show or hold the keyboard while the
+	 * caller keeps this process's input open, and hide or release it when
+	 * the input closes, even if the caller went away first. */
+	if (strcmp(mode, "hold-while-open") == 0 || strcmp(mode, "show-while-open") == 0) {
+		bool hold = mode[0] == 'h';
+		int status = run_mode(hold ? "hold" : "show");
+		char byte;
+		while (read(STDIN_FILENO, &byte, 1) < 0 && errno == EINTR)
+			;
+		int closing = run_mode(hold ? "release" : "hide");
+		return status ? status : closing;
+	}
 
 	if (strcmp(mode, "toggle") == 0)
 		mode = visible(NULL) ? "hide" : "show";
@@ -1400,7 +1753,7 @@ int main(int argc, char **argv)
 		run_keyboard();
 	} else {
 		fprintf(stderr,
-			"Usage: omarchy-keyboard [show|hide|toggle|quiet|hold|release|listen|restart|run]\n");
+			"Usage: omarchy-keyboard [show|hide|toggle|quiet|hold|release|hold-while-open|show-while-open|listen|restart|run]\n");
 		return 1;
 	}
 

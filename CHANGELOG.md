@@ -58,11 +58,29 @@ release is checked here and released on by hand.
 
 ### Desktop
 
-- On the 32-bit iPads and iPhones with the SGX543 GPU (A5, A5X, A6), the
-  desktop composites on the GPU once the board's GPU firmware is installed
-  and the GPU check at login passes; otherwise it keeps drawing on the CPU.
-  The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
-  driver (brkosebay).
+- The shell starts faster and holds less memory on every board: the
+  launcher, control center, notification center, menus and pickers are built
+  the first time they open, wallpapers are decoded at the screen's size, and
+  background checks wait until the desktop is up (brkosebay).
+
+- The launcher opens faster: its app list and icons stay ready between
+  opens, SVG icons are rendered once at the sizes the screen uses, and the
+  menu's checks and the frosted background follow changes instead of being
+  redone at every open. Home and the bottom swipe no longer start a process
+  to see whether a center is open (brkosebay).
+
+- Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
+  has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
+  It can be turned off in about:config (brkosebay).
+
+- Menu entries that need gum or yay work as in upstream Omarchy, on every
+  board, 32-bit ones included: gum and yay are installed everywhere. Install >
+  AUR and the entries that build from the AUR (Install > Browser > Brave and
+  others) install, Install > Style > Icons and Remove > Icons ask in the
+  terminal as upstream's do, and Update > Omarchy shows upstream's prompt and
+  its Done/Failed screen, then also updates packages installed from the AUR.
+  Thanks to jannyg, whose reports and pull requests (#277, #290) showed which
+  entries were missing them.
 
 - iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
   screen: much dimmer in the dark, full brightness only in direct sunlight,
@@ -136,6 +154,24 @@ release is checked here and released on by hand.
 - The on-screen keyboard can be put away again after an update installed
   while the desktop was running, and it no longer opens a second copy of
   itself (nyg).
+
+- Notched iPhones (X, XS, XS Max, XR, 11, 11 Pro, 11 Pro Max): the clock and
+  status icons sit beside the notch instead of under it, on the bar and on
+  the lock screen; widgets that don't fit move to further bar pages, and the
+  clock and battery take compact forms. On every phone and iPad with rounded
+  screen corners the bar's ends stay clear of the corners. The shape is
+  Apple's own, from orchard's screen data for the board (17xande).
+
+- On-screen keyboard on phones and iPads with rounded screen corners: the
+  bottom row stays inside the corners, with a thin strip below it, so its
+  outer keys are no longer cut off. The corner size is Apple's own, from
+  orchard's screen data for the board (17xande).
+
+- On the 32-bit iPads and iPhones with the SGX543 GPU (A5, A5X, A6), the
+  desktop composites on the GPU once the board's GPU firmware is installed
+  and the GPU check at login passes; otherwise it keeps drawing on the CPU.
+  The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
+  driver (brkosebay).
 
 ## [0.4.10] - 2026-12-05
 

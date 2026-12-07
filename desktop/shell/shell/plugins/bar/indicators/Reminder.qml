@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Commons
 import Quickshell
 import Quickshell.Io
 import qs.Ui
@@ -29,7 +30,7 @@ BarIndicator {
     tooltip = String(data.tooltip || "")
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
 
   Connections {
     target: root.indicatorHost

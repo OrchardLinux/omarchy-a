@@ -80,6 +80,8 @@ class PackageStagingTests(unittest.TestCase):
                         'omarchy-migrate', 'omarchy-launch-floating-terminal-with-presentation'):
             self.assertEqual(os.readlink(target / 'usr/bin' / command), '/usr/share/omarchy/bin/' + command)
             self.assertTrue(mode(omarchy / 'bin' / command) & 0o111, command)
+        # Upstream's terminal launcher prints the logo above the command (omarchy-show-logo): Omarchy A's mark.
+        self.assertEqual((omarchy / 'logo.txt').read_bytes(), (HERE / 'shell/fastfetch/about-compact.txt').read_bytes())
         # No login screen of its own: the session's lock is the PIN screen.
         self.assertFalse((target / 'usr/share/omarchy-greeter').exists())
         # Upstream's Jade Horse is the default theme.
