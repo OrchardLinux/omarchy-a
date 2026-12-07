@@ -190,7 +190,7 @@ async def wire_case(server, scenario, root):
     runtime = root / scenario
     runtime.mkdir(mode=0o700)
     env = {**os.environ, 'DBUS_SYSTEM_BUS_ADDRESS': server.address, 'XDG_RUNTIME_DIR': str(runtime)}
-    process = await asyncio.create_subprocess_exec('/usr/bin/python3', '/usr/libexec/omarchy-bluetooth-pair', ADDRESS,
+    process = await asyncio.create_subprocess_exec('/usr/libexec/omarchy-bluetooth-pair', ADDRESS,
                   env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     events = []
     async for line in process.stdout:

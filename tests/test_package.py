@@ -72,7 +72,8 @@ class Contents(unittest.TestCase):
         root = tree()
         self.assertEqual(os.readlink(root / 'usr/bin/omarchy-update'), '/usr/share/omarchy/bin/omarchy-update')
         self.assertEqual(mode(root / 'usr/libexec/omarchy-wtype'), 0o755)
-        self.assertTrue((root / 'usr/lib/omarchy-bluetooth/dbus_next/__init__.py').is_file())
+        self.assertEqual(mode(root / 'usr/libexec/omarchy-bluetooth-pair'), 0o755)
+        self.assertFalse((root / 'usr/lib/omarchy-bluetooth').exists())
         self.assertEqual(mode(root / 'etc/sudoers.d/90-tablet'), 0o440)
         self.assertEqual(mode(root / 'usr/libexec/omarchy-powerd'), 0o755)
         self.assertEqual(mode(root / 'usr/share/libalpm/scripts/omarchy-a-etc-overrides'), 0o755)
@@ -289,7 +290,7 @@ class Install(unittest.TestCase):
     def test_an_update_restarts_the_running_power_daemon_only_on_a_running_system(self):
         # A logout restarts the session, not its system services: an old
         # omarchy-powerd's lock requests fail against the new shell (#101).
-        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service']
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-nand-rootcheck.service']
         oomd = restart + ['enable --now systemd-oomd.service']
         for argv in (('post-install', '1-1'), ('post-upgrade', '0.4.11-1', '0.4.10-1')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
@@ -306,7 +307,7 @@ class Install(unittest.TestCase):
 
     def test_oomd_is_enabled_once_not_on_every_upgrade(self):
         # An owner who turned systemd-oomd off keeps it off across later upgrades.
-        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service']
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-nand-rootcheck.service']
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
@@ -376,6 +377,18 @@ class Audit(unittest.TestCase):
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
         self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-wtype',
+                                              'usr/libexec/omarchy-powerd',
+                                              'usr/libexec/omarchy-bluetooth-pair',
+                                              'usr/libexec/omarchy-mute-switch',
+                                              'usr/libexec/omarchy-powerctl',
+                                              'usr/share/omarchy/bin/omarchy-keyboard',
+                                              'usr/libexec/arch-ipad-rotate-output',
+                                              'usr/libexec/arch-ipad-auto-brightness',
+                                              'usr/libexec/omarchy-desktop-ready',
+                                              'usr/share/omarchy/bin/omarchy-rotation-lock',
+                                              'usr/share/omarchy/bin/omarchy-launcher-recent-files',
+                                              'usr/libexec/omarchy-render-labwc-theme',
+                                              'usr/libexec/omarchy-render-labwc-buttons',
                                               'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'})
         from release.architecture import check_elf
         check_elf(elf('aarch64'), 'aarch64')
