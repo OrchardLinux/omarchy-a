@@ -54,6 +54,13 @@ class CornerInsets(unittest.TestCase):
         self.assertEqual('\n'.join(added[1:]) + '\n', header)  # the first '+' is the file header
         self.assertIn('--corner-radius', patch)
         self.assertIn('--corner-panel-short', patch)
+        self.assertIn('--notch-depth', patch)
+        self.assertIn('wl_output_add_listener', patch)  # the transform is followed live: no restart on rotation
+        self.assertIn('orchard_notch_edge(output_transform)', patch)
+        self.assertIn('notch_on_output', patch)           # only on the output the surface entered
+        self.assertIn('wl_output_release(notch_output)', patch)  # a removed output is released...
+        self.assertIn('notch_output_name = name;', patch)        # ...and a re-added one bound again
+        self.assertIn('|| notch_relayout_pending) {', patch)     # the next configure acts on a pending rebuild
         self.assertIn('height += orchard_bottom_inset;', patch)
 
 
@@ -73,26 +80,36 @@ class PanelMatch(unittest.TestCase):
         return result.stdout.strip()
 
     def test_a_rounded_phone_panel_reports_its_physical_corner_and_long_side(self):
-        self.assertEqual(self.corner([output('Unknown-1', 1242, 2688, 3.0)]), '117 2688 1242')
+        self.assertEqual(self.corner([output('Unknown-1', 1242, 2688, 3.0)]), '117 2688 1242 90')
         self.assertEqual(self.corner([output('Unknown-1', 828, 1792, 2.0)], fake_screens.BOARDS['apple,n841']),
-                         '83 1792 828')
+                         '83 1792 828 66')
         self.assertEqual(self.corner([output('Unknown-1', 1125, 2436, 3.0)], fake_screens.BOARDS['apple,d321']),
-                         '117 2436 1125')
+                         '117 2436 1125 90')
+
+    def test_the_notch_depth_follows_the_panel_whatever_the_transform(self):
+        # The controller reports the panel's data, the same at every transform; where the
+        # notch went is decided in wvkbd from the output's transform (test-corner.c).
+        for transform in ('normal', '90', '180', '270', 'flipped', 'flipped-90', 'flipped-180', 'flipped-270'):
+            with self.subTest(transform=transform):
+                self.assertEqual(self.corner([output('Unknown-1', 1242, 2688, 3.0, transform=transform)]),
+                                 '117 2688 1242 90')
+        self.assertEqual(self.corner([output('Unknown-1', 1668, 2388, 2.0)], fake_screens.BOARDS['apple,j317']),
+                         '36 2388 1668 0')  # iPad: no notch
 
     def test_the_corners_stay_at_the_bottom_when_rotated(self):
         # Labwc reports the panel's own mode whichever way up it is turned.
         for transform in ('90', '180', '270'):
             with self.subTest(transform=transform):
                 self.assertEqual(self.corner([output('Unknown-1', 1242, 2688, 3.0, transform=transform)]),
-                                 '117 2688 1242')
-        self.assertEqual(self.corner([output('Unknown-1', 2688, 1242, 3.0)]), '117 2688 1242')
+                                 '117 2688 1242 90')
+        self.assertEqual(self.corner([output('Unknown-1', 2688, 1242, 3.0)]), '117 2688 1242 90')
 
     def test_a_mode_a_few_pixels_off_still_matches(self):
-        self.assertEqual(self.corner([output('Unknown-1', 1244, 2686)]), '117 2686 1244')
+        self.assertEqual(self.corner([output('Unknown-1', 1244, 2686)]), '117 2686 1244 90')
         self.assertEqual(self.corner([output('Unknown-1', 1250, 2688)]), 'none')
 
     def test_the_panel_is_known_by_its_mode_whatever_its_connector(self):
-        self.assertEqual(self.corner([output('DSI-1', 1242, 2688)]), '117 2688 1242')
+        self.assertEqual(self.corner([output('DSI-1', 1242, 2688)]), '117 2688 1242 90')
 
     def test_no_corner_without_the_boards_panel(self):
         self.assertEqual(self.corner([output('Unknown-1', 1920, 1080)]), 'none')      # not the board's panel
@@ -103,21 +120,21 @@ class PanelMatch(unittest.TestCase):
     def test_the_first_enabled_output_decides(self):
         phone = output('Unknown-1', 1242, 2688)
         monitor = output('HDMI-A-1', 3840, 2160)
-        self.assertEqual(self.corner([output('eDP-1', 1, 1, enabled=False), phone, monitor]), '117 2688 1242')
+        self.assertEqual(self.corner([output('eDP-1', 1, 1, enabled=False), phone, monitor]), '117 2688 1242 90')
         self.assertEqual(self.corner([monitor, phone]), 'none')
 
     def test_the_board_picks_its_entry_most_specific_first(self):
         ipad = [output('Unknown-1', 2048, 2732, 2.0)]
         # The rounded 12.9-inch iPad Pro has an entry; the square ones of the same mode have none.
-        self.assertEqual(self.corner(ipad, ['apple,j320', 'apple,t8027']), '36 2732 2048')
+        self.assertEqual(self.corner(ipad, ['apple,j320', 'apple,t8027']), '36 2732 2048 0')
         self.assertEqual(self.corner(ipad, ['apple,j120', 'apple,t8011']), 'none')
-        self.assertEqual(self.corner(ipad, ['apple,j320', 'apple,d331p']), '36 2732 2048')
+        self.assertEqual(self.corner(ipad, ['apple,j320', 'apple,d331p']), '36 2732 2048 0')
         self.assertEqual(self.corner(ipad, []), 'none')
 
-    def test_a_board_without_a_corner_radius_has_none(self):
+    def test_a_board_without_a_corner_radius_has_only_its_notch(self):
         # Apple's device tree gives the iPhone X no radius.
         self.assertEqual(self.corner([output('Unknown-1', 1125, 2436, 3.0)], fake_screens.BOARDS['apple,d22']),
-                         'none')
+                         '0 2436 1125 90')
 
     def test_other_schemas_and_broken_files_give_no_corner(self):
         for text in ('', 'not JSON', json.dumps({'schema': 2, 'screens': [fake_screens.XS_MAX]}),
@@ -134,7 +151,7 @@ class PanelMatch(unittest.TestCase):
         # The real file carries each board's outline: some tens of KiB per platform.
         entries = [{**entry, 'outline': 'M0 0 ' + 'L1 1 ' * 4000} for entry in fake_screens.ENTRIES]
         fake_screens.write(self.screens, entries)
-        self.assertEqual(self.corner([output('Unknown-1', 1242, 2688, 3.0)]), '117 2688 1242')
+        self.assertEqual(self.corner([output('Unknown-1', 1242, 2688, 3.0)]), '117 2688 1242 90')
 
     def test_malformed_input_is_no_corner_not_a_crash(self):
         for text in ('', '[', '{"x":', '[{"name":"Unknown-1","modes":[{]}]'):
