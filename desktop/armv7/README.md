@@ -41,7 +41,11 @@ records its image ID and installed package versions. Component cache keys
 include the target architecture and the selected compiler image ID.
 
 `tools/build.py` uses `localhost/omarchy-a-arch-builder:armv7h`, what this
-recipe makes, unless `--builder-image` names another.
+recipe makes, as its pinned compiler base. Before a release component runs,
+it refreshes `localhost/omarchy-a-desktop-builder:armv7h` from that base with
+the checkout's current `desktop/install-toolchain`. A package-time tool added
+to the checkout therefore reaches an existing host compiler without a manual
+rebuild. `--builder-image` still names a separately provisioned compiler.
 
 Each release contains one userspace ISA. Selecting `apple-armv7` chooses
 `armv7h`; mixing it with AArch64 platforms is rejected before components
