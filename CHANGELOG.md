@@ -167,6 +167,9 @@ release is checked here and released on by hand.
   outer keys are no longer cut off. The corner size is Apple's own, from
   orchard's screen data for the board (17xande).
 
+- Notched iPhones turned sideways: maximized windows stop at the notch
+  instead of running under it, on whichever side the notch is (17xande).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
