@@ -58,6 +58,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The menu's floating terminal windows (Install > Web App, Update > Firmware
+  and the like) are named Terminal, with foot's icon, in the overview and the
+  dock instead of `org.omarchy.terminal` (jannyg).
+
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
   the first time they open, wallpapers are decoded at the screen's size, and
