@@ -4,9 +4,10 @@
 # patches, Omafox, Omactivity (the touch task manager), Files, upstream
 # Omarchy's file manager (Folio) with the touch mode OrchardLinux/folio adds,
 # Omaweb (a very light browser for the boards Firefox is too heavy for; Firefox
-# stays the default browser), and yay, the AUR helper upstream Omarchy installs (the omarchy-a package
-# depends on it; upstream publishes it for 64-bit only, [orchard] for every
-# board).
+# stays the default browser), Camera (omacam, the camera app from
+# OrchardLinux/camera), and yay, the AUR helper upstream Omarchy installs (the
+# omarchy-a package depends on it; upstream publishes it for 64-bit only,
+# [orchard] for every board).
 # With a packages checkout (orchard build --packages), tools/build.py builds those
 # of them whose recipe there is not the published one.
 #
@@ -17,6 +18,7 @@ omafox
 omactivity
 folio-touch
 omaweb
+omacam
 yay
 # Mesa from OrchardLinux's fork in the place of Arch's, with the login's GPU probe: on 64-bit
 # boards OpenGL through Zink or in software and the PowerVR GPU's Vulkan driver, on 32-bit boards

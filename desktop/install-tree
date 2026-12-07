@@ -104,7 +104,8 @@ cp -RP "$upstream/icons" "$omarchy/icons"
 put "$upstream/default/hypr/toggles/bar-glassy.lua" "$omarchy/default/hypr/toggles/bar-glassy.lua"
 # Drawings for the tablet's own apps, in upstream's sets: Firefox, the
 # default browser, is upstream's own drawing from its quattro branch
-# (a5874a35ffd4), which our pinned version does not have yet.
+# (a5874a35ffd4), which our pinned version does not have yet; Camera
+# (org.orchardlinux.camera, the omacam package) is ours.
 cp -R "$here/icons/." "$omarchy/icons/"
 # Firefox stays the browser web links open in; Omaweb is there beside it.
 put "$config/mimeapps.list" "$root/etc/xdg/mimeapps.list"
