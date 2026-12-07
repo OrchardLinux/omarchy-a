@@ -243,10 +243,14 @@ Item {
     return "ok"
   }
 
+  // What Power held offers (PowerMenu.qml).
+  PowerMenu { id: powerSheet }
+
   ShellIpc {
     target: "omarchy.home"
     function goHome(): string { return root.goHome() }
     function active(): string { return root.active ? "true" : "false" }
+    function powerMenu(): string { powerSheet.toggle(); return "ok" }
   }
 
   // An app that already has a window is brought back to it, not started
