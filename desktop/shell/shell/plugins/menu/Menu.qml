@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
+import Qt.labs.folderlistmodel
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -90,7 +91,7 @@ Item {
   property string activeMenu: "root"
   property string filterText: ""
   // Resets of filterText reach the search line; its edits come back through setFilter.
-  onFilterTextChanged: if (filterInput.text !== filterText) filterInput.text = filterText
+  onFilterTextChanged: if (filterInput && filterInput.text !== filterText) filterInput.text = filterText
   property int selectedIndex: 0
   property bool cursorActive: false
   // Rows with a `alt:` stand-in show and run it while this holds.
@@ -137,9 +138,9 @@ Item {
   property int dividerHeight: Style.space(17)
   property bool searchDivider: false
   property int layoutSerial: 0
-  property int cardWidth: Math.min(root.dmenuActive ? Style.space(root.dmenuWidth) : ((root.activeMenu === "trigger.capture.screenrecord" || root.activeMenu === "appearance.font" || root.activeMenu === "update.kernel") ? Style.space(520) : Style.space(300)), panel.width - Style.gapsOut * 2)
+  property int cardWidth: !panel ? 0 : Math.min(root.dmenuActive ? Style.space(root.dmenuWidth) : ((root.activeMenu === "trigger.capture.screenrecord" || root.activeMenu === "appearance.font" || root.activeMenu === "update.kernel") ? Style.space(520) : Style.space(300)), panel.width - Style.gapsOut * 2)
   property int visibleRowsHeight: root.dmenuActive ? dmenuRowListHeight(layoutSerial, displayModel.count, filterText) : rowListHeight(layoutSerial, displayModel.count, filterText, searchDivider)
-  property int cardHeight: root.dmenuActive
+  property int cardHeight: !panel ? 0 : root.dmenuActive
     ? Math.min(contentMargin * 2 + headerHeight + (mode === "input" ? 0 : contentSpacing + visibleRowsHeight), panel.usableHeight - Style.gapsOut * 2)
     : Math.min(contentMargin * 2 + headerHeight + contentSpacing + visibleRowsHeight, panel.usableHeight - Style.gapsOut * 2)
 
@@ -184,6 +185,7 @@ Item {
   // Uses panel.cardTop rather than effectiveCardTop: the centered top is
   // derived from the card height, which this value feeds.
   function availableRowsHeight() {
+    if (!panel) return 0
     var top = panel.cardTop >= 0 ? panel.cardTop : Style.gapsOut
     var available = panel.usableHeight - top - Style.gapsOut - root.contentMargin * 2 - root.headerHeight - root.contentSpacing
     // The starting menu sets the ceiling along with the offset: drilling into
@@ -307,7 +309,7 @@ Item {
     root.items = mergedMenu.items
     root.itemOrder = mergedMenu.itemOrder
     root.rowsLoaded = true
-    if (!skipGuards && root.defaultMenuSettled && root.userMenuSettled) root.evaluateGuards()
+    if (!skipGuards && root.defaultMenuSettled && root.userMenuSettled) root.scheduleGuards()
     if (root.opened) {
       root.rebuildDisplay()
       if (!root.dmenuActive) {
@@ -791,7 +793,7 @@ Item {
   // the neighbor entirely and losing the fold affordance. Keep the next
   // hidden row peeking past the cursor in the direction of travel.
   function revealCursor() {
-    if (displayModel.count === 0) return
+    if (!resultList || displayModel.count === 0) return
     resultList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
 
     var item = resultList.itemAtIndex(root.selectedIndex)
@@ -1166,6 +1168,7 @@ Item {
 
   Connections {
     target: root.appLibrary
+    function onPackagesChanged() { guardInputsChanged.restart() }
     function onAppsChanged() {
       if (root.providersLoaded["apps"]) root.mergeAppRows()
     }
@@ -1184,7 +1187,7 @@ Item {
     printErrors: false
     onLoaded: { root.defaultMenuItems = MenuModel.keepMenuRows(root.defaultMenuItems, text(), true); root.defaultMenuSettled = true; root.rebuildItemsFromSources() }
     // A user file that loaded first held its evaluation for this one.
-    onLoadFailed: { root.defaultMenuSettled = true; if (root.userMenuSettled) root.evaluateGuards() }
+    onLoadFailed: { root.defaultMenuSettled = true; if (root.userMenuSettled) root.scheduleGuards() }
     onFileChanged: reload()
   }
 
@@ -1232,7 +1235,45 @@ Item {
   property var disabledResults: ({})   // id → true|false (dim, skip cursor)
   property bool guardsPending: false
 
+  // The launcher shares these answers. Refresh when their inputs change,
+  // including changes made outside Settings, without tying work to a window.
+  Timer {
+    id: guardInputsChanged
+    interval: 600
+    onTriggered: if (root.defaultMenuSettled && root.userMenuSettled) root.scheduleGuards()
+  }
+  FolderListModel {
+    id: toggles
+    folder: Util.fileUrl(Quickshell.env("HOME") + "/.local/state/omarchy/toggles")
+    showDirs: false
+  }
+  Connections {
+    target: toggles
+    function onDataChanged() { guardInputsChanged.restart() }
+    function onRowCountChanged() { guardInputsChanged.restart() }
+  }
+  Connections {
+    target: root.shell ? root.shell.bar : null
+    ignoreUnknownSignals: true
+    function onBarConfigChanged() { guardInputsChanged.restart() }
+    function onScreenRecordingChanged() { guardInputsChanged.restart() }
+  }
+  FileView {
+    path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/mimeapps.list"
+    preload: false
+    watchChanges: true
+    onFileChanged: guardInputsChanged.restart()
+  }
+
+  property bool guardsDeferred: false
+  function scheduleGuards() {
+    if (Startup.ready || opened) evaluateGuards()
+    else guardsDeferred = true
+  }
+  AfterStartup { onTriggered: if (root.guardsDeferred) root.evaluateGuards() }
+
   function evaluateGuards() {
+    guardsDeferred = false
     // Process ignores a command change while it is running, and `collected`
     // belongs to the run in flight, so a second evaluation cannot overwrite
     // the first: it would throw away the lines already read and never start.
@@ -1301,9 +1342,19 @@ Item {
       if (root.guardsPending) Qt.callLater(function() { root.evaluateGuards() })
     }
   }
-  OverlayWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var filterInput: panel ? panel.filterInput : null
+  readonly property var resultList: panel ? panel.resultList : null
+  readonly property var card: panel ? panel.card : null
+  readonly property var deleteConfirm: panel ? panel.deleteConfirm : null
+  OnDemandLoader { id: windowLoader; requested: root.opened; sourceComponent: windowComponent }
+  property Component windowComponent: OverlayWindow {
     id: panel
-    shown: root.opened && root.rowsLoaded
+    property alias filterInput: filterInput
+    property alias resultList: resultList
+    property alias card: card
+    property alias deleteConfirm: deleteConfirm
+    shown: !!windowLoader.item && root.opened && root.rowsLoaded
     WlrLayershell.namespace: "omarchy-menu"
 
     // The card opens centered exactly as always. The first search keystroke

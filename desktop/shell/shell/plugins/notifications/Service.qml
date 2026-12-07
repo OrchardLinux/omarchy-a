@@ -260,10 +260,12 @@ Item {
   property int refsRevision: 0
   property int keySeed: 0
 
+  property bool bannerRequested: false
   ListModel {
     id: toasts
     onCountChanged: {
-      if (count === 0) service.deckDisplayName = ""
+      if (count > 0) service.bannerRequested = true
+      else service.deckDisplayName = ""
       if (service.keyboardMode) Qt.callLater(function() { service.keepSelection(0) })
     }
   }
@@ -1618,7 +1620,8 @@ Item {
     onExited: function(code) { service.storeReady = code === 0 }
   }
 
-  Component.onCompleted: { storePrepare.running = true; stackModeProc.running = true }
+  Component.onCompleted: storePrepare.running = true // quiet.json supplies the lock's Focus icon.
+  AfterStartup { onTriggered: stackModeProc.running = true }
   // A reload or a clean exit inside the save delay still writes.
   Component.onDestruction: flushStore()
 
@@ -1798,7 +1801,7 @@ Item {
   // the compositor a blended pass on every frame of the windows under it.
   Variants {
     id: surfaceVariants
-    model: Quickshell.screens
+    model: service.bannerRequested ? Quickshell.screens : []
 
     PanelWindow {
       id: surface

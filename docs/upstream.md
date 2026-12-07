@@ -34,16 +34,16 @@ Every change carries a comment at the place it differs (`// Orchard:`,
 over wlr-foreign-toplevel), `omarchy-system` (logout ends labwc),
 `omarchy-system-lock` and `-wake` (omarchy-powerd owns the screen),
 `omarchy-battery-status` (measured iPad battery data), the update chain
-(`omarchy-update`, `-confirm`, `-restart`, `-system-pkgs`, `omarchy-migrate`:
-one pacman upgrade of the omarchy-a package, no snapshots, AUR, mise or boot
-verification), `omarchy-launch-floating-terminal-with-presentation` (foot, no
-gum), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
+(`omarchy-update`, `-restart`, `-system-pkgs`, `omarchy-migrate`:
+one pacman upgrade of the omarchy-a package, then upstream's AUR update; no
+snapshots, mise or boot verification), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-toggle-enabled`, `omarchy-menu-images`, `omarchy-bluetooth-device`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
 apps need Chromium).
 
 **Upstream's with one change:** `omarchy-update-firmware` ends well when
-fwupd has nothing to update (its exit status 2).
+fwupd has nothing to update (its exit status 2); `omarchy-update-confirm`
+links Omarchy A's changelog as what's new.
 
 **Taken unchanged** for the launcher's Uninstall: `omarchy-remove-launcher-entry`.
 
@@ -57,8 +57,11 @@ and refresh rows (no labwc command; an iPad's panel has one mode). Upstream's te
 slider ships unchanged. The Power panel is upstream's reading the iPad's
 battery as it is: charging from the battery's own state, the charger from
 sysfs, no rotating phrases, scrolling on short screens. Smaller
-changes: the bar (narrow-bar pages, a hidden bar unmaps because labwc never
-brings back a parked layer surface, no drag-reorder by finger, and its surface
+changes: the bar (narrow-bar pages, notch and rounded-corner insets from
+orchard's screen data for the board, `/usr/lib/orchard/screens.json`, at the
+physical mode reported by wlr-randr on labwc, ear paging beside a wide notch with
+compact forms of the clock and battery, a hidden bar unmaps because labwc
+never brings back a parked layer surface, no drag-reorder by finger, and its surface
 is only the strip: upstream spans the screen so Hyprland cannot pull a dragged
 pointer off the bar, which costs a full-screen layer on every frame), indicators
 (no hover reveal on touch), the lock (clock above or beside six PIN slots and the
@@ -99,7 +102,7 @@ as upstream does. Omarchy A needs neither `/etc/omarchy.conf` nor mise, so
 its profile does not load upstream's `env-bootstrap`.
 
 **Our own files** (no upstream counterpart): the control center
-(`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`), the launcher
+(`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`, fitted to the notch's ear on the lock screen's row), the launcher
 (`shell/launcher/`, `configuration/launcher-recent-files.c`,
 `bin/omarchy-launcher-backdrop`), the labwc config, theme renderer
 and window buttons (`labwc-*`, `configuration/render-labwc-*.c`), the on-screen keyboard

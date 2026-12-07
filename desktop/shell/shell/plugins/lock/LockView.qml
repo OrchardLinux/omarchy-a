@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "../status" as Status
+import "../bar/BarModel.js" as BarModel
 
 Item {
   id: root
@@ -24,6 +25,9 @@ Item {
   property bool stayAwake: false
   property bool focusMode: false
   property bool syncingPasswordText: false
+  // The screen this view is drawn on, so the status row can keep clear of
+  // its rounded corners and camera notch (the bar's, from the same panel data).
+  property var panelScreen: null
 
   readonly property bool touchPin: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
   readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
@@ -188,7 +192,8 @@ Item {
       // lock, so the first frame has the wallpaper.
       cached: true
       constrainDecode: true
-      decodeSize: Qt.size(width, height)
+      asynchronous: false
+      decodeSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
     }
 
     // One even scrim over the whole wallpaper: the theme's lock.scrim (its
@@ -203,13 +208,27 @@ Item {
       color: darkTheme ? Qt.rgba(scrim.r * 0.42, scrim.g * 0.42, scrim.b * 0.42, scrim.a) : scrim
     }
 
+    // The status band is 24 points; the row is centred in it.
+    readonly property real statusBand: Style.space(24)
+    readonly property var panelMode: PanelGeometry.modeFor(root.panelScreen)
+    readonly property real cornerInset: root.panelScreen ? BarModel.cornerInset(PanelGeometry.displayCutouts,
+      root.panelScreen.name, root.panelScreen.width, root.panelScreen.height, root.panelScreen.devicePixelRatio,
+      panelMode, statusBand, statusCluster.height, false) : 0
+    readonly property real statusInset: Math.max(Style.space(root.phone ? 12 : 16), Math.ceil(cornerInset) + Style.space(2))
+    // Beside a camera notch the row stays in the right ear.
+    readonly property var notchEars: root.panelScreen ? BarModel.notchEars(PanelGeometry.displayCutouts, "top",
+      root.panelScreen.name, root.panelScreen.width, root.panelScreen.height, root.panelScreen.devicePixelRatio,
+      panelMode, statusInset) : null
+
     // The status bar's right-hand cluster only: no logo (the launcher is not
     // reachable while locked) and no clock (the big one shows the time).
     Status.StatusCluster {
+      id: statusCluster
       // Centred in the status bar's 24-point band.
       y: Math.round((Style.space(24) - height) / 2)
       anchors.right: parent.right
-      anchors.rightMargin: Style.space(root.phone ? 12 : 16)
+      anchors.rightMargin: parent.statusInset
+      maxWidth: parent.notchEars ? parent.notchEars.right.width : 0
       stayAwake: root.stayAwake
       focusMode: root.focusMode
       color: Commons.Color.lock.text

@@ -243,5 +243,23 @@ class Session(unittest.TestCase):
         self.assertNotIn('OMARCHY_HW_VIDEO', config)
 
 
+    def test_firefox_offers_webgpu_on_a_gpu_desktop_with_a_vulkan_driver_only(self):
+        # Firefox keeps WebGPU off on drivers it does not know. firefox.cfg turns it on where the
+        # session draws on the GPU (WLR_RENDERER=gles2) and the image has the GPU's Vulkan manifest,
+        # the same manifests the session checks for; the SGX desktop (OpenGL ES only) has none.
+        config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
+        session = (PROJECT / 'desktop/configuration/login-session').read_text()
+        self.assertEqual(self.run_session(self.GPU)['WLR_RENDERER'], 'gles2')
+        self.assertNotEqual(self.run_session({}).get('WLR_RENDERER'), 'gles2')
+        block = config[config.index('hasVulkanDriver ='):config.index('Cu.reportError', config.index('hasVulkanDriver ='))]
+        self.assertIn('getenv("WLR_RENDERER") == "gles2" && hasVulkanDriver', block)
+        self.assertIn('"/usr/share/vulkan/icd.d/" + name', block)
+        for icd in ('powervr_mesa_icd.json', 'asahi_icd.json'):
+            self.assertIn(f'"{icd}"', block)
+            self.assertIn(f'/usr/share/vulkan/icd.d/{icd}', session)
+        for pref in ('defaultPref("dom.webgpu.enabled", true);', 'defaultPref("gfx.webgpu.ignore-blocklist", true);'):
+            self.assertIn(pref, block)
+        self.assertNotIn('webgpu', session.lower())
+
 if __name__ == '__main__':
     unittest.main()
