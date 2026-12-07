@@ -58,6 +58,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
+  has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
+  It can be turned off in about:config (brkosebay).
+
 - iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
   screen: much dimmer in the dark, full brightness only in direct sunlight,
   once its backlight driver is in. A panel can now bring its own curve this
