@@ -1,5 +1,7 @@
 """systemd-oomd closes an app when memory runs out, never the login session."""
 from pathlib import Path
+import re
+import subprocess
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -45,6 +47,24 @@ class Oomd(unittest.TestCase):
         script = INSTALL.read_text()
         self.assertIn('systemctl enable --now systemd-oomd.service', script)
         self.assertIn('/proc/pressure/memory', script)
+
+    def test_only_an_upgrade_from_before_it_enables_oomd(self):
+        # An owner who turned it off keeps it off: the 0.4.10.rN nightlies
+        # enabled it already, so an upgrade from one does not again.
+        script = INSTALL.read_text()
+        function = re.search(r'(?ms)^oomd_never_enabled\(\) \{.*?^\}', script).group(0)
+        self.assertIn('if oomd_never_enabled "$old"; then\n    enable_oomd', script)
+        # pacman's vercmp, for the versions here: numeric fields compared.
+        vercmp = ('vercmp() { python3 -c \'import sys\n'
+                  'k = lambda v: [int(x) for x in v.split(".")[:3]]\n'
+                  'a, b = k(sys.argv[1]), k(sys.argv[2])\n'
+                  'print((a > b) - (a < b))\' "$1" "$2"; }')
+        for old, due in (('0.4.9', True), ('0.4.10', True), ('0.4.10.r3.g2aa53fb', False),
+                         ('0.4.10.r258.g7b86ed4', False), ('0.4.11', False), ('0.4.11.r2.gabc', False),
+                         ('', False)):
+            with self.subTest(old=old):
+                result = subprocess.run(['bash', '-c', f'{vercmp}\n{function}\noomd_never_enabled "$1"', '-', old])
+                self.assertEqual(result.returncode == 0, due)
 
 
 if __name__ == '__main__':
