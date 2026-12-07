@@ -7,7 +7,7 @@
   "kinds": [
     "panel"
   ],
-  "keepLoaded": true,
+  "keepLoaded": false,
   "entryPoints": {
     "panel": "Flash.qml"
   }
