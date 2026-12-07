@@ -84,7 +84,7 @@ class PackageStagingTests(unittest.TestCase):
         self.assertEqual((omarchy / 'logo.txt').read_bytes(), (HERE / 'shell/fastfetch/about-compact.txt').read_bytes())
         # No login screen of its own: the session's lock is the PIN screen.
         self.assertFalse((target / 'usr/share/omarchy-greeter').exists())
-        # Upstream's Jade Horse is the default theme.
+        # Upstream's themes, Tokyo Night the tablet's first.
         themes = omarchy / 'themes'
         self.assertTrue((themes / 'jade-horse/colors.toml').is_file())
         self.assertTrue((themes / 'tokyo-night/colors.toml').is_file())
@@ -96,8 +96,8 @@ class PackageStagingTests(unittest.TestCase):
         self.assertEqual(os.readlink(omarchy / 'icons/papercraft/omactivity.svg.tpl'), 'btop.svg.tpl')
         self.assertIn('omarchy-theme-set-icons', (target / 'usr/libexec/arch-ipad-first-theme').read_text())
         first_theme = (target / 'usr/libexec/arch-ipad-first-theme').read_text()
-        self.assertIn('themes/jade-horse', first_theme)
-        self.assertIn("'jade-horse' >", first_theme)
+        self.assertIn('themes/tokyo-night"', first_theme)
+        self.assertIn("'tokyo-night' >", first_theme)
         self.assertFalse((omarchy / 'bin/omarchy-greeter-theme-publish').exists())
         # Boot logs the tablet in through greetd on VT1, without a prompt and
         # once (its initial session), not a tty1 autologin; the session starts
