@@ -6,7 +6,6 @@ import qs.Commons
 import qs.Commons as Commons
 import "HomeModel.js" as HomeModel
 import "../../launcher/LauncherModel.js" as LauncherModel
-import "../../launcher" as Launcher
 
 // A phone's home screen: the page behind the apps where they are found and
 // started. The home page is the wallpaper with a dock of a few apps; swiping
@@ -124,26 +123,11 @@ Item {
   // popup's content, or a card the panel draws for a narrow page) shown on
   // the page as a card. Nothing is copied, so each follows the panel's own
   // changes.
-  // Shown (timers running, data fresh) only while Today is on screen.
+  // Loaded with the home screen and kept, its data live: the first swipe to
+  // Today shows finished cards at once, instead of building them under the
+  // finger and growing them when their data arrives.
   property bool todayShown: false
-  onTodayShownChanged: {
-    if (todayShown) loadToday()
-    else unloadToday.restart()
-  }
-  // Loaded when Today first shows, and let go a little after leaving it (a
-  // quick look back does not reload it): on a phone memory is short. Nothing
-  // of the panels is compiled on a screen that never shows Today.
-  property bool todayLoaded: false
-  function loadToday() {
-    unloadToday.stop()
-    if (root.hasToday) root.todayLoaded = true
-  }
-  onHasTodayChanged: if (!hasToday) todayLoaded = false
-  Timer {
-    id: unloadToday
-    interval: 15000
-    onTriggered: root.todayLoaded = false
-  }
+  readonly property bool todayLoaded: root.hasToday && root.active
 
   // The panel beside the plugin's manifest, as the bar's widget loads it.
   function todayPanelUrl(id) {
@@ -210,7 +194,7 @@ Item {
           if (url) setSource(url, { host: todayHost, bar: todayHost, moduleName: modelData })
         }
         onLoaded: {
-          item.hostShown = Qt.binding(function() { return root.todayShown })
+          item.hostShown = true
           root.setTodayContent(modelData, item.pageContent || null)
         }
         onStatusChanged: if (status === Loader.Error) console.warn("home: the " + modelData + " panel did not load")
@@ -343,6 +327,9 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         orientation: ListView.Horizontal
+        // Today's cards come in above the fading dock and dots; on the app
+        // pages the dock stays on top, where it is tapped.
+        z: home.todayAmount > 0 ? 1 : 0
         // A finger that opened an app's menu moves within the menu, not the pages.
         interactive: !appMenu.open && dock.dragId === ""
         snapMode: ListView.SnapOneItem
@@ -394,6 +381,8 @@ Item {
           // and as tall as its content, in home.today's order.
           Flickable {
             visible: page.today
+            // Fades in as Today comes in, as the dock and dots fade out.
+            opacity: home.todayAmount
             anchors.fill: parent
             anchors.margins: 10
             // Clear of the bottom edge, where labwc's swipe starts.
@@ -567,9 +556,9 @@ Item {
         }
       }
 
-      // An app's long-press menu, the launcher's (launcher/AppMenu.qml),
-      // without its dark layer: the home screen has none.
-      Launcher.AppMenu {
+      // An app's long-press menu (AppMenu.qml), without the launcher's dark
+      // layer: the home screen has none.
+      AppMenu {
         id: appMenu
         anchors.fill: parent
         z: 100

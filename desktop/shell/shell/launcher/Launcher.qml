@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "LauncherModel.js" as Model
+import "../plugins/home" as Home
 import "../plugins/menu/MenuModel.js" as MenuModel
 
 // The launcher: every app, the Omarchy menu's actions, the session, and one
@@ -44,10 +45,8 @@ Item {
   property double now: Date.now()
 
   // The app whose menu is open, where, and whether it may be uninstalled.
-  property var menuEntry: null
-  property point menuPoint
-  property bool menuRemovable: false
-  property var uninstallEntry: null
+  // The open app menu's app (the home screen's AppMenu, below).
+  readonly property var menuEntry: appMenu.app
 
   RecentApps { id: recentAppStamps }
 
@@ -495,7 +494,7 @@ Item {
   // A touch or click anywhere: the pointer is in charge again, and the
   // keyboard's highlight goes.
   function pointerUsed() {
-    root.menuKeys = false
+    appMenu.keys = false
     root.cursorShown = false
     root.zone = searchField.activeFocus ? "search" : ""
   }
@@ -597,8 +596,8 @@ Item {
     root.zone = ""
     root.cursor = 0
     root.cursorShown = false
-    root.menuEntry = null
-    root.uninstallEntry = null
+    appMenu.close()
+    appMenu.uninstallEntry = null
     root.now = Date.now()
     if (root.appGridView) root.appGridView.positionViewAtBeginning()
     revealOut.stop()
@@ -633,8 +632,8 @@ Item {
   function close() {
     if (!root.opened) return
     root.opened = false
-    root.menuEntry = null
-    root.uninstallEntry = null
+    appMenu.close()
+    appMenu.uninstallEntry = null
     if (root.searching) Qt.inputMethod.hide()
     revealIn.stop()
     revealOut.restart()
@@ -687,8 +686,8 @@ Item {
   // search ends; with a query, its results stay and the keyboard goes.
   function backgroundTap() {
     if (root.menuEntry) {
-      var shown = appMenu.visible
-      root.menuEntry = null
+      var shown = appMenu.open
+      appMenu.close()
       if (shown) return
     }
     if (!root.searching) {
@@ -787,8 +786,6 @@ Item {
   // The menu from the keyboard: Menu, Shift+F10 or Ctrl+Enter on the app
   // the keyboard is on. Its entries then take Up, Down, Tab, Enter, Space;
   // Escape returns to the app.
-  property bool menuKeys: false
-  property int menuCursor: 0
   property var keyedItem: null
   property var keyedApp: null
   property var keyedRow: null
@@ -797,95 +794,16 @@ Item {
     if (!root.cursorShown || root.zone !== "body" || !root.keyedItem || !root.keyedApp || !root.keyedItem.keyed) return
     var item = root.keyedItem
     root.openAppMenu(root.keyedApp, item.mapToItem(panel.contentItem, item.width / 2, item.height / 2), item, root.keyedRow)
-    root.menuKeys = true
-    root.menuCursor = 0
-  }
-
-  function triggerMenuEntry(e) {
-    if (!e) return
-    var app = appMenu.app
-    if (e.kind === "action") {
-      root.close()
-      e.action.execute()
-    } else if (e.kind === "default") {
-      root.menuEntry = null
-      if (root.menu) {
-        root.menu.runAction(e.entry.action)
-        guardRefresh.restart()
-      }
-    } else if (e.kind === "dock") {
-      if (root.dock && app) root.dock.setPinned(String(app.id || ""), !appMenu.pinned)
-      root.menuEntry = null
-    } else if (e.kind === "uninstall") {
-      uninstallConfirm.selectedIndex = 1
-      root.uninstallEntry = app
-      root.menuEntry = null
-    }
+    appMenu.keys = true
+    appMenu.cursor = 0
   }
 
   function openAppMenu(app, point, source, row) {
-    root.menuKeys = false
-    root.menuCursor = 0
-    root.menuRemovable = false
     root.menuSource = source
       ? { kind: row ? "row" : "tile", rect: source.mapToItem(panel.contentItem, 0, 0, source.width, source.height), row: row || null }
       : null
-    root.menuEntry = app
-    // Beside the tile or row, from its top right, so the app stays visible
-    // next to its menu; at the pointer when there is no source.
-    root.menuPoint = root.menuSource
-      ? Qt.point(root.menuSource.rect.x + root.menuSource.rect.width - Style.space(6), root.menuSource.rect.y + Style.space(6))
-      : point
-    removableProc.running = false
-    removableProc.command = ["bash", "-c", removableScript, "bash", String(app.id || "")]
-    removableProc.running = true
-  }
-
-  // The Setup › Defaults rows that name this app, e.g. Firefox under
-  // Default Browser, with the menu's ✓ for the current default.
-  function defaultRowsFor(app) {
-    var m = root.menu
-    if (!m || !m.items || !app) return []
-    var guards = m.checkedResults
-    var name = String(root.appLibrary ? root.appLibrary.entryName(app) : "").toLowerCase()
-    var id = String(app.id || "").toLowerCase().replace(/\.desktop$/, "")
-    var out = []
-    for (var i = 0; i < m.itemOrder.length; i++) {
-      var e = m.items[m.itemOrder[i]]
-      if (!e || e.kind !== "action") continue
-      var kind = m.items[e.parent]
-      if (!kind || kind.parent !== "setup.default" || !root.shown(e) || !root.ancestorsShown(e)) continue
-      var leaf = e.id.substring(e.id.lastIndexOf(".") + 1)
-      if (e.label.toLowerCase() !== name && leaf !== id) continue
-      out.push({ entry: e, label: kind.title || kind.label, checked: !!(m.checkedResults && m.checkedResults[e.id]) })
-    }
-    return out
-  }
-
-  // Whether an app may be uninstalled from here: not when its desktop file
-  // comes from omarchy-a itself or a package omarchy-a depends on.
-  readonly property string removableScript: '
-id=${1%.desktop}.desktop
-IFS=: read -ra dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-file=""
-for dir in "${dirs[@]}"; do [[ -f $dir/applications/$id ]] && { file=$dir/applications/$id; break; }; done
-[[ -n $file ]] || { echo kept; exit; }
-pkg=$(pacman -Qqo "$file" 2>/dev/null | head -1)
-[[ -n $pkg ]] || { echo removable; exit; }
-[[ $pkg != omarchy-a ]] || { echo kept; exit; }
-LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Optional Deps/ { on = 0 } on { sub(/^Depends On *: /, ""); print }\' \\
-  | tr -s " " "\\n" | sed "s/[<>=].*//" | grep -qxF -- "$pkg" && echo kept || echo removable
-'
-
-  Process {
-    id: removableProc
-    stdout: StdioCollector {
-      onStreamFinished: {
-        root.menuRemovable = text.trim() === "removable"
-        // Nothing to offer after all: no menu is left pending.
-        if (root.menuEntry && appMenu.entries.length === 0) root.menuEntry = null
-      }
-    }
+    // Beside the tile or row; at the pointer when there is no source.
+    appMenu.show(app, root.menuSource ? root.menuSource.rect : Qt.rect(point.x, point.y, 0, 0))
   }
 
   Process {
@@ -1004,28 +922,28 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
 
       Keys.priority: Keys.BeforeItem
       Keys.onPressed: function(event) {
-        if (root.uninstallEntry) {
-          if (uninstallConfirm.handleKey(event)) event.accepted = true
+        if (appMenu.uninstallEntry) {
+          if (appMenu.confirmKey(event)) event.accepted = true
           return
         }
         var key = Util.readingKey(event)
         if (event.key === Qt.Key_Escape) {
-          if (root.menuEntry && appMenu.visible) root.menuEntry = null
+          if (appMenu.open) appMenu.close()
           else if (root.query) { searchField.text = ""; root.setQuery("") }
           else if (root.searching) root.endSearch()
           else if (searchField.activeFocus) { keyCatcher.forceActiveFocus(); root.zone = ""; root.cursorShown = false }
           else root.close()
-        } else if (root.menuEntry && appMenu.visible) {
+        } else if (appMenu.open) {
           var count = appMenu.entries.length
           var back = event.key === Qt.Key_Up || event.key === Qt.Key_Backtab
             || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))
           if (event.key === Qt.Key_Down || event.key === Qt.Key_Up || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
             // The first key only shows where the keyboard is.
-            if (!root.menuKeys) root.menuCursor = back ? count - 1 : 0
-            else root.menuCursor = (root.menuCursor + (back ? -1 : 1) + count) % count
-            root.menuKeys = true
+            if (!appMenu.keys) appMenu.cursor = back ? count - 1 : 0
+            else appMenu.cursor = (appMenu.cursor + (back ? -1 : 1) + count) % count
+            appMenu.keys = true
           } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-            if (root.menuKeys) root.triggerMenuEntry(appMenu.entries[root.menuCursor])
+            if (appMenu.keys) appMenu.trigger(appMenu.entries[appMenu.cursor])
           } else {
             return
           }
@@ -1719,34 +1637,18 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
 
     // ---------------------------------------------------- the app's menu
 
-    // While it is open the rest of the launcher dims under the theme's menu
-    // scrim, and a tap anywhere on it only closes the menu.
-    Rectangle {
+    // The home screen's app menu: the rest of the launcher dims under the
+    // theme's menu scrim, and the app stays lit above it, where it was.
+    Home.AppMenu {
+      id: appMenu
       anchors.fill: parent
-      color: Commons.Color.menu.scrim
-      opacity: appMenu.visible ? 1 : 0
-      visible: opacity > 0
-      Behavior on opacity {
-        enabled: root.gpu
-        NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic }
-      }
-
-      MouseArea {
-        anchors.fill: parent
-        enabled: appMenu.visible
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onPressed: root.menuEntry = null
-      }
-    }
-
-    // The app the menu belongs to stays lit above the scrim, where it was.
-    Loader {
-      active: appMenu.visible && !!root.menuSource
-      x: root.menuSource ? root.menuSource.rect.x : 0
-      y: root.menuSource ? root.menuSource.rect.y : 0
-      width: root.menuSource ? root.menuSource.rect.width : 0
-      height: root.menuSource ? root.menuSource.rect.height : 0
-      sourceComponent: root.menuSource && root.menuSource.kind === "row" ? liftedRow : liftedTile
+      shell: root.shell
+      appLibrary: root.appLibrary
+      dock: root.dock
+      scrim: true
+      lifted: root.menuSource && root.menuSource.kind === "row" ? liftedRow : liftedTile
+      onConfirmClosed: keyCatcher.forceActiveFocus()
+      onAboutToUninstall: function(app) { recentAppStamps.forget(String(app.id || "")) }
     }
 
     Component {
@@ -1757,122 +1659,6 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
     Component {
       id: liftedRow
       ResultRow { row: root.menuSource ? root.menuSource.row : null; enabled: false }
-    }
-    BorderSurface {
-      id: appMenu
-
-      readonly property var app: root.menuEntry
-      readonly property var desktopActions: {
-        var list = app && app.actions ? app.actions : []
-        var out = []
-        for (var i = 0; i < list.length; i++) out.push(list[i])
-        return out
-      }
-      readonly property var defaults: root.defaultRowsFor(app)
-      readonly property bool pinned: !!app && !!root.dock && root.dock.isPinned(String(app.id || ""))
-      // Everything the menu offers, in order: the app's own actions, then
-      // the defaults it can be, the dock, Uninstall. Touch and keyboard walk
-      // the same list.
-      readonly property var entries: {
-        var out = []
-        for (var i = 0; i < desktopActions.length; i++)
-          out.push({ kind: "action", text: desktopActions[i].name, action: desktopActions[i] })
-        var own = out.length
-        for (var d = 0; d < defaults.length; d++)
-          out.push({ kind: "default", text: defaults[d].label, checked: defaults[d].checked, entry: defaults[d].entry })
-        if (root.dock)
-          out.push({ kind: "dock", text: pinned ? Commons.I18n.t("dock.removeFromDock") : Commons.I18n.t("dock.keepInDock") })
-        if (root.menuRemovable)
-          out.push({ kind: "uninstall", text: Commons.I18n.t("dock.uninstall") })
-        if (own > 0 && out.length > own) out[own].separatorAbove = true
-        return out
-      }
-
-      // An app with nothing to offer (no actions, no default to set, nothing
-      // to uninstall) gets no empty menu; Uninstall can arrive a moment later.
-      visible: !!app && entries.length > 0
-      width: Math.max(Style.space(240), appMenuColumn.implicitWidth) + padding * 2
-      height: appMenuColumn.implicitHeight + padding * 2
-      // Beside the app, on its right (its left in a right-to-left
-      // language) or else the other side; where neither side has room (a
-      // phone), below it, or above when it is near the bottom. The app and
-      // its menu never cover each other.
-      readonly property var source: root.menuSource ? root.menuSource.rect : null
-      readonly property real overlap: Style.space(6)
-      readonly property real rightX: source ? source.x + source.width - overlap : root.menuPoint.x
-      readonly property real leftX: source ? source.x + overlap - width : root.menuPoint.x - width
-      readonly property bool fitsRight: rightX + width + Style.gapsOut <= panel.width
-      readonly property bool fitsLeft: leftX >= Style.gapsOut
-      readonly property bool stacked: !!source && !fitsRight && !fitsLeft
-      readonly property bool fitsBelow: !!source && source.y + source.height + height + Style.gapsOut <= panel.height
-      x: stacked
-        ? Math.max(Style.gapsOut, Math.min(panel.width - width - Style.gapsOut, source.x + source.width / 2 - width / 2))
-        : (LayoutMirroring.enabled ? (fitsLeft ? leftX : rightX) : (fitsRight ? rightX : (fitsLeft ? leftX : Math.max(Style.gapsOut, leftX))))
-      y: stacked
-        ? (fitsBelow ? source.y + source.height - overlap : Math.max(Style.gapsOut, source.y - height + overlap))
-        : Math.min(root.menuPoint.y, panel.height - height - Style.gapsOut)
-      radius: Style.cornerRadius
-      color: Commons.Color.popups.background
-      borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Style.normalBorderWidth)
-      padding: Style.spacing.sm
-
-      MouseArea { anchors.fill: parent }
-
-      Column {
-        id: appMenuColumn
-        x: appMenu.contentLeftInset
-        y: appMenu.contentTopInset
-        width: appMenu.width - appMenu.contentLeftInset - appMenu.contentRightInset
-
-        Repeater {
-          model: appMenu.entries
-          Column {
-            id: menuItem
-            required property var modelData
-            required property int index
-            width: appMenuColumn.width
-
-            Rectangle {
-              visible: !!menuItem.modelData.separatorAbove
-              width: parent.width
-              height: visible ? Math.max(1, Style.space(1)) : 0
-              color: root.hairline
-            }
-            MenuRow {
-              text: menuItem.modelData.text
-              checked: !!menuItem.modelData.checked
-              keyed: root.menuKeys && root.menuCursor === menuItem.index
-              onTriggered: root.triggerMenuEntry(menuItem.modelData)
-            }
-          }
-        }
-      }
-    }
-
-    ConfirmDialog {
-      id: uninstallConfirm
-      anchors.fill: parent
-      opened: !!root.uninstallEntry
-      z: 10
-      message: Commons.I18n.t("common.uninstallConfirm").arg(root.uninstallEntry && root.appLibrary ? root.appLibrary.entryName(root.uninstallEntry) : "")
-      confirmText: Commons.I18n.t("common.uninstall")
-      background: Commons.Color.menu.background
-      foreground: Commons.Color.menu.text
-      scrim: Commons.Color.menu.scrim
-      selectedBackground: Commons.Color.menu.selectedBackground
-      selectedText: Commons.Color.menu.selectedText
-      fontFamily: Style.font.menuFamily
-      cornerRadius: Style.cornerRadius
-      onCanceled: { root.uninstallEntry = null; keyCatcher.forceActiveFocus() }
-      onConfirmed: {
-        var app = root.uninstallEntry
-        root.uninstallEntry = null
-        keyCatcher.forceActiveFocus()
-        if (app && root.appLibrary) {
-          recentAppStamps.forget(String(app.id || ""))
-          root.appLibrary.remove(app.id, root.appLibrary.entryName(app))
-        }
-      }
     }
 
     // Any touch or click, wherever it lands: the pointer is in charge, the
@@ -1983,8 +1769,8 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
           return
         }
         if (root.menuEntry) {
-          var shown = appMenu.visible
-          root.menuEntry = null
+          var shown = appMenu.open
+          appMenu.close()
           if (shown) return
         }
         root.launch(cell.app)
@@ -2133,7 +1919,7 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
     // orders them; the fill is the theme's pressed token.
     color: pressed ? Style.pressedFillFor(root.text, Commons.Color.accent)
       : focused ? Commons.Color.menu.selectedBackground
-      : (hovered && !appMenu.visible ? Style.hoverFill : "transparent")
+      : (hovered && !appMenu.open ? Style.hoverFill : "transparent")
     borderSpec: ringed ? root.focusRing : Border.none()
   }
 
@@ -2322,54 +2108,6 @@ LC_ALL=C pacman -Qi omarchy-a 2>/dev/null | awk \'/^Depends On/ { on = 1 } /^Opt
         }
         root.runRow(resultRow.row)
       }
-    }
-  }
-
-  component MenuRow: Rectangle {
-    id: menuRow
-    property string text: ""
-    property bool checked: false
-    property bool keyed: false
-    signal triggered()
-
-    width: parent ? parent.width : 0
-    height: visible ? Math.max(Style.spacing.popupRowHeight, root.touchMin) : 0
-    radius: Style.cornerRadius
-    color: menuRowMouse.pressed ? Style.pressedFillFor(Commons.Color.popups.text, Commons.Color.accent)
-      : (keyed ? Commons.Color.menu.selectedBackground : (menuRowHover.hovered ? Style.hoverFill : "transparent"))
-    border.width: keyed ? Math.max(1, Style.focusBorderWidth) : 0
-    border.color: Commons.Color.accent
-
-    Text {
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.left: parent.left
-      anchors.leftMargin: Style.spacing.controlPaddingX
-      anchors.right: check.left
-      textFormat: Text.PlainText
-      text: menuRow.text
-      color: Commons.Color.popups.text
-      font.family: Style.font.menuFamily
-      font.pixelSize: Style.font.body
-      elide: Text.ElideRight
-    }
-    Text {
-      id: check
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.right: parent.right
-      anchors.rightMargin: Style.spacing.controlPaddingX
-      text: menuRow.checked ? "✓" : ""
-      color: Commons.Color.accent
-      font.family: Style.font.menuFamily
-      font.pixelSize: Style.font.body
-    }
-    // A pointer that hovers; a finger leaves no highlight behind.
-    HoverHandler { id: menuRowHover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad }
-    MouseArea {
-      id: menuRowMouse
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: menuRow.triggered()
     }
   }
 

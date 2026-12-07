@@ -5,13 +5,11 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// An app's long-press menu, as the launcher's grid has it: the app's own
-// actions, the defaults it can be (Setup › Defaults, with a ✓ for the
-// current one), and Uninstall where the app may go. The home screen shows it
-// on its icons; it fills its host and places itself beside the app.
-//
-// Taken from the launcher's own menu (Launcher.qml), which moves onto this
-// one when the home screen absorbs the launcher.
+// An app's long-press menu: the app's own actions, the defaults it can be
+// (Setup › Defaults, with a ✓ for the current one), the dock, and Uninstall
+// where the app may go. The home screen shows it on its icons, and the
+// launcher on its tiles and rows while it still exists. It fills its host
+// and places itself beside the app, or below it.
 Item {
   id: root
 
@@ -30,6 +28,18 @@ Item {
   property var app: null
   // The app's icon, in this item's coordinates: the menu goes beside it.
   property rect source
+  // The app drawn again above the dark layer, where it was (the launcher's
+  // tile or row); nothing on the home screen, which has no dark layer.
+  property Component lifted: null
+  // The keyboard walks the rows: keys shows its highlight on row cursor.
+  property bool keys: false
+  property int cursor: 0
+  readonly property var entries: menu.entries
+  // Uninstall asked first; the host may forget the app (its recent list).
+  property var uninstallEntry: null
+  signal aboutToUninstall(var app)
+  signal confirmClosed()
+  function confirmKey(event) { return uninstallConfirm.handleKey(event) }
   // Whether each app may be uninstalled, asked of pacman once for all of
   // them (prefetch) so a menu opens at once and complete. An app not asked
   // yet is asked when its menu opens; the menu waits a moment for it rather
@@ -68,6 +78,8 @@ Item {
 
   function show(app, source) {
     var id = String(app.id || "")
+    root.keys = false
+    root.cursor = 0
     root.source = source
     var known = root.removableById[id]
     root.removable = known === true
@@ -192,6 +204,15 @@ done
     }
   }
 
+  Loader {
+    active: root.open && !!root.lifted
+    x: root.source.x
+    y: root.source.y
+    width: root.source.width
+    height: root.source.height
+    sourceComponent: root.lifted
+  }
+
   BorderSurface {
     id: menu
     readonly property var app: root.app
@@ -259,6 +280,7 @@ done
         Column {
           id: menuItem
           required property var modelData
+          required property int index
           width: column.width
 
           Rectangle {
@@ -270,6 +292,7 @@ done
           MenuRow {
             text: menuItem.modelData.text
             checked: !!menuItem.modelData.checked
+            keyed: root.keys && root.cursor === menuItem.index
             onTriggered: root.trigger(menuItem.modelData)
           }
         }
@@ -277,7 +300,6 @@ done
     }
   }
 
-  property var uninstallEntry: null
   ConfirmDialog {
     id: uninstallConfirm
     anchors.fill: parent
@@ -292,26 +314,33 @@ done
     selectedText: Commons.Color.menu.selectedText
     fontFamily: Style.font.menuFamily
     cornerRadius: Style.cornerRadius
-    onCanceled: root.uninstallEntry = null
+    onCanceled: { root.uninstallEntry = null; root.confirmClosed() }
     onConfirmed: {
       var app = root.uninstallEntry
       root.uninstallEntry = null
-      if (app && root.appLibrary) root.appLibrary.remove(app.id, root.appLibrary.entryName(app))
+      root.confirmClosed()
+      if (app && root.appLibrary) {
+        root.aboutToUninstall(app)
+        root.appLibrary.remove(app.id, root.appLibrary.entryName(app))
+      }
     }
   }
 
-  // The launcher's menu row: a finger-sized row, ✓ for the current choice.
+  // A finger-sized row, ✓ for the current choice, the keyboard's highlight.
   component MenuRow: Rectangle {
     id: menuRow
     property string text: ""
     property bool checked: false
+    property bool keyed: false
     signal triggered()
 
     width: parent ? parent.width : 0
     height: visible ? Math.max(Style.spacing.popupRowHeight, Style.space(44)) : 0
     radius: Style.cornerRadius
     color: menuRowMouse.pressed ? Style.pressedFillFor(Commons.Color.popups.text, Commons.Color.accent)
-      : (menuRowHover.hovered ? Style.hoverFill : "transparent")
+      : (keyed ? Commons.Color.menu.selectedBackground : (menuRowHover.hovered ? Style.hoverFill : "transparent"))
+    border.width: keyed ? Math.max(1, Style.focusBorderWidth) : 0
+    border.color: Commons.Color.accent
 
     Text {
       anchors.verticalCenter: parent.verticalCenter
