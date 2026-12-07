@@ -58,6 +58,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The theme and background pickers browse their previews with a horizontal
+  swipe; a swipe never applies the card it started on (MasadaIV).
+
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
   the first time they open, wallpapers are decoded at the screen's size, and
