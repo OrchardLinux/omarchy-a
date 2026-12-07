@@ -29,3 +29,5 @@ libva-v4l2-request aarch64
 libqmi
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omacalc armv7h
+# Upstream Omarchy publishes its speed-test client for 64-bit roots only.
+omarchy-speedtest armv7h

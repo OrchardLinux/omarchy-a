@@ -50,6 +50,12 @@ kept in `out/components/orchard-NAME/KEY/` by recipe, and installed ahead of
 `[orchard]` during the build only; the image's `pacman.conf` is unchanged. The rest
 of this page describes the producer steps.
 
+An ARMv7 image requires the clean packages checkout and commit named by
+`system/orchard-packages.lock.json`. Before installation, the build matches
+the whole `[orchard]` transaction to that checkout's recipe digests, then
+checks each downloaded package's name, version, architecture, size and
+SHA-256. A changed repository index stops the build until the lock is reviewed.
+
 ## Local setup
 
 Run commands from this repository. Requires uv, `zstd`, and a native ARM64 Podman

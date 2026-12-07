@@ -29,7 +29,8 @@ Include = /etc/pacman.d/mirrorlist
 '''
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'omacam', 'yay', 'mesa',
                        'libva-v4l2-request', 'libqmi'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'omacam', 'yay', 'mesa', 'libqmi', 'omacalc']}
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'omacam', 'yay', 'mesa',
+                      'libqmi', 'omacalc', 'omarchy-speedtest']}
 
 
 def section(start, end):
@@ -130,6 +131,7 @@ class Installation(unittest.TestCase):
                       '  *" --hookdir "*) for hook in 21-systemd-tmpfiles 25-systemd-catalog; do\n'
                       '    [[ $(readlink "$hooks/$hook.hook") == /dev/null ]] || return 1; done;;\n'
                       '  *" -Dk "*) [[ -n $CONSISTENT ]];; esac; }\n'
+                      'python3() { :; }\n'
                       'systemd-tmpfiles() { [[ $1 == "--root=$root" ]]; }\n'
                       'journalctl() { [[ $* == "--root=$root --update-catalog" ]] &&\n'
                       '  mkdir -p "$root/var/lib/systemd/catalog" && echo catalog > "$root/var/lib/systemd/catalog/database"; }\n'
@@ -160,7 +162,8 @@ class Installation(unittest.TestCase):
     def test_armv7_takes_files_omacalc_and_mesa_from_ours(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb omacam yay mesa libqmi omacalc omarchy-a'
+        wanted = ('base labwc wlroots0.20 omafox omactivity folio-touch omaweb omacam yay mesa libqmi omacalc '
+                  'omarchy-speedtest omarchy-a')
         self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
                                      f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
         self.assertIn('/r/usr/lib/libgbm.so.1 /r/usr/lib/orchard/gpu-probe', calls[5])
@@ -171,6 +174,14 @@ class Installation(unittest.TestCase):
                         ORCHARD['aarch64'] + ['firefox'], []):
             with self.subTest(planned=planned):
                 code, calls, error = self.install('aarch64', planned=planned)
+                self.assertNotEqual(code, 0)
+                self.assertIn('Expected from [orchard] exactly', error)
+                self.assertEqual(len(calls), 2)
+
+    def test_armv7_repository_policy_remains_exact(self):
+        for planned in (ORCHARD['armv7h'][:-1], ORCHARD['armv7h'] + ['firefox']):
+            with self.subTest(planned=planned):
+                code, calls, error = self.install('armv7h', planned=planned)
                 self.assertNotEqual(code, 0)
                 self.assertIn('Expected from [orchard] exactly', error)
                 self.assertEqual(len(calls), 2)

@@ -172,6 +172,7 @@ class ArchitectureSelectionTests(unittest.TestCase):
             with patch.dict(os.environ, dict(os.environ)), patch.object(sys, 'argv', argv), patch.object(entry, 'PROJECT', root), \
                     patch.object(entry, 'component', component), \
                     patch.object(entry, 'prepare_builder', return_value=entry.ARMV7_BUILDER), \
+                    patch.object(entry, 'orchard_package_lock', return_value=None), \
                     patch.object(entry, 'builder_key', side_effect=lambda image: 'id:' + (image or '')), \
                     patch.object(entry, 'package_version', return_value='0.3.1'), \
                     patch.object(entry, 'fetch_recipe', side_effect=lambda path: (path.mkdir(parents=True),

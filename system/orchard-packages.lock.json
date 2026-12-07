@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "architectures": {
+    "armv7h": {
+      "packages_commit": "3b8a881bd7c88b8e2f2efe98d4fe439b594f1251",
+      "packages": [
+        {
+          "name": "wlroots0.20",
+          "version": "1:0.20.2-3",
+          "recipe_sha256": "0bfe7b486effe48386d42734e80b614dfda9452fcc5ba6ba6a1ba72c46b3000b",
+          "file": "wlroots0.20-1.0.20.2-3-armv7h.pkg.tar.zst",
+          "bytes": 605583,
+          "sha256": "31d0131e97c0d665d50f12e480e51132c80034158fc88fb59b4822572c1f2328"
+        },
+        {
+          "name": "labwc",
+          "version": "1:0.20.2-16",
+          "recipe_sha256": "2efcc547d9ad0b328e294d353d535d1fe1f79a09353e8defb3f5f862800e2f2c",
+          "file": "labwc-1.0.20.2-16-armv7h.pkg.tar.zst",
+          "bytes": 434335,
+          "sha256": "111da6b363be10dc6f95fe0c3e69fb861723e3da139dab5f41969b204ed593dc"
+        },
+        {
+          "name": "omafox",
+          "version": "1.1.0-1",
+          "recipe_sha256": "12e3deaa4644fe7cd86d9432f7036ea51aadaec752543017baeb58ea7818e346",
+          "file": "omafox-1.1.0-1-armv7h.pkg.tar.zst",
+          "bytes": 19922,
+          "sha256": "8f90a7a000221f87385b4ab7d6486ff7ae8fd2c7d5010857d03736190b2c51ff"
+        },
+        {
+          "name": "omactivity",
+          "version": "0.1.1-1",
+          "recipe_sha256": "c75e43d9bde44bf94f1dfaee61596fd6069984195d9293de6b0a846f76748609",
+          "file": "omactivity-0.1.1-1-armv7h.pkg.tar.zst",
+          "bytes": 722466,
+          "sha256": "ecfe1976861dc589b298ca0fbd281f9ee42aa62141229d94858eadc35afbb022"
+        },
+        {
+          "name": "folio-touch",
+          "version": "0.4.0.402.gf791569d306-1",
+          "recipe_sha256": "7e02ec4a6e0a6208a864d36befa52ba4e5cc7177b30ea6f5e496942e680ac227",
+          "file": "folio-touch-0.4.0.402.gf791569d306-1-armv7h.pkg.tar.zst",
+          "bytes": 1030702,
+          "sha256": "fc1396ede2ee55ec4dc07ff0c02e31da8f0b027fd8e4c47cadf8e88bfa2f6a4e"
+        },
+        {
+          "name": "omaweb",
+          "version": "0.1.1-1",
+          "recipe_sha256": "ce93af463a162f0b813a93f53d1d54245467e3b71c7b552ce94c380d0658a877",
+          "file": "omaweb-0.1.1-1-armv7h.pkg.tar.zst",
+          "bytes": 558168,
+          "sha256": "913ba23917902593c3033655c5bd0fc908b3c372bbbf672a0e48c6b6984920c6"
+        },
+        {
+          "name": "omacam",
+          "version": "0.1.1-1",
+          "recipe_sha256": "53a747956764ab67a830a42cf92ef68d387322b873a186ff168b3d9b65733727",
+          "file": "omacam-0.1.1-1-armv7h.pkg.tar.zst",
+          "bytes": 183976,
+          "sha256": "d3dbe77f55e8ff6ec44723e99210c32722801e5b8c48bbf752f8436274b3bdd5"
+        },
+        {
+          "name": "yay",
+          "version": "13.1.0-1",
+          "recipe_sha256": "e5e09b63e7cb65c4ed01c5824d2b7fd01efafc02c0254e8dc4e8d8217658e461",
+          "file": "yay-13.1.0-1-armv7h.pkg.tar.zst",
+          "bytes": 4910738,
+          "sha256": "a9d9ed9d7a39bab9349486470ec7167d8d6ba8c2aee2f8316179ab46104d0b08"
+        },
+        {
+          "name": "mesa",
+          "version": "1:27.0.0.8-1",
+          "recipe_sha256": "8cf32587af7a6d095b01fd98d0682a61eafafc71d62c8b05f787635b8b2a2ad9",
+          "file": "mesa-1.27.0.0.8-1-armv7h.pkg.tar.zst",
+          "bytes": 4347001,
+          "sha256": "cf92c199e817422db8e31d70202e8a254b0d4d839de64443142b742d3f94adc3"
+        },
+        {
+          "name": "libqmi",
+          "version": "1:1.38.0-1",
+          "recipe_sha256": "c926bc27d02f9488a02feb5f881e740f7a4733578ed229b6ed9a8a619464ec84",
+          "file": "libqmi-1.1.38.0-1-armv7h.pkg.tar.zst",
+          "bytes": 2682646,
+          "sha256": "a6556e6114370613e52adfaf11d6cd63c4dc7651c3880a4aea1ed82df3d4bf9d"
+        },
+        {
+          "name": "omacalc",
+          "version": "0.3.1-1",
+          "recipe_sha256": "b44de2ac81e1306417112f2f592aebebb3400254596a3d4f0ad6b6db26a1cfcb",
+          "file": "omacalc-0.3.1-1-armv7h.pkg.tar.zst",
+          "bytes": 131404,
+          "sha256": "2a286df66ccaf1e1e1a481e9b89baf83ca16253cd8d16aa06b1f148ca10bade5"
+        },
+        {
+          "name": "omarchy-speedtest",
+          "version": "0.2.4-1",
+          "recipe_sha256": "e795b3642cdc8e3f0251ceeffc53510c3d1f02d2de38fa1982be61a3dbbe9cb8",
+          "file": "omarchy-speedtest-0.2.4-1-armv7h.pkg.tar.zst",
+          "bytes": 2747306,
+          "sha256": "4d2ed8f553a0270e6a7179f5177c87641d3ab8d2189370174ba2257cd37f8bb6"
+        }
+      ]
+    }
+  }
+}

@@ -137,6 +137,11 @@ done | sort)
     grep -E '^(orchard|omarchy-a-build)/' <<< "$planned" >&2; exit 1; }
 grep -qx 'omarchy-a-build/omarchy-a' <<< "$planned" ||
   { echo 'Expected omarchy-a built from this checkout' >&2; exit 1; }
+# The ARMv7 repository is unsigned and mutable. Bind its entire selected
+# closure to the exact recipe revision and package files reviewed in the lock.
+PYTHONPATH="$project" python3 -m release.orchard_packages \
+  --policy "$project/system/orchard-packages.lock.json" --architecture "$architecture" \
+  --packages "$root/var/cache/pacman/pkg"
 # The offline root has no mounted procfs. Run these two systemd hooks on the
 # finished tree with an explicit root, after every catalog source is installed.
 hooks="$build_pacman/offline-hooks"

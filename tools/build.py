@@ -38,6 +38,7 @@ from components import component  # noqa: E402
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 from release.architecture import platform_arch, validate  # noqa: E402
+from release.orchard_packages import policy as orchard_package_lock, require_names, verify_checkout  # noqa: E402
 from release.package import version as package_version, recipe as fetch_recipe  # noqa: E402
 DESKTOP_IMAGE = ['desktop/Containerfile', 'desktop/install-toolchain', 'desktop/snapshot_buildenv.py']
 # What each component is made from, relative to this checkout.
@@ -46,7 +47,8 @@ INPUTS = {
     'package': ['Makefile', 'desktop', 'system/overlay', 'release/package.py', 'release/architecture.py'],
     'base': ['system/build-rootfs', 'system/assemble-rootfs', 'system/Containerfile',
              'system/install-toolchain', 'system/packages.txt', 'system/orchard-packages.txt', 'system/rank-mirrors',
-             'system/pacman-download', 'release/architecture.py'],
+             'system/orchard-packages.lock.json', 'system/pacman-download', 'release/architecture.py',
+             'release/orchard_packages.py'],
     'artwork': ['boot/build-artwork', 'boot/generate-logo.py', 'boot/splash.py', 'boot/artwork'],
 }
 
@@ -100,7 +102,7 @@ def orchard_packages(architecture):
     return names
 
 
-def local_packages(checkout, architecture):
+def local_packages(checkout, architecture, locked=None):
     """The image's [orchard] packages that CHECKOUT (OrchardLinux/packages) has another recipe of.
 
     Each is built with the checkout's own container build, as its CI builds
@@ -119,6 +121,8 @@ def local_packages(checkout, architecture):
     except subprocess.CalledProcessError as error:
         raise SystemExit(f'{checkout}: its tools/pkgrepo local failed (a checkout from before local builds? '
                          'update it to OrchardLinux/packages main)') from error
+    if locked is not None:
+        verify_checkout(checkout, architecture, plan, locked)
     scripts = hashlib.sha256(b''.join(name.encode() + b'\0' + (checkout / name).read_bytes()
                                       for name in PACKAGES_BUILD)).hexdigest()
     built = {}
@@ -206,6 +210,11 @@ def main():
         architecture, platforms = targets(orchard, args.platform, args.architecture)
     except (OSError, KeyError, ValueError) as error:
         parser.error(str(error))
+    locked = orchard_package_lock(PROJECT / 'system/orchard-packages.lock.json', architecture)
+    if locked is not None:
+        require_names(locked, orchard_packages(architecture))
+        if packages is None:
+            parser.error(f'{architecture} requires --packages at commit {locked["packages_commit"]}')
     # The platforms the handed parts must cover: those named (every arm64 one when none is).
     named = [name for name in args.platform if name != 'all'] or ([] if architecture == 'aarch64' else platforms)
     target_args = ['--architecture', architecture]
@@ -232,7 +241,7 @@ def main():
                                   *target_args, *builder_args),
         artifact='package', extra=[recipe_key, pkgver, architecture, identity])
     # The [orchard] packages a packages checkout has other recipes of, built from it.
-    built = local_packages(packages.resolve(), architecture) if packages else {}
+    built = local_packages(packages.resolve(), architecture, locked) if packages else {}
     local_args, local_extra = [], []
     if built:
         staged = PROJECT / f'out/components/.orchard-packages-{architecture}'
