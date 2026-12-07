@@ -18,6 +18,19 @@ PanelWindow {
 
   property var targetScreen: null
   readonly property bool usingHyprland: !!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
+  readonly property var layerShell: window.WlrLayershell
+  // Orchard's Quickshell (OrchardLinux/packages, packages/quickshell) adds
+  // WlrLayershell.keepAlive. Without it every overlay behaves as before.
+  readonly property bool supportsKeepAlive: !!layerShell && ("keepAlive" in layerShell)
+  // Whether kept windows are in effect: that Quickshell, not on Hyprland
+  // (fresh windows when monitors disconnect), and neither switch at 0.
+  readonly property bool keepAliveAvailable: supportsKeepAlive && !usingHyprland
+    && Quickshell.env("OMARCHY_OVERLAY_KEEP_ALIVE") !== "0"
+    && Quickshell.env("QS_LAYERSHELL_KEEP_ALIVE") !== "0"
+  // Once geometry is ready, show a visible first animation frame instead of
+  // spending another frame fully transparent. Measured with kept windows only,
+  // so only with them. Set to 0 to compare reveal timing.
+  readonly property bool fastReveal: keepAliveAvailable && Quickshell.env("OMARCHY_OVERLAY_FAST_REVEAL") !== "0"
   readonly property var targetMonitor: {
     var monitors = Hyprland.monitors.values
     for (var i = 0; i < monitors.length; i++) {
@@ -35,6 +48,10 @@ PanelWindow {
   property bool contentRevealed: false
 
   onContentReadyChanged: {
+    if (fastReveal && !usingHyprland) {
+      contentRevealed = contentReady
+      return
+    }
     contentRevealed = false
     // Resize and scale notifications arrive while Qt is still updating the
     // window. Reveal on the next turn, once its content layout has caught up.

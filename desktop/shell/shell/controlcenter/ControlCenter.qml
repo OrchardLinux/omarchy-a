@@ -534,7 +534,7 @@ Item {
     }
 
     onContentRevealedChanged: if (contentRevealed && root.opened && !root.pulling) {
-      root.reveal = 0
+      root.reveal = panel.fastReveal ? 0.08 : 0
       root.animateIn()
       keyCatcher.forceActiveFocus()
     }
