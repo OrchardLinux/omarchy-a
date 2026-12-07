@@ -85,7 +85,7 @@ Item {
   property bool keyboardForTyping: false
   onKeyboardShownChanged: if (!keyboardShown) keyboardForTyping = false
 
-  property int brightness: -1
+  property real brightness: -1
   readonly property bool autoBrightness: SessionStatus.autoOn
 
   readonly property string wifiSubtitle: {
@@ -208,21 +208,25 @@ Item {
   function setVolume(value) {
     if (sink && sink.audio) sink.audio.volume = Math.max(0, Math.min(1, value))
   }
-  // The screen follows the finger while it drags: one write at a time, and
-  // a level moved to during a write is written as soon as that one ends.
-  readonly property bool writingBrightness: brightnessSet.running || brightnessQueued
-  property bool brightnessQueued: false
+  // The screen follows the finger while it drags: one
+  // `omarchy-brightness-display --stream` takes every level on its stdin, to
+  // a hundredth of a percent. A process per step (30-40 ms on an A9, one at
+  // a time) moved the light in visible steps. The first move starts it, and
+  // closing the control center ends it.
+  // The control center stays loaded while the stream runs (shell.qml).
+  readonly property bool writingBrightness: brightnessSet.running
   function setBrightness(percent) {
-    root.brightness = Math.max(1, Math.min(100, Math.round(percent)))
-    if (brightnessSet.running) { root.brightnessQueued = true; return }
-    root.brightnessQueued = false
-    brightnessSet.command = ["omarchy-brightness-display", "--no-osd", root.brightness + "%"]
-    brightnessSet.running = true
+    root.brightness = Math.max(1, Math.min(100, percent))
+    if (brightnessSet.running) brightnessSet.write(root.brightness.toFixed(2) + "\n")
+    else brightnessSet.running = true
   }
 
   Process {
     id: brightnessSet
-    onRunningChanged: if (!running && root.brightnessQueued) root.setBrightness(root.brightness)
+    command: ["omarchy-brightness-display", "--stream"]
+    stdinEnabled: true
+    // Moves made while it starts are not lost: it takes the newest level.
+    onStarted: write(root.brightness.toFixed(2) + "\n")
   }
   Connections {
     target: SessionStatus
@@ -354,6 +358,7 @@ Item {
   }
   function close() {
     root.touchSpent = false
+    brightnessSet.running = false
     if (!root.opened) return
     root.closingFromOpen = true
     root.opened = false

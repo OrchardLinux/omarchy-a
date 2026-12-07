@@ -134,6 +134,9 @@ release is checked here and released on by hand.
 - Lock, idle and brightness commands answer faster: the power control
   command is a small C program instead of Python (tcballard).
 
+- The control center's brightness slider follows the finger smoothly instead
+  of in steps (abc2cb).
+
 - The on-screen keyboard shows and hides without a start-up delay, and
   about 11 MiB more memory is free: its controller is a small C program
   instead of Python (tcballard).
