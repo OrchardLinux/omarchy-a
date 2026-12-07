@@ -21,7 +21,7 @@ trap cleanup EXIT
 
 omarchy-theme-set-templates
 for file in colors.toml shell.toml foot.ini; do [[ -s $next/$file ]] || { echo "Missing rendered $file" >&2; exit 1; }; done
-python3 "$root/render-labwc-theme.py" "$next/colors.toml" "$next/shell.toml" >"$rendered"
+/usr/libexec/omarchy-render-labwc-theme "$next/colors.toml" "$next/shell.toml" >"$rendered"
 
 mapfile -t backgrounds < <(find -L "$next/backgrounds" -maxdepth 1 -type f ! -name '._*' \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) -printf '%f\n' | sort)
 ((${#backgrounds[@]})) || { echo "No image backgrounds in $name" >&2; exit 1; }
@@ -42,7 +42,7 @@ mv "$next" "$state/theme"
 printf '%s\n' "$name" >"$state/theme.name"
 ln -nsf "$state/theme/backgrounds/$selected" "$state/background"
 install -m644 "$rendered" "$labwc_theme/themerc"
-python3 "$root/render-labwc-buttons.py" "$state/theme/colors.toml" "$labwc_theme"
+/usr/libexec/omarchy-render-labwc-buttons "$state/theme/colors.toml" "$labwc_theme"
 
 colors_payload=$(base64 -w0 "$state/theme/colors.toml")
 shell_payload=$(base64 -w0 "$state/theme/shell.toml")

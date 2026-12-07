@@ -13,6 +13,7 @@ Singleton {
   id: root
 
   property var handlers: []
+  readonly property var methods: new WeakMap()
 
   // A bare handler's own functions (signals and hooks such as targetChanged),
   // which qs ipc never exposes and neither may the socket.
@@ -77,9 +78,12 @@ Singleton {
   // The functions a handler declares: what it enumerates beyond a bare
   // handler, less property change signals.
   function declaredFunctions(handler) {
-    return functionNames(handler).filter(function(name) {
+    if (methods.has(handler)) return methods.get(handler)
+    var names = functionNames(handler).filter(function(name) {
       return builtins.indexOf(name) === -1 && !/Changed$/.test(name)
     })
+    methods.set(handler, names)
+    return names
   }
 
   function call(target, method, args) {

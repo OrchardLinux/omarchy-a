@@ -25,38 +25,20 @@ The version lives in one place, the newest `## [X] - DATE` heading of
    workflow on main, or the nightly schedule) tries again, since vX still has
    no tag.
 
-**A new orchard release** releases Omarchy A on it too. orchard's release
-workflow starts this one (`gh workflow run build.yml -R OrchardLinux/omarchy-a
---ref main -f orchard_release=vY`, with `ORCHARD_DISPATCH_TOKEN`, below);
-the nightly schedule checks the same, as a fallback. When orchard's newest
-release is not the one the latest Omarchy A release links its files from
-(its `release.toml`), the run releases the next patch version of main
-(0.4.2 -> 0.4.3), notes `Built on orchard Y.` and what is under Unreleased.
-That is a tag only: main takes pull requests only, so no commit changes
-CHANGELOG.md, and the next version heading must be newer than it (the pull
-request's build says so).
+**A new orchard release never releases Omarchy A by itself:** it may need
+changes here first. After an orchard release, check Omarchy A on it (a manual
+dispatch of `Build Omarchy A` with `hardware_tag=vY` builds on it, as
+downloadable artifacts; the nightly takes orchard's newest nightly), land what
+it needs, and release with a version change as above. Nothing in this
+repository starts a release from orchard.
 
-**Then installed tablets get it.** Right after publishing, the `release` job
-tells the Orchard package repository (OrchardLinux/packages) about the new
-tag, whose *Follow sources* moves the `omarchy-a` package to it and publishes
-it; tablets take it with their next Update > Omarchy. The whole chain, in
-short:
-
-- an **orchard** release starts this build (above) and moves the kernel
-  packages to itself;
-- an **Omarchy A** release moves the `omarchy-a` package to itself;
-- a **tools** release stamps the installer with itself.
-
-The starts across repositories use one organisation secret,
-`ORCHARD_DISPATCH_TOKEN`: a fine-grained token with *Actions: read and write*
-and *Contents: read and write* on OrchardLinux/omarchy-a and
-OrchardLinux/packages. They come after publishing, so they can never hold back
-or undo a release: without the secret, or if a start fails, the job only
-warns, and the package repository's scheduled run moves the package within
-about 20 minutes anyway. To check after a release: the `release` job's last
-step shows no warning, OrchardLinux/packages has a *Follow sources* run
-(started by `repository_dispatch`) that committed "omarchy-a: the source's new
-release", and the *Build and publish* run after it is green.
+**Then installed tablets get it.** The Orchard package repository
+(OrchardLinux/packages) follows this repository's releases on its own
+schedule: its *Follow sources* moves the `omarchy-a` package to the new tag
+within about 20 minutes and publishes it; tablets take it with their next
+Update > Omarchy. No token is needed. To check after a release:
+OrchardLinux/packages has a *Follow sources* run that committed "omarchy-a:
+the source's new release", and the *Build and publish* run after it is green.
 
 A hand-pushed `v*` tag still works: its build releases that tag the same way.
 A manual dispatch on another branch builds downloadable workflow artifacts

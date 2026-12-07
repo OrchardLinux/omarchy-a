@@ -81,8 +81,21 @@ Item {
     activeApSignalGeneration++
   }
 
+  FileView { id: wireless; path: "/proc/net/wireless"; printErrors: false }
   function pollActiveApSignal() {
-    if (activeApSignalProc.running) return
+    if (activeApSignalProc.running || !wifiDevice) return
+    // cfg80211 exposes the current link RSSI on many drivers even when
+    // NetworkManager has no strength for the profile. Read it without a scan.
+    wireless.reload()
+    wireless.waitForJob()
+    var lines = wireless.text().split("\n")
+    for (var line of lines) {
+      var m = /^\s*([^:]+):\s+\S+\s+\S+\s+(-\d+)\.?\s/.exec(line)
+      if (m && m[1] === wifiDevice.name && Number(m[2]) >= -120) {
+        activeApSignal = Math.max(1, Math.min(100, (Number(m[2]) + 100) * 2))
+        return
+      }
+    }
     activeApSignalRequest = activeApSignalGeneration
     activeApSignalProc.running = true
   }

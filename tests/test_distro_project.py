@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
+import orchard_source  # noqa: F401 (makes orchard importable outside CI)
 from orchard import distro
 
 PROJECT = Path(__file__).resolve().parents[1]
