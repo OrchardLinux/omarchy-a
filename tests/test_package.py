@@ -97,6 +97,19 @@ class Contents(unittest.TestCase):
         self.assertEqual(mode(root / 'etc/skel/.local'), 0o700)
         self.assertEqual(mode(root / 'etc/skel'), 0o755)
 
+    def test_skel_has_the_agent_skills_linked(self):
+        # The migration that links them is marked done for a new user, so the
+        # skel carries omarchy-agent-skills-link's links itself.
+        root = tree()
+        skills = sorted(p.name for p in (root / 'usr/share/omarchy/default/agents/skills').iterdir() if p.is_dir())
+        self.assertIn('omarchy-a-app', skills)
+        for harness in ('.agents/skills', '.claude/skills', '.codex/skills'):
+            for name in skills:
+                with self.subTest(harness=harness, skill=name):
+                    link = root / 'etc/skel' / harness / name
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(os.readlink(link), f'/usr/share/omarchy/default/agents/skills/{name}')
+
     def test_nothing_in_the_build_path_is_our_python(self):
         # The recipe runs make: the Makefile and install-tree are shell, and call no Python of ours.
         for path in (PROJECT / 'Makefile', PROJECT / 'desktop/install-tree'):

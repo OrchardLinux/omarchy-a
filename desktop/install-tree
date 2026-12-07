@@ -167,6 +167,17 @@ for migration in "$omarchy"/migrations/*.sh; do
   [[ -f $migration ]] || continue
   : > "$skel/.local/state/omarchy/migrations/${migration##*/}"
 done
+# So a user made from /etc/skel has the coding agents' skills linked, as
+# omarchy-agent-skills-link links them (upstream runs it when it sets a user
+# up; the migration that runs it is marked done above).
+for skill in "$omarchy"/default/agents/skills/*/; do
+  [[ -d $skill ]] || continue
+  skill=${skill%/}
+  for dir in .agents/skills .claude/skills .codex/skills .pi/agent/skills .gemini/config/skills .hermes/skills; do
+    mkdir -p "$skel/$dir"
+    ln -sfn "/usr/share/omarchy/default/agents/skills/${skill##*/}" "$skel/$dir/${skill##*/}"
+  done
+done
 
 # Files another package owns (bash's /etc/skel/.bashrc, greetd's config).
 overrides=$omarchy/etc-overrides
