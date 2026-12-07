@@ -63,6 +63,7 @@ release is checked here and released on by hand.
   and the GPU check at login passes; otherwise it keeps drawing on the CPU.
   The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
   driver (brkosebay).
+
 - There the shell (lock screen, bar, panels) and the apps draw with Qt Quick
   on the GPU too, instead of Qt's software renderer (brkosebay).
 
