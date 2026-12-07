@@ -52,6 +52,13 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- iPads Pro with a ProMotion screen (10.5 and 12.9 inch, 2017), and any
+  screen with several refresh rates: after 5 s without a touch the desktop
+  drops to the lowest rate (24 Hz) and returns to full speed at the next
+  touch. About 0.5 W less than at 60 Hz, enough for an idle iPad Pro 10.5
+  to charge on a 500 mA port. Video, games and Stay Awake keep the full
+  rate (grierj).
+
 - YouTube and other web video players in Firefox send H.264 on every board,
   which is far cheaper to play than the AV1 or VP9 the CPU had to decode on
   boards without a hardware video decoder. It holds for a Firefox installed
