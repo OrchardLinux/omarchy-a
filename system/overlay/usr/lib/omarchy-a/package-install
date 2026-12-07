@@ -44,6 +44,14 @@ enable_oomd() {
     echo "omarchy-a: enable systemd-oomd by hand, or restart the tablet" >&2
 }
 
+# Whether the version upgraded from never enabled systemd-oomd: a release
+# before 0.4.11. The 0.4.10.rN nightlies did already: each is built on the
+# change that enables it (the first commit after the v0.4.10 tag), so on an
+# upgrade from one the owner's choice since then stands.
+oomd_never_enabled() {
+  [[ -n $1 && $1 != 0.4.10.r* ]] && (( $(vercmp "$1" 0.4.11) < 0 ))
+}
+
 post_install() {
   # A tablet installed before this package had the desktop copied into the
   # tablet user's home, its commands linked from /usr/local/bin and its helpers
@@ -76,7 +84,7 @@ post_upgrade() {
   # theme, which the tablet user published for it, have no reader any more.
   rm -rf -- /var/lib/omarchy-greeter-theme
   restart_services
-  if [[ -n $old ]] && (( $(vercmp "$old" 0.4.11) < 0 )); then
+  if oomd_never_enabled "$old"; then
     enable_oomd
   fi
 }

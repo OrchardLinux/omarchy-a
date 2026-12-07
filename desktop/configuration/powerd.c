@@ -2856,7 +2856,15 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 			pthread_mutex_unlock(&d->lock);
 			begin_sleep_record(d);
 			release_inhibitor(d);
-			if (!arm_wakeup(d)) {
+			if (access(d->wakeup_count_path, F_OK) != 0 && errno == ENOENT) {
+				/* A kernel without suspend (the iPhone 5) has no
+				 * wakeup_count either: arming it failed as "busy" and
+				 * the machine retried every settle period for good.
+				 * Unavailable keeps it dark and locked until a key, as
+				 * CanSuspend "na" does. */
+				log_msg("no suspend on this kernel: no %s", d->wakeup_count_path);
+				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
+			} else if (!arm_wakeup(d)) {
 				daemon_post_event(d, EV_SUSPEND_BUSY);
 			} else {
 				pthread_t tid;

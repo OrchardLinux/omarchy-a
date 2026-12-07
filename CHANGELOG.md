@@ -52,6 +52,10 @@ release is checked here and released on by hand.
   boot's gpg-agent ends after the keyring setup, and session programs keep
   fewer malloc arenas (tcballard).
 
+- Boards whose kernel has no suspend (iPhone 5): with the screen off the
+  tablet stays dark and locked, instead of trying to sleep every 10 s for
+  as long as the screen is off (brkosebay).
+
 - The ring/silent switch's helper is a small C program instead of Python:
   about 9 MiB more free memory, and it waits longer between retries while no
   audio output is there (tcballard).
@@ -90,9 +94,6 @@ release is checked here and released on by hand.
   its Done/Failed screen, then also updates packages installed from the AUR.
   Thanks to jannyg, whose reports and pull requests (#277, #290) showed which
   entries were missing them.
-
-- There the shell (lock screen, bar, panels) and the apps draw with Qt Quick
-  on the GPU too, instead of Qt's software renderer (brkosebay).
 
 - iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
   screen: much dimmer in the dark, full brightness only in direct sunlight,
@@ -208,12 +209,47 @@ release is checked here and released on by hand.
   desktop composites on the GPU once the board's GPU firmware is installed
   and the GPU check at login passes; otherwise it keeps drawing on the CPU.
   The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
-  driver (brkosebay).
+  driver. There the shell (lock screen, bar, panels) and the apps draw with
+  Qt Quick on the GPU too, instead of Qt's software renderer (brkosebay).
 
 - The Agents panel signs in to Claude, Codex and Grok, and its terminal
   buttons open each agent in foot. Terminal apps opened through
   omarchy-launch-tui start again, and agent usage refreshes two collectors
   at a time on devices with under 2 GB (tcballard).
+
+- Updates no longer break the lock screen. An update that arrives while the
+  tablet is locked waits until you unlock it; before, it could leave the
+  screen locked with no way to enter the PIN. An update while the tablet is in
+  use no longer locks it.
+
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
+
+- Netflix, Disney+, Prime Video, Max and Hulu play in Firefox on 64-bit
+  boards once Google's Widevine module is installed (brkosebay).
+
+- The Disk Speed Test panel works: its command is installed (jannyg).
+
+- On the slim 32-bit image, the browser key, About and image thumbnails
+  work without Firefox, fastfetch or libvips (17xande).
+
+- Settings > Wi-Fi keeps a half-typed password while the network list
+  updates (jannyg).
+
+- Windows scroll and draw faster: the empty notification banner no longer
+  covers the screen, about 50% more frames per second on an iPad mini 2
+  (cDurham).
+
+- Home brings up the launcher in about 0.65 s instead of 1.5 s on an iPad
+  mini 2: it no longer rebuilds itself at each open, and its menu checks run
+  at low priority (cDurham).
+
+- Theme changes, the launcher's recent files, the rotation lock and the
+  desktop-ready check start faster and use less memory: they are small C
+  programs instead of Python (tcballard).
+
+- Bluetooth pairing starts faster and uses about 25 MB less memory: its
+  helper is a small C program instead of Python (tcballard).
 
 ## [0.4.10] - 2026-12-05
 
@@ -238,14 +274,6 @@ Built on orchard 0.3.24.
 - After typing a Wi-Fi password in the control center and pressing Enter,
   the on-screen keyboard stays above the control center until it is put
   away, instead of being covered by it where it couldn't be dismissed.
-
-- Updates no longer break the lock screen. An update that arrives while the
-  tablet is locked waits until you unlock it; before, it could leave the
-  screen locked with no way to enter the PIN. An update while the tablet is in
-  use no longer locks it.
-
-- Update Firmware ends on Done when there is nothing to update, instead of
-  showing "Failed (2)".
 
 ## [0.4.8] - 2026-12-03
 

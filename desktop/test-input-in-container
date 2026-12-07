@@ -6,13 +6,13 @@ zstd -dq -c /release/rootfs.tar.zst | tar --numeric-owner -xpf - -C /candidate -
 mount --bind /proc /candidate/proc
 mount --rbind /dev /candidate/dev
 install -d -m 700 -o 1000 -g 1000 /candidate/run/user/1000
-mkdir -p /candidate/tmp/pairing-ui /candidate/tmp/pairing-desktop/shell/bluetooth-pairing
+mkdir -p /candidate/tmp/pairing-ui /candidate/tmp/pairing-desktop/shell/bluetooth-pairing /candidate/tmp/wire-lib
+# The test bus's own D-Bus library; nothing the package ships.
+cp -a /source/dbus_next /candidate/tmp/wire-lib/
 if test "${OMA_INPUT_ARTIFACT_ONLY:-0}" = 1; then
     ui=/candidate/usr/share/omarchy/shell/bluetooth-pairing/shell.qml
     cli=/candidate/usr/share/omarchy/bin/omarchy-bluetooth-device
 else
-    mkdir -p /candidate/usr/lib/omarchy-bluetooth
-    cp -a /source/dbus_next /candidate/usr/lib/omarchy-bluetooth/
     cp /source/agent /candidate/usr/libexec/omarchy-bluetooth-pair
     chmod 755 /candidate/usr/libexec/omarchy-bluetooth-pair
     ui=/source/ui/shell.qml
@@ -22,7 +22,7 @@ cp "$ui" /candidate/tmp/pairing-ui/shell.qml
 cp "$ui" /candidate/tmp/pairing-desktop/shell/bluetooth-pairing/shell.qml
 cp "$cli" /candidate/tmp/pairing-cli.sh
 cp /source/wire-test.py /candidate/tmp/wire-test.py
-chroot /candidate /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/env PYTHONPATH=/usr/lib/omarchy-bluetooth /usr/bin/python3 /tmp/wire-test.py >/evidence/wire-tests.jsonl 2>/evidence/wire-errors.log
+chroot /candidate /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/env PYTHONPATH=/tmp/wire-lib /usr/bin/python3 /tmp/wire-test.py >/evidence/wire-tests.jsonl 2>/evidence/wire-errors.log
 printf 'WIRE_TESTS_OK\n'
 # No main desktop autostart; the fixture's own compositor (the Orchard repository's Labwc) for input tests only.
 if test "${OMA_INPUT_ARTIFACT_ONLY:-0}" != 1; then
@@ -53,6 +53,6 @@ for attempt in $(seq 1 100); do
 done
 chroot /candidate /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/env HOME=/home/tablet USER=tablet XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 /usr/bin/python3 /tmp/key-test.py >/evidence/key-tests.jsonl 2>/evidence/key-errors.log
 printf 'KEY_TESTS_OK\n'
-chroot /candidate /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/env HOME=/home/tablet USER=tablet XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 PYTHONPATH=/usr/lib/omarchy-bluetooth /usr/bin/dbus-run-session /usr/bin/python3 /tmp/wire-test.py --gui >/evidence/gui-tests.jsonl 2>/evidence/gui-errors.log
+chroot /candidate /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/env HOME=/home/tablet USER=tablet XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 PYTHONPATH=/tmp/wire-lib /usr/bin/dbus-run-session /usr/bin/python3 /tmp/wire-test.py --gui >/evidence/gui-tests.jsonl 2>/evidence/gui-errors.log
 cp /candidate/tmp/pairing-confirm.png /evidence/pairing-confirm.png
 printf 'GUI_TESTS_OK\n'

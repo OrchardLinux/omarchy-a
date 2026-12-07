@@ -1023,6 +1023,22 @@ class EventLoop(EventLoopFixture):
         self.assertEqual(self.brightness(), '0')
         self.assertIn(self.state_tuple()['state'], (SETTLING, SUSPENDING))
 
+    def test_a_kernel_without_suspend_stays_dark_without_retrying(self):
+        # The iPhone 5's kernel has no /sys/power/wakeup_count: the dark
+        # screen stays dark and locked, and no suspend is tried again every
+        # settle period (from Berkay Kösebay's 7addc5e).
+        (self.work / 'wakeup_count').unlink()
+        self.press()
+        self.wait(lambda: self.brightness() == '0')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.5)  # five settle periods
+        self.assertEqual(self.state_tuple()['state'], DARK)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertFalse(any('CanSuspend' in line for line in self.requests()))
+        self.assertFalse((self.work / 'wakeup_count').exists())
+        self.press()
+        self.wait(lambda: self.brightness() == '1563')
+
     def test_a_failed_kernel_attempt_is_not_the_end_of_the_sleep(self):
         self.press()
         self.wait(lambda: 'systemctl suspend' in self.requests())
