@@ -290,6 +290,9 @@ Item {
       // comes in, as they are no use there.
       readonly property real todayAmount: root.hasToday && pages.width > 0
         ? Math.max(0, Math.min(1, 1 - (pages.contentX - pages.originX) / pages.width)) : 0
+      // The crossfade, in the middle of the swipe: the dock and dots stay
+      // until a third of the way, Today's cards are fully in by two thirds.
+      readonly property real todayFade: Math.max(0, Math.min(1, (todayAmount - 0.33) / 0.34))
       readonly property int perPage: HomeModel.rowsFor(home.appAreaHeight, home.cellHeight, root.rowSpacing, root.pageTopMargin) * home.columns
       // The app pages: the user's, or every loose app cut to size.
       readonly property var appPages: {
@@ -382,7 +385,7 @@ Item {
           Flickable {
             visible: page.today
             // Fades in as Today comes in, as the dock and dots fade out.
-            opacity: home.todayAmount
+            opacity: home.todayFade
             anchors.fill: parent
             anchors.margins: 10
             // Clear of the bottom edge, where labwc's swipe starts.
@@ -444,7 +447,7 @@ Item {
       Row {
         id: dots
         visible: pages.count > 1 && opacity > 0
-        opacity: 1 - home.todayAmount
+        opacity: 1 - home.todayFade
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dock.top
         anchors.bottomMargin: 10
@@ -467,7 +470,7 @@ Item {
       Rectangle {
         id: dock
         visible: root.dockEntries.length > 0 && opacity > 0
-        opacity: 1 - home.todayAmount
+        opacity: 1 - home.todayFade
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
