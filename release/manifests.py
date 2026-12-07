@@ -59,9 +59,9 @@ def write(output, version, root, offered, orchard, *, architecture='aarch64'):
         document += table('pongo', offered['loaders']['pongo'])
         document += table('m1n1', offered['loaders']['m1n1'])
     else:
-        # A 32-bit release names each board's Cascadia loader; it has no Pongo, m1n1 or logo.
-        for board, row in sorted(offered['loaders']['cascadia'].items()):
-            document += table(f'cascadia.{board}', row)
+        for kind in ('cascadia', 'm1n1_armv7'):
+            for board, row in sorted(offered['loaders'].get(kind, {}).items()):
+                document += table(f'{kind}.{board}', row)
     document += table('install_tools', offered['install_tools'])
     if 'board_data' in offered:     # orchard's board data, for installers that read only the release
         document += table('board_data', offered['board_data'])
@@ -82,9 +82,9 @@ def read_release(manifest):
     value = tomllib.loads(Path(manifest).read_text())
     if value.get('schema') != 2 or value.get('kind') != 'orchard.install' or value.get('distro') != 'omarchy-a':
         raise ValueError('Expected an Omarchy Orchard installation manifest')
-    # The files that start the release: Pongo and m1n1, or each board's Cascadia loader.
-    loaders = ({f'cascadia {board}': row for board, row in value['cascadia'].items()} if 'cascadia' in value else
-               {name: value[name] for name in ('pongo', 'm1n1') if name in value})
+    loaders = {name: value[name] for name in ('pongo', 'm1n1') if name in value}
+    for kind in ('cascadia', 'm1n1_armv7'):
+        loaders.update((f'{kind} {board}', row) for board, row in value.get(kind, {}).items())
     return {'schema': value['schema'], 'protocol': value['protocol'], 'release': value['version'],
             'boot_method': value['boot_method'], 'root': value['root'], 'loaders': loaders,
             'pongo': value.get('pongo'), 'm1n1': value.get('m1n1'),

@@ -15,6 +15,7 @@ os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 
 PROJECT = Path(__file__).resolve().parents[1]
 INSTALL = PROJECT / 'desktop/install-tree'
+UPSTREAM_DIR = 'omarchy'
 
 
 def elf(architecture='aarch64'):
@@ -30,9 +31,9 @@ def elf(architecture='aarch64'):
 
 def inputs(base):
     """BUILD, OMARCHY and DBUS_NEXT for install-tree, under BASE."""
-    build, upstream, wheel = base / 'build', base / 'omarchy', base / 'wheel'
+    build, upstream, wheel = base / 'build', base / UPSTREAM_DIR, base / 'wheel'
     build.mkdir()
-    for name in ('wvkbd-mobintl', 'wtype', 'omarchy-powerd', 'omarchy-mute-switch', 'omarchy-powerctl', 'omarchy-keyboard', 'arch-ipad-rotate-output', 'arch-ipad-auto-brightness'):
+    for name in ('wvkbd-mobintl', 'wtype', 'omarchy-powerd', 'omarchy-bluetooth-pair', 'omarchy-mute-switch', 'omarchy-powerctl', 'omarchy-keyboard', 'arch-ipad-rotate-output', 'arch-ipad-auto-brightness', 'omarchy-desktop-ready', 'omarchy-rotation-lock', 'omarchy-launcher-recent-files', 'omarchy-render-labwc-theme', 'omarchy-render-labwc-buttons'):
         (build / name).write_bytes(elf())
     (build / 'wtype.LICENSE').write_text('MIT\n')
     (upstream / 'themes/jade-horse/backgrounds').mkdir(parents=True)
@@ -52,6 +53,24 @@ def inputs(base):
     (upstream / 'bin').mkdir()
     for name in ('omarchy-upstream-only', 'omarchy-battery-low', 'omarchy-theme-set'):
         (upstream / 'bin' / name).write_text('#!/bin/bash\necho upstream\n')
+    # Mirror the source calls exercised by the package's install-helper guard.
+    for command, helpers in (
+        ('omarchy-install-browser', ('helpers/browser-policy.sh',)),
+        ('omarchy-channel-set', ('helpers/pacman.sh',)),
+        ('omarchy-apply-pacman', ('helpers/pacman.sh',)),
+        ('omarchy-refresh-pacman', ('helpers/pacman.sh',)),
+        ('omarchy-reinstall-pkgs', ('helpers/pacman.sh',)),
+        ('omarchy-drive-password', ('provisioning/luks-rekey.sh',)),
+        ('omarchy-provision-owner', (
+            'provisioning/luks-rekey.sh',
+            'provisioning/setup-form.sh',
+            'provisioning/console-font.sh',
+            'provisioning/oem.sh',
+            'provisioning/progress-icon.sh',
+        )),
+    ):
+        sources = ''.join(f'source "$OMARCHY_PATH/install/{helper}"\n' for helper in helpers)
+        (upstream / 'bin' / command).write_text('#!/bin/bash\n' + sources)
     (upstream / 'default/hypr/toggles').mkdir(parents=True)
     (upstream / 'default/hypr/toggles/bar-glassy.lua').write_text('-- glassy\n')
     # Upstream's own version file is stale (4.0.0.alpha even at 4.6 RCs).
@@ -111,6 +130,11 @@ def tree():
     import atexit
     atexit.register(shutil.rmtree, base, True)
     return base / 'root'
+
+
+def upstream():
+    """The stand-in upstream inputs used for the shared installed tree."""
+    return tree().parent / UPSTREAM_DIR
 
 
 def mode(path):

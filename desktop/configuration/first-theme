@@ -19,8 +19,8 @@ if [[ ! -s "$state/theme.name" ]]; then
   background=$(find "$state/theme/backgrounds" -maxdepth 1 -type f -name '*.webp' -printf '%f\n' | sort | head -n1)
   [[ -n "$background" ]] || exit 1
   ln -s "$state/theme/backgrounds/$background" "$state/background"
-  python3 "$OMARCHY_PATH/render-labwc-theme.py" "$state/theme/colors.toml" "$state/theme/shell.toml" > "$HOME/.local/share/themes/Omarchy-Current/labwc/themerc"
-  python3 "$OMARCHY_PATH/render-labwc-buttons.py" "$state/theme/colors.toml" "$HOME/.local/share/themes/Omarchy-Current/labwc"
+  /usr/libexec/omarchy-render-labwc-theme "$state/theme/colors.toml" "$state/theme/shell.toml" > "$HOME/.local/share/themes/Omarchy-Current/labwc/themerc"
+  /usr/libexec/omarchy-render-labwc-buttons "$state/theme/colors.toml" "$HOME/.local/share/themes/Omarchy-Current/labwc"
 fi
 [[ -s "$state/theme/colors.toml" && -s "$state/theme/shell.toml" && -e "$state/background" ]] || exit 1
 # Render the KDE palette for installations initialized before this template.

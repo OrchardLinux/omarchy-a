@@ -212,7 +212,7 @@ Item {
     readonly property var panelMode: PanelGeometry.modeFor(root.panelScreen)
     readonly property real cornerInset: root.panelScreen ? BarModel.cornerInset(PanelGeometry.displayCutouts,
       root.panelScreen.name, root.panelScreen.width, root.panelScreen.height, root.panelScreen.devicePixelRatio,
-      panelMode, statusBand, statusCluster.height, false, PanelGeometry.panelCompatibles) : 0
+      panelMode, statusBand, statusCluster.height, false) : 0
     readonly property real statusInset: Math.max(Style.space(root.phone ? 12 : 16), Math.ceil(cornerInset) + Style.space(2))
     // Beside a camera notch the row stays in the right ear.
     readonly property var notchEars: root.panelScreen ? BarModel.notchEars(PanelGeometry.displayCutouts, "top",
