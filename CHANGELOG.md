@@ -16,6 +16,11 @@ release is checked here and released on by hand.
 
 ### System
 
+- Compressed swap and the boot partition are there after a slow boot: the
+  system waits up to 3 minutes instead of 90 s for storage that is late to
+  answer. On an iPad mini 2 whose storage paused about 100 s at boot, both
+  were missing until the next boot (theChristopher16).
+
 - 32-bit boards with their root on the internal NAND (iPhone 5 and the
   others with Apple's raw NAND): writes go out in small bursts instead of
   stalling the desktop, reads stream with a larger read-ahead, and a device
