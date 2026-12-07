@@ -88,6 +88,9 @@ release is checked here and released on by hand.
   Thanks to jannyg, whose reports and pull requests (#277, #290) showed which
   entries were missing them.
 
+- There the shell (lock screen, bar, panels) and the apps draw with Qt Quick
+  on the GPU too, instead of Qt's software renderer (brkosebay).
+
 - iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
   screen: much dimmer in the dark, full brightness only in direct sunlight,
   once its backlight driver is in. A panel can now bring its own curve this

@@ -44,7 +44,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|QSG_RHI_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
@@ -153,6 +153,8 @@ class Session(unittest.TestCase):
         self.assertEqual(env['WLR_RENDERER'], 'gles2')
         self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], '/dev/dri/renderD128')
         self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card1')
+        # Qt Quick draws with OpenGL ES there: the SGX has no Vulkan.
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
         for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
                      'LIBGL_ALWAYS_SOFTWARE'):
             self.assertNotIn(name, env)
