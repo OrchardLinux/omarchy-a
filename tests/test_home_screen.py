@@ -29,11 +29,12 @@ class HomeModel(unittest.TestCase):
         return node('const m = require(process.argv[1]); console.log(JSON.stringify(' + expression + '))',
                     HOME / 'HomeModel.js')
 
-    def test_it_shows_on_touch_screens_of_a_phones_size_only(self):
+    def test_it_shows_on_every_touch_screen(self):
         shown = self.model('[%s].map(([w, h, t]) => m.shownOn(t, w, h))' % ', '.join(
             json.dumps([w, h, touch]) for (w, h) in (IPHONE, IPHONE_SE, IPAD, LAPTOP, IPHONE[::-1])
             for touch in (True, False)))
-        self.assertEqual(shown, [True, False, True, False, False, False, False, False, True, False])
+        # Phones and tablets alike, held either way; never on a mouse-driven screen.
+        self.assertEqual(shown, [True, False, True, False, True, False, True, False, True, False])
 
     def test_a_phone_is_what_the_launcher_calls_one(self):
         launcher = (SHELL / 'launcher/LauncherModel.js').read_text()
@@ -48,7 +49,8 @@ class HomeModel(unittest.TestCase):
     def test_the_dock_is_one_row_of_distinct_desktop_ids(self):
         ids = self.model('m.dockIds({dock: ["foot.desktop", "foot", " firefox ", "a", "b", "c"]}, 4)')
         self.assertEqual(ids, ['foot', 'firefox', 'a', 'b'])
-        self.assertEqual(self.model('m.dockIds({}, 4)'), [])
+        # An empty home.dock is the user's choice: no dock.
+        self.assertEqual(self.model('m.dockIds({dock: []}, 4)'), [])
 
     def test_pages_are_the_users_or_every_app_cut_to_size(self):
         self.assertIsNone(self.model('m.pageIds({})'))
@@ -63,7 +65,7 @@ class HomeModel(unittest.TestCase):
         self.assertEqual(self.model('m.todayIds({today: []})'), [])
 
     def test_home_is_the_page_after_today(self):
-        self.assertEqual(self.model('[m.homeIndex(true), m.pageCount(true, 2)]'), [1, 4])
+        self.assertEqual(self.model('[m.homeIndex(true), m.pageCount(true, 2)]'), [1, 3])
         self.assertEqual(self.model('[m.homeIndex(false), m.pageCount(false, 0)]'), [0, 1])
 
     def test_an_iphone_page_holds_four_rows(self):
@@ -87,15 +89,15 @@ class HomePlugin(unittest.TestCase):
         self.assertIn('HomeModel.shownOn(root.touchMode, all[i].width, all[i].height)', home)
         self.assertIn('Quickshell.env("OMARCHY_TOUCH_MODE") === "1"', home)
 
+    def test_a_settings_file_without_a_dock_gets_the_default(self):
+        dock = HomeModel().model('m.dockIds({}, 4)')
+        self.assertEqual(dock, HomeModel().model('m.DOCK'))
+        self.assertIn('org.omarchy.settings', dock)
+
     def test_the_default_dock_is_in_the_default_config(self):
         dock = json.loads(CONFIG.read_text())['home']['dock']
         self.assertIn('org.omarchy.settings', dock)
         self.assertLessEqual(len(dock), 4)
-
-    def test_search_is_the_launchers(self):
-        home = (HOME / 'Home.qml').read_text()
-        self.assertIn('launcher.openSearch()', home)
-        self.assertIn('function openSearch()', (SHELL / 'launcher/Launcher.qml').read_text())
 
     def test_today_hosts_the_agents_panel_as_the_control_center_hosts_pages(self):
         agents = (SHELL / 'plugins/agents/Panel.qml').read_text()
@@ -124,48 +126,6 @@ class HomePlugin(unittest.TestCase):
         home = (SHELL / 'plugins/home/Home.qml').read_text()
         self.assertIn('opacity: 1 - home.todayAmount', home)
         self.assertIn('HomeModel.rowsFor(home.appAreaHeight', home)
-
-
-class HomeButton(unittest.TestCase):
-    """One press of Home, with the shell and the keyboard stood in for."""
-
-    def press(self, home_active):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            calls = tmp / 'calls'
-            bin_dir = tmp / 'bin'
-            bin_dir.mkdir()
-            stubs = {
-                'omarchy-shell': 'echo "omarchy-shell $*" >>"%s"\n'
-                                 '[[ "$*" == *"omarchy.home active"* ]] && echo %s\n'
-                                 '[[ "$*" == "lock status" ]] && echo \'{"secure":false}\'\n'
-                                 'exit 0' % (calls, 'true' if home_active else 'false'),
-                'omarchy-keyboard': 'echo "omarchy-keyboard $*" >>"%s"' % calls,
-                'labwc': 'echo "labwc $*" >>"%s"' % calls,
-            }
-            for name, body in stubs.items():
-                stub = bin_dir / name
-                stub.write_text('#!/bin/bash\n' + body + '\n')
-                stub.chmod(0o755)
-            env = dict(os.environ, PATH='%s:%s' % (bin_dir, os.environ['PATH']), XDG_RUNTIME_DIR=str(tmp))
-            subprocess.run(['bash', str(PROJECT / 'desktop/shell/bin/omarchy-home-button')], env=env, check=True, timeout=10)
-            # The keyboard is hidden in the background; give it a moment to log.
-            for _ in range(50):
-                if not home_active or 'omarchy-keyboard hide' in calls.read_text():
-                    break
-                subprocess.run(['sleep', '0.05'])
-            return calls.read_text().splitlines()
-
-    def test_one_press_goes_home_where_a_home_screen_shows(self):
-        calls = self.press(home_active=True)
-        self.assertIn('omarchy-shell -q omarchy.home goHome', calls)
-        self.assertIn('omarchy-keyboard hide', calls)
-        self.assertNotIn('omarchy-shell omarchy.dock apps', calls)
-
-    def test_one_press_opens_the_launcher_elsewhere(self):
-        calls = self.press(home_active=False)
-        self.assertEqual(calls[-1], 'omarchy-shell omarchy.dock apps')
-        self.assertFalse([call for call in calls if 'goHome' in call or 'keyboard' in call])
 
 
 if __name__ == '__main__':

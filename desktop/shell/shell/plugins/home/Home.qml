@@ -1,9 +1,11 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "HomeModel.js" as HomeModel
+import "../../launcher/LauncherModel.js" as LauncherModel
 
 // A phone's home screen: the page behind the apps where they are found and
 // started. The home page is the wallpaper with a dock of a few apps; swiping
@@ -11,7 +13,7 @@ import "HomeModel.js" as HomeModel
 // stays put across pages and dots above it show the page. Drawn on the
 // Bottom layer just above the wallpaper, so app windows cover it.
 //
-// It shows only on a touch screen of a phone's size (HomeModel.shownOn, where
+// It shows on every touch screen, phone or tablet (HomeModel.shownOn, where
 // the reason is written); elsewhere this service draws nothing.
 //
 // One full-screen surface, so a swipe can start anywhere and pages follow the
@@ -43,13 +45,24 @@ Item {
   readonly property var appLibrary: shell ? shell.appLibrary : null
   readonly property var config: HomeModel.homeConfig(shell ? shell.shellConfig : null, shell ? shell.defaultsConfig : null)
 
-  readonly property int columns: 4
-  readonly property int iconSize: 56
-  readonly property int cellHeight: iconSize + 34
-  readonly property int rowSpacing: 18
-  readonly property int pageTopMargin: 20
+  // The grid is the launcher's: its columns, side margin and icon size for
+  // each screen (LauncherModel), so both lay apps out alike. The dock takes
+  // one row of the phone's or tablet's columns.
+  readonly property int rowSpacing: Style.space(18)
+  readonly property int pageTopMargin: Style.space(20)
+  function columnsOn(screen) {
+    return screen ? LauncherModel.columnsFor(screen.width, screen.height, LauncherModel.isPhone(screen.width, screen.height)) : 4
+  }
+  function iconSizeOn(screen) {
+    return screen ? LauncherModel.iconSize(screen.width, screen.height, Style) : Style.space(56)
+  }
+  readonly property int dockColumns: {
+    var most = 0
+    for (var i = 0; i < root.screens.length; i++) most = Math.max(most, root.columnsOn(root.screens[i]))
+    return most || 4
+  }
 
-  readonly property var dockEntries: entriesFor(HomeModel.dockIds(root.config, root.columns))
+  readonly property var dockEntries: entriesFor(HomeModel.dockIds(root.config, root.dockColumns))
   readonly property var pageIds: HomeModel.pageIds(root.config)
 
   // Today's cards: Agents, Weather and the calendar unless home.today says
@@ -190,13 +203,6 @@ Item {
 
   // ------------------------------------------------------------- actions
 
-  // Search: the launcher, opened into its search with the keyboard up. A
-  // pull down on a page or the Search pill above the dock opens it.
-  function openSearch() {
-    var launcher = root.shell ? root.shell.launcher : null
-    if (launcher && typeof launcher.openSearch === "function") launcher.openSearch()
-  }
-
   function openWallpapers() {
     var background = root.shell ? root.shell.firstPartyServiceFor("omarchy.background") : null
     if (background && typeof background.openSelector === "function") background.openSelector()
@@ -270,7 +276,11 @@ Item {
       id: home
       required property var modelData
 
-      readonly property real cellWidth: Math.floor(width / root.columns)
+      readonly property int columns: root.columnsOn(modelData)
+      readonly property int iconSize: root.iconSizeOn(modelData)
+      readonly property int sideMargin: LauncherModel.sideMargin(modelData.width, modelData.height, Style)
+      readonly property real cellWidth: Math.floor((width - 2 * sideMargin) / columns)
+      readonly property int cellHeight: iconSize + Style.space(34)
       // The pages run to the bottom edge, so Today's cards can scroll the
       // whole height; app icons keep to the room above the dots and dock.
       readonly property real appAreaHeight: Math.max(0, dots.y - pages.y)
@@ -278,7 +288,7 @@ Item {
       // comes in, as they are no use there.
       readonly property real todayAmount: root.hasToday && pages.width > 0
         ? Math.max(0, Math.min(1, 1 - (pages.contentX - pages.originX) / pages.width)) : 0
-      readonly property int perPage: HomeModel.rowsFor(home.appAreaHeight, root.cellHeight, root.rowSpacing, root.pageTopMargin) * root.columns
+      readonly property int perPage: HomeModel.rowsFor(home.appAreaHeight, home.cellHeight, root.rowSpacing, root.pageTopMargin) * home.columns
       // The app pages: the user's, or every loose app cut to size.
       readonly property var appPages: {
         if (root.pageIds) {
@@ -306,22 +316,6 @@ Item {
       WlrLayershell.namespace: "omarchy-home"
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-
-      // A pull down on a page opens search; sideways is the pages' own flick.
-      DragHandler {
-        // Not on Today, where a pull down scrolls its cards.
-        enabled: !(root.hasToday && pages.currentIndex === 0)
-        target: null
-        xAxis.enabled: false
-        dragThreshold: 16
-        property real dy: 0
-        onTranslationChanged: if (active && translation.y !== 0) dy = translation.y
-        onActiveChanged: {
-          if (active) { dy = 0; return }
-          if (dy > 60) root.openSearch()
-          dy = 0
-        }
-      }
 
       ListView {
         id: pages
@@ -364,7 +358,8 @@ Item {
           id: page
           required property int index
           readonly property bool today: root.hasToday && index === 0
-          readonly property int appPage: index - root.homeIndex - 1
+          // The home page is the first page of apps.
+          readonly property int appPage: index - root.homeIndex
           width: pages.width
           height: pages.height
 
@@ -416,9 +411,10 @@ Item {
           }
 
           Grid {
-            visible: page.appPage >= 0
+            visible: page.appPage >= 0 && !page.today
+            x: home.sideMargin
             y: root.pageTopMargin
-            columns: root.columns
+            columns: home.columns
             rowSpacing: root.rowSpacing
             Repeater {
               model: page.appPage >= 0 && page.appPage < home.appPages.length ? home.appPages[page.appPage] : []
@@ -426,43 +422,13 @@ Item {
                 required property var modelData
                 entry: modelData
                 width: home.cellWidth
-                height: root.cellHeight
+                height: home.cellHeight
+                iconSize: home.iconSize
                 showLabel: true
               }
             }
           }
         }
-      }
-
-      // The Search pill above the dock.
-      Rectangle {
-        id: searchPill
-        visible: !(root.hasToday && pages.currentIndex === 0)
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: pages.count > 1 ? dots.top : dock.top
-        anchors.bottomMargin: 10
-        width: 108
-        height: 30
-        radius: 15
-        color: Qt.rgba(0, 0, 0, pillTap.pressed ? 0.6 : 0.45)
-        Row {
-          anchors.centerIn: parent
-          spacing: 6
-          Text {
-            text: "⌕"
-            color: "white"
-            font.pixelSize: 16
-            anchors.verticalCenter: parent.verticalCenter
-          }
-          Text {
-            text: Commons.I18n.t("launcher.searchShort", "Search")
-            color: "white"
-            font.family: Style.font.menuFamily
-            font.pixelSize: 13
-            anchors.verticalCenter: parent.verticalCenter
-          }
-        }
-        TapHandler { id: pillTap; onTapped: root.openSearch() }
       }
 
       Row {
@@ -472,17 +438,18 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dock.top
         anchors.bottomMargin: 10
-        height: 8
-        spacing: 9
+        height: Style.space(6)
+        spacing: Style.space(6)
+        // The page you are on is a short accent pill, the others dots.
         Repeater {
           model: pages.count
           delegate: Rectangle {
             required property int index
-            width: 8
-            height: 8
-            radius: 4
-            color: "white"
-            opacity: index === pages.currentIndex ? 0.95 : 0.4
+            readonly property bool current: index === pages.currentIndex
+            width: current ? Style.space(18) : Style.space(6)
+            height: Style.space(6)
+            radius: height / 2
+            color: current ? Commons.Color.accent : Commons.Color.muted
           }
         }
       }
@@ -500,9 +467,9 @@ Item {
         anchors.bottomMargin: 18
         // Its room is kept while it fades out on Today: the app pages are
         // sized above it.
-        height: root.dockEntries.length > 0 ? root.iconSize + 24 : 0
-        radius: 18
-        color: Qt.rgba(0, 0, 0, 0.45)
+        height: root.dockEntries.length > 0 ? home.iconSize + Style.space(24) : 0
+        // No bar behind it: the home screen sits on the wallpaper as it is.
+        color: "transparent"
 
         Row {
           anchors.centerIn: parent
@@ -511,7 +478,8 @@ Item {
             delegate: AppIcon {
               required property var modelData
               entry: modelData
-              width: (dock.width - 8) / root.columns
+              width: (dock.width - 8) / home.columns
+              iconSize: home.iconSize
               height: dock.height
               showLabel: false
             }
@@ -525,14 +493,15 @@ Item {
     id: cell
     property var entry: null
     property bool showLabel: true
+    property int iconSize: Style.space(56)
 
     Image {
       id: icon
       anchors.horizontalCenter: parent.horizontalCenter
       y: cell.showLabel ? 0 : (cell.height - height) / 2
-      width: root.iconSize
-      height: root.iconSize
-      sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
+      width: cell.iconSize
+      height: cell.iconSize
+      sourceSize: Qt.size(cell.iconSize * 2, cell.iconSize * 2)
       source: root.iconFor(cell.entry)
       fillMode: Image.PreserveAspectFit
       smooth: true
@@ -544,16 +513,26 @@ Item {
     Text {
       visible: cell.showLabel
       anchors.top: icon.bottom
-      anchors.topMargin: 6
+      anchors.topMargin: Style.space(10)
       anchors.horizontalCenter: parent.horizontalCenter
       width: parent.width - 6
       text: cell.entry && root.appLibrary ? root.appLibrary.entryName(cell.entry) : (cell.entry ? String(cell.entry.name || "") : "")
       textFormat: Text.PlainText
+      // White and a soft shadow, so a label reads on any wallpaper without
+      // a panel behind the icons. The software renderer cannot draw the
+      // shadow; a label there stays plain white.
       color: "white"
-      style: Text.Outline
-      styleColor: Qt.rgba(0, 0, 0, 0.6)
       font.family: Style.font.menuFamily
+      font.weight: Font.Medium
       font.pixelSize: Math.max(12, Style.font.body)
+      layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+      layer.effect: MultiEffect {
+        shadowEnabled: true
+        shadowColor: Qt.rgba(0, 0, 0, 0.6)
+        shadowVerticalOffset: 1
+        shadowHorizontalOffset: 0
+        shadowBlur: 0.25
+      }
       horizontalAlignment: Text.AlignHCenter
       elide: Text.ElideRight
       maximumLineCount: 1

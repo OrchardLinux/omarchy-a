@@ -6,14 +6,12 @@
 // launcher, the control center and the lock screen count it.
 var PHONE_WIDTH = 600
 
-// The home screen shows on a touch screen too small for a desktop: a phone's.
-// With no keyboard and mouse, and no room for windows side by side, apps run
-// one at a time and full screen, so the screen behind them is the place to
-// find and start them, as on any phone. A tablet's or a laptop's screen keeps
-// its desktop, where windows, the launcher and (on Hyprland) the dock already
-// do that; a mouse-driven screen of any size needs no finger-sized grid.
+// The home screen shows on every touch screen, a phone's or a tablet's: the
+// desktop background is the home screen there. A mouse-driven screen keeps
+// its desktop, where windows, the launcher and (on Hyprland) the dock
+// already find and start apps.
 function shownOn(touchMode, width, height) {
-  return !!touchMode && width > 0 && height > 0 && Math.min(width, height) < PHONE_WIDTH
+  return !!touchMode && width > 0 && height > 0
 }
 
 function normalizeId(id) {
@@ -39,9 +37,14 @@ function uniqueIds(list) {
   return out
 }
 
+// The dock without a home.dock of the user's: a settings file is copied
+// into a home once, when the tablet is set up, so one from before the home
+// screen has none, and its dock would be empty.
+var DOCK = ["firefox", "foot", "folio", "org.omarchy.settings"]
+
 // The dock's apps, as desktop ids, at most one row of them.
 function dockIds(config, columns) {
-  var ids = Array.isArray(config.dock) ? uniqueIds(config.dock) : []
+  var ids = uniqueIds(Array.isArray(config.dock) ? config.dock : DOCK)
   return ids.slice(0, Math.max(0, columns))
 }
 
@@ -82,15 +85,15 @@ function paginate(list, perPage) {
   return out
 }
 
-// The pages from left to right: Today (when it has something to show), the
-// home page (the wallpaper and the dock), then the app pages. Home is where
-// the screen starts and where the Home button comes back to.
+// The pages from left to right: Today (when it has something to show), then
+// the app pages, the first of which is the home page: where the screen
+// starts and where Home comes back to. Apps start on it, never a page later.
 function homeIndex(hasToday) {
   return hasToday ? 1 : 0
 }
 
 function pageCount(hasToday, appPages) {
-  return homeIndex(hasToday) + 1 + Math.max(0, appPages)
+  return homeIndex(hasToday) + Math.max(1, appPages)
 }
 
 if (typeof module !== "undefined") {
@@ -100,6 +103,7 @@ if (typeof module !== "undefined") {
     normalizeId: normalizeId,
     homeConfig: homeConfig,
     dockIds: dockIds,
+    DOCK: DOCK,
     todayIds: todayIds,
     TODAY: TODAY,
     pageIds: pageIds,
