@@ -16,6 +16,12 @@ release is checked here and released on by hand.
 
 ### System
 
+- Less battery drain with the screen off on every board: the power daemon
+  learns from PipeWire when sound starts or stops, through one process that
+  stays open, instead of starting a new check every second the screen is
+  dark. Music playing with the screen off still keeps the tablet awake, and
+  it sleeps as before once the music stops (idea from brkosebay).
+
 - Compressed swap and the boot partition are there after a slow boot: the
   system waits up to 3 minutes instead of 90 s for storage that is late to
   answer. On an iPad mini 2 whose storage paused about 100 s at boot, both

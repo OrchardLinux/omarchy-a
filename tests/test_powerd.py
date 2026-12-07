@@ -575,6 +575,30 @@ class Buttons(unittest.TestCase):
             self.assertEqual(h.ask('streams ' + json.dumps(nodes)), 'VAL 0')
         self.assertEqual(h.ask('streams not json'), 'VAL 0')
 
+    def test_monitor_updates_carry_only_what_changed(self):
+        # pw-dump --monitor: first the whole graph, then only changed objects,
+        # and "info": null for an object that is gone.
+        h = shared_harness()
+        def node(ident, state=None, media=None):
+            info = {}
+            if state is not None:
+                info['state'] = state
+            if media is not None:
+                info['props'] = {'media.class': media}
+            return {'id': ident, 'type': 'PipeWire:Interface:Node', 'info': info}
+        h.ask('monitor_reset')
+        graph = [{'id': 0, 'type': 'PipeWire:Interface:Core', 'info': {'name': 'pipewire-0'}},
+                 node(40, 'suspended', 'Audio/Sink'), node(70, 'idle', 'Stream/Output/Audio')]
+        self.assertEqual(h.ask('monitor ' + json.dumps(graph)), 'VAL 0')
+        self.assertEqual(h.ask('monitor ' + json.dumps([node(70, 'running')])), 'VAL 1')
+        self.assertEqual(h.ask('monitor ' + json.dumps([node(40, 'running', 'Audio/Sink')])), 'VAL 1')
+        self.assertEqual(h.ask('monitor ' + json.dumps([node(70, 'idle', 'Stream/Output/Audio')])), 'VAL 0')
+        self.assertEqual(h.ask('monitor ' + json.dumps([node(71, 'running', 'Stream/Output/Audio')])), 'VAL 1')
+        self.assertEqual(h.ask('monitor ' + json.dumps([{'id': 71, 'info': None}])), 'VAL 0')
+        self.assertEqual(h.ask('monitor ' + json.dumps([node(72, 'running', 'Stream/Input/Audio')])), 'VAL 0')
+        self.assertEqual(h.ask('monitor []'), 'VAL 0')
+        self.assertEqual(h.ask('monitor not json'), 'ERR')
+
 
 class Integration(unittest.TestCase):
     def test_labwc_leaves_power_to_the_daemon_and_keeps_volume_on_the_lock_screen(self):
@@ -1215,6 +1239,42 @@ def fake_logind_binary():
     subprocess.run([os.environ.get('CC', 'cc'), '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99',
                     str(source), *libsystemd_flags(), '-o', str(binary)], check=True)
     return binary
+
+
+class PlaybackMonitor(EventLoopFixture):
+    """While dark, one long-running pw-dump --monitor reports playback."""
+
+    def setUp(self):
+        self._prepare()
+        self.flag = self.work / 'stop-playing'
+        self.starts = self.work / 'monitor-starts'
+        monitor = self.bin_dir / 'pw-dump-monitor'
+        running = json.dumps([{'id': 70, 'type': 'PipeWire:Interface:Node',
+                               'info': {'state': 'running', 'props': {'media.class': 'Stream/Output/Audio'}}}],
+                             indent=2)
+        idle = json.dumps([{'id': 70, 'type': 'PipeWire:Interface:Node', 'info': {'state': 'idle'}}], indent=2)
+        monitor.write_text(
+            '#!/bin/sh\n'
+            f'echo started >> "{self.starts}"\n'
+            f"printf '%s\\n' '{running}'\n"
+            f'while [ ! -e "{self.flag}" ]; do sleep 0.05; done\n'
+            f"printf '%s\\n' '{idle}'\n"
+            'exec sleep 60\n'
+        )
+        monitor.chmod(0o755)
+        self._start_daemon({'OMARCHY_POWERD_PLAYBACK_MONITOR': str(monitor),
+                            'OMARCHY_POWERD_SETTLE_SECONDS': '1'})
+
+    def test_playback_keeps_the_screen_dark_and_awake_until_it_stops(self):
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(1.5)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertEqual(self.starts.read_text().splitlines(), ['started'])
+        self.flag.write_text('')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        # One monitor the whole time, not a pw-dump per second.
+        self.assertEqual(self.starts.read_text().splitlines(), ['started'])
 
 
 class LogindOverDbus(EventLoopFixture):

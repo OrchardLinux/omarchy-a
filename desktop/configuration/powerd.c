@@ -62,6 +62,10 @@
 #define DEFAULT_FADE_SECONDS        0.24
 #define DEFAULT_SETTLE_SECONDS      10.0
 #define RETRY_SECONDS               60.0
+/* While dark: how often logind's block inhibitors are asked again, and how
+ * long after `pw-dump --monitor` ended (no session, PipeWire restarting) it
+ * starts again. Playback itself arrives as PipeWire reports it. */
+#define PLAYBACK_RECHECK_SECONDS    10.0
 #define ABORTS_BEFORE_DARK          3
 #define BACKOFF_SECONDS             600.0
 #define TICK_SECONDS                0.05
@@ -1005,7 +1009,20 @@ static bool j_skip(struct jcur *c, int depth)
 	return true;
 }
 
-static bool j_parse_props_media(struct jcur *c, bool *is_stream_output)
+/* What one pw-dump object says about playback. A `pw-dump --monitor` update
+ * repeats only the objects that changed, and `"info": null` for one that is
+ * gone. */
+struct pw_object {
+	bool has_id;
+	long id;
+	bool info_null;
+	bool has_state;
+	bool running;
+	bool has_class;
+	bool stream_out;
+};
+
+static bool j_parse_props_media(struct jcur *c, struct pw_object *o)
 {
 	j_ws(c);
 	if (c->p >= c->end || *c->p != '{')
@@ -1023,8 +1040,8 @@ static bool j_parse_props_media(struct jcur *c, bool *is_stream_output)
 		if (strcmp(key, "media.class") == 0 && c->p < c->end && *c->p == '"') {
 			char val[64];
 			if (!j_str(c, val, sizeof(val))) return false;
-			if (strncmp(val, "Stream/Output/", 14) == 0)
-				*is_stream_output = true;
+			o->has_class = true;
+			o->stream_out = strncmp(val, "Stream/Output/", 14) == 0;
 		} else {
 			if (!j_skip(c, 4)) return false;
 		}
@@ -1036,7 +1053,83 @@ static bool j_parse_props_media(struct jcur *c, bool *is_stream_output)
 	}
 }
 
-static bool streams_running(const char *dump, size_t len)
+static bool j_parse_info(struct jcur *c, struct pw_object *o)
+{
+	j_ws(c);
+	if (c->end - c->p >= 4 && memcmp(c->p, "null", 4) == 0) {
+		c->p += 4;
+		o->info_null = true;
+		return true;
+	}
+	if (c->p >= c->end || *c->p != '{')
+		return j_skip(c, 2);
+	c->p++;
+	j_ws(c);
+	if (c->p < c->end && *c->p == '}') { c->p++; return true; }
+	for (;;) {
+		char key[32];
+		if (!j_str(c, key, sizeof(key))) return false;
+		j_ws(c);
+		if (c->p >= c->end || *c->p != ':') return false;
+		c->p++;
+		j_ws(c);
+		if (strcmp(key, "state") == 0 && c->p < c->end && *c->p == '"') {
+			char sval[32];
+			if (!j_str(c, sval, sizeof(sval))) return false;
+			o->has_state = true;
+			o->running = strcmp(sval, "running") == 0;
+		} else if (strcmp(key, "props") == 0) {
+			if (!j_parse_props_media(c, o)) return false;
+		} else {
+			if (!j_skip(c, 3)) return false;
+		}
+		j_ws(c);
+		if (c->p >= c->end) return false;
+		if (*c->p == '}') { c->p++; return true; }
+		if (*c->p != ',') return false;
+		c->p++;
+	}
+}
+
+static bool j_parse_object(struct jcur *c, struct pw_object *o)
+{
+	memset(o, 0, sizeof(*o));
+	j_ws(c);
+	if (c->p >= c->end || *c->p != '{')
+		return false;
+	c->p++;
+	j_ws(c);
+	if (c->p < c->end && *c->p == '}') { c->p++; return true; }
+	for (;;) {
+		char key[32];
+		if (!j_str(c, key, sizeof(key))) return false;
+		j_ws(c);
+		if (c->p >= c->end || *c->p != ':') return false;
+		c->p++;
+		j_ws(c);
+		if (strcmp(key, "id") == 0) {
+			char *e = NULL;
+			long v = strtol(c->p, &e, 10);
+			if (e == c->p || e > c->end) return false;
+			o->has_id = true;
+			o->id = v;
+			c->p = e;
+		} else if (strcmp(key, "info") == 0) {
+			if (!j_parse_info(c, o)) return false;
+		} else {
+			if (!j_skip(c, 2)) return false;
+		}
+		j_ws(c);
+		if (c->p >= c->end) return false;
+		if (*c->p == '}') { c->p++; return true; }
+		if (*c->p != ',') return false;
+		c->p++;
+	}
+}
+
+/* Calls FN for every object of one pw-dump array; false if it is no array. */
+static bool pw_dump_each(const char *dump, size_t len,
+			 void (*fn)(const struct pw_object *, void *), void *ctx)
 {
 	struct jcur c = { dump, dump + len };
 	j_ws(&c);
@@ -1045,74 +1138,78 @@ static bool streams_running(const char *dump, size_t len)
 	c.p++;
 	j_ws(&c);
 	if (c.p < c.end && *c.p == ']')
-		return false;
+		return true;
 	for (;;) {
-		j_ws(&c);
-		if (c.p >= c.end || *c.p != '{')
+		struct pw_object o;
+		if (!j_parse_object(&c, &o))
 			return false;
-		c.p++;
-		bool running = false;
-		bool stream_out = false;
-		j_ws(&c);
-		if (c.p < c.end && *c.p == '}') {
-			c.p++;
-		} else {
-			for (;;) {
-				char key[32];
-				if (!j_str(&c, key, sizeof(key))) return false;
-				j_ws(&c);
-				if (c.p >= c.end || *c.p != ':') return false;
-				c.p++;
-				j_ws(&c);
-				if (strcmp(key, "info") == 0 && c.p < c.end && *c.p == '{') {
-					c.p++;
-					j_ws(&c);
-					if (c.p < c.end && *c.p == '}') {
-						c.p++;
-					} else {
-						for (;;) {
-							char ikey[32];
-							if (!j_str(&c, ikey, sizeof(ikey))) return false;
-							j_ws(&c);
-							if (c.p >= c.end || *c.p != ':') return false;
-							c.p++;
-							j_ws(&c);
-							if (strcmp(ikey, "state") == 0 && c.p < c.end && *c.p == '"') {
-								char sval[32];
-								if (!j_str(&c, sval, sizeof(sval))) return false;
-								if (strcmp(sval, "running") == 0)
-									running = true;
-							} else if (strcmp(ikey, "props") == 0) {
-								if (!j_parse_props_media(&c, &stream_out))
-									return false;
-							} else {
-								if (!j_skip(&c, 3)) return false;
-							}
-							j_ws(&c);
-							if (c.p >= c.end) return false;
-							if (*c.p == '}') { c.p++; break; }
-							if (*c.p != ',') return false;
-							c.p++;
-						}
-					}
-				} else {
-					if (!j_skip(&c, 2)) return false;
-				}
-				j_ws(&c);
-				if (c.p >= c.end) return false;
-				if (*c.p == '}') { c.p++; break; }
-				if (*c.p != ',') return false;
-				c.p++;
-			}
-		}
-		if (running && stream_out)
-			return true;
+		fn(&o, ctx);
 		j_ws(&c);
 		if (c.p >= c.end) return false;
-		if (*c.p == ']') return false;
+		if (*c.p == ']') return true;
 		if (*c.p != ',') return false;
 		c.p++;
 	}
+}
+
+static void note_running_output(const struct pw_object *o, void *ctx)
+{
+	if (o->running && o->stream_out)
+		*(bool *)ctx = true;
+}
+
+static bool streams_running(const char *dump, size_t len)
+{
+	bool running = false;
+	return pw_dump_each(dump, len, note_running_output, &running) && running;
+}
+
+/* The playback streams `pw-dump --monitor` has shown so far, by object id. */
+#define MAX_STREAMS 256
+struct stream_table {
+	int count;
+	struct { long id; bool running; } items[MAX_STREAMS];
+};
+
+static void stream_table_note(const struct pw_object *o, void *ctx)
+{
+	struct stream_table *t = ctx;
+	if (!o->has_id)
+		return;
+	int i = 0;
+	while (i < t->count && t->items[i].id != o->id)
+		i++;
+	bool known = i < t->count;
+	/* Gone, or something other than a playback stream: forget it. An
+	 * update without props keeps what an earlier one said. */
+	if (o->info_null || (o->has_class && !o->stream_out)) {
+		if (known)
+			t->items[i] = t->items[--t->count];
+		return;
+	}
+	if (!known) {
+		if (!o->has_class || t->count >= MAX_STREAMS)
+			return;
+		t->items[t->count].id = o->id;
+		t->items[t->count].running = false;
+		t->count++;
+	}
+	if (o->has_state)
+		t->items[i].running = o->running;
+}
+
+static bool stream_table_apply(struct stream_table *t, const char *dump, size_t len)
+{
+	return pw_dump_each(dump, len, stream_table_note, t);
+}
+
+static bool stream_table_playing(const struct stream_table *t)
+{
+	for (int i = 0; i < t->count; i++) {
+		if (t->items[i].running)
+			return true;
+	}
+	return false;
 }
 
 static bool json_has_secure_true(const char *s, size_t len)
@@ -1542,13 +1639,18 @@ struct daemon {
 	pthread_mutex_t lock;
 	pthread_cond_t dark_cv;
 	pthread_cond_t job_cv;
+	/* Wakes the playback worker when the screen lights or the daemon stops. */
+	int playback_wake_read;
+	int playback_wake_write;
 
 	bool stopping;
 	bool dark_flag;
+	unsigned dark_periods; /* counts each start of a dark screen */
 	bool cancel_flag;
 	bool inflight_shared;
 	bool playing_shared;
 	bool kernel_attempted_shared;
+	pid_t playback_pid;
 	int sleep_record_shared;
 
 	struct event_item ev_q[MAX_EVENTS_Q];
@@ -1609,6 +1711,26 @@ static void daemon_init(struct daemon *d)
 		fcntl(pfd[1], F_SETFL, O_NONBLOCK);
 		d->wake_read = pfd[0];
 		d->wake_write = pfd[1];
+	}
+	d->playback_wake_read = -1;
+	d->playback_wake_write = -1;
+	d->playback_pid = -1;
+	if (pipe(pfd) == 0) {
+		for (int i = 0; i < 2; i++) {
+			fcntl(pfd[i], F_SETFL, O_NONBLOCK);
+			fcntl(pfd[i], F_SETFD, FD_CLOEXEC);
+		}
+		d->playback_wake_read = pfd[0];
+		d->playback_wake_write = pfd[1];
+	}
+}
+
+static void wake_playback_worker(struct daemon *d)
+{
+	if (d->playback_wake_write >= 0) {
+		char b = 1;
+		ssize_t n = write(d->playback_wake_write, &b, 1);
+		(void)n;
 	}
 }
 
@@ -2276,41 +2398,269 @@ static void *session_worker_thread(void *arg)
 	}
 }
 
+/* `pw-dump --monitor` as the session's user, for as long as the screen is
+ * dark: PipeWire tells us when a stream starts or stops, instead of a new
+ * pw-dump process (and two loginctl) every second. */
+struct playback_watch {
+	pid_t pid;
+	int fd;
+	char *buf;
+	size_t len, cap, scanned, start;
+	int depth;
+	bool in_str, esc;
+	bool seen; /* its first array (the whole graph) has arrived */
+};
+
+static void watch_reset_buffer(struct playback_watch *w)
+{
+	w->len = w->scanned = w->start = 0;
+	w->depth = 0;
+	w->in_str = w->esc = false;
+	w->seen = false;
+}
+
+static bool watch_start(struct daemon *d, struct playback_watch *w, const struct user_info *u)
+{
+	/* Tests run a fake monitor directly, without a session or setpriv. */
+	const char *test_cmd = getenv("OMARCHY_POWERD_PLAYBACK_MONITOR");
+	bool test = test_cmd && *test_cmd;
+	if (!test && !u)
+		return false;
+
+	char reuid[32] = "", regid[32] = "";
+	char e_home[PATH_MAX + 8] = "", e_user[160] = "", e_rt[64] = "";
+	if (u) {
+		snprintf(reuid, sizeof(reuid), "--reuid=%lu", (unsigned long)u->uid);
+		snprintf(regid, sizeof(regid), "--regid=%lu", (unsigned long)u->gid);
+		snprintf(e_home, sizeof(e_home), "HOME=%s", u->home);
+		snprintf(e_user, sizeof(e_user), "USER=%s", u->name);
+		snprintf(e_rt, sizeof(e_rt), "XDG_RUNTIME_DIR=/run/user/%lu", (unsigned long)u->uid);
+	}
+	char *argv_user[] = { "setpriv", reuid, regid, "--init-groups", "--",
+			      "pw-dump", "--monitor", "--no-colors", NULL };
+	char *argv_test[] = { (char *)test_cmd, NULL };
+	char *envp[] = { e_home, e_user, e_rt, "PATH=/usr/local/bin:/usr/bin", NULL };
+
+	int pipefd[2];
+	if (pipe(pipefd) < 0)
+		return false;
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pipefd[0]);
+		close(pipefd[1]);
+		return false;
+	}
+	if (pid == 0) {
+		if (chdir("/") != 0)
+			_exit(127);
+		int devnull = open("/dev/null", O_RDWR);
+		if (devnull >= 0) {
+			dup2(devnull, STDIN_FILENO);
+			dup2(devnull, STDERR_FILENO);
+			if (devnull > STDERR_FILENO)
+				close(devnull);
+		}
+		close(pipefd[0]);
+		dup2(pipefd[1], STDOUT_FILENO);
+		if (pipefd[1] > STDERR_FILENO)
+			close(pipefd[1]);
+		if (test) {
+			execv(test_cmd, argv_test);
+		} else {
+			extern char **environ;
+			environ = envp;
+			execvp(argv_user[0], argv_user);
+		}
+		_exit(127);
+	}
+	close(pipefd[1]);
+	fcntl(pipefd[0], F_SETFL, O_NONBLOCK);
+	fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+	w->pid = pid;
+	w->fd = pipefd[0];
+	watch_reset_buffer(w);
+	pthread_mutex_lock(&d->lock);
+	d->playback_pid = pid;
+	pthread_mutex_unlock(&d->lock);
+	return true;
+}
+
+static void watch_stop(struct daemon *d, struct playback_watch *w)
+{
+	if (w->fd >= 0)
+		close(w->fd);
+	w->fd = -1;
+	if (w->pid > 0) {
+		pthread_mutex_lock(&d->lock);
+		d->playback_pid = -1;
+		pthread_mutex_unlock(&d->lock);
+		kill(w->pid, SIGTERM);
+		double deadline = monotonic_now() + 1.0;
+		while (waitpid(w->pid, NULL, WNOHANG) == 0) {
+			if (monotonic_now() >= deadline) {
+				kill(w->pid, SIGKILL);
+				while (waitpid(w->pid, NULL, 0) < 0 && errno == EINTR)
+					;
+				break;
+			}
+			sleep_ms(10);
+		}
+	}
+	w->pid = -1;
+	watch_reset_buffer(w);
+}
+
+/* Reads what pw-dump wrote and applies each complete array to T. False once
+ * it has ended or wrote something we cannot read. */
+static bool watch_read(struct playback_watch *w, struct stream_table *t)
+{
+	for (;;) {
+		if (w->len + 4096 + 1 > w->cap) {
+			if (w->cap >= 4 * 1024 * 1024)
+				return false;
+			size_t cap = w->cap ? w->cap * 2 : 65536;
+			char *nb = realloc(w->buf, cap);
+			if (!nb)
+				return false;
+			w->buf = nb;
+			w->cap = cap;
+		}
+		ssize_t n = read(w->fd, w->buf + w->len, w->cap - 1 - w->len);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return errno == EAGAIN || errno == EWOULDBLOCK;
+		}
+		if (n == 0)
+			return false;
+		w->len += (size_t)n;
+
+		/* One array per update; find where each ends, strings aside. */
+		for (; w->scanned < w->len; w->scanned++) {
+			char ch = w->buf[w->scanned];
+			if (w->in_str) {
+				if (w->esc)
+					w->esc = false;
+				else if (ch == '\\')
+					w->esc = true;
+				else if (ch == '"')
+					w->in_str = false;
+			} else if (ch == '"') {
+				w->in_str = true;
+			} else if (ch == '[' || ch == '{') {
+				if (w->depth++ == 0)
+					w->start = w->scanned;
+			} else if ((ch == ']' || ch == '}') && w->depth > 0) {
+				if (--w->depth == 0) {
+					size_t end = w->scanned + 1;
+					char saved = w->buf[end];
+					w->buf[end] = '\0';
+					bool ok = stream_table_apply(t, w->buf + w->start, end - w->start);
+					w->buf[end] = saved;
+					if (!ok)
+						return false;
+					w->seen = true;
+					memmove(w->buf, w->buf + end, w->len - end);
+					w->len -= end;
+					w->scanned = (size_t)-1; /* the loop's ++ makes it 0 */
+					w->start = 0;
+				}
+			}
+		}
+	}
+}
+
 static void *playback_worker_thread(void *arg)
 {
 	struct daemon *d = arg;
+	struct playback_watch w = { .pid = -1, .fd = -1 };
+	struct stream_table *streams = calloc(1, sizeof(*streams));
+	if (!streams)
+		return NULL;
 	for (;;) {
 		pthread_mutex_lock(&d->lock);
-		while (!d->dark_flag && !d->stopping) {
-			struct timespec ts;
-			clock_gettime(CLOCK_REALTIME, &ts);
-			ts.tv_sec += 1;
-			pthread_cond_timedwait(&d->dark_cv, &d->lock, &ts);
-		}
+		while (!d->dark_flag && !d->stopping)
+			pthread_cond_wait(&d->dark_cv, &d->lock);
 		bool stop = d->stopping;
-		bool dark = d->dark_flag;
-		bool was_playing = d->playing_shared;
+		bool reported = d->playing_shared;
+		unsigned period = d->dark_periods;
 		pthread_mutex_unlock(&d->lock);
 		if (stop)
-			return NULL;
-		if (!dark)
-			continue;
+			break;
 
-		struct user_info u;
-		bool has_user = get_session_user(&u);
-		bool playing = query_block_inhibited(d);
-		if (!playing && has_user) {
-			char *pa[] = { "pw-dump", NULL };
-			char *out = NULL;
-			size_t len = 0;
-			if (run_as_user(&u, pa, 2.0, &out, &len) == 0 && out)
-				playing = streams_running(out, len);
-			free(out);
+		char drain[64];
+		while (d->playback_wake_read >= 0 && read(d->playback_wake_read, drain, sizeof(drain)) > 0)
+			;
+		bool blocked = false, audio = false;
+		double next_inhibit = 0.0, next_watch = 0.0;
+		streams->count = 0;
+		for (;;) {
+			/* A new dark period starts with playing unknown again. */
+			pthread_mutex_lock(&d->lock);
+			bool same = d->dark_flag && d->dark_periods == period;
+			stop = d->stopping;
+			pthread_mutex_unlock(&d->lock);
+			if (!same || stop)
+				break;
+
+			double now = monotonic_now();
+			if (now >= next_inhibit) {
+				blocked = query_block_inhibited(d);
+				next_inhibit = now + PLAYBACK_RECHECK_SECONDS;
+			}
+			if (w.pid < 0 && now >= next_watch) {
+				struct user_info u;
+				bool has_user = get_session_user(&u);
+				streams->count = 0;
+				audio = false;
+				if (!watch_start(d, &w, has_user ? &u : NULL))
+					next_watch = now + PLAYBACK_RECHECK_SECONDS;
+			}
+
+			/* Silence counts once pw-dump has shown the whole graph, or
+			 * when there is no pw-dump to wait for. */
+			bool known = blocked || w.pid < 0 || w.seen;
+			bool playing = blocked || audio;
+			if (known && playing != reported) {
+				daemon_post_event(d, playing ? EV_PLAYING : EV_NOT_PLAYING);
+				reported = playing;
+			}
+
+			double until = next_inhibit;
+			if (w.pid < 0 && next_watch < until)
+				until = next_watch;
+			double wait_s = until - monotonic_now();
+			struct pollfd pfd[2] = {
+				{ .fd = d->playback_wake_read, .events = POLLIN },
+				{ .fd = w.fd, .events = POLLIN },
+			};
+			int r = poll(pfd, w.fd >= 0 ? 2 : 1, wait_s > 0.0 ? (int)(wait_s * 1000.0) + 1 : 0);
+			if (r < 0 && errno != EINTR)
+				sleep_ms(1000);
+			if (r <= 0)
+				continue;
+			if (pfd[0].revents)
+				while (read(d->playback_wake_read, drain, sizeof(drain)) > 0)
+					;
+			if (w.fd >= 0 && pfd[1].revents) {
+				if (watch_read(&w, streams)) {
+					audio = stream_table_playing(streams);
+				} else {
+					log_msg("playback: pw-dump --monitor ended; again in %.0f s",
+						PLAYBACK_RECHECK_SECONDS);
+					watch_stop(d, &w);
+					streams->count = 0;
+					audio = false;
+					next_watch = monotonic_now() + PLAYBACK_RECHECK_SECONDS;
+				}
+			}
 		}
-		if (playing != was_playing)
-			daemon_post_event(d, playing ? EV_PLAYING : EV_NOT_PLAYING);
-		sleep_ms(1000);
+		watch_stop(d, &w);
 	}
+	watch_stop(d, &w);
+	free(w.buf);
+	free(streams);
+	return NULL;
 }
 
 /* --------------------------------------------------------------------------
@@ -2519,10 +2869,15 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 
 	pthread_mutex_lock(&d->lock);
 	bool is_dark = (d->machine.state == ST_SETTLING || d->machine.state == ST_DARK);
+	bool was_dark = d->dark_flag;
 	d->dark_flag = is_dark;
+	if (is_dark && !was_dark)
+		d->dark_periods++;
 	if (is_dark)
 		pthread_cond_signal(&d->dark_cv);
 	pthread_mutex_unlock(&d->lock);
+	if (was_dark && !is_dark)
+		wake_playback_worker(d);
 }
 
 /* --------------------------------------------------------------------------
@@ -3232,7 +3587,11 @@ static void daemon_run(struct daemon *d)
 	d->stopping = true;
 	pthread_cond_broadcast(&d->dark_cv);
 	pthread_cond_broadcast(&d->job_cv);
+	/* The worker is detached: end its pw-dump here, not after we are gone. */
+	if (d->playback_pid > 0)
+		kill(d->playback_pid, SIGTERM);
 	pthread_mutex_unlock(&d->lock);
+	wake_playback_worker(d);
 
 	if (g_sigterm)
 		stop_brightness(d);
@@ -3261,6 +3620,7 @@ static int run_test_mode(void)
 	memset(&cov, 0, sizeof(cov));
 	struct supply_map smap;
 	memset(&smap, 0, sizeof(smap));
+	static struct stream_table monitor_streams;
 	struct daemon d;
 	daemon_init(&d);
 
@@ -3345,6 +3705,14 @@ static int run_test_mode(void)
 			printf("VAL 0\n");
 		} else if (strncmp(line, "streams ", 8) == 0) {
 			printf("VAL %d\n", streams_running(line + 8, strlen(line + 8)) ? 1 : 0);
+		} else if (strcmp(line, "monitor_reset") == 0) {
+			monitor_streams.count = 0;
+			printf("OK\n");
+		} else if (strncmp(line, "monitor ", 8) == 0) {
+			if (stream_table_apply(&monitor_streams, line + 8, strlen(line + 8)))
+				printf("VAL %d\n", stream_table_playing(&monitor_streams) ? 1 : 0);
+			else
+				printf("ERR\n");
 		} else if (strncmp(line, "battery_empty ", 14) == 0) {
 			printf("VAL %d\n", battery_empty(line + 14) ? 1 : 0);
 		} else if (strncmp(line, "usb ", 4) == 0) {

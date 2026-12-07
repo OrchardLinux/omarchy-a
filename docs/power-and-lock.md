@@ -150,7 +150,7 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 | `settle` | settle timer |
 | `grace-ended` | eight-second idle grace timer |
 | `lock-ok`, `lock-failed` | the shell's answer to the lock request |
-| `playing`, `not-playing` | playback check, once a second while dark |
+| `playing`, `not-playing` | playback watch while dark: PipeWire's changes as they come, logind's inhibitors every 10 s |
 | `sleep-signal` | logind `PrepareForSleep(true)`, someone else's suspend |
 | `sleep-ended` | logind's `PrepareForSleep(false)`, or `systemd-suspend.service` finished; the kernel's `suspend_stats` say how it went |
 | `sleep-aborted` | as `sleep-ended`, but `suspend_stats` counted only failed kernel attempts |
@@ -162,8 +162,12 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 
 **Playing** means: logind reports a **block** inhibitor for `sleep`
 (`BlockInhibited`; also what a package update or a test takes), or PipeWire
-(`pw-dump`, as the session's user) has a `Stream/Output/*` node in state
-`running`. Test without audio: `systemd-inhibit --what=sleep sleep 60`.
+has a `Stream/Output/*` node in state `running`. While the screen is dark,
+powerd keeps one `pw-dump --monitor` open as the session's user, which
+prints the whole graph and then each change as it happens; it asks logind
+again every 10 s. If pw-dump ends (no session, PipeWire restarting), it
+starts again 10 s later, and only the inhibitor counts meanwhile. Test
+without audio: `systemd-inhibit --what=sleep sleep 60`.
 
 During `GRACE`, activity (`omarchy-powerctl input`) wakes without requesting a
 lock. After grace expires, dark-screen taps are ignored (`input` answers
