@@ -71,6 +71,10 @@ release is checked here and released on by hand.
 - The power button turns OLED iPhone screens fully black instead of only
   dim, and wake brings back the previous brightness (17xande).
 
+- Setup > Defaults > Browser can install a browser that isn't there yet,
+  and upstream Omarchy commands also work in SSH and console logins
+  (17xande).
+
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
   (tcballard).

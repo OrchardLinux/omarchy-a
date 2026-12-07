@@ -94,6 +94,9 @@ browser policy helper (`install/helpers/as-root.sh`, `browser-policy.sh`) and
 what it installs (`default/chromium/`, `default/firefox/policies.json`,
 `config/chromium-flags.conf`), for Install > Browser. Upstream's other
 `install/helpers` serve its installer and pacman channels and stay out.
+The package sets `OMARCHY_PATH` for login shells in `/etc/profile.d/omarchy.sh`,
+as upstream does. Omarchy A needs neither `/etc/omarchy.conf` nor mise, so
+its profile does not load upstream's `env-bootstrap`.
 
 **Our own files** (no upstream counterpart): the control center
 (`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`), the launcher
