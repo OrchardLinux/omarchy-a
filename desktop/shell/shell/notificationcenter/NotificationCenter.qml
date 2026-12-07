@@ -369,7 +369,6 @@ Item {
   // finger) lies over the center then, and goes with the reply.
   property bool typing: false
   property bool replyKeyboard: false
-  KeyboardSession { action: "show"; active: root.replyKeyboard }
   function beginReply(byTouch) {
     root.typing = true
     if (byTouch) root.replyKeyboard = true

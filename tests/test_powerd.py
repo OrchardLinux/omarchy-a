@@ -559,8 +559,26 @@ class Buttons(unittest.TestCase):
                  ('power', True, 3.0), ('power', False, 3.2)]
         self.assertEqual(self.events(edges), ['home', 'screenshot', 'power'])
 
-    def test_a_long_hold_does_nothing(self):
-        self.assertEqual(self.events([('power', True, 1.0), ('power', False, 2.6)]), [])
+    def hold(self, when):
+        _, res, _, _ = shared_harness().ask(f'b_hold {when}').split()
+        return None if res == 'none' else res
+
+    def test_holding_power_opens_the_menu_while_still_held(self):
+        shared_harness().ask('b_reset')
+        self.assertIsNone(self.edge('power', True, 1.0, True))
+        self.assertIsNone(self.hold(1.8))                  # not yet
+        self.assertEqual(self.hold(2.0), 'power-long')     # 1 s in, still down
+        self.assertIsNone(self.hold(3.0))                  # once
+        self.assertIsNone(self.edge('power', False, 4.0, True))  # letting go does nothing more
+
+    def test_a_long_hold_the_timer_missed_acts_on_release(self):
+        self.assertEqual(self.events([('power', True, 1.0), ('power', False, 2.6)]), ['power-long'])
+
+    def test_holding_power_with_home_or_volume_down_opens_no_menu(self):
+        shared_harness().ask('b_reset')
+        self.edge('power', True, 1.0, True)
+        self.edge('volumedown', True, 1.1, True)
+        self.assertIsNone(self.hold(3.0))
 
     def test_a_dark_screen_wakes_on_the_press(self):
         self.assertEqual(self.events([('power', True, 1.0), ('power', False, 1.1)], lit=False), ['power'])

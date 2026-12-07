@@ -83,9 +83,6 @@ var SECTIONS = [
         { entry: "appearance.unlock" },
         { toggle: ["appearance.animations-on", "appearance.animations-off"], label: "settings.animations" }
       ] },
-      { label: "settings.launcher", rows: [
-        { toggle: ["trigger.toggle.launcher-frosted", "trigger.toggle.launcher-opaque"], label: "settings.frostedLauncher" }
-      ] },
       { label: "settings.bar", rows: [
         { toggle: ["appearance.top-bar.show", "appearance.top-bar.hide"], label: "settings.showBar" },
         { entry: "appearance.top-bar.background" },
@@ -270,6 +267,8 @@ var ELSEWHERE = [
   "trigger.toggle.idle-lock-on", "trigger.toggle.idle-lock-off",
   "system.lock", "system.suspend", "system.hibernate", "system.logout", "system.reboot",
   "system.shutdown", "system.screensaver",
+  // System's way back to the whole menu (Power held opens System).
+  "system.menu",
   // The bar stays at the top: a finger pulls the control and notification
   // centers down from it, and a phone's bar is laid out for it.
   "appearance.top-bar.position",

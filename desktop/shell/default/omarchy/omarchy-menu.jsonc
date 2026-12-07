@@ -76,6 +76,7 @@
   // Orchard: a reboot does not come back into Linux. The device's own boot chain starts its own system; Linux returns through DFU.
   "system.reboot": {"icon":"󰜉","label":"Reboot","action":"omarchy-system reboot"},
   "system.shutdown": {"icon":"󰐥","label":"Shutdown","action":"omarchy-system shutdown"},
+  "system.menu": {"icon":"","iconFont":"omarchy","label":"Omarchy Menu","target":"root"},
 
   // Learn
   "learn.keybindings": {"icon":"","label":"Keybindings","action":"omarchy-menu-keybindings"},
@@ -174,8 +175,6 @@
   "trigger.toggle.notifications-off": {"icon":"󰂛","label":"Silence Notifications","when":"[[ $(omarchy-shell notifications isDnd) != on ]]","action":"omarchy-toggle-notification-silencing"},
   "trigger.toggle.nightlight-on": {"icon":"󰔎","label":"Nightlight On","when":"[[ $(omarchy-toggle-nightlight --status) != *'\"enabled\":true'* ]]","action":"omarchy-toggle-nightlight"},
   "trigger.toggle.nightlight-off": {"icon":"󰔎","label":"Nightlight Off","when":"[[ $(omarchy-toggle-nightlight --status) == *'\"enabled\":true'* ]]","action":"omarchy-toggle-nightlight"},
-  "trigger.toggle.launcher-frosted": {"icon":"󰀻","label":"Frosted Launcher","when":"! omarchy-toggle-enabled launcher-frosted","action":"omarchy-toggle-launcher-frosted"},
-  "trigger.toggle.launcher-opaque": {"icon":"󰀻","label":"Opaque Launcher","when":"omarchy-toggle-enabled launcher-frosted","action":"omarchy-toggle-launcher-frosted"},
   "trigger.toggle.notifications-stack": {"icon":"󰂚","label":"Stack Notifications","when":"! omarchy-toggle-enabled notifications-stack","action":"omarchy-toggle-notifications-stack"},
   "trigger.toggle.notifications-one": {"icon":"󰂚","label":"One Notification at a Time","when":"omarchy-toggle-enabled notifications-stack","action":"omarchy-toggle-notifications-stack"},
   "trigger.toggle.screensaver-on": {"icon":"󱄄","label":"Screensaver On","when":"omarchy-toggle-enabled screensaver-off","action":"omarchy-toggle-screensaver"},

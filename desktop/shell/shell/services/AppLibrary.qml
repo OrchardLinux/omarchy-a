@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
-import "../launcher/LauncherModel.js" as LauncherModel
+import "../plugins/home/GridModel.js" as LauncherModel
 import "AppSearch.js" as AppSearch
 
 // Shared desktop-application library: the sorted entry list with hidden-entry
@@ -12,7 +12,6 @@ import "AppSearch.js" as AppSearch
 Item {
   id: root
 
-  readonly property LauncherBackdrop backdrop: LauncherBackdrop {}
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
 
   readonly property bool indexActive: Startup.ready

@@ -938,12 +938,20 @@ Item {
     root.deleteConfirmOpen = true
   }
 
+  // Typing filters either way (keyCatcher edits the filter). On a touch
+  // screen the field itself takes focus only when tapped, so the menu
+  // opening does not bring up the on-screen keyboard; elsewhere it has it.
+  function focusFilter() {
+    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1") keyCatcher.forceActiveFocus()
+    else filterInput.forceActiveFocus()
+  }
+
   function cancelDelete() {
     root.deleteConfirmOpen = false
     root.deleteTarget = null
     deleteConfirm.selectedIndex = 1
     root.disarmPointer()
-    Qt.callLater(function() { filterInput.forceActiveFocus() })
+    Qt.callLater(root.focusFilter)
   }
 
   function confirmDelete() {
@@ -955,7 +963,7 @@ Item {
     // only an uninstall that needs a terminal closes it.
     deleteConfirm.selectedIndex = 1
     root.disarmPointer()
-    Qt.callLater(function() { filterInput.forceActiveFocus() })
+    Qt.callLater(root.focusFilter)
     if (root.appLibrary) root.appLibrary.remove(target.appId, target.label)
   }
 
@@ -1004,7 +1012,7 @@ Item {
     // their icons. Refresh here even when the desktop entry list did not change.
     if (root.appLibrary) root.appLibrary.refreshIcons()
 
-    Qt.callLater(function() { filterInput.forceActiveFocus() })
+    Qt.callLater(root.focusFilter)
   }
 
   function openDmenu(payload) {
@@ -1034,7 +1042,7 @@ Item {
     opened = true
     rebuildDisplay()
 
-    Qt.callLater(function() { filterInput.forceActiveFocus() })
+    Qt.callLater(root.focusFilter)
   }
   ListModel { id: displayModel }
 

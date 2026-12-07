@@ -1,13 +1,22 @@
 /* Session controller for the theme-matched Wayland keyboard, and its policy.
  *
- *     omarchy-keyboard show|hide|toggle   what the person asks for (swipe up, bar button)
+ *     omarchy-keyboard show|hide|toggle   what the person asks for (the control center's
+ *                                         keyboard tile, a keyboard button)
  *     omarchy-keyboard quiet              the window opening next was not asked for by a tap
  *     omarchy-keyboard hold|release       a shell surface (the control center) is over the app
  *                                         and has its keyboard: its field going off is no reason
  *     omarchy-keyboard listen             the policy: reads the compositor's facts on stdin
  *     omarchy-keyboard restart|run        (re)start the keyboard process itself
  *
- * When it opens or closes on its own is decided here and nowhere else. The
+ * When it opens or closes on its own is decided here and nowhere else; no app,
+ * the shell included, opens or closes it. Two states:
+ *
+ *   enabled  off after a key on a physical keyboard; on again by the tile, or
+ *            by a tap on a field that already has focus
+ *   visible  shown whenever a field takes focus or asks for it, while enabled;
+ *            hidden when that field goes, a physical key is typed, or the tile
+ *            turns it off (which also turns enabled off)
+ * The
  * compositor only reports facts, one line each on `listen`'s standard input
  * (Labwc: <onScreenKeyboard listener="omarchy-keyboard listen" />, see its
  * input/osk.h): text fields going on and off, apps asking for the keyboard,
@@ -329,8 +338,15 @@ struct policy {
 	bool hide_asked;
 	bool pressing;
 	bool opened_here;
+	/* labwc's overview is open: the keyboard is drawn into its window's
+	 * card, and that window losing focus there does not put it away. */
+	bool overview;
 	bool hardware;
 	bool held;
+	int field_at_press;
+	double quiet_until;
+	double field_on_at;
+	bool field_seen;
 	int keyboards;
 };
 
@@ -358,9 +374,12 @@ static void policy_open(struct policy *p)
 	p->hide_asked = false;
 	if (p->hardware)
 		return;
+	/* One already up stays whose it is: the person's stays when a field
+	 * goes, one a field brought up goes with the fields. */
+	if (p->visible(p->ctx))
+		return;
 	p->opened_here = true;
-	if (!p->visible(p->ctx))
-		p->show(p->ctx);
+	p->show(p->ctx);
 }
 
 static void policy_close(struct policy *p)
@@ -420,31 +439,96 @@ static void policy_fact(struct policy *p, const char *line)
 	int v1 = 0, v2 = 0;
 	if (count == 3 && strcmp(words[0], "field") == 0 &&
 	    strcmp(words[1], "on") == 0 && parse_nonneg_int(words[2], &v1)) {
+		/* Another field after one went: its own, not the last one's. */
+		if (p->field == 0 && p->field_seen)
+			p->field_on_at = now;
+		p->field_seen = true;
 		p->field = v1;
 		p->has_hide_at = false;
-		if (now < p->asked_until ||
-		    (p->pressing && now < p->touched_until) ||
-		    (p->field < 2 && now < p->tapped_until))
+		p->hide_asked = false;
+		/* A field taking focus, by a tap or by itself: open while enabled;
+		 * not in a window opened only to read (quiet). */
+		if (now >= p->quiet_until)
 			policy_open(p);
 	} else if (count == 2 && strcmp(words[0], "field") == 0 &&
 		   strcmp(words[1], "off") == 0) {
 		p->field = 0;
-		if (p->opened_here && !p->held) {
+		if (p->opened_here && !p->held && !p->overview) {
 			p->has_hide_at = true;
 			p->hide_at = now + POLICY_HIDE_DELAY;
 		}
 	} else if (count == 1 && strcmp(words[0], "show") == 0) {
-		if (now < p->touched_until)
-			policy_open(p);
+		/* The app asks right after a touch. When its field already had
+		 * focus at the press, the finger landed on that field: the person
+		 * asking for the keyboard again, after typing on a physical one
+		 * too. A tap elsewhere (a button) brings no request; a tap that
+		 * moves focus to a field is not asking again. */
+		if (now < p->touched_until && p->field_at_press > 0)
+			p->hardware = false;
+		/* Asked by itself as a window comes back (quiet, no touch): the
+		 * app's, not the person's; a keyboard they put away stays away. */
+		if (now < p->quiet_until && now >= p->touched_until)
+			return;
+		/* A field asking for it: open while enabled. */
+		policy_open(p);
 	} else if (count == 1 && strcmp(words[0], "hide") == 0) {
-		if (p->opened_here) {
+		/* A hide just after another field took focus is the previous
+		 * field's (the lock screen going as the search comes on). */
+		if (p->field && p->field_on_at > 0.0 && now - p->field_on_at < POLICY_HIDE_DELAY)
+			return;
+		if (p->opened_here && !p->overview) {
 			p->has_hide_at = true;
 			p->hide_at = now + POLICY_HIDE_DELAY;
 			p->hide_asked = true;
 		}
+	} else if (count == 2 && strcmp(words[0], "overview") == 0 &&
+		   parse_nonneg_int(words[1], &v1)) {
+		/* The overview opening holds it, as it is in a card; closing on a
+		 * window without a field (another one) puts it away. */
+		p->overview = v1 != 0;
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		if (!p->overview) {
+			/* labwc tells this before the window it brings back has the
+			 * focus again: its field coming back is not the person's
+			 * choice, so a keyboard they put away stays away. */
+			p->touched_until = 0.0;
+			p->tapped_until = 0.0;
+			p->asked_until = 0.0;
+			p->quiet_until = now + POLICY_TOUCH_WINDOW;
+			if (p->opened_here && !p->held && !p->field) {
+				p->has_hide_at = true;
+				p->hide_at = now + POLICY_HIDE_DELAY;
+			}
+		}
+	} else if (count == 1 && strcmp(words[0], "frame") == 0) {
+		/* labwc: a press on a window's frame (moving it), told before that
+		 * window has the focus: its field coming back with the focus is
+		 * not the person's choice. */
+		p->touched_until = 0.0;
+		p->tapped_until = 0.0;
+		p->asked_until = 0.0;
+		p->quiet_until = now + POLICY_TOUCH_WINDOW;
+	} else if (count == 1 && strcmp(words[0], "restore") == 0) {
+		/* labwc: the window it was up in is in front again (it went with
+		 * that window): up again, while enabled. */
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		p->quiet_until = 0.0;
+		policy_open(p);
+	} else if (count == 1 && strcmp(words[0], "home") == 0) {
+		/* The windows went to the home screen: no keyboard there, whoever
+		 * opened it. It stays enabled for the next field. */
+		p->has_hide_at = false;
+		p->hide_asked = false;
+		p->opened_here = false;
+		p->overview = false;
+		if (p->visible(p->ctx))
+			p->hide(p->ctx);
 	} else if (count == 1 && strcmp(words[0], "press") == 0) {
 		p->touched_until = now + POLICY_TOUCH_WINDOW;
 		p->pressing = true;
+		p->field_at_press = p->field;
 	} else if (count == 3 && strcmp(words[0], "release") == 0 &&
 		   parse_nonneg_int(words[1], &v1) &&
 		   parse_nonneg_int(words[2], &v2)) {
@@ -496,6 +580,16 @@ static void policy_person(struct policy *p, const char *action)
 		p->touched_until = 0.0;
 		p->tapped_until = 0.0;
 		p->asked_until = 0.0;
+		p->quiet_until = p->now(p->ctx) + POLICY_TOUCH_WINDOW;
+		return;
+	}
+	/* The tile turning it off: hidden, and disabled until the tile or a tap
+	 * on a focused field turns it on again. */
+	if (strcmp(action, "disable") == 0) {
+		p->hardware = true;
+		p->opened_here = false;
+		p->has_hide_at = false;
+		p->hide_asked = false;
 		return;
 	}
 	p->opened_here = false;
@@ -1725,17 +1819,25 @@ static int run_mode(const char *mode)
 	 * caller keeps this process's input open, and hide or release it when
 	 * the input closes, even if the caller went away first. */
 	if (strcmp(mode, "hold-while-open") == 0 || strcmp(mode, "show-while-open") == 0) {
-		bool hold = mode[0] == 'h';
-		int status = run_mode(hold ? "hold" : "show");
+		const char *start = mode[0] == 'h' ? "hold" : "show";
+		const char *end = mode[0] == 'h' ? "release" : "hide";
+		int status = run_mode(start);
 		char byte;
 		while (read(STDIN_FILENO, &byte, 1) < 0 && errno == EINTR)
 			;
-		int closing = run_mode(hold ? "release" : "hide");
+		int closing = run_mode(end);
 		return status ? status : closing;
 	}
 
-	if (strcmp(mode, "toggle") == 0)
-		mode = visible(NULL) ? "hide" : "show";
+	/* The tile: off hides it and disables it, on shows and enables it. */
+	if (strcmp(mode, "toggle") == 0) {
+		if (visible(NULL)) {
+			hide_keyboard(NULL);
+			tell_policy("disable");
+			return 0;
+		}
+		mode = "show";
+	}
 
 	if (strcmp(mode, "show") == 0) {
 		show_keyboard(NULL);

@@ -143,18 +143,12 @@ Item {
   property bool replyKeyboard: false
   function beginReply(byTouch) {
     replying = true
-    if (byTouch && !replyKeyboard) {
-      replyKeyboard = true
-      Util.execArgv(["omarchy-keyboard", "show"])
-    }
+    if (byTouch && !replyKeyboard) replyKeyboard = true
   }
   function endReply() {
     replyPaused = false
     replying = false
-    if (replyKeyboard) {
-      replyKeyboard = false
-      Util.execArgv(["omarchy-keyboard", "hide"])
-    }
+    replyKeyboard = false
   }
   function replyOf(key, revision) {
     var ref = refs[key]

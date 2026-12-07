@@ -75,6 +75,9 @@
 #define FRAME_SECONDS               (1.0 / 60.0)
 #define LOGIND_END_WAIT_SECONDS     5.0
 #define LONG_HOLD_SECONDS           1.5
+/* Power held this long opens the menu: with the menu's own moment to show,
+ * it is up about 1.5 s after the press. Shorter is a press. */
+#define POWER_HOLD_SECONDS          1.0
 #define EMPTY_PERCENT               2
 
 #define DEFAULT_SOCKET        "/run/omarchy-powerd.sock"
@@ -822,6 +825,7 @@ enum button_result {
 	BTN_HOME,
 	BTN_HOME_UP,
 	BTN_SCREENSHOT,
+	BTN_POWER_LONG,
 };
 
 struct buttons {
@@ -837,6 +841,7 @@ struct buttons {
 	bool combo_spent;
 	bool home_in_combo;
 	bool home_woke;
+	bool long_fired;
 };
 
 static void buttons_start_combo(struct buttons *b, double when)
@@ -906,6 +911,7 @@ static enum button_result buttons_edge(struct buttons *b, int key_code, bool dow
 		b->has_held = true;
 		b->held = when;
 		b->spoiled = false;
+		b->long_fired = false;
 		if (b->has_home_down || b->has_vol_down)
 			buttons_start_combo(b, when);
 		return BTN_NONE;
@@ -913,12 +919,38 @@ static enum button_result buttons_edge(struct buttons *b, int key_code, bool dow
 	if (!b->has_held)
 		return BTN_NONE;
 	enum button_result ev = buttons_end_combo(b, when);
-	bool is_short = (when - b->held < LONG_HOLD_SECONDS) && !b->spoiled;
+	bool is_short = (when - b->held < POWER_HOLD_SECONDS) && !b->spoiled;
+	bool fired = b->long_fired;
 	b->has_held = false;
+	b->long_fired = false;
 	buttons_both_up(b);
 	if (ev != BTN_NONE || b->has_combo || b->spoiled)
 		return ev;
-	return is_short ? BTN_POWER : BTN_NONE;
+	/* A long hold already acted while held (buttons_hold); letting go then
+	 * does nothing. Missed by the timer, it acts now. */
+	if (fired)
+		return BTN_NONE;
+	return is_short ? BTN_POWER : BTN_POWER_LONG;
+}
+
+/* Power held on a lit screen acts after POWER_HOLD_SECONDS, still held: the
+ * menu with System (lock, log out, restart, power off) and the actions
+ * (omarchy-power-hold). Seconds until then, or -1 when nothing waits. */
+static double buttons_hold_due(const struct buttons *b, double now)
+{
+	if (!b->has_held || b->spoiled || b->has_combo || b->long_fired)
+		return -1.0;
+	double rem = b->held + POWER_HOLD_SECONDS - now;
+	return rem < 0.0 ? 0.0 : rem;
+}
+
+static enum button_result buttons_hold(struct buttons *b, double now)
+{
+	double due = buttons_hold_due(b, now);
+	if (due < 0.0 || due > 0.0)
+		return BTN_NONE;
+	b->long_fired = true;
+	return BTN_POWER_LONG;
 }
 
 /* Minimal JSON helpers for pw-dump (`streams_running`), lock status, and test monitor */
@@ -3006,6 +3038,15 @@ static void home_action(struct daemon *d, double when)
 	log_msg("t=%.6f home-up: omarchy-home-button", when);
 }
 
+static void power_hold_action(double when)
+{
+	struct user_info u;
+	if (!get_session_user(&u))
+		return;
+	spawn_as_user(&u, "omarchy-power-hold", NULL);
+	log_msg("t=%.6f power-long: omarchy-power-hold", when);
+}
+
 static void start_uevents(struct daemon *d)
 {
 	DIR *dir = opendir(d->power_supplies_dir);
@@ -3388,6 +3429,10 @@ static void daemon_run(struct daemon *d)
 			if (rem < 0.0) rem = 0.0;
 			if (rem < delay) delay = rem;
 		}
+		{
+			double rem = buttons_hold_due(&d->buttons, now);
+			if (rem >= 0.0 && rem < delay) delay = rem;
+		}
 
 		struct pollfd pfds[MAX_INPUT_FDS * 2 + 5];
 		int nfds = 0;
@@ -3433,6 +3478,13 @@ static void daemon_run(struct daemon *d)
 		if (g_sigterm || g_sigint)
 			break;
 
+		/* Power held long enough, still down: act now, not on release. */
+		{
+			double held_now = monotonic_now();
+			if (buttons_hold(&d->buttons, held_now) == BTN_POWER_LONG)
+				power_hold_action(held_now);
+		}
+
 		/* Keys first */
 		for (int i = d->key_count - 1; i >= 0; i--) {
 			short rev = pfds[key_start + i].revents;
@@ -3468,6 +3520,10 @@ static void daemon_run(struct daemon *d)
 				}
 				if (br == BTN_HOME_UP) {
 					home_action(d, when);
+					continue;
+				}
+				if (br == BTN_POWER_LONG) {
+					power_hold_action(when);
 					continue;
 				}
 				enum pevent pev = (br == BTN_POWER) ? EV_POWER : EV_HOME;
@@ -3673,6 +3729,11 @@ static int run_test_mode(void)
 					printf(" %s", action_name(al.items[i]));
 				putchar('\n');
 			}
+		} else if (strncmp(line, "b_hold ", 7) == 0) {
+			double when = atof(line + 7);
+			enum button_result r = buttons_hold(&btns, when);
+			printf("B %s %d %d\n", r == BTN_POWER_LONG ? "power-long" : "none",
+			       btns.home_in_combo ? 1 : 0, btns.home_woke ? 1 : 0);
 		} else if (strcmp(line, "b_reset") == 0) {
 			memset(&btns, 0, sizeof(btns));
 			printf("OK\n");
@@ -3687,7 +3748,8 @@ static int run_test_mode(void)
 				const char *rn = r == BTN_POWER ? "power"
 					: r == BTN_HOME ? "home"
 					: r == BTN_HOME_UP ? "home-up"
-					: r == BTN_SCREENSHOT ? "screenshot" : "none";
+					: r == BTN_SCREENSHOT ? "screenshot"
+					: r == BTN_POWER_LONG ? "power-long" : "none";
 				printf("B %s %d %d\n", rn, btns.home_in_combo ? 1 : 0, btns.home_woke ? 1 : 0);
 			} else {
 				printf("ERR\n");

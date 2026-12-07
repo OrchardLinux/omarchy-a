@@ -156,7 +156,13 @@ class CPolicy:
 
 
 class KeyboardPolicyTests(unittest.TestCase):
-    """When the on-screen keyboard opens and closes on its own (omarchy-keyboard listen)."""
+    """When the on-screen keyboard opens and closes on its own (omarchy-keyboard listen).
+
+    Two states: enabled (off after a physical key; on again by the tile or a tap
+    on a field that already has focus) and visible (shown whenever a field takes
+    focus or asks for it while enabled; hidden with that field, a physical key,
+    or the tile). No app opens or closes it.
+    """
 
     def setUp(self):
         self.clock = Clock()
@@ -175,22 +181,96 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.clock.t += seconds
         self.policy.tick()
 
-    # Programs moving focus
+    # Fields taking focus by themselves, while enabled
 
-    def test_an_app_focusing_its_field_on_start_does_not_open_it(self):
+    def test_an_app_focusing_its_field_on_start_opens_it(self):
         self.facts('field on 2', 'show')           # omactivity's search, Qt asking by itself
-        self.wait(1)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show'])
 
-    def test_a_version_1_app_focusing_a_field_by_itself_does_not_open_it(self):
+    def test_a_version_1_app_focusing_a_field_by_itself_opens_it(self):
         self.facts('field on 1')                   # Firefox's address bar on start
+        self.assertEqual(self.calls, ['show'])
+
+    def test_a_surface_focusing_its_search_after_a_drag_opens_it(self):
+        self.facts('press', DRAG, 'field on 2')    # the home screen's search, pulled down
+        self.assertEqual(self.calls, ['show'])
+
+    def test_a_field_taking_focus_while_disabled_does_not_open_it(self):
+        self.facts('keyboards 1', 'key', 'field on 2', 'show')
         self.wait(1)
         self.assertEqual(self.calls, [])
 
-    def test_a_panel_focusing_its_search_after_a_tap_elsewhere_does_not(self):
-        self.facts('press', TAP, 'field on 2')     # the Apps row; the drawer focuses its search, asking nothing
+    # The home screen
+
+    def test_going_home_puts_away_a_keyboard_a_field_opened(self):
+        self.facts('field on 2', 'show')
+        self.facts('home')                         # labwc: the windows went home
+        self.assertEqual(self.calls, ['show', 'hide'])
+
+    def test_going_home_puts_away_a_keyboard_the_person_opened(self):
+        self.shown = True                          # the tile brought it up, in foot (no field)
+        self.policy.person('show')
+        self.facts('home')
+        self.assertEqual(self.calls, ['hide'])
+
+    def test_after_going_home_the_next_field_opens_it_again(self):
+        self.facts('field on 2', 'show', 'home', 'field off')
+        self.facts('field on 2')
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    # The overview: the keyboard is in its window's card
+
+    def test_the_overview_keeps_the_keyboard_while_its_window_loses_focus(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'hide')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_back_into_the_window_from_the_overview_keeps_it(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'overview 0', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_one_put_away_stays_away_when_the_overview_brings_its_window_back(self):
+        self.facts('field on 2', 'press', 'show')
+        self.policy.person('hide')                 # swiped away; the field keeps focus
+        self.shown = False
+        self.facts('overview 1', 'field off', 'overview 0', 'field on 2', 'show')
+        self.wait(1)
+        self.assertEqual(self.calls.count('show'), 1)
+
+    def test_a_tap_on_the_field_after_the_overview_opens_it_again(self):
+        self.facts('field on 2', 'press', 'show')
+        self.policy.person('hide')
+        self.shown = False
+        self.facts('overview 1', 'field off', 'overview 0', 'field on 2')
+        self.wait(1)
+        self.facts('press', 'show')                # a tap on the focused field
+        self.assertEqual(self.calls.count('show'), 2)
+
+    def test_moving_a_window_does_not_open_it(self):
+        self.facts('frame', 'field on 2', 'show')  # its title bar, then its field with the focus
         self.wait(1)
         self.assertEqual(self.calls, [])
+
+    def test_a_tap_on_the_field_after_moving_opens_it(self):
+        self.facts('frame', 'field on 2')
+        self.wait(1)
+        self.facts('press', 'show')
+        self.assertEqual(self.calls, ['show'])
+
+    def test_it_comes_back_with_the_window_it_went_with(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'home', 'overview 0')
+        self.facts('restore')                      # labwc: that window in front again
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    def test_it_does_not_come_back_while_disabled(self):
+        self.facts('keyboards 1', 'key', 'restore')
+        self.assertEqual(self.calls, [])
+
+    def test_another_window_from_the_overview_puts_it_away(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'overview 0')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show', 'hide'])
 
     # The control center over an app
 
@@ -227,11 +307,11 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.facts('press', TAP, 'show', 'field on 2')  # Folio: the path label becomes a field
         self.assertEqual(self.calls, ['show'])
 
-    def test_a_request_long_after_a_tap_is_not(self):
+    def test_a_request_long_after_a_tap_opens_it_too(self):
         self.facts('press', TAP)
         self.wait(1)
         self.facts('show', 'field on 2')          # an app asking by itself later
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show'])
 
     def test_a_tap_in_a_version_1_field_opens_it(self):
         self.facts('field on 1', 'press', TAP)      # a terminal, or a field that kept focus
@@ -256,24 +336,15 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.facts('press', TAP)
         self.assertEqual(self.calls, ['show'])
 
-    def test_a_tap_that_moves_focus_off_a_version_1_field_does_not(self):
+    def test_a_tap_that_moves_focus_off_a_field_puts_it_away(self):
         self.facts('field on 1', 'press', 'field off', TAP)
         self.wait(1)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show', 'hide'])
 
-    def test_selecting_text_by_dragging_does_not_open_it(self):
-        self.facts('field on 1', 'press', DRAG)
+    def test_dragging_or_a_long_press_in_a_put_away_field_does_not_bring_it_back(self):
+        self.facts('keyboards 1', 'field on 1', 'key', 'press', DRAG, 'press', LONG_PRESS)
         self.wait(1)
-        self.assertEqual(self.calls, [])
-
-    def test_a_long_press_does_not_open_it(self):
-        self.facts('field on 1', 'press', LONG_PRESS)
-        self.wait(1)
-        self.assertEqual(self.calls, [])
-
-    def test_a_drag_does_not_let_a_late_field_open_it(self):
-        self.facts('press', DRAG, 'field on 1', 'show')
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show', 'hide'])
 
     # Closing
 
@@ -285,6 +356,12 @@ class KeyboardPolicyTests(unittest.TestCase):
 
     def test_moving_to_the_next_field_keeps_it_open(self):
         self.facts('field on 2', 'press', 'show', 'field off', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_the_previous_fields_late_hide_leaves_the_next_field_its_keyboard(self):
+        self.facts('field on 1')                   # the lock screen's field
+        self.facts('field off', 'field on 2', 'hide')  # unlocked as the search comes on
         self.wait(1)
         self.assertEqual(self.calls, ['show'])
 
@@ -327,10 +404,9 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide', 'show', 'hide'])
 
-    def test_a_field_focused_after_the_finger_lifts_does_not_open_it(self):
+    def test_a_field_focused_after_the_finger_lifts_opens_it(self):
         self.facts('press', TAP, 'field on 2')     # a click handler focusing a field
-        self.wait(1)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show'])
 
     def test_hide_then_show_at_once_does_not_blink_an_open_keyboard(self):
         self.facts('field on 2', 'press', 'show')
@@ -339,32 +415,53 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.assertEqual(self.calls, ['show'])  # still up, not shown twice
 
     def test_one_the_person_opened_stays_when_the_field_goes(self):
-        self.facts('field on 2')
+        self.shown = True                          # the tile brought it up
         self.policy.person('show')
-        self.facts('field off')
+        self.facts('field on 2', 'field off')
         self.wait(1)
         self.facts('hide')
         self.assertEqual(self.calls, [])
 
-    def test_one_the_person_put_away_stays_away_until_the_next_tap(self):
+    def test_one_put_away_by_its_own_key_comes_back_with_the_next_field(self):
         self.facts('field on 2', 'press', 'show')
         self.policy.person('hide')
-        self.shown = False  # the swipe put it away
+        self.shown = False                         # its hide key put it away; still enabled
         self.wait(1)
-        self.facts('show', 'field off', 'field on 2')
+        self.facts('field off', 'field on 2')
+        self.assertEqual(self.calls, ['show', 'show'])
+
+    def test_the_tile_turning_it_off_keeps_fields_from_opening_it(self):
+        self.facts('field on 2')
+        self.policy.person('disable')              # the tile, while it is up
+        self.shown = False
+        self.facts('field off', 'field on 2', 'show')
         self.wait(1)
         self.assertEqual(self.calls, ['show'])
-        self.facts('press', 'show')
+        self.assertTrue(self.policy.hardware)
+        self.facts('press', TAP, 'show')           # a tap on the focused field turns it on
         self.assertEqual(self.calls, ['show', 'show'])
 
     # A physical keyboard
 
-    def test_typing_on_a_physical_keyboard_closes_it_and_taps_stop_opening_it(self):
+    def test_typing_on_a_physical_keyboard_closes_it_and_focusing_a_field_does_not_open_it(self):
         self.facts('keyboards 1', 'field on 2', 'press', 'show', 'key')
         self.assertEqual(self.calls, ['show', 'hide'])
-        self.facts('press', 'show', 'field on 1', 'press', TAP)
+        self.facts('field off', 'press', TAP, 'field on 1', 'show')   # a tap that moves focus to a field
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide'])
+        self.assertTrue(self.policy.hardware)
+
+    def test_a_tap_on_the_focused_field_after_physical_typing_opens_it(self):
+        self.facts('keyboards 1', 'field on 2', 'press', 'show', 'key')
+        self.facts('press', TAP, 'show')                              # the field already had focus
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+        self.assertFalse(self.policy.hardware)
+
+    def test_a_tap_elsewhere_while_a_field_has_focus_does_not_open_it(self):
+        self.facts('keyboards 1', 'field on 1', 'key', 'press', TAP)   # Cancel, beside the field
+        self.wait(1)
+        self.assertEqual(self.calls, ['show', 'hide'])
+        self.assertTrue(self.policy.hardware)
 
     def test_a_connected_keyboard_alone_changes_nothing(self):
         self.facts('keyboards 1', 'field on 2', 'press', 'show')
@@ -374,12 +471,12 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.facts('keyboards 1', 'field on 2', 'key')
         self.policy.person('show')
         self.facts('press', 'show')
-        self.assertEqual(self.calls, ['show'])
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
         self.assertFalse(self.policy.hardware)
 
     def test_no_physical_keyboard_left_ends_physical_typing(self):
         self.facts('keyboards 1', 'field on 2', 'key', 'keyboards 0', 'press', 'show')
-        self.assertEqual(self.calls, ['show'])
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
 
     def test_keys_without_a_physical_keyboard_change_nothing(self):
         self.facts('keyboards 0', 'field on 2', 'press', 'show', 'key')

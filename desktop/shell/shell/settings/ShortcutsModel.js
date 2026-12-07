@@ -38,6 +38,7 @@ function unescape(text) {
 //   groups: shell, apps, windows, screenshots, hardware, other
 var COMMANDS = [
   [/omarchy\.dock apps$/, "shell", "shortcuts.launcher"],
+  [/omarchy\.dock search$/, "shell", "shortcuts.search"],
   [/omarchy\.controlcenter toggle/, "shell", "shortcuts.controlCenter"],
   [/omarchy\.notificationcenter toggle/, "shell", "shortcuts.notificationCenter"],
   [/toggle omarchy\.audio\b/, "shell", "shortcuts.audio"],

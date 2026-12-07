@@ -41,10 +41,8 @@ Item {
   property int shakeOffset: 0
 
   readonly property bool dialogVisible: polkitAgent.isActive || closing
-  // The window takes the on-screen keyboard along when it goes (cancelled,
-  // answered or timed out), whoever brought it up, as a notification reply
-  // does when it is done: nothing is left to type into.
-  onDialogVisibleChanged: if (!dialogVisible) Util.execArgv(["omarchy-keyboard", "hide"])
+  // The on-screen keyboard is the keyboard service's: its field going away
+  // with the window puts it away there.
   // We show one method at a time. Fingerprint owns the dialog while PAM is
   // waiting on the reader (lid open, sensor enrolled); the moment PAM asks for
   // a password — including immediately when the lid is shut and the clamshell

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.home",
+  "name": "Home screen",
+  "version": "1.0.0",
+  "author": "Omarchy",
+  "description": "A phone's home screen: pages of app icons and a dock over the wallpaper, on touch screens of a phone's size",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Home.qml"
+  }
+}
