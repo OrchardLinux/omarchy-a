@@ -124,7 +124,10 @@ class Scaling(unittest.TestCase):
         self.json.write_text(randr_json(1536, 2048, 2))
         stubs = self.env['PATH'].split(':')[0]
         self.env['PATH'] = f'{stubs}:/usr/local/bin:/usr/bin:/bin:{Path(BASH).parent}:{Path(shutil.which("jq")).parent}'
-        self.assertIsNone(shutil.which('omarchy-hyprland-monitor-persist', path=self.env['PATH']))
+        # A machine running Omarchy itself has upstream's copy in /usr/bin, so
+        # there is nothing left for the command to find on its own.
+        if shutil.which('omarchy-hyprland-monitor-persist', path=self.env['PATH']):
+            self.skipTest('this machine has its own omarchy-hyprland-monitor-persist on PATH')
         self.assertEqual(self.scale('1.6'), ['--output Unknown-1 --scale 1.6'])
         self.assertEqual(self.settings(), ['\t\t1.6\t\tUnknown-1'])
 

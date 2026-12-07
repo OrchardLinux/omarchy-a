@@ -1,0 +1,9 @@
+#!/bin/bash
+# The rules' tests: with node where it's installed (the laptop), otherwise
+# under qml6 offscreen, which every Omarchy A device has.
+here=$(dirname "$0")/..
+if command -v node >/dev/null; then
+  exec node "$here/tests/rules.test.js"
+fi
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 qml6 "$here/tests/rules_test.qml" 2>&1 | sed -n 's/^qml: //p'
+exit "${PIPESTATUS[0]}"

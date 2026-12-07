@@ -148,6 +148,9 @@ release is checked here and released on by hand.
   `webapp.intro`, in every language upstream has, and Install > Browser
   gets past its browser policy step (jannyg).
 
+- Coding agents on the device get Omarchy A's skills, among them one for
+  building apps for it as lightweight QML rather than web apps (tcballard).
+
 - iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
 
 - Apps that run in a terminal, and the menu's Install or Remove Package
