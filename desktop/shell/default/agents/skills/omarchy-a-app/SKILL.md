@@ -118,6 +118,38 @@ already has. Over ssh or orchard, set
 - **The person may be holding the device.** If the app shows activity you
   didn't cause, stop sending input.
 
+## An app for yourself, or one for Omarchy A
+
+Everything above is for an app a person builds and keeps on their own
+device: plain QML, Python, a web app when asked, whatever works for them.
+
+An app meant to ship in Omarchy A itself, on every user's device, has a
+higher bar. If that's the goal, say so to the person and follow this instead
+of shipping the quick version:
+
+- **Design first.** Its screens are designed and approved by the Omarchy A
+  maintainer before code, built only from the design file's existing
+  components (OrchardLinux's `expose.pen`).
+- **Qt 6 and QML, built natively.** No Python, no GTK, no GNOME or KDE
+  libraries, no web view as the UI. Omarchy A is a Qt/Quickshell system.
+- **One platform.** It runs on every board, 64-bit and 32-bit, including
+  1 GB phones without a GPU driver.
+- **Its own repository under OrchardLinux,** MIT-licensed, with CI that
+  builds the package for aarch64 and armv7h and starts the app once
+  headless. The app id is `org.orchardlinux.<name>`.
+- **Packaged in OrchardLinux/packages,** following the app's releases, and
+  installed by Omarchy A's image.
+- **The icon** comes from Omarchy's icon sets where one fits (a browser uses
+  `omarchy-browser`); the package also ships its own hicolor icon so it never
+  falls back to a generic one.
+- **It behaves like the rest of the shell:** theme colours and font as above,
+  text fields that work like the shell's (blinking caret, word deletion,
+  selection, the on-screen keyboard), and it comes to the front when launched.
+- **Tested in the simulator before any release.**
+
+Examples built this way: OrchardLinux/omaweb (a browser) and
+OrchardLinux/omactivity.
+
 ## Before calling it done
 
 - The tests pass (`bin/test`).
