@@ -158,35 +158,6 @@ for video in /sys/class/video4linux/video*; do
     if [[ ${WLR_RENDERER:-} == gles2 ]]; then export MOZ_DISABLE_RDD_SANDBOX=1; fi
   fi
 done
-# The codecs a hardware decoder takes, from the compressed formats any V4L2
-# decoder accepts (VIDIOC_ENUM_FMT on its output queues), as a space-separated
-# list such as "h264 hevc". Firefox (omarchy-a.cfg) offers web players AV1 and
-# VP9 only when one is in it; empty or unset means none of them in hardware.
-OMARCHY_HW_VIDEO=$(python3 -I - 2>/dev/null << 'EOF' || true
-import fcntl, glob, os, struct
-names = {b"S264": "h264", b"H264": "h264", b"S265": "hevc", b"HEVC": "hevc",
-         b"VP9F": "vp9", b"VP90": "vp9", b"AV1F": "av1", b"VP8F": "vp8", b"VP80": "vp8"}
-found = set()
-for node in glob.glob("/dev/video*"):
-    try:
-        fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
-    except OSError:
-        continue
-    try:
-        for queue in (2, 10):  # V4L2_BUF_TYPE_VIDEO_OUTPUT, _OUTPUT_MPLANE
-            for index in range(32):
-                desc = bytearray(struct.pack("II", index, queue) + bytes(56))
-                try:
-                    fcntl.ioctl(fd, 0xC0405602, desc)  # VIDIOC_ENUM_FMT
-                except OSError:
-                    break
-                found.add(names.get(bytes(desc[44:48])))
-    finally:
-        os.close(fd)
-print(" ".join(sorted(found - {None})))
-EOF
-)
-export OMARCHY_HW_VIDEO
 export PATH=/usr/local/bin:/usr/bin
 # Widevine CDM installed system-wide (AsahiLinux/widevine-installer): the
 # installer exports MOZ_GMP_PATH in /etc/profile.d and environment.d, which
@@ -202,7 +173,6 @@ OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate 2>&1 | logger -t omarchy
 # Quickshell. Do not spawn a separate dbus-run-session instance.
 systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_
 if [[ -n ${LIBVA_DRIVER_NAME:-} ]]; then systemctl --user import-environment LIBVA_DRIVER_NAME; fi
-systemctl --user import-environment OMARCHY_HW_VIDEO
 if [[ -n ${QT_QPA_PLATFORMTHEME:-} ]]; then systemctl --user import-environment QT_QPA_PLATFORMTHEME; fi
 if [[ -n ${MOZ_GMP_PATH:-} ]]; then systemctl --user import-environment MOZ_GMP_PATH; fi
 /usr/libexec/arch-ipad-first-theme
