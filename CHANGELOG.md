@@ -170,6 +170,13 @@ release is checked here and released on by hand.
   outer keys are no longer cut off. The corner size is Apple's own, from
   orchard's screen data for the board (17xande).
 
+- Notched iPhones turned sideways: maximized windows stop at the notch
+  instead of running under it, on whichever side the notch is (17xande).
+
+- Notched iPhones turned sideways: the on-screen keyboard keeps its keys
+  out of the notch, and lays itself out again when the phone turns
+  (17xande).
+
 - On the 32-bit iPads and iPhones with the SGX543 GPU (A5, A5X, A6), the
   desktop composites on the GPU once the board's GPU firmware is installed
   and the GPU check at login passes; otherwise it keeps drawing on the CPU.

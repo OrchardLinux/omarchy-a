@@ -57,17 +57,44 @@ orchard_corner_insets(double radius, double rounding)
 }
 
 /* A key's rectangle [x, x + w) of a row `width` wide, drawn in the row
- * narrowed by `side` on each end. */
+ * narrowed by `left` and `right` at its ends. */
 static inline void
-orchard_corner_narrow(uint32_t *x, uint32_t *w, uint32_t width, uint32_t side)
+orchard_corner_narrow(uint32_t *x, uint32_t *w, uint32_t width, uint32_t left, uint32_t right)
 {
-    if (!side || width <= side * 2)
+    if ((!left && !right) || width <= (uint64_t)left + right)
         return;
-    const uint64_t inner = width - side * 2;
-    const uint32_t left = side + (uint32_t)(((uint64_t)*x * inner) / width);
-    const uint32_t right = side + (uint32_t)((((uint64_t)*x + *w) * inner) / width);
-    *x = left;
-    *w = right - left;
+    const uint64_t inner = width - left - right;
+    const uint32_t from = left + (uint32_t)(((uint64_t)*x * inner) / width);
+    const uint32_t to = left + (uint32_t)((((uint64_t)*x + *w) * inner) / width);
+    *x = from;
+    *w = to - from;
+}
+
+/* The notch of a notched panel, once the output is turned: the logical edge it
+ * went to, from the compositor's transform (wl_output.transform, numbered as
+ * wlr-randr and BarModel.notchSafeArea do: 0..3 normal, 90, 180, 270; 4..7 the
+ * same after a mirror). Upright (0, 4) the top is where the keyboard is not. A
+ * turn by 90 puts the notch on the logical right, by 270 on the left, by 180
+ * at the bottom; a mirror swaps left and right and leaves the bottom alone. */
+enum orchard_edge { ORCHARD_EDGE_NONE, ORCHARD_EDGE_LEFT, ORCHARD_EDGE_RIGHT, ORCHARD_EDGE_BOTTOM };
+
+static inline enum orchard_edge
+orchard_notch_edge(int transform)
+{
+    if (transform < 0 || transform > 7 || transform == 0 || transform == 4)
+        return ORCHARD_EDGE_NONE;
+    const int turn = transform % 4;
+    const int flipped = transform >= 4;
+    if (turn == 2)
+        return ORCHARD_EDGE_BOTTOM;
+    return (turn == 1) != flipped ? ORCHARD_EDGE_RIGHT : ORCHARD_EDGE_LEFT;
+}
+
+/* The notch's depth, physical pixels, in logical ones at `scale`. */
+static inline uint32_t
+orchard_notch_inset(double depth, double scale)
+{
+    return (depth > 0.0 && scale > 0.0) ? (uint32_t)ceil(depth / scale) : 0;
 }
 
 #endif

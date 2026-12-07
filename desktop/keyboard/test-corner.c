@@ -47,13 +47,35 @@ int main(void)
 
     /* Narrowing keeps a row contiguous and inside both insets. */
     uint32_t x0 = 0, w0 = 40, x1 = 40, w1 = 60, width = 100;
-    orchard_corner_narrow(&x0, &w0, width, 10);
-    orchard_corner_narrow(&x1, &w1, width, 10);
+    orchard_corner_narrow(&x0, &w0, width, 10, 10);
+    orchard_corner_narrow(&x1, &w1, width, 10, 10);
     assert(x0 == 10 && x0 + w0 == x1 && x1 + w1 == 90);
     uint32_t x = 5, w = 7;
-    orchard_corner_narrow(&x, &w, width, 0);
-    assert(x == 5 && w == 7);                           /* no side inset, no change */
+    orchard_corner_narrow(&x, &w, width, 0, 0);
+    assert(x == 5 && w == 7);                           /* no inset, no change */
+    x0 = 0; w0 = 40; x1 = 40; w1 = 60;
+    orchard_corner_narrow(&x0, &w0, width, 0, 30);      /* only the notch's side */
+    orchard_corner_narrow(&x1, &w1, width, 0, 30);
+    assert(x0 == 0 && x0 + w0 == x1 && x1 + w1 == 70);
 
-    puts("Corner: insets at each scale and panel, no corner, narrowing OK");
+    /* The notch's edge for each transform: wl_output numbering, mirror swaps sides. */
+    assert(orchard_notch_edge(0) == ORCHARD_EDGE_NONE);
+    assert(orchard_notch_edge(1) == ORCHARD_EDGE_RIGHT);   /* 90 */
+    assert(orchard_notch_edge(2) == ORCHARD_EDGE_BOTTOM);  /* 180 */
+    assert(orchard_notch_edge(3) == ORCHARD_EDGE_LEFT);    /* 270 */
+    assert(orchard_notch_edge(4) == ORCHARD_EDGE_NONE);    /* flipped */
+    assert(orchard_notch_edge(5) == ORCHARD_EDGE_LEFT);    /* flipped-90 */
+    assert(orchard_notch_edge(6) == ORCHARD_EDGE_BOTTOM);  /* flipped-180 */
+    assert(orchard_notch_edge(7) == ORCHARD_EDGE_RIGHT);   /* flipped-270 */
+    assert(orchard_notch_edge(-1) == ORCHARD_EDGE_NONE && orchard_notch_edge(8) == ORCHARD_EDGE_NONE);
+
+    /* The notch's depth (90 physical px on 1242x2688, 67 on 828x1792) at each scale. */
+    assert(orchard_notch_inset(90, 3.0) == 30);
+    assert(orchard_notch_inset(90, 2.5) == 36);
+    assert(orchard_notch_inset(67, 2.0) == 34);
+    assert(orchard_notch_inset(67, 2.5) == 27);
+    assert(orchard_notch_inset(0, 3.0) == 0 && orchard_notch_inset(90, 0) == 0);
+
+    puts("Corner: insets at each scale and panel, no corner, narrowing, notch edges and depths OK");
     return 0;
 }
