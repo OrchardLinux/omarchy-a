@@ -58,6 +58,11 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The Agents panel signs in to Claude, Codex and Grok, and its terminal
+  buttons open each agent in foot. Terminal apps opened through
+  omarchy-launch-tui start again, and agent usage refreshes two collectors
+  at a time on devices with under 2 GB (tcballard).
+
 - The shell starts faster and holds less memory on every board: the
   launcher, control center, notification center, menus and pickers are built
   the first time they open, wallpapers are decoded at the screen's size, and
