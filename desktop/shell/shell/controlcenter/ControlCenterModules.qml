@@ -50,6 +50,9 @@ Item {
     function switchPanelFrom(panel, direction) { return false }
     function showPage(panel) { if (root.center) root.center.showPage(panel) }
     function leavePage(panel) { if (root.center) root.center.leavePage(panel) }
+    // Closes the whole control center, for a page whose action opens a
+    // window of its own (the Wi-Fi sign-in) that it would otherwise cover.
+    function dismiss() { if (root.center) root.center.close() }
     // How tall a page can be (pageLoader's cap), for content that fills it.
     readonly property real pageRoom: root.center ? root.center.pageRoom : 0
   }
