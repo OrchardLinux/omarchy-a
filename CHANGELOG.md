@@ -192,6 +192,11 @@ release is checked here and released on by hand.
   The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
   driver (brkosebay).
 
+- The Agents panel signs in to Claude, Codex and Grok, and its terminal
+  buttons open each agent in foot. Terminal apps opened through
+  omarchy-launch-tui start again, and agent usage refreshes two collectors
+  at a time on devices with under 2 GB (tcballard).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
