@@ -149,6 +149,10 @@ release is checked here and released on by hand.
   entries, open in foot. They did nothing before: xdg-terminal-exec was
   called but not installed, and no default terminal was named (ozz1ee-dev).
 
+- The menu's floating terminal windows (Install > Web App, Update > Firmware
+  and the like) are named Terminal, with foot's icon, in the overview and the
+  dock instead of `org.omarchy.terminal` (jannyg).
+
 - A shell that crashes comes back by itself within seconds, with its bar,
   lock screen and Home gesture, and Restart shell works, from a terminal or
   over SSH too; before, both left the tablet with no shell. The idle shell

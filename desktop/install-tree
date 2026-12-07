@@ -179,6 +179,7 @@ while read -r source name mode; do
 done <<EOF
 $shell/applications/org.omarchy.settings.desktop usr/share/applications/org.omarchy.settings.desktop 644
 $shell/applications/org.omarchy.settings.svg usr/share/icons/hicolor/scalable/apps/org.omarchy.settings.svg 644
+$shell/applications/org.omarchy.terminal.desktop usr/share/applications/org.omarchy.terminal.desktop 644
 $config/first-theme usr/libexec/arch-ipad-first-theme 755
 $config/scale-output usr/libexec/arch-ipad-scale-output 755
 $config/j120-speaker-map usr/libexec/omarchy-j120-speaker-map 755
