@@ -56,7 +56,8 @@ Item {
         anchors.centerIn: parent
         // The Omarchy menu's card: its width, padding and row spacing.
         width: Math.min(Style.space(300), parent.width - Style.gapsOut * 2)
-        height: column.implicitHeight + padding * 2
+        // Border and padding on every side, so the bottom matches the rest.
+        height: column.implicitHeight + contentTopInset + contentBottomInset
         radius: Style.cornerRadius
         color: Commons.Color.popups.background
         borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Style.normalBorderWidth)
