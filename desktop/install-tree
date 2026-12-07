@@ -106,6 +106,8 @@ put "$upstream/default/hypr/toggles/bar-glassy.lua" "$omarchy/default/hypr/toggl
 # default browser, is upstream's own drawing from its quattro branch
 # (a5874a35ffd4), which our pinned version does not have yet.
 cp -R "$here/icons/." "$omarchy/icons/"
+# Firefox stays the browser web links open in; Omaweb is there beside it.
+put "$config/mimeapps.list" "$root/etc/xdg/mimeapps.list"
 # Omactivity, the task manager, takes the drawing of the role it fills in
 # upstream's launcher: Activity (btop).
 for set in "$omarchy"/icons/*/; do

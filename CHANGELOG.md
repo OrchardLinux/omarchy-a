@@ -104,6 +104,13 @@ release is checked here and released on by hand.
   window's card in the overview, goes away with it and comes back with it,
   and no other window changes size for it.
 
+- Omaweb, a very light browser for the low-spec devices, the boards where
+  Firefox is too heavy to be usable: one page per window, ads and trackers
+  blocked, JavaScript on or off per site, videos only after a tap, search
+  through DuckDuckGo. It is on every board, among the apps beside Firefox
+  with Omarchy's browser icon, and Firefox stays the default browser.
+  Omaweb grew out of brkosebay's prototype, Omarchy Web.
+
 - Tapping Sign in for a Wi-Fi network in the control center closes it, so
   the sign-in window is no longer hidden behind it (tcballard).
 
