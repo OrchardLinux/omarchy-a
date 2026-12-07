@@ -8,8 +8,8 @@ means moving both pins together.
 
 ## What comes from upstream, and how
 
-- **At build time, unchanged:** `themes/` (Jade Horse is the tablet's first
-  theme), `icons/` (the app icon sets) and
+- **At build time, unchanged:** `themes/` (Tokyo Night is the tablet's first
+  theme, where upstream starts in Jade Horse), `icons/` (the app icon sets) and
   `applications/foot.desktop`, taken from the pinned tarball by
   `desktop/install-tree`. Our own drawings in `desktop/icons/` join upstream's sets
   (Firefox, which they do not draw), and Omactivity takes upstream's Activity

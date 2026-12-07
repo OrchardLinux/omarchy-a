@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### Desktop
+
+- New installs start in Tokyo Night again, with its wallpaper. Jade Horse,
+  upstream Omarchy's default, stays one switch away in the theme picker, and
+  a tablet already set up keeps the theme it has.
 
 ### System
 
