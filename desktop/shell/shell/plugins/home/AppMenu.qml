@@ -7,9 +7,9 @@ import qs.Ui
 
 // An app's long-press menu: the app's own actions, the defaults it can be
 // (Setup › Defaults, with a ✓ for the current one), the dock, and Uninstall
-// where the app may go. The home screen shows it on its icons, and the
-// launcher on its tiles and rows while it still exists. It fills its host
-// and places itself beside the app, or below it.
+// where the app may go. The home screen shows it on its icons and its
+// search on its tiles and rows. It fills its host and places itself beside
+// the app, or below it.
 Item {
   id: root
 

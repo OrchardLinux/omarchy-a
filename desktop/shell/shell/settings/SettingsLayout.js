@@ -83,9 +83,6 @@ var SECTIONS = [
         { entry: "appearance.unlock" },
         { toggle: ["appearance.animations-on", "appearance.animations-off"], label: "settings.animations" }
       ] },
-      { label: "settings.launcher", rows: [
-        { toggle: ["trigger.toggle.launcher-frosted", "trigger.toggle.launcher-opaque"], label: "settings.frostedLauncher" }
-      ] },
       { label: "settings.bar", rows: [
         { toggle: ["appearance.top-bar.show", "appearance.top-bar.hide"], label: "settings.showBar" },
         { entry: "appearance.top-bar.background" },

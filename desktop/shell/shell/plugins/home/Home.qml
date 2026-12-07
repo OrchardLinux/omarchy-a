@@ -5,7 +5,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "HomeModel.js" as HomeModel
-import "../../launcher/LauncherModel.js" as LauncherModel
+import "GridModel.js" as LauncherModel
 
 // A phone's home screen: the page behind the apps where they are found and
 // started. The home page is the wallpaper with a dock of a few apps; swiping
@@ -56,10 +56,17 @@ Item {
   function iconSizeOn(screen) {
     return screen ? LauncherModel.iconSize(screen.width, screen.height, Style) : Style.space(56)
   }
-  // The dock holds five apps, or a tablet grid's whole row where it is wider.
+  // The dock holds five apps on a phone, spread across it; on a tablet its
+  // places are as close as an iPad's (an icon and half an icon apart), and
+  // it holds as many as fit across the screen.
+  function dockSlotOn(screen) { return Math.round(root.iconSizeOn(screen) * 1.5) }
+  function dockPlacesOn(screen) {
+    if (!screen || LauncherModel.isPhone(screen.width, screen.height)) return 5
+    return Math.max(5, Math.floor((Math.min(screen.width, screen.height) - 28) / root.dockSlotOn(screen)))
+  }
   readonly property int dockColumns: {
     var most = 5
-    for (var i = 0; i < root.screens.length; i++) most = Math.max(most, root.columnsOn(root.screens[i]))
+    for (var i = 0; i < root.screens.length; i++) most = Math.max(most, root.dockPlacesOn(root.screens[i]))
     return most
   }
 
@@ -228,7 +235,6 @@ Item {
     if (!root.active) return "inactive"
     var s = root.shell
     if (s) {
-      if (s.launcher && s.launcher.opened) s.launcher.close()
       if (s.settings && typeof s.settings.close === "function") s.settings.close()
       if (s.controlCenter && s.controlCenter.opened) s.controlCenter.close()
       if (s.notificationCenter && s.notificationCenter.opened) s.notificationCenter.close()
@@ -237,8 +243,8 @@ Item {
       var open = Object.keys(s.openPanelIds || {})
       for (var p = 0; p < open.length; p++) s.hide(open[p])
     }
-    var windows = ToplevelManager.toplevels.values
-    for (var i = 0; i < windows.length; i++) windows[i].minimized = true
+    // The windows go as with Home: through the overview, out of the way.
+    Quickshell.execDetached(["labwc", "--home"])
     root.homeRequested()
     return "ok"
   }
@@ -251,6 +257,15 @@ Item {
     function goHome(): string { return root.goHome() }
     function active(): string { return root.active ? "true" : "false" }
     function powerMenu(): string { powerSheet.toggle(); return "ok" }
+    function closeSearch(): string { search.close(); return "ok" }
+    // Super+Space: the search, over the home screen (the windows go first).
+    function toggleSearch(): string {
+      if (!root.active) return "inactive"
+      if (search.opened) { search.close(); return "ok" }
+      Quickshell.execDetached(["labwc", "--home"])
+      search.open()
+      return "ok"
+    }
   }
 
   // An app that already has a window is brought back to it, not started
@@ -291,6 +306,7 @@ Item {
       required property var modelData
 
       readonly property int columns: root.columnsOn(modelData)
+      readonly property bool phone: LauncherModel.isPhone(modelData.width, modelData.height)
       readonly property int iconSize: root.iconSizeOn(modelData)
       readonly property int sideMargin: LauncherModel.sideMargin(modelData.width, modelData.height, Style)
       readonly property real cellWidth: Math.floor((width - 2 * sideMargin) / columns)
@@ -536,7 +552,9 @@ Item {
         // the dock while the others make room. Letting go keeps the order
         // (omarchy-home-dock). Until the config comes back with it, the new
         // order is held here, so nothing jumps back.
-        readonly property real slotWidth: (dock.width - 8) / Math.max(home.columns, root.dockEntries.length)
+        readonly property real slotWidth: home.phone
+          ? (dock.width - 8) / Math.max(home.columns, root.dockEntries.length)
+          : Math.min((dock.width - 8) / Math.max(1, root.dockEntries.length), Math.round(home.iconSize * 1.5))
         property string dragId: ""
         property real dragX: 0
         property real grabOffset: 0
@@ -594,8 +612,12 @@ Item {
               reorderable: true
               z: lifted ? 1 : 0
               x: lifted ? dock.dragX : Math.max(0, dock.order.indexOf(key)) * dock.slotWidth
+              // A new icon (an app just added) appears in its place; only icons
+              // already there slide, as the others make room or close up.
+              property bool placed: false
+              Component.onCompleted: Qt.callLater(function() { dockIcon.placed = true })
               Behavior on x {
-                enabled: !dockIcon.lifted
+                enabled: dockIcon.placed && !dockIcon.lifted
                 NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
               }
               onDragStarted: function(fingerX) { dock.startDrag(dockIcon.key, fingerX) }

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=The iPad's Home button: open the launcher, or the overview when pressed twice; close the overview
+# omarchy:summary=The Home button: the home screen (the launcher without a touch screen), or the overview when pressed twice
 # omarchy:hidden=true
 
 # omarchy-powerd runs this when Home comes up after a press alone on a lit

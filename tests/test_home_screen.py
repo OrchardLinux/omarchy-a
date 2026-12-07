@@ -37,7 +37,7 @@ class HomeModel(unittest.TestCase):
         self.assertEqual(shown, [True, False, True, False, True, False, True, False, True, False])
 
     def test_a_phone_is_what_the_launcher_calls_one(self):
-        launcher = (SHELL / 'launcher/LauncherModel.js').read_text()
+        launcher = (SHELL / 'plugins/home/GridModel.js').read_text()
         self.assertIn('var PHONE_WIDTH = %d' % self.model('m.PHONE_WIDTH'), launcher)
 
     def test_the_users_home_config_wins_over_the_default(self):

@@ -5,7 +5,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../../launcher/LauncherModel.js" as Model
+import "GridModel.js" as Model
 
 // The home screen's search: pulled down from the home screen, it finds
 // everything, as the launcher's search did: apps, settings pages and the

@@ -14,7 +14,6 @@ import qs.Commons as Commons
 import qs.Ui
 
 import "plugins/bar"
-import "launcher"
 import "controlcenter"
 import "notificationcenter"
 import "settings"
@@ -30,25 +29,18 @@ ShellRoot {
   // own empty copies.
   property PluginRegistry pluginRegistry: PluginRegistry { }
   property BarWidgetRegistry barWidgetRegistry: BarWidgetRegistry { }
-  property AppLibrary appLibrary: AppLibrary { backdrop.backgroundService: shell.bootIntro ? shell.bootIntro.backgroundService : null }
+  property AppLibrary appLibrary: AppLibrary { }
 
-  // Orchard: the launcher answers the stock Apps menu action
-  // (`omarchy-shell omarchy.dock apps`), so Home, Super, Super+Space and the
-  // bar's logo open it, without mapping Hyprland's dock.
-  // Lazy panels get the root through their loader: inside the component, `shell`
-  // names the panel's own (still null) shell property, not this object.
-  OnDemandLoader {
-    id: appGrid
-    keepAlive: true
-    readonly property var rootShell: shell
-    sourceComponent: Launcher { shell: appGrid.rootShell; appLibrary: appGrid.rootShell.appLibrary }
-  }
-  readonly property var launcher: appGrid.item
+  // Orchard: the home screen answers the stock Apps menu action
+  // (`omarchy-shell omarchy.dock apps`): Home, Super and the menu's Apps go
+  // home (labwc's home action, the bottom swipe's whole way), Super+Space
+  // opens its search; the overview opening puts the search away.
   ShellIpc {
     target: "omarchy.dock"
-    function apps(): void { appGrid.load().toggle() }
-    function closeApps(): void { if (shell.launcher && shell.launcher.opened) shell.launcher.close() }
-    function openApps(): void { if (!shell.launcher || !shell.launcher.opened) appGrid.load().open() }
+    function apps(): void { Quickshell.execDetached(["labwc", "--home"]) }
+    function search(): void { Quickshell.execDetached(["omarchy-shell", "omarchy.home", "toggleSearch"]) }
+    function closeApps(): void { Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.home", "closeSearch"]) }
+    function openApps(): void { Quickshell.execDetached(["labwc", "--home"]) }
   }
 
   component CenterLoader: OnDemandLoader {
@@ -120,23 +112,6 @@ ShellRoot {
   readonly property Settings settings: Settings { shell: settingsHost }
   // Orchard: the notch's strip on a turned notched panel (services/NotchSafeArea.qml).
   NotchSafeArea { }
-
-  // labwc's long bottom swipe (bottomSwipeFarSocket): lines "p 0.42" while
-  // the finger moves past where the overview turns back, then "end 1" (let
-  // go far enough: the launcher stays) or "end 0".
-  SocketServer {
-    active: true
-    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000") + "/omarchy-launcher-follow.sock"
-    handler: Socket {
-      parser: SplitParser {
-        onRead: function(line) {
-          var parts = String(line).trim().split(" ")
-          if (parts[0] === "p" && (appGrid.item || Number(parts[1]) > 0)) appGrid.load().follow(Number(parts[1]) || 0)
-          else if (parts[0] === "end" && appGrid.item) appGrid.item.followEnd(parts[1] === "1")
-        }
-      }
-    }
-  }
 
   property bool keyboardVisible: false
   readonly property string keyboardStatePath: (Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000") + "/omarchy-keyboard-visible"
@@ -1976,7 +1951,10 @@ ShellRoot {
     property bool dismissedCenter: false
     interval: 300
     onTriggered: {
-      if (!dismissedCenter && !shell.homeLocked()) appGrid.load().toggle()
+      if (dismissedCenter || shell.homeLocked()) { stamp = 0; return }
+      // Home is the bottom swipe's whole way: the windows into the overview
+      // and on, out of the way of the home screen (labwc).
+      Quickshell.execDetached(["labwc", "--home"])
       stamp = 0
     }
   }
@@ -1990,7 +1968,12 @@ ShellRoot {
       shell.controlCenter.close()
       shell.notificationCenter.close()
       var stamp = Number(timestamp)
-      if (overview === "1" || (homePress.running && stamp >= homePress.stamp && stamp - homePress.stamp < 300)) {
+      if (overview === "1") {
+        // In the overview, as in an iPhone's app switcher: on to the home screen.
+        homePress.stop()
+        homePress.stamp = 0
+        Quickshell.execDetached(["labwc", "--home"])
+      } else if (overview === "1" || (homePress.running && stamp >= homePress.stamp && stamp - homePress.stamp < 300)) {
         homePress.stop()
         homePress.stamp = 0
         Quickshell.execDetached(["labwc", "--overview"])
