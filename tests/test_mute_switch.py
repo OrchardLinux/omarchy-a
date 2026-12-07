@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,59 @@ class MuteSwitchBinary(unittest.TestCase):
         self.assertIn('MAX_RETRY_MS', text)
         self.assertIn('KEYS_SCAN_MS', text)
         self.assertIn('IDLE_WAIT_MS', text)
+
+    def test_scanner_recognizes_smc_and_gpio_switches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'scan.c'
+            binary = root / 'scan'
+            source.write_text('''\
+#define main mute_switch_main
+#include "mute-switch.c"
+#undef main
+
+int main(int argc, char **argv) {
+    if (argc != 2)
+        return 1;
+    char switches[MAX_DEVICES][128], keys[MAX_DEVICES][128];
+    size_t nswitches, nkeys;
+    scan_input_devices(argv[1], switches, &nswitches, keys, &nkeys);
+    for (size_t i = 0; i < nswitches; i++)
+        printf("switch %s\\n", switches[i]);
+    for (size_t i = 0; i < nkeys; i++)
+        printf("key %s\\n", keys[i]);
+    return 0;
+}
+''', encoding='utf-8')
+            subprocess.run(
+                ['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99',
+                 '-I', str(SOURCE.parent), str(source), '-o', str(binary)],
+                check=True, timeout=10,
+            )
+
+            def bitmap(*codes):
+                word_bits = struct.calcsize('L') * 8
+                bits = sum(1 << code for code in codes)
+                mask = (1 << word_bits) - 1
+                words = [f'{(bits >> shift) & mask:x}'
+                         for shift in range(0, max(codes) + 1, word_bits)]
+                return ' '.join(reversed(words))
+
+            smc_keys = bitmap(113, 114, 115, 116)  # Mute, Volume Down, Volume Up, Power
+            fake_input_device(root, 'event0', 'Apple SMC power/lid events', smc_keys)
+            fake_input_device(root, 'event1', 'SMC input', smc_keys, phys='macsmc-input (0)')
+            fake_input_device(root, 'event2', 'gpio-keys', bitmap(113), phys='gpio-keys/input0')
+            fake_input_device(root, 'event3', 'Apple SMC power/lid events', bitmap(116), phys='macsmc-input (0)')
+            fake_input_device(root, 'event4', 'USB Keyboard', bitmap(113), phys='usb-1/input0')
+
+            result = subprocess.run([str(binary), str(root)], capture_output=True, text=True,
+                                    check=True, timeout=5)
+            self.assertEqual(result.stdout.splitlines(), [
+                'switch /dev/input/event0',
+                'switch /dev/input/event1',
+                'switch /dev/input/event2',
+                'key /dev/input/event4',
+            ])
 
 
 class Session(unittest.TestCase):

@@ -5,25 +5,31 @@ import Quickshell.Io
 import QtQuick
 import "../plugins/bar/BarModel.js" as BarModel
 
-// Orchard: what the panel itself looks like: the display cutouts (a camera notch) and
-// rounded corners the platform's package describes, the device-tree
-// compatibles that tell panels with the same mode apart, and the physical
-// mode of each output. The bar and the lock screen both keep clear of the
-// notch and the corners with it (see BarModel.cornerInset, notchEars). One shared instance: a single
-// wlr-randr probe, whatever the number of bars and lock surfaces.
+// Orchard: what the panel itself looks like: its rounded corners and camera
+// notch, from orchard's screen data for this board (Apple's own, see
+// BarModel.parseScreens) or from a platform package's display cutouts, and the
+// physical mode of each output. The bar and the lock screen both keep clear of
+// the notch and the corners with it (see BarModel.cornerInset, notchEars). One
+// shared instance: a single wlr-randr probe, whatever the number of bars and
+// lock surfaces.
 Singleton {
   id: geometry
 
-  // Display cutouts (a camera notch) the platform's own package describes in
-  // the fixed platform root, which no environment variable moves. Most machines
-  // have none. It is read as the shell starts (blockLoading), so a surface
-  // knows before it maps whether its screen may have one. See
-  // BarModel.parseCutouts.
-  // Read synchronously at startup (the FileView blocks loading, so the bar
-  // knows before it maps whether its screen may have a cutout), then kept
-  // current by its load handlers below. Binding this to the missing flag
-  // the handlers write — as it was — loops on every shell start.
-  property var displayCutouts: BarModel.parseCutouts(displayCutoutsFile.text())
+  // Display cutouts (a camera notch) a platform's own package describes in
+  // the fixed platform root, which no environment variable moves, and the
+  // shape orchard describes for this board's screen. Most machines have
+  // neither. Both are read as the shell starts (blockLoading), so a surface
+  // knows before it maps whether its screen may have one, then kept current by
+  // the load handlers below. Binding this to the missing flags the handlers
+  // write loops on every shell start.
+  property var displayCutouts: geometry.cutoutsFrom(displayCutoutsFile.text(), screensFile.text())
+  function cutoutsFrom(cutoutsText, screensText) {
+    return BarModel.parseCutouts(cutoutsText).concat(BarModel.parseScreens(screensText, geometry.panelCompatibles))
+  }
+  function refreshCutouts() {
+    geometry.displayCutouts = geometry.cutoutsFrom(displayCutoutsFile.missing ? "" : displayCutoutsFile.text(),
+      screensFile.missing ? "" : screensFile.text())
+  }
   FileView {
     id: displayCutoutsFile
 
@@ -36,18 +42,38 @@ Singleton {
     printErrors: false
     onLoaded: {
       missing = false
-      geometry.displayCutouts = BarModel.parseCutouts(text())
+      geometry.refreshCutouts()
     }
     onLoadFailed: {
       missing = true
-      geometry.displayCutouts = []
+      geometry.refreshCutouts()
+    }
+    onFileChanged: reload()
+  }
+  // Orchard's platform layer writes it with the kernel; an update replaces it.
+  FileView {
+    id: screensFile
+
+    property bool missing: false
+
+    path: "/usr/lib/orchard/screens.json"
+    blockLoading: true
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      missing = false
+      geometry.refreshCutouts()
+    }
+    onLoadFailed: {
+      missing = true
+      geometry.refreshCutouts()
     }
     onFileChanged: reload()
   }
 
-  // Orchard: the 12.9-inch iPad Pros with square and rounded corners share
-  // the same physical mode. The device-tree compatible distinguishes them.
-  readonly property var panelCompatibles: String(panelCompatibleFile.text() || "").split("\0")
+  // Orchard: the board's device-tree compatibles, most specific first, which
+  // pick its entry in orchard's screen data.
+  readonly property var panelCompatibles: String(panelCompatibleFile.text() || "").split("\0").filter(function(value) { return value !== "" })
   FileView {
     id: panelCompatibleFile
     path: "/sys/firmware/devicetree/base/compatible"
