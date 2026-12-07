@@ -10,6 +10,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "../plugins/panels/bluetooth" as BluetoothStatus
 import "../plugins/panels/bluetooth/Model.js" as BluetoothModel
+import "../plugins/panels/power" as PowerPanel
 import "../plugins/panels/power/Model.js" as PowerModel
 
 // The control center (SHELL-SPEC, step 2): the main view. States you flip
