@@ -16,6 +16,11 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Without a GPU (the software desktop) the shell no longer animates: menus,
+  the search, panels and the home screen change at once, as with animations
+  switched off, so the processor does not draw every moving frame. What
+  follows a finger still follows it.
+
 - New installs start in Tokyo Night again, with its wallpaper. Jade Horse,
   upstream Omarchy's default, stays one switch away in the theme picker, and
   a tablet already set up keeps the theme it has.
