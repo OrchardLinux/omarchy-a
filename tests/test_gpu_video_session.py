@@ -204,9 +204,24 @@ class Session(unittest.TestCase):
         self.assertTrue(config.startswith('//'))  # AutoConfig skips the first line
         condition = 'if (getenv("MOZ_DISABLE_RDD_SANDBOX") == "1" && getenv("LIBVA_DRIVER_NAME") == "v4l2_request") {'
         self.assertIn(condition, config)
-        # Every preference sits inside that condition, as a default the user can change.
-        body = config[config.index(condition):]
-        self.assertEqual(config.count('Pref('), body.count('defaultPref('))
+        # Every preference is a default the user can change.
+        self.assertEqual(config.count('Pref('), config.count('defaultPref('))
+        # VA-API decoding is on only inside that condition.
+        block = config[config.index(condition):config.index('\n}\n', config.index(condition))]
+        self.assertIn('defaultPref("media.ffmpeg.vaapi.enabled", true);', block)
+        self.assertIn('defaultPref("media.hardware-video-decoding.force-enabled", true);', block)
+
+    def test_firefox_never_offers_av1_or_vp9(self):
+        # No board has an AV1 or VP9 decoder: adaptive players get H.264 on every
+        # board, whatever the session found. Plain lines in omarchy-a.cfg, so they
+        # hold however and whenever Firefox was installed; no session probe.
+        config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
+        for line in ('defaultPref("media.av1.enabled", false);',
+                     'defaultPref("media.mediasource.vp9.enabled", false);'):
+            self.assertIn('\n' + line + '\n', config)
+        session = (PROJECT / 'desktop/configuration/login-session').read_text()
+        self.assertNotIn('OMARCHY_HW_VIDEO', session)
+        self.assertNotIn('OMARCHY_HW_VIDEO', config)
 
 
 if __name__ == '__main__':

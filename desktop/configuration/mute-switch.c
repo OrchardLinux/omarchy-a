@@ -1,12 +1,12 @@
 /*
  * omarchy-mute-switch: follow the hardware ring/silent switch (KEY_MUTE on
- * gpio-keys) and forward Mute keys from external keyboards.
+ * gpio-keys or Apple SMC input) and forward Mute keys from external keyboards.
  *
- * The kernel reports the side switch (iPhone, older iPads) as KEY_MUTE of the
- * gpio-keys input device, held down on silent and released on ring. While this
- * helper follows a switch, $XDG_RUNTIME_DIR/omarchy-mute-switch holds its PID
- * so omarchy-volume mute-key leaves the mute alone and external keyboards'
- * Mute keys are toggled here instead. Without a switch it exits 0 at once.
+ * The kernel reports the side switch as KEY_MUTE, held down on silent and
+ * released on ring. While this helper follows a switch,
+ * $XDG_RUNTIME_DIR/omarchy-mute-switch holds its PID so omarchy-volume mute-key
+ * leaves the mute alone and external keyboards' Mute keys are toggled here
+ * instead. Without a switch it exits 0 at once.
  *
  * Build: cc -O2 -Wall -Wextra -std=c99 mute-switch.c -o omarchy-mute-switch
  */
@@ -164,8 +164,12 @@ static void scan_input_devices(const char *input_root,
             has_key_bit(caps, KEY_MUTE)) {
             if (!read_text(p_phys, phys, sizeof(phys)))
                 phys[0] = '\0';
+            /* A11+ iPhones report the side switch via the SMC, using the
+             * same held KEY_MUTE convention as gpio-keys. */
             bool is_sw = (strcmp(name, "gpio-keys") == 0) ||
-                         (strncmp(phys, "gpio-keys/", 10) == 0);
+                         (strncmp(phys, "gpio-keys/", 10) == 0) ||
+                         (strcmp(name, "Apple SMC power/lid events") == 0) ||
+                         (strncmp(phys, "macsmc-input", 12) == 0);
             if (is_sw && *nswitches < MAX_DEVICES) {
                 snprintf(switches[*nswitches], 128, "/dev/input/%s", names[i]);
                 (*nswitches)++;
@@ -411,6 +415,7 @@ int main(void) {
             size_t nsw = 0, nkb = 0;
             scan_input_devices(input_root, sw_paths, &nsw, kb_paths, &nkb);
             for (size_t i = 0; i < nsw && nswitches < MAX_DEVICES; i++) {
+                /* Leave evdev ungrabbed so other readers get power and volume keys. */
                 int fd = open(sw_paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
                 if (fd >= 0) {
                     switches[nswitches].fd = fd;

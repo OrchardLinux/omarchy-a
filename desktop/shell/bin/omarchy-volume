@@ -4,8 +4,8 @@
 set -u
 # labwc runs key bindings without the session's OMARCHY_PATH (labwc-autostart's).
 export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
-# labwc's XF86AudioMute. A hardware mute switch (the side switch: gpio-keys'
-# KEY_MUTE, held down while on silent) is omarchy-mute-switch's while that
+# labwc's XF86AudioMute. A hardware mute switch (KEY_MUTE held down while on
+# silent, from gpio-keys or the Apple SMC) is omarchy-mute-switch's while that
 # follows it ($XDG_RUNTIME_DIR/omarchy-mute-switch holds its pid): the mute
 # follows the switch, and the key, which is the switch and repeats while held,
 # changes nothing here. labwc cannot tell it from a keyboard's Mute key, so

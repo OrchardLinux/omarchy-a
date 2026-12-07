@@ -643,6 +643,7 @@ class Brightness(unittest.TestCase):
         self.panel.mkdir(parents=True)
         (self.panel / 'brightness').write_text('20\n')
         (self.panel / 'max_brightness').write_text('2000\n')
+        self.power = self.panel / 'bl_power'
         self.remembered = self.work / 'state/brightness'
         self.sock = self.work / 'ctl'
         self.init_bl(0.0)
@@ -654,10 +655,12 @@ class Brightness(unittest.TestCase):
         return int((self.panel / 'brightness').read_text())
 
     def test_the_first_boot_without_a_remembered_level_is_full_bright(self):
+        self.power.write_text('4\n')
         shared_harness().ask('bl_restore')
         self.assertEqual(self.level(), 2000)
+        self.assertEqual(self.power.read_text(), '0\n')
 
-    def test_a_boot_restores_the_level_of_the_last_dark_not_the_dark_itself(self):
+    def test_dark_and_boot_restore_work_without_bl_power(self):
         (self.panel / 'brightness').write_text('1200\n')
         shared_harness().ask('bl_dark 10.0')
         self.assertEqual(self.level(), 0)
@@ -665,6 +668,7 @@ class Brightness(unittest.TestCase):
         self.init_bl(0.0)
         shared_harness().ask('bl_restore')
         self.assertEqual(self.level(), 1200)
+        self.assertFalse(self.power.exists())
 
     def test_a_remembered_level_too_dim_to_see_is_raised(self):
         self.remembered.parent.mkdir()
@@ -674,6 +678,7 @@ class Brightness(unittest.TestCase):
 
     def test_fade_is_eased_interruptible_and_keeps_requested_brightness(self):
         (self.panel / 'brightness').write_text('1200\n')
+        self.power.write_text('0\n')
         self.init_bl(0.24)
         shared_harness().ask('bl_dark 10.0')
         self.assertEqual(self.level(), 1200)
@@ -683,12 +688,56 @@ class Brightness(unittest.TestCase):
         reply = shared_harness().ask('bl_tick 10.36')
         self.assertEqual(self.level(), 1200)
         self.assertEqual(reply, 'VAL 0 1200')
+        self.assertEqual(self.power.read_text(), '0\n')
+
+    def test_dark_fade_blanks_at_zero_and_light_unblanks_before_fading_up(self):
+        (self.panel / 'brightness').write_text('1200\n')
+        self.power.write_text('0\n')
+        self.init_bl(0.24)
+        shared_harness().ask('bl_dark 10.0')
+        shared_harness().ask('bl_tick 10.12')
+        self.assertGreater(self.level(), 0)
+        self.assertEqual(self.power.read_text(), '0\n')
+        shared_harness().ask('bl_tick 10.25')
+        self.assertEqual(self.level(), 0)
+        self.assertEqual(self.power.read_text(), '4\n')
+        (self.panel / 'brightness').write_text('800\n')
+        shared_harness().ask('bl_light 11.0')
+        self.assertEqual(self.power.read_text(), '0\n')
+        self.assertEqual(self.level(), 0)
+        shared_harness().ask('bl_tick 11.12')
+        self.assertAlmostEqual(self.level(), 600, delta=1)
+        shared_harness().ask('bl_tick 11.25')
+        self.assertEqual(self.level(), 1200)
+        self.assertEqual(self.remembered.read_text(), '1200\n')
+
+    def test_dark_blanks_even_if_brightness_is_already_zero(self):
+        (self.panel / 'brightness').write_text('0\n')
+        self.power.write_text('0\n')
+        self.init_bl(0.24)
+        shared_harness().ask('bl_dark 10.0')
+        self.assertEqual(self.level(), 0)
+        self.assertEqual(self.power.read_text(), '4\n')
+
+    def test_dark_fade_blanks_when_a_frame_rounds_to_zero_before_the_end(self):
+        (self.panel / 'brightness').write_text('10\n')
+        self.power.write_text('0\n')
+        self.init_bl(1.0)
+        shared_harness().ask('bl_dark 10.0')
+        self.assertEqual(shared_harness().ask('bl_tick 10.5'), 'VAL 1 10')
+        self.assertEqual(self.level(), 5)
+        self.assertEqual(self.power.read_text(), '0\n')
+        self.assertEqual(shared_harness().ask('bl_tick 10.9'), 'VAL 0 10')
+        self.assertEqual(self.level(), 0)
+        self.assertEqual(self.power.read_text(), '4\n')
 
     def test_suspend_finishes_a_dark_transition_before_freezing(self):
+        self.power.write_text('0\n')
         self.init_bl(0.24)
         shared_harness().ask('bl_dark 10.0')
         self.assertEqual(shared_harness().ask('bl_finish_dark'), 'VAL 0')
         self.assertEqual(self.level(), 0)
+        self.assertEqual(self.power.read_text(), '4\n')
 
     def test_shutdown_keeps_a_changed_level_but_never_a_dark_panel(self):
         (self.panel / 'brightness').write_text('700\n')
@@ -710,14 +759,19 @@ class Brightness(unittest.TestCase):
         for fade in (0.0, 0.24):
             with self.subTest(fade=fade):
                 (self.panel / 'brightness').write_text('1200\n')
+                self.power.write_text('0\n')
                 self.init_bl(fade)
                 shared_harness().ask('bl_dark 10.0')
                 shared_harness().ask('bl_tick 10.05')
                 shared_harness().ask('bl_stop')
                 self.assertEqual(self.level(), 0)
+                self.assertEqual(self.power.read_text(), '4\n')
+                # A manual brightness change while blanked doesn't unblank.
+                (self.panel / 'brightness').write_text('500\n')
                 self.init_bl(0.0)
                 shared_harness().ask('bl_start_lit')
                 self.assertEqual(self.level(), 1200)
+                self.assertEqual(self.power.read_text(), '0\n')
 
 
 class EventLoopFixture(unittest.TestCase):
@@ -735,6 +789,8 @@ class EventLoopFixture(unittest.TestCase):
         self.panel.mkdir(parents=True)
         (self.panel / 'brightness').write_text('1563\n')
         (self.panel / 'max_brightness').write_text('3000\n')
+        self.power = self.panel / 'bl_power'
+        self.power.write_text('0\n')
         self.stats = self.work / 'stats'
         self.stats.mkdir()
         self.set_stats(3, 0)
@@ -778,6 +834,8 @@ class EventLoopFixture(unittest.TestCase):
             'OMARCHY_POWERD_WAKEUP_COUNT': str(self.work / 'wakeup_count'),
             'OMARCHY_POWERD_BACKLIGHTS': str(self.work / 'backlight'),
             'OMARCHY_POWERD_BRIGHTNESS': str(self.remembered),
+            'OMARCHY_POWERD_USB_DEVICES': str(self.work / 'usb'),
+            'OMARCHY_POWERD_POWER_SUPPLIES': str(self.work / 'supplies'),
             'OMARCHY_POWERD_SETTLE_SECONDS': '0.1',
             'OMARCHY_POWERD_FADE_SECONDS': '0',
             'OMARCHY_POWERD_IDLE_GRACE_SECONDS': '0.1',
@@ -867,11 +925,21 @@ class EventLoop(EventLoopFixture):
         self.assertEqual(self.brightness(), '1500')
         self.assertEqual(self.ask('als-state'), 'dark')
         self.assertEqual(self.ask('brightness panel 600 1500'), 'held')
+        self.power.write_text('4\n')
         self.ask('undim')
         self.assertEqual(self.brightness(), '1563')
+        self.assertEqual(self.power.read_text(), '0\n')
         self.ask('dim')
         (self.panel / 'brightness').write_text('700\n')
         self.ask('undim')
+        self.assertEqual(self.brightness(), '1563')
+
+    def test_undim_unblanks_before_restoring_brightness(self):
+        self.assertEqual(self.ask('dim'), 'ok')
+        # Alias the two fake attributes so the last write determines the value.
+        self.power.unlink()
+        self.power.hardlink_to(self.panel / 'brightness')
+        self.assertEqual(self.ask('undim'), 'ok')
         self.assertEqual(self.brightness(), '1563')
 
     def test_idle_dim_never_brightens_a_panel_already_at_half_or_below(self):
@@ -906,15 +974,19 @@ class EventLoop(EventLoopFixture):
         self.assertEqual(self.ask('input'), 'dark')
         self.wait(lambda: 'systemctl suspend' in self.requests())
         self.assertEqual(self.state_tuple()['state'], SUSPENDING)
+        self.assertEqual(self.power.read_text(), '4\n')
+        (self.panel / 'brightness').write_text('800\n')
         self.press()
         self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.power.read_text(), '0\n')
+        (self.panel / 'brightness').write_text('1600\n')
         st = self.state_tuple()
         self.assertEqual((st['state'], st['inflight']), (ON, True))
         self.press(when=st['lit_at'] - 0.5)
         self.set_stats(4, 0)
         self.unit_state_file.write_text('inactive\n')
         self.wait(lambda: not self.state_tuple()['inflight'])
-        self.assertEqual((self.state_tuple()['state'], self.brightness()), (ON, '1563'))
+        self.assertEqual((self.state_tuple()['state'], self.brightness()), (ON, '1600'))
         self.press()
         self.wait(lambda: self.brightness() == '0')
 
@@ -969,9 +1041,10 @@ class EventLoop(EventLoopFixture):
 
     def test_idle_through_the_socket_and_a_press_during_the_settle_time(self):
         self.assertEqual(self.ask('idle'), 'ok')
-        self.wait(lambda: self.brightness() == '0')
+        self.wait(lambda: self.power.read_text() == '4\n')
         self.press()
         self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.power.read_text(), '0\n')
         time.sleep(0.25)
         self.assertNotIn('systemctl suspend', self.requests())
         self.assertEqual(self.state_tuple()['state'], ON)

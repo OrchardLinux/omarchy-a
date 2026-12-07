@@ -16,6 +16,7 @@
 #include <glob.h>
 #include <grp.h>
 #include <limits.h>
+#include <linux/fb.h>
 #include <linux/input.h>
 #include <linux/netlink.h>
 #include <math.h>
@@ -179,9 +180,9 @@ static bool read_text_file(const char *path, char *buf, size_t cap)
 	return true;
 }
 
-static bool write_text_file(const char *path, const char *text)
+static bool write_text_file_flags(const char *path, const char *text, int flags)
 {
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	int fd = open(path, O_WRONLY | O_TRUNC | flags, 0644);
 	if (fd < 0)
 		return false;
 	size_t len = strlen(text);
@@ -191,12 +192,19 @@ static bool write_text_file(const char *path, const char *text)
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
+			int err = errno;
 			close(fd);
+			errno = err;
 			return false;
 		}
 		off += (size_t)n;
 	}
 	return close(fd) == 0;
+}
+
+static bool write_text_file(const char *path, const char *text)
+{
+	return write_text_file_flags(path, text, O_CREAT);
 }
 
 static bool read_int_file(const char *path, int *out)
@@ -1692,6 +1700,47 @@ static void bl_write_int(const char *panel, int val)
 	write_text_file(path, buf);
 }
 
+static void bl_set_power(const char *panel, int power)
+{
+	char path[PATH_MAX + 32];
+	char buf[32];
+	snprintf(path, sizeof(path), "%s/bl_power", panel);
+	snprintf(buf, sizeof(buf), "%d\n", power);
+	if (!write_text_file_flags(path, buf, 0) && errno != ENOENT && errno != EINVAL)
+		log_msg("cannot set %s: %s", path, strerror(errno));
+}
+
+static bool bl_is_blanked(const char *panel)
+{
+	int power;
+	return bl_read_int(panel, "bl_power", &power) && power != FB_BLANK_UNBLANK;
+}
+
+/* Returns whether the fade must start from zero rather than the old level. */
+static bool bl_unblank(const char *panel)
+{
+	/* Don't flash a brightness that was written while the panel was blanked. */
+	bool was_blanked = bl_is_blanked(panel);
+	if (was_blanked)
+		bl_write_int(panel, 0);
+	bl_set_power(panel, FB_BLANK_UNBLANK);
+	return was_blanked;
+}
+
+static void bl_write_lit(const char *panel, int level)
+{
+	bl_unblank(panel);
+	bl_write_int(panel, level);
+}
+
+static void bl_write_fade_target(const char *panel, int target)
+{
+	bl_write_int(panel, target);
+	/* Some panels clamp brightness 0 to their minimum lit level. */
+	if (target == 0)
+		bl_set_power(panel, FB_BLANK_POWERDOWN);
+}
+
 static void remember_brightness(const struct daemon *d, int level)
 {
 	char dir[PATH_MAX];
@@ -1734,16 +1783,18 @@ static void restore_brightness(struct daemon *d)
 		return;
 	d->saved = remembered_level(d, panel);
 	d->has_saved = true;
-	bl_write_int(panel, d->saved);
+	bl_write_lit(panel, d->saved);
 }
 
 static void start_fade(struct daemon *d, const char *panel, int target, double now)
 {
+	bool was_blanked = target > 0 && bl_unblank(panel);
 	int current = 0;
-	bl_read_int(panel, "brightness", &current);
+	if (!was_blanked)
+		bl_read_int(panel, "brightness", &current);
 	if (d->fade_seconds <= 0.0 || current == target) {
 		d->fade.active = false;
-		bl_write_int(panel, target);
+		bl_write_fade_target(panel, target);
 		return;
 	}
 	d->fade.active = true;
@@ -1773,17 +1824,19 @@ static void tick_fade(struct daemon *d, double now)
 		return;
 	double eased = t * t * (3.0 - 2.0 * t);
 	int level = (int)llround((double)d->fade.start + (double)(d->fade.target - d->fade.start) * eased);
-	bl_write_int(d->fade.panel, level);
-	if (t >= 1.0)
+	if (t >= 1.0 || (level == 0 && d->fade.target == 0)) {
+		bl_write_fade_target(d->fade.panel, d->fade.target);
 		d->fade.active = false;
-	else
+	} else {
+		bl_write_int(d->fade.panel, level);
 		d->fade.written = now;
+	}
 }
 
 static void finish_dark_fade(struct daemon *d)
 {
 	if (d->fade.active && d->fade.target == 0) {
-		bl_write_int(d->fade.panel, 0);
+		bl_write_fade_target(d->fade.panel, 0);
 		d->fade.active = false;
 	}
 }
@@ -1793,14 +1846,14 @@ static void stop_brightness(struct daemon *d)
 	char panel[PATH_MAX];
 	if (find_backlight(d, panel, sizeof(panel))) {
 		if (d->has_dim && d->machine.state == ST_ON && !d->fade.active)
-			bl_write_int(panel, d->dim_saved);
+			bl_write_lit(panel, d->dim_saved);
 		else if (d->fade.active)
-			bl_write_int(panel, d->fade.target);
+			bl_write_fade_target(panel, d->fade.target);
 		int current = 0;
 		bl_read_int(panel, "brightness", &current);
 		if (d->fade.active && d->has_saved && d->saved > 0)
 			remember_brightness(d, d->saved);
-		else if (current > 0)
+		else if (current > 0 && d->machine.state == ST_ON)
 			remember_brightness(d, current);
 	}
 }
@@ -2643,7 +2696,7 @@ static void undim(struct daemon *d)
 	char panel[PATH_MAX];
 	if (d->has_dim && find_backlight(d, panel, sizeof(panel))) {
 		if (d->machine.state == ST_ON)
-			bl_write_int(panel, d->dim_saved);
+			bl_write_lit(panel, d->dim_saved);
 	}
 	d->has_dim = false;
 }
@@ -2722,7 +2775,7 @@ static void handle_control(struct daemon *d, int server_fd)
 			    d->machine.state == ST_ON && !d->fade.active && !d->has_dim &&
 			    current > 0 && current == expected &&
 			    level >= 1 && level <= maximum) {
-				bl_write_int(panel, level);
+				bl_write_lit(panel, level);
 				reply = "ok\n";
 			}
 		}
@@ -2865,7 +2918,8 @@ static void start_lit(struct daemon *d)
 	char panel[PATH_MAX];
 	int current = 0;
 	if (find_backlight(d, panel, sizeof(panel)) &&
-	    bl_read_int(panel, "brightness", &current) && current == 0) {
+	    ((bl_read_int(panel, "brightness", &current) && current == 0) ||
+	     bl_is_blanked(panel))) {
 		if (!d->has_saved || d->saved <= 0) {
 			d->saved = remembered_level(d, panel);
 			d->has_saved = true;
