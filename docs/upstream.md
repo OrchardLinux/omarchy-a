@@ -100,9 +100,9 @@ its profile does not load upstream's `env-bootstrap`.
 
 **Our own files** (no upstream counterpart): the control center
 (`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`), the launcher
-(`shell/launcher/`, `bin/omarchy-launcher-recent-files`,
+(`shell/launcher/`, `configuration/launcher-recent-files.c`,
 `bin/omarchy-launcher-backdrop`), the labwc config, theme renderer
-and window buttons (`labwc-*`, `render-labwc-*.py`), the on-screen keyboard
+and window buttons (`labwc-*`, `configuration/render-labwc-*.c`), the on-screen keyboard
 (`bin/omarchy-keyboard`, `shell/plugins/keyboard/`), the bar's Overflow widget,
 the screen flash, the Home button and overview, rotation lock, auto-brightness,
 volume keys, the background picker process, Bluetooth pairing window,
