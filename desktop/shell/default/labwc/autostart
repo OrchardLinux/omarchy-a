@@ -27,13 +27,15 @@ printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
 "$OMARCHY_PATH/bin/omarchy-launch-shell" &
 
 # Removable storage mounts for the user through udisks (no programs run from
-# it; omarchy-powerd keeps new USB devices off while the screen is locked).
-# Skip on peripheral-only boards without a USB host controller to avoid
-# starting udiskie + udisksd (~22 MB RAM, ~1 s boot).
+# it; omarchy-powerd keeps new USB devices off while the screen is locked):
+# upstream's omarchy-drive-automount, which follows udisks' own hints, asks for
+# an encrypted drive's password in the shell and waits until udisks has
+# probed a new drive. Skip on peripheral-only boards without a USB host
+# controller, which have no drive to mount.
 for _usb_hub in /sys/bus/usb/devices/usb*; do
   if [ -e "$_usb_hub" ]; then
     (
-      udiskie --no-notify --no-tray &
+      omarchy-drive-automount &
       media=$!
       trap 'kill "$media" 2>/dev/null || true; wait "$media" 2>/dev/null || true' EXIT
       while kill -0 "$LABWC_PID" 2>/dev/null && kill -0 "$media" 2>/dev/null; do sleep 2; done

@@ -66,6 +66,7 @@ def inputs(base):
             'provisioning/luks-rekey.sh',
             'provisioning/setup-form.sh',
             'provisioning/console-font.sh',
+            'provisioning/kmscon.sh',
             'provisioning/oem.sh',
             'provisioning/progress-icon.sh',
         )),

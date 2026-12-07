@@ -3,12 +3,9 @@
 # running desktop does, not only what a tap does. Each is to be checked on
 # the tablet and taken off this list. One a line: the command, then where
 # it is called.
-omarchy-agent-account-mode	plugins/agents/Panel.qml
 omarchy-agent-account-rename	plugins/agents/Panel.qml
 omarchy-agent-account-use	plugins/agents/Panel.qml
-omarchy-agent-local	plugins/agents/Main.qml plugins/agents/Panel.qml
-omarchy-agent-local-launchers	plugins/agents/Main.qml
-omarchy-agent-logo	plugins/agents/Main.qml
+omarchy-agent-logo	plugins/agents/Panel.qml plugins/local-models/Models.qml
 omarchy-agent-make	plugins/agents/Panel.qml
 omarchy-audio-input-set-default	plugins/panels/audio/Panel.qml
 omarchy-audio-output-set-default	plugins/panels/audio/Panel.qml plugins/panels/bluetooth/Panel.qml
@@ -39,7 +36,7 @@ omarchy-launch-screensaver	plugins/services/idle/Service.qml
 omarchy-launch-versions	services/AppLibrary.qml
 omarchy-menu	bin/omarchy-icons-switcher bin/omarchy-menu-images
 omarchy-menu-emoji-insert	plugins/emojis/Emojis.qml
-omarchy-menu-timezone	plugins/panels/clock/BarWidget.qml
+omarchy-menu-timezone	default/omarchy/omarchy-menu.jsonc
 omarchy-network-password	plugins/panels/wifiqr/Panel.qml
 omarchy-network-qr	plugins/panels/wifiqr/Model.js plugins/panels/wifiqr/Panel.qml
 omarchy-reminder	plugins/bar/indicators/Reminder.qml

@@ -1,18 +1,46 @@
 #!/bin/bash
 
 # omarchy:summary=Launch a terminal app in a terminal window of its own
-# omarchy:args=[--app-id=<app-id>] <command> [args...]
+# omarchy:args=[--app-id=<app-id>] [--title=<title>] <command> [args...]
 
 # Labwc port, under upstream's name. Upstream starts the terminal through
-# uwsm-app and xdg-terminal-exec, neither of which this desktop has; foot is
-# its terminal. The app id is the window's class, as upstream's, so the dock
-# and window rules can tell the app's windows apart.
+# omarchy-launch-terminal (uwsm-app and xdg-terminal-exec), neither of which
+# this desktop has; foot is its terminal. The app id is the window's class, as
+# upstream's, so the dock and window rules can tell the app's windows apart.
 
-if [[ ${1:-} == --app-id=* ]]; then
-  APP_ID="${1#--app-id=}"
+APP_ID=""
+TITLE=""
+while [[ ${1:-} == --app-id=* || ${1:-} == --title=* ]]; do
+  case $1 in
+  --app-id=*) APP_ID="${1#--app-id=}" ;;
+  --title=*) TITLE="${1#--title=}" ;;
+  esac
   shift
-else
-  APP_ID="org.omarchy.$(basename "${1:?Usage: omarchy-launch-tui [--app-id=<app-id>] <command> [args...]}")"
+done
+: "${1:?Usage: omarchy-launch-tui [--app-id=<app-id>] [--title=<title>] <command> [args...]}"
+[[ -z $APP_ID ]] && APP_ID="org.omarchy.$(basename -- "$1")"
+
+# Without --title, the window is named after the command it runs.
+if [[ -z $TITLE ]]; then
+  TITLE=$1
+  if [[ $TITLE == "env" ]]; then
+    skip=0
+    for arg in "${@:2}"; do
+      if (( skip )); then skip=0; continue; fi
+      [[ $arg == "-u" ]] && { skip=1; continue; }
+      [[ $arg != -* && $arg != *=* ]] && { TITLE=$arg; break; }
+    done
+  fi
+  TITLE=$(basename -- "$TITLE")
 fi
 
-exec setsid -f foot --app-id="$APP_ID" -e "$@"
+# An agent runs its commands with colors and paging switched off (NO_COLOR=1 with
+# PAGER=cat), and a window it opens would inherit both and come up without
+# colors. The window is for a person, so that pair stops here. NO_COLOR or a
+# pager the user chose for themselves stays.
+if [[ ${NO_COLOR:-} == "1" && ${PAGER:-} == "cat" ]]; then
+  unset NO_COLOR PAGER
+  [[ ${GIT_PAGER:-} == "cat" ]] && unset GIT_PAGER
+fi
+
+exec setsid -f foot --app-id="$APP_ID" --title="$TITLE" -e "$@"

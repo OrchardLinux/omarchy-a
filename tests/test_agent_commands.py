@@ -40,11 +40,15 @@ class AgentCommands(unittest.TestCase):
             run = lambda *args: subprocess.run(['bash', str(BIN / 'omarchy-launch-tui'), *args], env=env,
                                                capture_output=True, text=True, check=True).stdout.splitlines()
             self.assertEqual(run('--app-id=org.omarchy.agent', 'codex', '--approve-for-me'),
-                             ['-f', 'foot', '--app-id=org.omarchy.agent', '-e', 'codex', '--approve-for-me'])
-            # Without one, the app id is named after the command, as upstream's.
-            self.assertEqual(run('/usr/bin/btop')[:3], ['-f', 'foot', '--app-id=org.omarchy.btop'])
+                             ['-f', 'foot', '--app-id=org.omarchy.agent', '--title=codex', '-e', 'codex', '--approve-for-me'])
+            # Without one, the app id is named after the command, as upstream's,
+            # and so is the window; --title names it otherwise.
+            self.assertEqual(run('/usr/bin/btop')[:4], ['-f', 'foot', '--app-id=org.omarchy.btop', '--title=btop'])
+            self.assertEqual(run('--title=Agent', 'env', 'A=1', 'codex')[:4],
+                             ['-f', 'foot', '--app-id=org.omarchy.env', '--title=Agent'])
+            self.assertEqual(run('env', '-u', 'X', 'A=1', 'codex')[3], '--title=codex')
 
-    def usage_update(self, jobs):
+    def usage_update(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             omarchy = root / 'omarchy'
@@ -60,25 +64,18 @@ echo '{{"ok": true}}'
             names = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta']
             for name in names:
                 write(omarchy / f'bin/omarchy-agent-usage-{name}', collector)
-            env = dict(os.environ, OMARCHY_PATH=str(omarchy), XDG_STATE_HOME=str(root / 'state'),
-                       OMARCHY_AGENT_USAGE_JOBS=str(jobs))
+            env = dict(os.environ, OMARCHY_PATH=str(omarchy), XDG_STATE_HOME=str(root / 'state'))
             subprocess.run(['bash', str(BIN / 'omarchy-agent-usage-update')], env=env, check=True)
             records = sorted(p.stem for p in (root / 'state/omarchy/agents/usage').glob('*.json'))
             return records, max(int(n) for n in log.read_text().split()), names
 
     @unittest.skipUnless(shutil.which('flock'), 'the test collectors count with flock')
-    def test_usage_collectors_run_a_few_at_a_time_on_a_small_device(self):
-        records, most, names = self.usage_update(2)
+    def test_usage_collectors_run_two_at_a_time(self):
+        # Upstream's own since 4.6, on every machine: a small device needed it
+        # (some 25 Python collectors at once leave a 1 GB phone no memory).
+        records, most, names = self.usage_update()
         self.assertEqual(records, sorted(names))
         self.assertLessEqual(most, 2)
-        # Unlimited, as upstream, where there's memory for it.
-        records, most, names = self.usage_update(0)
-        self.assertEqual(records, sorted(names))
-        self.assertGreater(most, 2)
-
-    def test_a_small_device_is_one_under_2_gb(self):
-        script = (BIN / 'omarchy-agent-usage-update').read_text()
-        self.assertIn("($2 < 2 * 1024 * 1024) ? 2 : 0", script)
 
 
 if __name__ == '__main__':

@@ -421,10 +421,6 @@ function canForgetNetwork(network) {
   return !!(network && network.known && !network.connected)
 }
 
-// The password arrives on stdin and reaches nmcli through the scriptable
-// `connection edit` editor -- argv is world-readable in /proc, so the secret
-// must never be an argument (printf is a bash builtin, so no process spawns
-// with it either).
 // Stops a connect still under way on the Wi-Fi device $1. The network's own
 // disconnect() refuses one that is not connected yet, so this takes the
 // device's activating connection down in NetworkManager. That keeps the one
@@ -435,15 +431,6 @@ var cancelConnectScript =
   " case $(nmcli -g GENERAL.STATE device show \"$1\" 2>/dev/null) in 100*) exit 0;; esac;" +
   " u=$(nmcli -g GENERAL.CON-UUID device show \"$1\" 2>/dev/null);" +
   " [ -n \"$u\" ] && exec nmcli connection down uuid \"$u\""
-
-var enterpriseConnectScript =
-  "u=$(uuidgen); IFS= read -r pw;" +
-  " nmcli connection add type wifi con-name \"$1\" ssid \"$1\" connection.uuid \"$u\"" +
-  " wifi-sec.key-mgmt wpa-eap 802-1x.eap peap 802-1x.phase2-auth mschapv2" +
-  " 802-1x.identity \"$2\" 802-1x.auth-timeout 8 >/dev/null" +
-  " && printf 'set 802-1x.password %s\\nsave\\nquit\\n' \"$pw\" | nmcli connection edit uuid \"$u\" >/dev/null" +
-  " && nmcli connection up uuid \"$u\"" +
-  " || { nmcli connection delete uuid \"$u\" >/dev/null 2>&1; false; }"
 
 function networkFailureReason(reason, needsCredentials, reasons, tr) {
   var t = typeof tr === "function" ? tr : function(key, english) { return english }
@@ -500,7 +487,6 @@ if (typeof module !== "undefined") {
     wifiSectionTitle: wifiSectionTitle,
     requiresCredentials: requiresCredentials,
     canForgetNetwork: canForgetNetwork,
-    enterpriseConnectScript: enterpriseConnectScript,
     cancelConnectScript: cancelConnectScript,
     networkFailureReason: networkFailureReason,
     shouldRepromptPassphrase: shouldRepromptPassphrase

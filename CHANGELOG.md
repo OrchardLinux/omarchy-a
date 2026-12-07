@@ -16,6 +16,20 @@ release is checked here and released on by hand.
 
 ### System
 
+- USB drives mount with upstream Omarchy's own automounter in place of
+  udiskie: it follows the drive's own "mount automatically" and "ignore"
+  hints, waits until the system has finished looking at a new drive before
+  mounting it, and asks for an encrypted drive's password in the desktop's
+  password window. The Python helper udiskie no longer runs in the background
+  (Tom Ballard measured it at about 41 MiB).
+
+- The desktop follows upstream Omarchy 4.6.0 (it followed a 4.6
+  pre-release): its fixes to the bar, notifications, network, Bluetooth,
+  weather, lock and password windows, and its new Wi-Fi command behind the
+  network panel. Region (language, formats, edition) and Update > Password
+  are where upstream has them; the wallpapers come from upstream's own
+  wallpaper package.
+
 - Less battery drain with the screen off on every board: the power daemon
   learns from PipeWire when sound starts or stops, through one process that
   stays open, instead of starting a new check every second the screen is

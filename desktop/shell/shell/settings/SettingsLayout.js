@@ -53,7 +53,7 @@ var SECTIONS = [
     iconEntry: "setup",
     groups: [
       { label: "", rows: [
-        { entry: "setup.language" },
+        { entry: "setup.region.language" },
         // The time zone and automatic time, in place of the menu's Timezone
         // and Time (which only restarts time sync).
         { page: "datetime", label: "settings.dateTime", icon: "󰥔" }
@@ -63,8 +63,7 @@ var SECTIONS = [
         { entry: "trigger.tests.disk-speedtest" }
       ] },
       { label: "settings.advanced", rows: [
-        { entry: "setup.direct-boot" },
-        { entry: "setup.reset" }
+        { entry: "remove.factory-reset" }
       ] }
     ]
   },
@@ -80,7 +79,6 @@ var SECTIONS = [
         { entry: "appearance.background", page: "background" },
         { entry: "appearance.font" },
         { entry: "appearance.icons", page: "icons" },
-        { entry: "appearance.unlock" },
         { toggle: ["appearance.animations-on", "appearance.animations-off"], label: "settings.animations" }
       ] },
       { label: "settings.launcher", rows: [
@@ -181,8 +179,7 @@ var SECTIONS = [
     startsGroup: true,
     groups: [
       { label: "settings.signIn", rows: [
-        { entry: "update.password.user" },
-        { entry: "update.password.drive" },
+        { entry: "update.password" },
         { entry: "setup.security.fingerprint" },
         { entry: "setup.security.fido2" },
         { entry: "setup.security.passwordless-sudo" }
@@ -261,7 +258,7 @@ var SECTIONS = [
 // place them: what you do now (launcher Actions), ending the session
 // (launcher), apps, and the menu's own sections whose children are placed.
 var ELSEWHERE = [
-  "apps", "agent", "trigger", "system", "setup", "appearance", "update", "update.password",
+  "apps", "trigger", "system", "setup", "appearance", "update",
   "setup.default", "setup.keyboard", "setup.security", "setup.network", "appearance.top-bar",
   "appearance.top-bar.indicators", "appearance.windows", "appearance.branding",
   "trigger.toggle", "trigger.hardware", "trigger.tests",
@@ -274,7 +271,15 @@ var ELSEWHERE = [
   // centers down from it, and a phone's bar is laid out for it.
   "appearance.top-bar.position",
   // Date & Time (General) does what these do.
-  "update.timezone", "update.time"
+  "update.time", "setup.region.timezone",
+  // The menu's own, as upstream has them: Region (with its language, formats
+  // and edition), snapshots, Git, hostname, passwordless login, Secure Boot,
+  // Game Vibes.
+  "setup.region", "setup.region.formats", "setup.region.edition",
+  "setup.region.edition.global", "setup.region.edition.cn",
+  "system.snapshots", "system.snapshots.restore", "setup.git",
+  "setup.network.hostname", "setup.security.passwordless-login",
+  "setup.security.secure-boot", "update.games"
 ]
 
 if (typeof module !== "undefined") module.exports = { SECTIONS: SECTIONS, ELSEWHERE: ELSEWHERE }

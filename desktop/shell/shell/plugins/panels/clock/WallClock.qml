@@ -23,6 +23,11 @@ Timer {
     restart()
   }
 
+  // Upstream's name for a re-read after a wake; the watch below does it here.
+  function resync() {
+    tick()
+  }
+
   function tick() {
     date = new Date()
     arm()

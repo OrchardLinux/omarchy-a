@@ -14,6 +14,8 @@ Item {
   property string videoPosterPath: ""
   property var nativeWallpaperSize: null
   property int backgroundVersion: 0
+  property string backgroundVersionPrefix: "v"
+  property size wallpaperDecodeSize: Qt.size(0, 0)
   property bool fingerprintConfigured: false
   property bool fingerprintUnavailable: false
   property bool authenticatingPassword: false
@@ -29,6 +31,7 @@ Item {
   // The screen this view is drawn on, so the status row can keep clear of
   // its rounded corners and camera notch (the bar's, from the same panel data).
   property var panelScreen: null
+  property bool viewReady: false
 
   readonly property bool touchPin: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
   readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
@@ -154,6 +157,8 @@ Item {
   }
 
   onPasswordTextChanged: syncPasswordText()
+  // Orchard: upstream shakes its password field on a wrong password; a
+  // wrong PIN shows in the theme's red in the PIN slots here instead.
   onInputEnabledChanged: {
     if (inputEnabled) Qt.callLater(forcePasswordFocus)
   }
@@ -163,6 +168,7 @@ Item {
   // when the keyboard returns, so typing went nowhere until the field was clicked.
   Window.onActiveFocusItemChanged: Qt.callLater(restorePasswordFocus)
   Component.onCompleted: {
+    viewReady = true
     syncPasswordText()
     if (inputEnabled) Qt.callLater(forcePasswordFocus)
   }
@@ -187,6 +193,7 @@ Item {
       anchors.fill: parent
       path: root.loadBackground ? (root.video ? root.videoPosterPath : root.backgroundPath) : ""
       version: root.backgroundVersion
+      versionPrefix: root.backgroundVersionPrefix
       // Decode only once sized, at the lock's own size: an unsized first
       // request decoded the file at its native resolution, then again once
       // sized. That size is what the lock service keeps decoded ahead of the

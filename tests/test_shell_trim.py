@@ -1,4 +1,4 @@
-"""Shell idle and open-latency trims: revealMask FBO, icon rescans, missing agent-local probe."""
+"""Shell idle and open-latency trims: revealMask FBO, icon rescans."""
 from pathlib import Path
 import unittest
 
@@ -18,12 +18,6 @@ class ShellTrimTests(unittest.TestCase):
         self.assertIn('function refreshIcons(force)', text)
         self.assertIn('if (!force && Object.keys(root.iconIndex).length > 0) return', text)
         self.assertIn('root.refreshIcons(true)', text)
-
-    def test_agents_probes_omarchy_agent_local_once_before_spawning(self):
-        text = (SHELL / 'plugins/agents/Main.qml').read_text(encoding='utf-8')
-        self.assertIn('id: localToolProbe', text)
-        self.assertIn('command -v omarchy-agent-local', text)
-        self.assertIn('if (!root.localToolAvailable) return', text)
 
 
 if __name__ == '__main__':

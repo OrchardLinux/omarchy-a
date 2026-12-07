@@ -39,13 +39,21 @@ one pacman upgrade of the omarchy-a package, then upstream's AUR update; no
 snapshots, mise or boot verification), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-toggle-enabled`, `omarchy-menu-images`, `omarchy-bluetooth-device`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
-apps need Chromium).
+apps need Chromium), `omarchy-launch-tui` (foot), `omarchy-launch-shell` and
+`omarchy-restart-shell` (the shell supervised under Labwc). The Bluetooth panel's
+device actions run our `omarchy-bluetooth-device` (with the pairing window),
+where upstream's now run its `omarchy-bluetooth`.
 
 **Upstream's with one change:** `omarchy-update-firmware` ends well when
 fwupd has nothing to update (its exit status 2); `omarchy-update-confirm`
 links Omarchy A's changelog as what's new.
 
 **Taken unchanged** for the launcher's Uninstall: `omarchy-remove-launcher-entry`.
+
+**Removable drives.** The session (`default/labwc/autostart`) starts upstream's
+`omarchy-drive-automount` where the board has a USB host, as upstream's Hyprland
+autostart does; an encrypted drive asks for its password in the shell's
+password window (`omarchy-drive-unlock`).
 
 **Changed for touch and the tablet in the shell.**
 The Display panel is upstream's with one more row (auto-brightness;
@@ -56,14 +64,13 @@ rotate menu stays shut (the screen turns with the iPad), as do the resolution
 and refresh rows (no labwc command; an iPad's panel has one mode). Upstream's text size
 slider ships unchanged. The Power panel is upstream's reading the iPad's
 battery as it is: charging from the battery's own state, the charger from
-sysfs, no rotating phrases, scrolling on short screens. Smaller
+sysfs, no rotating phrases, scrolling on short screens. Upstream's later rows
+(battery health, sleep drain, history, charge limit) are not in it yet. Smaller
 changes: the bar (narrow-bar pages, notch and rounded-corner insets from
 orchard's screen data for the board, `/usr/lib/orchard/screens.json`, at the
 physical mode reported by wlr-randr on labwc, ear paging beside a wide notch with
 compact forms of the clock and battery, a hidden bar unmaps because labwc
-never brings back a parked layer surface, no drag-reorder by finger, and its surface
-is only the strip: upstream spans the screen so Hyprland cannot pull a dragged
-pointer off the bar, which costs a full-screen layer on every frame), indicators
+never brings back a parked layer surface, no drag-reorder by finger), indicators
 (no hover reveal on touch), the lock (clock above or beside six PIN slots and the
 shell's keypad, the wallpaper sharp under a `lock.scrim`, a wrong PIN in the theme's red; a 30 s lit lock, wake
 only by Home and Power), the idle service (omarchy-powerd's idle), the keyboard
@@ -82,9 +89,9 @@ readiness (`LockView.qml`),
 and the plugins it turns off).
 
 **Menu.** `default/omarchy/omarchy-menu.jsonc`: Activity opens Omactivity, Setup > Monitors opens the Display panel, Maximize
-Windows toggles, the Agent section shows only once the agent commands are
-installed, Screensaver only where a screensaver is, and each Setup > Defaults list only where its
-command is. `desktop/install-tree` also points Suspend at the kernel's
+Windows toggles, Screensaver only where a screensaver is, each Setup > Defaults list only where its
+command is, and Update > Password runs `passwd` (upstream's also rekeys a LUKS
+system disk, with a helper the package does not ship). `desktop/install-tree` also points Suspend at the kernel's
 charger PM readiness.
 
 **Translations.** `desktop/install-tree` ships upstream's `cli.json` in every

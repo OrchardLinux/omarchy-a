@@ -18,7 +18,8 @@ Panel {
   manageIpc: false
 
   // Address -> "connecting" | "disconnecting" | "forgetting".
-  // The actual Bluetooth sequencing lives in bin/omarchy-bluetooth-device;
+  // The actual Bluetooth sequencing lives in bin/omarchy-bluetooth-device
+  // (Orchard: ours, with the pairing window; upstream now uses omarchy-bluetooth);
   // this map only keeps the panel responsive while BlueZ catches up.
   property var pendingActions: ({})
   property string actionError: ""
@@ -671,6 +672,8 @@ Panel {
   // the adapter came back on at the next boot. omarchy-bluetooth-power moves the
   // rfkill soft block instead, which systemd-rfkill restores across reboots.
   // Powered still follows the block, so the switch and icon read it as before.
+  // Orchard: called directly; upstream's omarchy-bluetooth (Python) only hands
+  // the change on to it.
   //
   // Asking for a direction rather than a toggle: the helper runs detached and the
   // switch only moves once BlueZ catches up, so a second click inside that window
@@ -790,7 +793,7 @@ Panel {
           Column {
             id: heroLabels
             anchors.left: heroIcon.right
-            anchors.leftMargin: Style.space(14)
+            anchors.leftMargin: Style.heroTitleInset(heroIcon.width)
             anchors.right: parent.right
             anchors.rightMargin: powerSwitch.visible ? powerSwitch.width + Style.space(12) : 0
             anchors.verticalCenter: parent.verticalCenter
@@ -832,12 +835,13 @@ Panel {
           id: connectedList
           visible: root.connectedDevices.length > 0
           width: parent.width
-          spacing: Style.space(10)
+          spacing: Style.space(4)
 
           PanelSectionHeader {
             text: Commons.I18n.t("bluetooth.connected")
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
+            bottomPadding: Style.space(6)
           }
 
           Repeater {
@@ -867,7 +871,7 @@ Panel {
           id: deviceListView
           width: parent.width
           height: Math.min(contentHeight, Style.space(400))
-          spacing: Style.space(10)
+          spacing: Style.space(4)
           clip: true
           boundsBehavior: Flickable.StopAtBounds
           interactive: contentHeight > height
@@ -898,6 +902,8 @@ Panel {
               id: delegateColumn
               width: parent.width
               spacing: Style.space(10)
+              // Rows sit close; a section break keeps the wider gap.
+              topPadding: index > 0 && sectionTitle !== "" ? Style.space(6) : 0
 
               PanelSeparator {
                 visible: index > 0 && sectionTitle !== ""

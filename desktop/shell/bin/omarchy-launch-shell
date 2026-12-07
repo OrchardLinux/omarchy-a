@@ -12,7 +12,9 @@
 # signal and no relaunch of its own, and a crash leaves the tablet with no bar,
 # lock screen or Home gesture. Supervise those deaths. A clean exit (status 0)
 # is a deliberate stop: omarchy-restart-shell starts its own replacement. A
-# signal here means the session is going.
+# signal here means the session is going. Quickshell's own crash handler is
+# off, as upstream's: its report dialog takes focus after every crash, once the
+# shell is already back, so a tap at that moment lands on "Open report page".
 
 : "${OMARCHY_PATH:=/usr/share/omarchy}"
 : "${XDG_RUNTIME_DIR:=/run/user/$UID}"
@@ -73,7 +75,7 @@ window_started=$SECONDS
 while true; do
   (( terminating )) && exit 0
   startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
-  OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 \
+  OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 \
     quickshell -n -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
   shell_pid=$!
   # bash runs the trap only once wait returns; wait again while the shell lives.

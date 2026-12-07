@@ -22,13 +22,14 @@ MISSING_INSTALL_SOURCES = {
     ('omarchy-apply-pacman', 'install/helpers/pacman.sh'),
     ('omarchy-refresh-pacman', 'install/helpers/pacman.sh'),
     ('omarchy-reinstall-pkgs', 'install/helpers/pacman.sh'),
-    # Update > Password > Drive Encryption is still in the menu, but the
-    # tablet does not ship upstream's LUKS provisioning helper.
+    # Upstream's Update > Password runs it; the tablet's runs passwd instead,
+    # as it does not ship upstream's LUKS provisioning helper.
     ('omarchy-drive-password', 'install/provisioning/luks-rekey.sh'),
     # Upstream's owner setup runs in its installer, not on the tablet.
     ('omarchy-provision-owner', 'install/provisioning/luks-rekey.sh'),
     ('omarchy-provision-owner', 'install/provisioning/setup-form.sh'),
     ('omarchy-provision-owner', 'install/provisioning/console-font.sh'),
+    ('omarchy-provision-owner', 'install/provisioning/kmscon.sh'),
     ('omarchy-provision-owner', 'install/provisioning/oem.sh'),
     ('omarchy-provision-owner', 'install/provisioning/progress-icon.sh'),
 }

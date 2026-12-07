@@ -136,14 +136,14 @@ Item {
     page.joiningSsid = ssid
     if (page.enterprise({ security: network.security })) {
       enterpriseConnect.secret = secret
-      enterpriseConnect.command = ["bash", "-c", NetModel.enterpriseConnectScript, "nmcli-eap", ssid, identity]
+      enterpriseConnect.command = ["omarchy-network-wifi", "connect", "--identity", identity, "--password-stdin", "--", ssid]
       enterpriseConnect.running = true
     } else {
       network.connectWithPsk(secret)
     }
   }
-  // The control center's 802.1X profile script; the password over stdin,
-  // never in argv.
+  // The 802.1X profile through upstream's omarchy-network-wifi, as the bar's
+  // network panel joins one; the password over stdin, never in argv.
   Process {
     id: enterpriseConnect
     property string secret: ""
