@@ -16,6 +16,11 @@ release is checked here and released on by hand.
 
 ### System
 
+- Compressed swap and the boot partition are there after a slow boot: the
+  system waits up to 3 minutes instead of 90 s for storage that is late to
+  answer. On an iPad mini 2 whose storage paused about 100 s at boot, both
+  were missing until the next boot (theChristopher16).
+
 - 32-bit boards with their root on the internal NAND (iPhone 5 and the
   others with Apple's raw NAND): writes go out in small bursts instead of
   stalling the desktop, reads stream with a larger read-ahead, and a device
@@ -47,8 +52,21 @@ release is checked here and released on by hand.
 
 ### Desktop
 
-- Fix rapid mute toggling when the ring/silent switch is set to silent on
-  iPhones that report it through the Apple SMC.
+- iPads Pro with a ProMotion screen (10.5 and 12.9 inch, 2017), and any
+  screen with several refresh rates: after 5 s without a touch the desktop
+  drops to the lowest rate (24 Hz) and returns to full speed at the next
+  touch. About 0.5 W less than at 60 Hz, enough for an idle iPad Pro 10.5
+  to charge on a 500 mA port. Video, games and Stay Awake keep the full
+  rate (grierj).
+
+- YouTube and other web video players in Firefox send H.264 on every board,
+  which is far cheaper to play than the AV1 or VP9 the CPU had to decode on
+  boards without a hardware video decoder. It holds for a Firefox installed
+  later with pacman too (brkosebay).
+
+- iPhone X, XS, XS Max and XR: setting the ring/silent switch to silent
+  mutes once instead of toggling the mute on and off again and again
+  (17xande).
 
 - The power, lock and sleep daemon is a small C program instead of Python:
   about 18 MiB more free memory on every board, with the same behaviour
