@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -47,6 +48,66 @@
 #define CONN_TIMEOUT_USEC   (30ULL * 1000000ULL)
 #define CALL_TIMEOUT_USEC   (8ULL * 1000000ULL)
 #define SHORT_TIMEOUT_USEC  (3ULL * 1000000ULL)
+
+/*
+ * sd_bus_call_method() and its async form wait sd-bus's default 25 s. Every
+ * call here names its own limit instead: Pair waits on the person (a PIN or
+ * passkey prompt allows 90 s), cleanup must not hold up exit.
+ */
+static int bus_new_call(sd_bus *bus, sd_bus_message **m, const char *dest,
+			const char *path, const char *iface, const char *member,
+			const char *types, va_list ap)
+{
+	int r = sd_bus_message_new_method_call(bus, m, dest, path, iface, member);
+
+	if (r < 0)
+		return r;
+	if (types && *types) {
+		r = sd_bus_message_appendv(*m, types, ap);
+		if (r < 0) {
+			*m = sd_bus_message_unref(*m);
+			return r;
+		}
+	}
+	return 0;
+}
+
+static int bus_call(uint64_t usec, sd_bus *bus, const char *dest, const char *path,
+		    const char *iface, const char *member, sd_bus_error *err,
+		    sd_bus_message **reply, const char *types, ...)
+{
+	sd_bus_message *m = NULL;
+	va_list ap;
+	int r;
+
+	va_start(ap, types);
+	r = bus_new_call(bus, &m, dest, path, iface, member, types, ap);
+	va_end(ap);
+	if (r < 0)
+		return r;
+	r = sd_bus_call(bus, m, usec, err, reply);
+	sd_bus_message_unref(m);
+	return r;
+}
+
+static int bus_call_async(uint64_t usec, sd_bus *bus, sd_bus_slot **slot,
+			  const char *dest, const char *path, const char *iface,
+			  const char *member, sd_bus_message_handler_t callback,
+			  void *userdata, const char *types, ...)
+{
+	sd_bus_message *m = NULL;
+	va_list ap;
+	int r;
+
+	va_start(ap, types);
+	r = bus_new_call(bus, &m, dest, path, iface, member, types, ap);
+	va_end(ap);
+	if (r < 0)
+		return r;
+	r = sd_bus_call_async(bus, slot, m, callback, userdata, usec);
+	sd_bus_message_unref(m);
+	return r;
+}
 
 enum prompt_kind {
 	PROMPT_NONE = 0,
@@ -134,22 +195,41 @@ static void write_json_str(FILE *fp, const char *s)
 			fputs("\\t", fp);
 		} else if (c < 0x20 || c >= 0x7f) {
 			/* ensure_ascii=True parity: escape non-ASCII / control */
-			if (c < 0x20) {
+			unsigned int cp = 0;
+			int len = 0, i;
+
+			if (c >= 0xc2 && c <= 0xdf) {
+				cp = c & 0x1f;
+				len = 2;
+			} else if (c >= 0xe0 && c <= 0xef) {
+				cp = c & 0x0f;
+				len = 3;
+			} else if (c >= 0xf0 && c <= 0xf4) {
+				cp = c & 0x07;
+				len = 4;
+			}
+			for (i = 1; i < len; i++) {
+				unsigned char next = (unsigned char)s[i];
+
+				if ((next & 0xc0) != 0x80)
+					break;
+				cp = (cp << 6) | (next & 0x3f);
+			}
+			if (c < 0x20 || c == 0x7f) {
 				fprintf(fp, "\\u%04x", c);
-			} else if ((c & 0xe0) == 0xc0 && s[1]) {
-				unsigned int cp = ((c & 0x1f) << 6) | ((unsigned char)s[1] & 0x3f);
-
-				fprintf(fp, "\\u%04x", cp);
-				s += 1;
-			} else if ((c & 0xf0) == 0xe0 && s[1] && s[2]) {
-				unsigned int cp = ((c & 0x0f) << 12) |
-						  (((unsigned char)s[1] & 0x3f) << 6) |
-						  ((unsigned char)s[2] & 0x3f);
-
-				fprintf(fp, "\\u%04x", cp);
-				s += 2;
+			} else if (len == 0 || i < len || (len == 3 && cp < 0x800) ||
+				   (cp >= 0xd800 && cp <= 0xdfff) ||
+				   (len == 4 && (cp < 0x10000 || cp > 0x10ffff))) {
+				/* Not UTF-8 (or cut short by truncation): the replacement character. */
+				fputs("\\ufffd", fp);
+			} else if (cp > 0xffff) {
+				/* Beyond the BMP (emoji): a UTF-16 surrogate pair, as JSON wants. */
+				cp -= 0x10000;
+				fprintf(fp, "\\u%04x\\u%04x", 0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+				s += len - 1;
 			} else {
-				fprintf(fp, "\\u%04x", c);
+				fprintf(fp, "\\u%04x", cp);
+				s += len - 1;
 			}
 		} else {
 			fputc(c, fp);
@@ -551,17 +631,17 @@ static void cleanup_session(struct session *s)
 
 	if (s->bus && s->owner[0]) {
 		if (s->pair_in_flight && s->device[0])
-			sd_bus_call_method(s->bus, s->owner, s->device, DEVICE_IF,
+			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->device, DEVICE_IF,
 					   "CancelPairing", NULL, NULL, "");
 		if (s->discovering && s->adapter[0])
-			sd_bus_call_method(s->bus, s->owner, s->adapter, ADAPTER_IF,
+			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->adapter, ADAPTER_IF,
 					   "StopDiscovery", NULL, NULL, "");
 		if (s->restore_pairable && s->adapter[0])
-			sd_bus_call_method(s->bus, s->owner, s->adapter, PROPS_IF,
+			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->adapter, PROPS_IF,
 					   "Set", NULL, NULL, "ssv",
 					   ADAPTER_IF, "Pairable", "b", 0);
 		if (s->registered)
-			sd_bus_call_method(s->bus, s->owner, "/org/bluez", AGENTMGR_IF,
+			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, "/org/bluez", AGENTMGR_IF,
 					   "UnregisterAgent", NULL, NULL, "o", AGENT_PATH);
 	}
 
@@ -654,7 +734,7 @@ static int get_device_props(struct session *s, const char *path, struct dev_prop
 	sd_bus_message *reply = NULL;
 	int r;
 
-	r = sd_bus_call_method(s->bus, s->owner, path, PROPS_IF, "GetAll",
+	r = bus_call(CALL_TIMEOUT_USEC, s->bus, s->owner, path, PROPS_IF, "GetAll",
 			       NULL, &reply, "s", DEVICE_IF);
 	if (r < 0)
 		return r;
@@ -671,7 +751,7 @@ static int get_adapter_flags(struct session *s, const char *path,
 
 	*powered = false;
 	*pairable = false;
-	r = sd_bus_call_method(s->bus, s->owner, path, PROPS_IF, "GetAll",
+	r = bus_call(CALL_TIMEOUT_USEC, s->bus, s->owner, path, PROPS_IF, "GetAll",
 			       NULL, &reply, "s", ADAPTER_IF);
 	if (r < 0)
 		return r;
@@ -719,7 +799,7 @@ static int find_device(struct session *s, char *out_path, size_t out_sz,
 
 	out_path[0] = '\0';
 	memset(out_props, 0, sizeof(*out_props));
-	r = sd_bus_call_method(s->bus, s->owner, "/", OBJMAN_IF,
+	r = bus_call(CALL_TIMEOUT_USEC, s->bus, s->owner, "/", OBJMAN_IF,
 			       "GetManagedObjects", NULL, &reply, "");
 	if (r < 0)
 		return r;
@@ -1144,7 +1224,7 @@ static void start_connect_step(struct session *s)
 		finish_session(s, 1, "No saved bond was created; pairing was not completed");
 		return;
 	}
-	r = sd_bus_call_method(s->bus, s->owner, s->device, PROPS_IF, "Set",
+	r = bus_call(CALL_TIMEOUT_USEC, s->bus, s->owner, s->device, PROPS_IF, "Set",
 			       NULL, NULL, "ssv", DEVICE_IF, "Trusted", "b", 1);
 	if (r < 0) {
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
@@ -1152,7 +1232,7 @@ static void start_connect_step(struct session *s)
 	}
 	emit_msg("progress", "message", "Bond saved. Connecting\xe2\x80\xa6");
 	s->phase = PHASE_CONNECTING;
-	r = sd_bus_call_method_async(s->bus, &s->call_slot, s->owner, s->device,
+	r = bus_call_async(CONN_TIMEOUT_USEC, s->bus, &s->call_slot, s->owner, s->device,
 				     DEVICE_IF, "Connect", on_connect_reply, s, "");
 	if (r < 0)
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
@@ -1182,7 +1262,7 @@ static void start_pair_or_connect(struct session *s, const struct dev_props *pro
 		emit_msg("progress", "message", "Pairing\xe2\x80\xa6 Keep the accessory nearby.");
 		s->pair_in_flight = true;
 		s->phase = PHASE_PAIRING;
-		r = sd_bus_call_method_async(s->bus, &s->call_slot, s->owner, s->device,
+		r = bus_call_async(PAIR_TIMEOUT_USEC, s->bus, &s->call_slot, s->owner, s->device,
 					     DEVICE_IF, "Pair", on_pair_reply, s, "");
 		if (r < 0) {
 			s->pair_in_flight = false;
@@ -1226,14 +1306,14 @@ static void handle_repair_accepted(struct session *s)
 {
 	int r;
 
-	r = sd_bus_call_method(s->bus, s->owner, s->adapter, ADAPTER_IF,
+	r = bus_call(CALL_TIMEOUT_USEC, s->bus, s->owner, s->adapter, ADAPTER_IF,
 			       "RemoveDevice", NULL, NULL, "o", s->device);
 	if (r < 0) {
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
 		return;
 	}
 	s->device[0] = '\0';
-	r = sd_bus_call_method(s->bus, s->owner, s->adapter, ADAPTER_IF,
+	r = bus_call(CALL_TIMEOUT_USEC, s->bus, s->owner, s->adapter, ADAPTER_IF,
 			       "StartDiscovery", NULL, NULL, "");
 	if (r < 0) {
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
@@ -1463,7 +1543,7 @@ static int run_pairing(const char *address)
 				   TOTAL_TIMEOUT_USEC, 0, on_total_timeout, &s);
 
 	/* Resolve org.bluez unique name */
-	r = sd_bus_call_method(s.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+	r = bus_call(CALL_TIMEOUT_USEC, s.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
 			       "org.freedesktop.DBus", "GetNameOwner",
 			       NULL, &reply, "s", BLUEZ_BUS);
 	if (r < 0 || sd_bus_message_read(reply, "s", &owner) < 0 || !owner || !*owner) {
@@ -1496,14 +1576,14 @@ static int run_pairing(const char *address)
 	if (r < 0)
 		goto err_generic;
 
-	r = sd_bus_call_method(s.bus, s.owner, "/org/bluez", AGENTMGR_IF,
+	r = bus_call(CALL_TIMEOUT_USEC, s.bus, s.owner, "/org/bluez", AGENTMGR_IF,
 			       "RegisterAgent", NULL, NULL, "os", AGENT_PATH, "KeyboardDisplay");
 	if (r < 0)
 		goto err_generic;
 	s.registered = true;
 
 	if (s.restore_pairable) {
-		r = sd_bus_call_method(s.bus, s.owner, s.adapter, PROPS_IF, "Set",
+		r = bus_call(CALL_TIMEOUT_USEC, s.bus, s.owner, s.adapter, PROPS_IF, "Set",
 				       NULL, NULL, "ssv", ADAPTER_IF, "Pairable", "b", 1);
 		if (r < 0)
 			goto err_generic;

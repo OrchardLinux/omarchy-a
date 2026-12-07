@@ -171,9 +171,17 @@ static void test_invalid_passkey_can_be_corrected_without_leaking(void)
 	assert(s.prompt_kind == PROMPT_NONE);
 }
 
+static void test_device_names_escape_every_utf8_width(void)
+{
+	/* 1-, 2-, 3- and 4-byte UTF-8 (an emoji), then a name cut inside an emoji. */
+	emit_msg("device", "name", "A \xc3\x9c \xe2\x9c\x93 \xf0\x9f\x8e\xa7");
+	emit_msg("device", "name", "cut \xf0\x9f\x8e");
+}
+
 int main(void)
 {
 	test_passkey_and_pin_validation();
+	test_device_names_escape_every_utf8_width();
 	test_needs_repair_and_mac();
 	test_stdin_json_parsing();
 	test_prompt_broker_confirmation_and_stale_reply();
@@ -210,6 +218,9 @@ class PairingPolicyTests(unittest.TestCase):
             self.assertIn({'event': 'clear'}, lines)
             self.assertIn({'event': 'validation_error', 'message': 'Enter up to six digits'}, lines)
             self.assertNotIn('9999999', result.stdout)
+            self.assertIn({'event': 'device', 'name': 'A \u00dc \u2713 \U0001f3a7'}, lines)
+            self.assertIn('\\ud83c\\udfa7', result.stdout)
+            self.assertIn({'event': 'device', 'name': 'cut \ufffd\ufffd\ufffd'}, lines)
 
 
 class PairingPackagingTests(unittest.TestCase):
