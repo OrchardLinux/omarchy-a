@@ -75,6 +75,9 @@
 #define FRAME_SECONDS               (1.0 / 60.0)
 #define LOGIND_END_WAIT_SECONDS     5.0
 #define LONG_HOLD_SECONDS           1.5
+/* Power held this long opens the menu: with the menu's own moment to show,
+ * it is up about 1.5 s after the press. Shorter is a press. */
+#define POWER_HOLD_SECONDS          1.0
 #define EMPTY_PERCENT               2
 
 #define DEFAULT_SOCKET        "/run/omarchy-powerd.sock"
@@ -916,7 +919,7 @@ static enum button_result buttons_edge(struct buttons *b, int key_code, bool dow
 	if (!b->has_held)
 		return BTN_NONE;
 	enum button_result ev = buttons_end_combo(b, when);
-	bool is_short = (when - b->held < LONG_HOLD_SECONDS) && !b->spoiled;
+	bool is_short = (when - b->held < POWER_HOLD_SECONDS) && !b->spoiled;
 	bool fired = b->long_fired;
 	b->has_held = false;
 	b->long_fired = false;
@@ -930,14 +933,14 @@ static enum button_result buttons_edge(struct buttons *b, int key_code, bool dow
 	return is_short ? BTN_POWER : BTN_POWER_LONG;
 }
 
-/* Power held on a lit screen acts after LONG_HOLD_SECONDS, still held: the
+/* Power held on a lit screen acts after POWER_HOLD_SECONDS, still held: the
  * menu with System (lock, log out, restart, power off) and the actions
  * (omarchy-power-hold). Seconds until then, or -1 when nothing waits. */
 static double buttons_hold_due(const struct buttons *b, double now)
 {
 	if (!b->has_held || b->spoiled || b->has_combo || b->long_fired)
 		return -1.0;
-	double rem = b->held + LONG_HOLD_SECONDS - now;
+	double rem = b->held + POWER_HOLD_SECONDS - now;
 	return rem < 0.0 ? 0.0 : rem;
 }
 

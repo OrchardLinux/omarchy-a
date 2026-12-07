@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 
 // The search line of a keyboard-driven panel. It is a TextInput because Qt
 // hands input-method text (fcitx5 composing Japanese, Chinese or Korean) only
@@ -9,12 +10,13 @@ TextInput {
   // Sees every key first; whatever it leaves unaccepted is typed here.
   property Item keyHandler: null
 
-  focus: true
+  // Panels open with focus here, so typing filters at once; on a touch
+  // screen they do not: a field with focus brings up the on-screen keyboard
+  // (the keyboard service's rule), and a panel opening is no one asking to
+  // type. A tap on it gives it focus there, and the panel's own key handler
+  // has the keys meanwhile.
+  focus: Quickshell.env("OMARCHY_TOUCH_MODE") !== "1"
   clip: true
-  // Panels open with focus here, so typing filters at once. On a tablet
-  // that must not open the on-screen keyboard: Qt asks for it whenever a
-  // field that takes focus on press gets focus, so this one does not, and
-  // a tap on it asks instead (also after the keyboard was put away).
   activeFocusOnPress: false
   TapHandler {
     onTapped: {

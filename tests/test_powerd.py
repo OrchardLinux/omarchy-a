@@ -566,8 +566,8 @@ class Buttons(unittest.TestCase):
     def test_holding_power_opens_the_menu_while_still_held(self):
         shared_harness().ask('b_reset')
         self.assertIsNone(self.edge('power', True, 1.0, True))
-        self.assertIsNone(self.hold(2.0))                  # not yet
-        self.assertEqual(self.hold(2.5), 'power-long')     # 1.5 s in, still down
+        self.assertIsNone(self.hold(1.8))                  # not yet
+        self.assertEqual(self.hold(2.0), 'power-long')     # 1 s in, still down
         self.assertIsNone(self.hold(3.0))                  # once
         self.assertIsNone(self.edge('power', False, 4.0, True))  # letting go does nothing more
 

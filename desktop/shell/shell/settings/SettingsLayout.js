@@ -270,6 +270,8 @@ var ELSEWHERE = [
   "trigger.toggle.idle-lock-on", "trigger.toggle.idle-lock-off",
   "system.lock", "system.suspend", "system.hibernate", "system.logout", "system.reboot",
   "system.shutdown", "system.screensaver",
+  // System's way back to the whole menu (Power held opens System).
+  "system.menu",
   // The bar stays at the top: a finger pulls the control and notification
   // centers down from it, and a phone's bar is laid out for it.
   "appearance.top-bar.position",
