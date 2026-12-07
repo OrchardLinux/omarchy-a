@@ -62,6 +62,31 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- A home screen on every touch screen, phone and tablet, behind every
+  window: the apps in pages from the first one, a Today page with widgets
+  to the left, and a dock that holds five apps on a phone and as many as
+  fit across a tablet. Holding an app opens its menu (its actions, defaults, Add to
+  Dock or Remove from Dock, Uninstall); held in the dock, it can be moved to
+  another place. It replaces the launcher (from Tom Ballard's home screen).
+
+- Pulling the home screen down opens the search for apps, settings, menu
+  entries and actions, with the recently used apps; Cancel goes back. Super+
+  Space opens it too.
+
+- Swiping up from the bottom opens the overview, and swiping on goes to
+  the home screen: the windows shrink, gather and fly away. Home does the
+  same in one movement, and so does a tap beside the windows in the
+  overview. On a phone the overview has the latest window on the right.
+
+- Holding Power opens a power menu (Lock, Log out, Restart, Power off, and
+  the Omarchy menu); the logo in the bar opens the Omarchy menu.
+
+- The on-screen keyboard opens only for a text field you tap or one that
+  takes the focus by itself, never because a window comes back, is moved or
+  an app asks without a touch. It belongs to its window: it shows in that
+  window's card in the overview, goes away with it and comes back with it,
+  and no other window changes size for it.
+
 - Tapping Sign in for a Wi-Fi network in the control center closes it, so
   the sign-in window is no longer hidden behind it (tcballard).
 
