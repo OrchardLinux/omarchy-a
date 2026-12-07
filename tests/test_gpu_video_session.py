@@ -243,7 +243,7 @@ class Session(unittest.TestCase):
         self.assertNotIn('OMARCHY_HW_VIDEO', config)
 
 
-    def test_firefox_offers_webgpu_on_a_gpu_desktop_with_a_vulkan_driver_only(self):
+    def test_firefox_offers_webgpu_and_gpu_webrender_on_a_gpu_desktop_with_a_vulkan_driver_only(self):
         # Firefox keeps WebGPU off on drivers it does not know. firefox.cfg turns it on where the
         # session draws on the GPU (WLR_RENDERER=gles2) and the image has the GPU's Vulkan manifest,
         # the same manifests the session checks for; the SGX desktop (OpenGL ES only) has none.
@@ -257,7 +257,9 @@ class Session(unittest.TestCase):
         for icd in ('powervr_mesa_icd.json', 'asahi_icd.json'):
             self.assertIn(f'"{icd}"', block)
             self.assertIn(f'/usr/share/vulkan/icd.d/{icd}', session)
-        for pref in ('defaultPref("dom.webgpu.enabled", true);', 'defaultPref("gfx.webgpu.ignore-blocklist", true);'):
+        # Hardware WebRender and WebGL under the same condition: never forced on the SGX or software desktop.
+        for pref in ('defaultPref("dom.webgpu.enabled", true);', 'defaultPref("gfx.webgpu.ignore-blocklist", true);',
+                     'defaultPref("gfx.webrender.all", true);', 'defaultPref("webgl.force-enabled", true);'):
             self.assertIn(pref, block)
         self.assertNotIn('webgpu', session.lower())
 
