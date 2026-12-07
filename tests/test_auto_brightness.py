@@ -213,6 +213,27 @@ class AutoBrightness(unittest.TestCase):
         self.assertLess(max(steps), 0.08)  # no single step brighter than ~8% perceived
         self.assertLess(steps[0], max(steps))  # eased in: starts gentler than the middle
 
+    def with_board(self, *compatibles, profiles=PROJECT / 'desktop/configuration/auto-brightness'):
+        compatible = self.root / 'compatible'
+        compatible.write_bytes(b''.join(c.encode() + b'\0' for c in compatibles))
+        self.env['IPAD_ALS_COMPATIBLE_FILE'] = str(compatible)
+        self.env['IPAD_ALS_PROFILE_DIR'] = str(profiles)
+
+    def test_other_boards_keep_the_generic_curve(self):
+        self.with_board('apple,j71bap', 'apple,t8010', 'apple,arm-platform')
+        self.assertEqual(self.run_harness('profile', 'curve_pct 80'), ['VAL ', 'VAL 58.000000000'])
+        self.env['IPAD_ALS_COMPATIBLE_FILE'] = str(self.root / 'missing')
+        self.assertEqual(self.run_harness('profile', 'curve_pct 80'), ['VAL ', 'VAL 58.000000000'])
+
+    def test_the_most_specific_compatible_picks_the_profile(self):
+        profiles = self.root / 'profiles'
+        profiles.mkdir()
+        (profiles / 'a-chip.conf').write_text('compatible = apple,s5l8950x\ncurve = 0:10, 100:20\n')
+        (profiles / 'b-board.conf').write_text('compatible = apple,n42ap\ncurve = 0:30, 100:40\n')
+        self.with_board('apple,n42ap', 'apple,s5l8950x', profiles=profiles)
+        self.assertEqual(self.run_harness('profile', 'curve_pct 0'),
+                         [f'VAL {profiles / "b-board.conf"}', 'VAL 30.000000000'])
+
     def test_the_package_stages_the_helper_and_the_session_starts_it(self):
         install = (PROJECT / 'desktop/install-tree').read_text()
         self.assertIn('put "$build/arch-ipad-auto-brightness" "$root/usr/libexec/arch-ipad-auto-brightness" 755', install)

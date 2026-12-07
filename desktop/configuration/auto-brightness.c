@@ -4,7 +4,9 @@
  * on the iPad 5. Reads generic IIO lux or iio-sensor-proxy; no board calibration
  * is embedded. Off by default. omarchy-auto-brightness on|off|toggle|enabled|status
  * controls it; --list and --probe [seconds] diagnose without backlight writes.
- * Configuration: ~/.config/omarchy/als-brightness.conf (same keys as the port).
+ * A board profile (a .conf file in /usr/share/omarchy/auto-brightness, chosen
+ * by the device tree's compatible) gives a panel its own defaults; the user's
+ * ~/.config/omarchy/als-brightness.conf (same keys) overrides both.
  * The power daemon serializes automatic brightness with screen-off/sleep/wake.
  */
 
@@ -44,6 +46,8 @@
 #define RAMP_MAX_SECS  3.0
 #define HOLD_SETTLE    1.0
 #define DEFAULT_CURVE  "0:15, 5:25, 20:38, 80:58, 250:78, 700:94, 1500:100"
+#define PROFILE_DIR    "/usr/share/omarchy/auto-brightness"
+#define COMPATIBLE_FILE "/sys/firmware/devicetree/base/compatible"
 #define MAX_CURVE_PTS  64
 #define MAX_WINDOW     16
 
@@ -54,7 +58,8 @@ static const char *USAGE_DOC =
 	"on the iPad 5. Reads generic IIO lux or iio-sensor-proxy; no board calibration\n"
 	"is embedded. Off by default. omarchy-auto-brightness on|off|toggle|enabled|status\n"
 	"controls it; --list and --probe [seconds] diagnose without backlight writes.\n"
-	"Configuration: ~/.config/omarchy/als-brightness.conf (same keys as the port).\n"
+	"Configuration: a board profile from /usr/share/omarchy/auto-brightness, chosen\n"
+	"by the device tree's compatible, then ~/.config/omarchy/als-brightness.conf.\n"
 	"The power daemon serializes automatic brightness with screen-off/sleep/wake.";
 
 static volatile sig_atomic_t g_stop = 0;
@@ -153,6 +158,7 @@ struct curve_point {
 };
 
 struct conf {
+	char profile[PATH_MAX]; /* the board profile in use, or "" */
 	bool enabled;
 	char backlight[128];
 	char curve[512];
@@ -288,72 +294,156 @@ static void conf_defaults(struct conf *c)
 	parse_curve(DEFAULT_CURVE, c->curve_points, &c->curve_count);
 }
 
+/* Applies the key = value lines of PATH. A board profile names the boards it
+ * is for in `compatible`; COMPATIBLE receives that list (NULL: the user's
+ * file, where the key means nothing). False if PATH cannot be read. */
+static bool conf_apply_file(struct conf *c, const char *path, char *compatible, size_t cap)
+{
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return false;
+	const char *name = compatible ? path : "als-brightness.conf";
+	char line[1024];
+	while (fgets(line, sizeof(line), f)) {
+		char *hash = strchr(line, '#');
+		if (hash)
+			*hash = '\0';
+		char *s = trim_ws(line);
+		char *eq = strchr(s, '=');
+		if (!eq)
+			continue;
+		*eq = '\0';
+		char *key = trim_ws(s);
+		char *val = trim_ws(eq + 1);
+
+		if (strcmp(key, "compatible") == 0 && compatible) {
+			snprintf(compatible, cap, "%s", val);
+		} else if (strcmp(key, "enabled") == 0) {
+			c->enabled = (strcasecmp(val, "on") == 0 ||
+				      strcasecmp(val, "yes") == 0 ||
+				      strcasecmp(val, "true") == 0 ||
+				      strcmp(val, "1") == 0);
+		} else if (strcmp(key, "backlight") == 0) {
+			snprintf(c->backlight, sizeof(c->backlight), "%s", val);
+		} else if (strcmp(key, "curve") == 0) {
+			snprintf(c->curve, sizeof(c->curve), "%s", val);
+		} else {
+			double *target = NULL;
+			if (strcmp(key, "min_pct") == 0) target = &c->min_pct;
+			else if (strcmp(key, "max_pct") == 0) target = &c->max_pct;
+			else if (strcmp(key, "lux_scale") == 0) target = &c->lux_scale;
+			else if (strcmp(key, "smooth_secs") == 0) target = &c->smooth_secs;
+			else if (strcmp(key, "smooth_up_secs") == 0) target = &c->smooth_up_secs;
+			else if (strcmp(key, "hysteresis") == 0) target = &c->hysteresis;
+			else if (strcmp(key, "min_pct_step") == 0) target = &c->min_pct_step;
+			else if (strcmp(key, "min_interval") == 0) target = &c->min_interval;
+			else if (strcmp(key, "min_interval_up") == 0) target = &c->min_interval_up;
+			else if (strcmp(key, "ramp_pct_per_s") == 0) target = &c->ramp_pct_per_s;
+			else if (strcmp(key, "override_secs") == 0) target = &c->override_secs;
+			else if (strcmp(key, "poll_hz") == 0) target = &c->poll_hz;
+
+			if (!target) {
+				log_msg("%s: unknown key %s", name, key);
+			} else {
+				char *end = NULL;
+				double v = strtod(val, &end);
+				if (end == val || *end != '\0' || !isfinite(v))
+					log_msg("%s: %s = %s: not a number", name, key, val);
+				else
+					*target = v;
+			}
+		}
+	}
+	fclose(f);
+	return true;
+}
+
+/* Whether the space-separated LIST names WANTED (compatibles hold commas). */
+static bool list_has(const char *list, const char *wanted)
+{
+	size_t n = strlen(wanted);
+	const char *p = list;
+	while (*p) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		size_t len = strcspn(p, " \t");
+		if (len == n && len > 0 && strncmp(p, wanted, n) == 0)
+			return true;
+		p += len;
+	}
+	return false;
+}
+
+/* The board profile for this device: the first of the device tree's
+ * compatibles (most specific first) that a profile lists. */
+static bool find_profile(char *out, size_t cap)
+{
+	const char *cpath = getenv("IPAD_ALS_COMPATIBLE_FILE");
+	FILE *f = fopen((cpath && *cpath) ? cpath : COMPATIBLE_FILE, "r");
+	if (!f)
+		return false;
+	char compat[1024];
+	size_t n = fread(compat, 1, sizeof(compat) - 1, f);
+	fclose(f);
+	compat[n] = '\0';
+
+	const char *dir = getenv("IPAD_ALS_PROFILE_DIR");
+	char pattern[PATH_MAX];
+	snprintf(pattern, sizeof(pattern), "%s/*.conf", (dir && *dir) ? dir : PROFILE_DIR);
+	glob_t g;
+	if (glob(pattern, 0, NULL, &g) != 0)
+		return false;
+
+	bool found = false;
+	/* The property is NUL-separated strings. */
+	for (size_t at = 0; at < n && !found; at += strlen(compat + at) + 1) {
+		if (!compat[at])
+			continue;
+		for (size_t i = 0; i < g.gl_pathc && !found; i++) {
+			struct conf scratch;
+			memset(&scratch, 0, sizeof(scratch));
+			char boards[512] = "";
+			if (conf_apply_file(&scratch, g.gl_pathv[i], boards, sizeof(boards)) &&
+			    list_has(boards, compat + at)) {
+				snprintf(out, cap, "%s", g.gl_pathv[i]);
+				found = true;
+			}
+		}
+	}
+	globfree(&g);
+	return found;
+}
+
 static void load_conf(struct conf *c)
 {
 	conf_defaults(c);
+
+	char profile[PATH_MAX];
+	if (find_profile(profile, sizeof(profile))) {
+		char boards[512];
+		conf_apply_file(c, profile, boards, sizeof(boards));
+		if (parse_curve(c->curve, c->curve_points, &c->curve_count)) {
+			snprintf(c->profile, sizeof(c->profile), "%s", profile);
+		} else {
+			log_msg("%s: curve = %s: invalid; not using this profile", profile, c->curve);
+			conf_defaults(c);
+		}
+	}
+	/* What the user's file falls back to: the profile's, or the default. */
+	char base_curve[sizeof(c->curve)];
+	snprintf(base_curve, sizeof(base_curve), "%s", c->curve);
 
 	char cfg_home[PATH_MAX];
 	char path[PATH_MAX + 64];
 	get_config_home(cfg_home, sizeof(cfg_home));
 	snprintf(path, sizeof(path), "%s/omarchy/als-brightness.conf", cfg_home);
-
-	FILE *f = fopen(path, "r");
-	if (f) {
-		char line[1024];
-		while (fgets(line, sizeof(line), f)) {
-			char *hash = strchr(line, '#');
-			if (hash)
-				*hash = '\0';
-			char *s = trim_ws(line);
-			char *eq = strchr(s, '=');
-			if (!eq)
-				continue;
-			*eq = '\0';
-			char *key = trim_ws(s);
-			char *val = trim_ws(eq + 1);
-
-			if (strcmp(key, "enabled") == 0) {
-				c->enabled = (strcasecmp(val, "on") == 0 ||
-					      strcasecmp(val, "yes") == 0 ||
-					      strcasecmp(val, "true") == 0 ||
-					      strcmp(val, "1") == 0);
-			} else if (strcmp(key, "backlight") == 0) {
-				snprintf(c->backlight, sizeof(c->backlight), "%s", val);
-			} else if (strcmp(key, "curve") == 0) {
-				snprintf(c->curve, sizeof(c->curve), "%s", val);
-			} else {
-				double *target = NULL;
-				if (strcmp(key, "min_pct") == 0) target = &c->min_pct;
-				else if (strcmp(key, "max_pct") == 0) target = &c->max_pct;
-				else if (strcmp(key, "lux_scale") == 0) target = &c->lux_scale;
-				else if (strcmp(key, "smooth_secs") == 0) target = &c->smooth_secs;
-				else if (strcmp(key, "smooth_up_secs") == 0) target = &c->smooth_up_secs;
-				else if (strcmp(key, "hysteresis") == 0) target = &c->hysteresis;
-				else if (strcmp(key, "min_pct_step") == 0) target = &c->min_pct_step;
-				else if (strcmp(key, "min_interval") == 0) target = &c->min_interval;
-				else if (strcmp(key, "min_interval_up") == 0) target = &c->min_interval_up;
-				else if (strcmp(key, "ramp_pct_per_s") == 0) target = &c->ramp_pct_per_s;
-				else if (strcmp(key, "override_secs") == 0) target = &c->override_secs;
-				else if (strcmp(key, "poll_hz") == 0) target = &c->poll_hz;
-
-				if (!target) {
-					log_msg("als-brightness.conf: unknown key %s", key);
-				} else {
-					char *end = NULL;
-					double v = strtod(val, &end);
-					if (end == val || *end != '\0' || !isfinite(v))
-						log_msg("als-brightness.conf: %s = %s: not a number", key, val);
-					else
-						*target = v;
-				}
-			}
-		}
-		fclose(f);
-	}
+	conf_apply_file(c, path, NULL, 0);
 
 	if (!parse_curve(c->curve, c->curve_points, &c->curve_count)) {
-		log_msg("als-brightness.conf: curve = %s: invalid; using the default", c->curve);
-		parse_curve(DEFAULT_CURVE, c->curve_points, &c->curve_count);
+		log_msg("als-brightness.conf: curve = %s: invalid; using %s", c->curve,
+			c->profile[0] ? "the board profile's" : "the default");
+		snprintf(c->curve, sizeof(c->curve), "%s", base_curve);
+		parse_curve(c->curve, c->curve_points, &c->curve_count);
 	}
 	if (c->min_pct < 0.0) c->min_pct = 0.0;
 	if (c->min_pct > 100.0) c->min_pct = 100.0;
@@ -1875,6 +1965,7 @@ static void cmd_list(const char *mock_iio, const struct conf *c)
 	char reply[64];
 	bool got = power_request("als-state", reply, sizeof(reply));
 	printf("powerd: %s\n", (got && reply[0]) ? reply : "unavailable");
+	printf("board profile: %s\n", c->profile[0] ? c->profile : "none");
 	printf("auto-brightness: %s\n", is_enabled(c) ? "on" : "off");
 }
 
@@ -1904,6 +1995,10 @@ static int run_test_mode(void)
 		if (strncmp(line, "curve_pct ", 10) == 0) {
 			double lux = strtod(line + 10, NULL);
 			printf("VAL %.9f\n", curve_pct(c.curve_points, c.curve_count, lux));
+		} else if (strncmp(line, "goal ", 5) == 0) {
+			printf("VAL %.9f\n", policy_goal(&pol, strtod(line + 5, NULL)));
+		} else if (strcmp(line, "profile") == 0) {
+			printf("VAL %s\n", c.profile);
 		} else if (strncmp(line, "smoother_init ", 14) == 0) {
 			double tau = 0.0, tau_up = 0.0;
 			int has_up = 0;
