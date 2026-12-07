@@ -89,6 +89,11 @@ printf '%s\n' "$base" > "$omarchy/version"
 chmod 0644 "$omarchy/version"
 find "$omarchy" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} +
 
+# The logo upstream's terminal launcher (omarchy-launch-floating-terminal-with-presentation,
+# through omarchy-show-logo) prints above a command: Omarchy A's mark, which fits
+# a phone's terminal where upstream's 80-column logo would wrap.
+put "$shell/fastfetch/about-compact.txt" "$omarchy/logo.txt"
+
 # Upstream's themes at the pin. Jade Horse, upstream's default, is the tablet's
 # first theme.
 cp -RP "$upstream/themes" "$omarchy/themes"

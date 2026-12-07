@@ -51,7 +51,8 @@ def inputs(base):
     # Upstream's commands: one the package ships, one it holds back, one of
     # its own replaces.
     (upstream / 'bin').mkdir()
-    for name in ('omarchy-upstream-only', 'omarchy-battery-low', 'omarchy-theme-set'):
+    for name in ('omarchy-upstream-only', 'omarchy-battery-low', 'omarchy-theme-set',
+                 'omarchy-launch-floating-terminal-with-presentation'):
         (upstream / 'bin' / name).write_text('#!/bin/bash\necho upstream\n')
     # Mirror the source calls exercised by the package's install-helper guard.
     for command, helpers in (

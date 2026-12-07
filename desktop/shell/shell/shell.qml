@@ -118,6 +118,8 @@ ShellRoot {
 
   readonly property var settingsHost: shell
   readonly property Settings settings: Settings { shell: settingsHost }
+  // Orchard: the notch's strip on a turned notched panel (services/NotchSafeArea.qml).
+  NotchSafeArea { }
 
   // labwc's long bottom swipe (bottomSwipeFarSocket): lines "p 0.42" while
   // the finger moves past where the overview turns back, then "end 1" (let
