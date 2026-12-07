@@ -1293,15 +1293,18 @@ static const struct jval *board_screen(const struct jval *table, const char *com
 	return NULL;
 }
 
-/* The corner radius (physical pixels) and long side of the panel the keyboard
- * opens on: the first enabled output, as phone() uses. 0 when the board has
- * no rounded corners in orchard's screen data, or that output is not its
- * panel. */
+/* The corner radius, notch depth (the bottom of orchard's `notch`) and sides,
+ * all physical pixels, of the panel the keyboard opens on: the first enabled
+ * output, as phone() uses. 0 when the board has no rounded corners or notch
+ * in orchard's screen data, or that output is not its panel. Where the notch
+ * is now (it moves when the output is turned) is not decided here: wvkbd
+ * follows the output's transform itself, so a rotation needs no restart. */
 static bool panel_corner(const char *randr, size_t randr_len, const char *screens,
 			 size_t screens_len, const char *compat, size_t compat_len,
-			 double *radius, double *long_side, double *short_side)
+			 double *radius, double *long_side, double *short_side,
+			 double *notch)
 {
-	*radius = *long_side = *short_side = 0.0;
+	*radius = *long_side = *short_side = *notch = 0.0;
 	struct jval outputs, table;
 	struct json_cursor rc = { randr, randr + randr_len };
 	struct json_cursor cc = { screens, screens + screens_len };
@@ -1319,8 +1322,12 @@ static bool panel_corner(const char *randr, size_t randr_len, const char *screen
 	double pw = screen ? jval_num(screen, "width") : 0.0;
 	double ph = screen ? jval_num(screen, "height") : 0.0;
 	double corner = screen ? jval_num(screen, "corner_radius") * jval_num(screen, "scale") : 0.0;
+	const struct jval *cutout = screen ? jval_get(screen, "notch") : NULL;
+	double top = cutout ? jval_num(cutout, "bottom") : 0.0;
+	if (!(top > 0.0 && top < ph))
+		top = 0.0;
 	bool found = false;
-	for (size_t i = 0; outputs.type == J_ARR && pw > 0.0 && ph > 0.0 && corner > 0.0 &&
+	for (size_t i = 0; outputs.type == J_ARR && pw > 0.0 && ph > 0.0 && (corner > 0.0 || top > 0.0) &&
 			   i < outputs.count && !found; i++) {
 		const struct jval *out = &outputs.kids[i];
 		const struct jval *name = jval_get(out, "name");
@@ -1347,7 +1354,8 @@ static bool panel_corner(const char *randr, size_t randr_len, const char *screen
 		bool upright = near(w, pw) && near(h, ph);
 		bool sideways = near(w, ph) && near(h, pw);
 		if (upright || sideways) {
-			*radius = corner;
+			*radius = corner > 0.0 ? corner : 0.0;
+			*notch = top;
 			*long_side = w > h ? w : h;
 			*short_side = w > h ? h : w;
 		}
@@ -1461,7 +1469,7 @@ static void run_keyboard(void)
 	if (!load_colors(colors_path, &colors))
 		exit(1);
 
-	char *args[36];
+	char *args[40];
 	int argc = 0;
 	args[argc++] = g_binary;
 	args[argc++] = "--hidden";
@@ -1497,20 +1505,27 @@ static void run_keyboard(void)
 	/* A panel with rounded corners: the keyboard keeps its last row clear of
 	 * them (desktop/keyboard/orchard-corner.h). It works out the strip from
 	 * the output's scale as it changes, so it is told the physical sizes. */
-	char corner_radius[32], corner_panel[32], corner_short[32];
+	char corner_radius[32], corner_panel[32], corner_short[32], notch_depth[32];
 	char compatible[1024];
 	char *screens = malloc(SCREENS_MAX);
 	size_t screens_len = 0, compatible_len = 0;
 	if (randr && screens && read_small_file_len(SCREENS_FILE, screens, SCREENS_MAX, &screens_len) &&
 	    read_small_file_len(COMPATIBLE_FILE, compatible, sizeof(compatible), &compatible_len)) {
-		double radius, long_side, short_side;
+		double radius, long_side, short_side, notch;
 		if (panel_corner(randr, randr_len, screens, screens_len, compatible,
-				 compatible_len, &radius, &long_side, &short_side) &&
-		    radius > 0.0) {
+				 compatible_len, &radius, &long_side, &short_side, &notch) &&
+		    (radius > 0.0 || notch > 0.0)) {
 			snprintf(corner_radius, sizeof(corner_radius), "%.0f", radius);
 			snprintf(corner_panel, sizeof(corner_panel), "%.0f", long_side);
-			args[argc++] = "--corner-radius";
-			args[argc++] = corner_radius;
+			snprintf(notch_depth, sizeof(notch_depth), "%.0f", notch);
+			if (radius > 0.0) {
+				args[argc++] = "--corner-radius";
+				args[argc++] = corner_radius;
+			}
+			if (notch > 0.0) {
+				args[argc++] = "--notch-depth";
+				args[argc++] = notch_depth;
+			}
 			snprintf(corner_short, sizeof(corner_short), "%.0f", short_side);
 			args[argc++] = "--corner-panel";
 			args[argc++] = corner_panel;
@@ -1635,7 +1650,7 @@ static int run_test_phone(void)
 }
 
 /* --test-corner SCREENS [COMPATIBLE...]: wlr-randr --json on standard input;
- * prints "radius long-side short-side" (physical pixels) or "none". */
+ * prints "radius long-side short-side notch" (physical pixels) or "none". */
 static int run_test_corner(int argc, char **argv)
 {
 	if (argc < 3)
@@ -1672,14 +1687,14 @@ static int run_test_corner(int argc, char **argv)
 		if (n == 0)
 			break;
 	}
-	double radius, long_side, short_side;
+	double radius, long_side, short_side, notch;
 	bool ok = panel_corner(buf, len, screens, screens_len, compatible, compatible_len,
-			       &radius, &long_side, &short_side);
+			       &radius, &long_side, &short_side, &notch);
 	free(buf);
 	if (!ok)
 		return 1;
-	if (radius > 0.0)
-		printf("%.0f %.0f %.0f\n", radius, long_side, short_side);
+	if (radius > 0.0 || notch > 0.0)
+		printf("%.0f %.0f %.0f %.0f\n", radius, long_side, short_side, notch);
 	else
 		printf("none\n");
 	return 0;

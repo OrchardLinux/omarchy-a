@@ -170,6 +170,10 @@ release is checked here and released on by hand.
 - Notched iPhones turned sideways: maximized windows stop at the notch
   instead of running under it, on whichever side the notch is (17xande).
 
+- Notched iPhones turned sideways: the on-screen keyboard keeps its keys
+  out of the notch, and lays itself out again when the phone turns
+  (17xande).
+
 ## [0.4.10] - 2026-12-05
 
 Built on orchard 0.3.24.
