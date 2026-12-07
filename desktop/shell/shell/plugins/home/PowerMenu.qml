@@ -7,8 +7,8 @@ import qs.Ui
 
 // What Power held offers, as on a phone: Lock, Log out, Restart, Power off
 // (in the theme's urgent colour), and Omarchy Menu for everything else, on a
-// card in the app menu's style, centred over whatever is on screen. The
-// icons are the Omarchy menu's own for the same actions.
+// card in the app menu's style, centred over the screen under the app menu's
+// overlay. The icons are the Omarchy menu's own for the same actions.
 // A tap beside it, or Escape, puts it away. The power daemon opens it
 // (omarchy-power-hold → omarchy-shell omarchy.home powerMenu).
 Item {
@@ -43,6 +43,12 @@ Item {
       anchors.fill: parent
       focus: true
       Keys.onEscapePressed: root.close()
+
+      // Over the screen, the app menu's overlay: the card stands out.
+      Rectangle {
+        anchors.fill: parent
+        color: Commons.Color.menu.scrim
+      }
 
       // A tap beside the card only puts it away.
       MouseArea {
