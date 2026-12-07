@@ -336,6 +336,11 @@ Item {
     if (popout && typeof popout.close === "function") popout.close()
   }
 
+  function prewarm() {
+    if (root.opened || root.mapped || !panel.prewarmEnabled || panel.prewarmed) return
+    panel.startPrewarm()
+  }
+
   function open() {
     root.popupStyle = false
     root.show()
@@ -515,6 +520,8 @@ Item {
     id: panel
     reuseOnHide: true
     shown: root.mapped
+    // Draw the open layout during the transparent pre-warm frame.
+    readonly property real paintReveal: prewarming && !shown ? 1 : root.reveal
     // Above everything, the on-screen keyboard included (opened later, it lies
     // over it), except while one of its own text fields is typed in (a Wi-Fi
     // password) and for as long as the keyboard used there stays up: then a
@@ -528,7 +535,8 @@ Item {
     // Where the bar shows above it (as a popup, and always on a phone) the
     // bar stays the bar: a click on an item there reaches it, and its popup
     // closes this one. Pulled down on an iPad, it dims and takes the screen.
-    mask: root.popupStyle || root.phone ? popupInput : null
+    mask: panel.prewarming && !root.mapped ? emptyInput : (root.popupStyle || root.phone ? popupInput : null)
+    Region { id: emptyInput }
     Region { id: popupInput; item: popupInputArea }
     Item {
       id: popupInputArea
@@ -556,8 +564,8 @@ Item {
       // A phone's sheet comes in quickly at first, easing out, and is opaque
       // only as the pull arrives; with a GPU it goes with its content.
       opacity: root.popupStyle ? 0 : root.phone
-        ? (root.gpu && root.leaving ? card.opacity : 1 - Math.pow(1 - Math.max(0, Math.min(1, root.reveal)), 2.5))
-        : Math.max(0, Math.min(1, root.reveal))
+        ? (root.gpu && root.leaving ? card.opacity : 1 - Math.pow(1 - Math.max(0, Math.min(1, panel.paintReveal)), 2.5))
+        : Math.max(0, Math.min(1, panel.paintReveal))
       MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -672,7 +680,7 @@ Item {
       // As a popup: it grows from 97 % toward its button and fades.
       // Software rendering only moves it (its bottom still under the finger):
       // no scaling or fading for the CPU to redraw each frame.
-      readonly property real grow: !root.gpu ? 1 : (root.popupStyle ? 0.97 + 0.03 * root.reveal : 0.86 + 0.14 * root.reveal)
+      readonly property real grow: !root.gpu ? 1 : (root.popupStyle ? 0.97 + 0.03 * panel.paintReveal : 0.86 + 0.14 * panel.paintReveal)
       transform: [
         Scale {
           origin.x: root.popupStyle ? card.width : card.width / 2
@@ -680,15 +688,15 @@ Item {
           xScale: card.grow
           yScale: card.grow
         },
-        Translate { y: root.popupStyle ? 0 : root.reveal * root.pullSpan - card.y - card.follow * card.grow }
+        Translate { y: root.popupStyle ? 0 : panel.paintReveal * root.pullSpan - card.y - card.follow * card.grow }
       ]
       // Coming in: solid within the first quarter of the way, most of it at
       // once. Going out (let go to close, or pushed up from open): it fades
       // with its way up, gone as its bottom edge reaches the status bar.
       readonly property real barShare: Math.min(0.9, root.barInset / root.pullSpan)
-      opacity: !root.gpu ? (root.reveal > 0 ? 1 : 0) : root.popupStyle ? root.reveal : root.leaving
-        ? Math.max(0, Math.min(1, (root.reveal - barShare) / (1 - barShare)))
-        : 1 - Math.pow(1 - Math.max(0, Math.min(1, root.reveal / 0.25)), 2)
+      opacity: !root.gpu ? (panel.paintReveal > 0 ? 1 : 0) : root.popupStyle ? panel.paintReveal : root.leaving
+        ? Math.max(0, Math.min(1, (panel.paintReveal - barShare) / (1 - barShare)))
+        : 1 - Math.pow(1 - Math.max(0, Math.min(1, panel.paintReveal / 0.25)), 2)
 
       // Taps on it never close it; on a phone, where the card is the whole
       // screen, only its content counts, and a tap on the empty sheet below

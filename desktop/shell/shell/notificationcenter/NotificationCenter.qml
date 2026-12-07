@@ -165,6 +165,11 @@ Item {
     if (panel.contentRevealed) root.animateIn()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
+  function prewarm() {
+    if (root.opened || root.mapped || !panel.prewarmEnabled || panel.prewarmed) return
+    panel.startPrewarm()
+  }
+
   function open() { root.show() }
   function close() {
     root.touchSpent = false
@@ -395,12 +400,14 @@ Item {
     id: panel
     reuseOnHide: true
     shown: root.mapped
+    // Draw the open layout during the transparent pre-warm frame.
+    readonly property real paintReveal: prewarming && !shown ? 1 : root.reveal
     // Above everything, the on-screen keyboard included, except while a
     // reply is typed: then under it, so the keyboard is there to type with.
     shownLayer: root.typing ? WlrLayer.Top : WlrLayer.Overlay
     WlrLayershell.namespace: "omarchy-notification-center"
     // The bar stays the bar's: a pull from it or a click on its items reaches it.
-    mask: Region { item: belowBar }
+    mask: Region { item: panel.prewarming && !root.mapped ? null : belowBar }
     Item {
       id: belowBar
       y: root.barInset
@@ -430,7 +437,7 @@ Item {
       // It fades with the pull on every desktop; without a GPU the sheet
       // itself only moves, so going away it fades with the way up.
       opacity: root.gpu && root.leaving ? sheet.opacity
-        : 1 - Math.pow(1 - Math.max(0, Math.min(1, root.reveal)), 2.5)
+        : 1 - Math.pow(1 - Math.max(0, Math.min(1, panel.paintReveal)), 2.5)
       MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -483,10 +490,10 @@ Item {
       readonly property real follow: Math.min(content.height, height)
       // It slides (pulled, the bottom of what it shows at the finger) and
       // lands with the spring's small swing past its place.
-      transform: Translate { y: (root.reveal - 1) * sheet.follow }
-      opacity: !root.gpu ? (root.reveal > 0 ? 1 : 0) : root.leaving
-        ? Math.max(0, Math.min(1, root.reveal * 1.2 - 0.2))
-        : 1 - Math.pow(1 - Math.max(0, Math.min(1, root.reveal / 0.3)), 2)
+      transform: Translate { y: (panel.paintReveal - 1) * sheet.follow }
+      opacity: !root.gpu ? (panel.paintReveal > 0 ? 1 : 0) : root.leaving
+        ? Math.max(0, Math.min(1, panel.paintReveal * 1.2 - 0.2))
+        : 1 - Math.pow(1 - Math.max(0, Math.min(1, panel.paintReveal / 0.3)), 2)
 
       Flickable {
         id: scroller

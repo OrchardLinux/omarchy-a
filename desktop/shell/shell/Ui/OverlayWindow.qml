@@ -40,6 +40,36 @@ PanelWindow {
   // spending another frame fully transparent. Measured with kept windows only,
   // so only with them. Set to 0 to compare reveal timing.
   readonly property bool fastReveal: keepAliveAvailable && Quickshell.env("OMARCHY_OVERLAY_FAST_REVEAL") !== "0"
+  // Warm only windows whose renderer survives hiding. Turn this off to defer
+  // their memory cost and first render until the user actually opens them.
+  readonly property bool prewarmEnabled: keepAlive && Quickshell.env("OMARCHY_OVERLAY_PREWARM") !== "0"
+  property bool prewarming: false
+  property bool prewarmed: false
+
+  function startPrewarm() {
+    if (!prewarmEnabled || prewarmed || prewarming || shown || backingWindowVisible) return
+    targetScreen = focusedScreen()
+    if (!targetScreen) return
+    prewarming = true
+    prewarmTimeout.start()
+  }
+
+  function finishPrewarm() {
+    prewarmTimeout.stop()
+    prewarmed = true
+    prewarming = false
+  }
+
+  Connections {
+    target: window.prewarming ? window.contentItem.Window.window : null
+    function onFrameSwapped() {
+      if (window.prewarming && window.backingWindowVisible && window.width > 0 && window.height > 0)
+        window.finishPrewarm()
+    }
+  }
+  // An obscured bottom-layer window may never receive a frame callback.
+  Timer { id: prewarmTimeout; interval: 400; onTriggered: window.finishPrewarm() }
+
   readonly property var targetMonitor: {
     var monitors = Hyprland.monitors.values
     for (var i = 0; i < monitors.length; i++) {
@@ -83,6 +113,7 @@ PanelWindow {
   onShownChanged: {
     if (shown) targetScreen = focusedScreen()
     else if (!keepAlive) targetScreen = null
+    if (shown && prewarmEnabled) finishPrewarm()
     if (shown && usingHyprland) Hyprland.refreshMonitors()
   }
   onDevicePixelRatioChanged: if (shown && usingHyprland) Hyprland.refreshMonitors()
@@ -102,20 +133,21 @@ PanelWindow {
     }
   }
 
-  visible: shown && !!targetScreen && (!usingHyprland || !!targetMonitor)
+  visible: (shown || prewarming) && !!targetScreen && (!usingHyprland || !!targetMonitor)
   screen: targetScreen
   anchors { top: true; left: true; bottom: true; right: true }
   color: "transparent"
   exclusionMode: ExclusionMode.Ignore
-  WlrLayershell.layer: shownLayer
-  WlrLayershell.keyboardFocus: shownKeyboardFocus
+  WlrLayershell.layer: prewarming && !shown ? WlrLayer.Bottom : shownLayer
+  WlrLayershell.keyboardFocus: prewarming && !shown ? WlrKeyboardFocus.None : shownKeyboardFocus
 
   // Opacity preserves keyboard handling while the scale arrives, including
   // search keystrokes and Escape pressed immediately after opening.
   Binding {
     target: window.contentItem
     property: "opacity"
-    value: window.contentRevealed ? 1 : 0
+    // A nonzero opacity lets Qt build the scene, but rounds to zero at 8 bits.
+    value: window.contentRevealed ? 1 : (window.prewarming && !window.shown ? 0.001 : 0)
   }
 
   // Right-to-left languages read the overlay mirrored.

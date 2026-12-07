@@ -8,6 +8,7 @@ import QtQml.Models
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 
 import qs.Commons
 import qs.Commons as Commons
@@ -55,6 +56,17 @@ ShellRoot {
     function close() { if (item) item.close() }
     function toggle() { load().toggle() }
     function togglePopup() { load().togglePopup() }
+    // Build the center and draw it once, hidden, so its first open is warm.
+    // Only a center whose window is kept alive is warmed; false otherwise, and
+    // the loader then releases it as after any close.
+    property bool warmed: false
+    function prewarm() {
+      var center = load()
+      if (!center || !center.retainWindow) return false
+      center.prewarm()
+      warmed = true
+      return true
+    }
     function beginPull() { load().beginPull() }
     function pullTo(distance) { if (item) item.pullTo(distance) }
     function endPull(velocity) { if (item) item.endPull(velocity) }
@@ -98,7 +110,10 @@ ShellRoot {
     readonly property var rootShell: shell
     OnDemandLoader {
       id: weatherLoader
-      requested: notificationCenterLoader.mapped
+      // Pre-warming fetches the weather too, off the main thread; an open
+      // loads it at once, as before.
+      requested: notificationCenterLoader.mapped || notificationCenterLoader.warmed
+      asynchronous: notificationCenterLoader.warmed && !notificationCenterLoader.mapped
       keepAlive: true
       sourceComponent: NotificationWeather { shell: notificationCenterLoader.rootShell }
     }
@@ -115,6 +130,48 @@ ShellRoot {
   readonly property Settings settings: Settings { shell: settingsHost }
   // Orchard: the notch's strip on a turned notched panel (services/NotchSafeArea.qml).
   NotchSafeArea { }
+
+  // Whether the centres keep their windows: only with Orchard's Quickshell
+  // (WlrLayershell.keepAlive, OrchardLinux/packages packages/quickshell), as
+  // OverlayWindow.keepAlive decides. A hidden window never creates a surface,
+  // so this probe costs no memory; without the property nothing is pre-warmed.
+  PanelWindow {
+    id: keepAliveProbe
+    visible: false
+    readonly property bool supported: "keepAlive" in keepAliveProbe.WlrLayershell
+  }
+  readonly property bool overlayKeepAlive: keepAliveProbe.supported
+    && !Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
+    && Quickshell.env("OMARCHY_OVERLAY_KEEP_ALIVE") !== "0"
+    && Quickshell.env("QS_LAYERSHELL_KEEP_ALIVE") !== "0"
+  FileView {
+    id: memInfo
+    path: "/proc/meminfo"
+    preload: false
+    blockAllReads: true
+    printErrors: false
+  }
+  Timer {
+    id: prewarmTimer
+    // Keep the first map off the unlock frames. Space subsequent maps so each
+    // memory check includes the windows we have already retained.
+    property bool unlocked: Quickshell.env("OMARCHY_START_LOCKED") !== "1"
+    property int step: 0
+    property bool firstAfterUnlock: true
+    onUnlockedChanged: firstAfterUnlock = true
+    interval: firstAfterUnlock ? 2000 : 400
+    repeat: true
+    running: shell.overlayKeepAlive && unlocked && step < 2 && Quickshell.env("OMARCHY_OVERLAY_PREWARM") !== "0"
+    onTriggered: {
+      memInfo.reload()
+      var available = /^MemAvailable:[ \t]+(\d+)[ \t]+kB[ \t]*$/m.exec(memInfo.text())
+      // A center that keeps no window has nothing to warm: stop there.
+      if (available && Number(available[1]) >= 350 * 1024
+          && ![controlCenter, notificationCenter][step].prewarm()) step = 1
+      step++
+      firstAfterUnlock = false
+    }
+  }
 
   property bool keyboardVisible: false
   readonly property string keyboardStatePath: (Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000") + "/omarchy-keyboard-visible"
@@ -1085,6 +1142,12 @@ ShellRoot {
         // import retains their lifetime without adding a traversable property
         // or QObject parent back to the host shell.
         AuthServiceStore.put(key, inst)
+        if (key === "omarchy.lock") {
+          // Expose only readiness to the timer. The service itself stays private.
+          prewarmTimer.unlocked = Qt.binding(function() {
+            return !!inst && !inst.locked && (!inst.startLocked || inst.startLockTaken)
+          })
+        }
       } else {
         var snext = ({})
         for (var sk in _services) snext[sk] = _services[sk]
