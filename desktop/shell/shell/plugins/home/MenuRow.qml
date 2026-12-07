@@ -10,6 +10,11 @@ Rectangle {
   property string text: ""
   property bool checked: false
   property bool keyed: false
+  // An icon before the text (a glyph, its font), and the colour of both:
+  // the popup text's, or the theme's urgent colour for Power off.
+  property string icon: ""
+  property string iconFont: Style.font.menuFamily
+  property color tint: Commons.Color.popups.text
   signal triggered()
 
   width: parent ? parent.width : 0
@@ -21,13 +26,26 @@ Rectangle {
   border.color: Commons.Color.accent
 
   Text {
+    id: glyph
+    visible: menuRow.icon !== ""
     anchors.verticalCenter: parent.verticalCenter
     anchors.left: parent.left
     anchors.leftMargin: Style.spacing.controlPaddingX
+    width: visible ? Style.space(24) : 0
+    horizontalAlignment: Text.AlignHCenter
+    text: menuRow.icon
+    color: menuRow.tint
+    font.family: menuRow.iconFont
+    font.pixelSize: Style.font.title
+  }
+  Text {
+    anchors.verticalCenter: parent.verticalCenter
+    anchors.left: glyph.right
+    anchors.leftMargin: glyph.visible ? Style.space(14) : Style.spacing.controlPaddingX
     anchors.right: check.left
     textFormat: Text.PlainText
     text: menuRow.text
-    color: Commons.Color.popups.text
+    color: menuRow.tint
     font.family: Style.font.menuFamily
     font.pixelSize: Style.font.body
     elide: Text.ElideRight

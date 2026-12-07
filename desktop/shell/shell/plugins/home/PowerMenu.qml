@@ -5,8 +5,10 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// What Power held offers, as on a phone: Lock, Log out, Restart, Power off,
-// on a card in the app menu's style, centred over whatever is on screen.
+// What Power held offers, as on a phone: Lock, Log out, Restart, Power off
+// (in the theme's urgent colour), and Omarchy Menu for everything else, on a
+// card in the app menu's style, centred over whatever is on screen. The
+// icons are the Omarchy menu's own for the same actions.
 // A tap beside it, or Escape, puts it away. The power daemon opens it
 // (omarchy-power-hold → omarchy-shell omarchy.home powerMenu).
 Item {
@@ -19,10 +21,12 @@ Item {
   function toggle() { root.opened = !root.opened }
 
   readonly property var entries: [
-    { text: Commons.I18n.t("power.lock"), command: ["omarchy-system-lock"] },
-    { text: Commons.I18n.t("power.logout"), command: ["omarchy-system", "logout"] },
-    { text: Commons.I18n.t("power.restart"), command: ["omarchy-system", "reboot"] },
-    { text: Commons.I18n.t("power.off"), command: ["omarchy-system", "shutdown"] }
+    { text: Commons.I18n.t("power.lock"), icon: "\uf023", command: ["omarchy-system-lock"] },
+    { text: Commons.I18n.t("power.logout"), icon: "\u{f0343}", command: ["omarchy-system", "logout"] },
+    { text: Commons.I18n.t("power.restart"), icon: "\u{f0709}", command: ["omarchy-system", "reboot"] },
+    { text: Commons.I18n.t("power.off"), icon: "\u{f0425}", urgent: true, command: ["omarchy-system", "shutdown"] },
+    { text: Commons.I18n.t("power.menu"), icon: "\ue900", iconFont: "omarchy",
+      command: ["omarchy-shell", "shell", "toggle", "omarchy.menu", "{\"menu\":\"root\"}"] }
   ]
 
   function run(entry) {
@@ -70,6 +74,9 @@ Item {
             MenuRow {
               required property var modelData
               text: modelData.text
+              icon: modelData.icon
+              iconFont: modelData.iconFont || Style.font.menuFamily
+              tint: modelData.urgent ? Commons.Color.urgent : Commons.Color.popups.text
               onTriggered: root.run(modelData)
             }
           }
