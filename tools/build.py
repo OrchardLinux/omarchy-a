@@ -13,11 +13,13 @@ repository's [orchard] (system/assemble-rootfs, system/orchard-packages.txt). Wi
 of that repository (ORCHARD_PACKAGES, which orchard build --packages or packages in
 orchard.local.toml sets, or --packages DIR), those whose recipe there is not the published one
 are built from it with its own container build (ci/build-package) and installed instead, and
-omarchy-a's recipe comes from it too. orchard's parts (m1n1, Pongo, the
-static tools, every platform's kernel, the 32-bit boards' loaders) come
-finished as --inputs FILE, the document orchard's orchard.inputs writes:
-orchard build gets the parts orchard.toml declares and hands them over, and
-this script never runs the orchard command. Its producers run as commands from the orchard
+omarchy-a's recipe comes from it too. The one part of orchard the root
+takes is its static tools (BusyBox and dropbear, for SSH and the USB network
+of every boot), finished as --inputs FILE, the document orchard's
+orchard.inputs writes: orchard build gets the parts orchard.toml declares and
+hands them over, and this script never runs the orchard command. The release
+is the root alone: the installer takes kernels, loaders, install tools and
+board data from the Orchard build the user chose. Its producers run as commands from the orchard
 snapshot (ORCHARD_CHECKOUT, which orchard build sets, or --orchard DIR) and
 none of its Python is imported (orchard docs/distribution-contract.md). The
 release itself is always assembled anew.
@@ -166,8 +168,8 @@ def main():
     parser.add_argument('--platform', action='append', default=[],
                         help='build this platform (repeat), or all; orchard passes the selection')
     parser.add_argument('--orchard', type=Path, help='the orchard snapshot (default: ORCHARD_CHECKOUT)')
-    parser.add_argument('--inputs', type=Path, help="orchard's parts, as orchard.inputs writes them (orchard build "
-                        'hands them over)')
+    parser.add_argument('--inputs', type=Path, help="orchard's static tools, as orchard.inputs writes them (orchard "
+                        'build hands them over)')
     parser.add_argument('--packages', type=Path, help='a checkout of OrchardLinux/packages: build the image\'s '
                         '[orchard] packages whose recipe there is not the published one (default: ORCHARD_PACKAGES)')
     parser.add_argument('--architecture', choices=('aarch64', 'armv7h'),
@@ -178,7 +180,7 @@ def main():
     if orchard is None or not (orchard / 'src/orchard').is_dir():
         parser.error('Name the orchard snapshot: --orchard DIR, or ORCHARD_CHECKOUT (orchard build sets it)')
     if args.inputs is None or not args.inputs.is_file():
-        parser.error("Give orchard's parts as --inputs FILE: orchard build hands them over; by hand, write it with "
+        parser.error("Give orchard's static tools as --inputs FILE: orchard build hands them over; by hand, write it with "
                      "PYTHONPATH=ORCHARD/src python3 -m orchard.inputs, from parts orchard's producers made "
                      '(orchard docs/distribution-contract.md)')
     # Every step below, the desktop recipes included, finds orchard here.
@@ -187,11 +189,9 @@ def main():
     if packages is not None and not (packages / 'tools/pkgrepo').is_file():
         parser.error(f'{packages} is not a checkout of OrchardLinux/packages')
     try:
-        architecture, platforms = targets(orchard, args.platform, args.architecture)
+        architecture, _ = targets(orchard, args.platform, args.architecture)
     except (OSError, KeyError, ValueError) as error:
         parser.error(str(error))
-    # The platforms the handed parts must cover: those named (every arm64 one when none is).
-    named = [name for name in args.platform if name != 'all'] or ([] if architecture == 'aarch64' else platforms)
     target_args = ['--architecture', architecture]
     if architecture == 'armv7h' and not args.builder_image:
         args.builder_image = ARMV7_BUILDER  # what system/build-armv7-builder prepares
@@ -249,16 +249,14 @@ def main():
     # The Omarchy mark: the splash of the root, the logo of the release.
     artwork, _ = component(PROJECT, 'artwork', INPUTS['artwork'],
                            lambda path, work: python('boot/build-artwork', '--output', path), artifact='artwork')
-    # What orchard supplies finished: kernels, loaders, tools, handed over.
+    # What orchard supplies finished: its static tools, handed over.
     inputs = args.inputs.resolve()
     document = json.loads(inputs.read_text())
     if (document.get('architecture') == 'arm') != (architecture == 'armv7h'):
         parser.error(f'{inputs} holds the parts of another root architecture than {architecture}')
-    missing = sorted(set(named) - set(document.get('platforms', {})))
-    if missing:
-        parser.error(f'{inputs} has no parts for {", ".join(missing)}')
-    shared = document['shared']
-    tools = shared['tools']
+    tools = (document.get('shared') or {}).get('tools')
+    if not tools:
+        parser.error(f'{inputs} has no static tools (orchard.toml\'s inputs name "tools")')
     python('-m', 'release.build', '--release', args.version, '--inputs', inputs,
            '--base', base / 'rootfs.tar.gz', '--base-receipt', base / 'rootfs.tar.gz.json',
            '--splash', artwork / 'splash', '--logo', artwork / 'logo.bin',

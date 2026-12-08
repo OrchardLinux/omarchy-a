@@ -42,19 +42,16 @@ class ReleaseArchitecture(unittest.TestCase):
                 public_root.build(root / 'base.gz', receipt, root / 'out', 'test', architecture='armv7h')
             self.assertFalse((root / 'out').exists())
 
-    def test_armv7_manifest_names_the_32_bit_loaders_without_pongo(self):
-        from test_release_contracts import armv7_files
+    def test_armv7_manifest_is_the_root_without_a_logo(self):
+        from test_manifests_and_recovery import release_files
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            block, offered = armv7_files(root)
-            path = manifests.write(root, 'armv7-test', block, offered, {'commit': 'a' * 40, 'modified': False},
+            path = manifests.write(root, 'armv7-test', release_files(root), {'commit': 'a' * 40, 'modified': False},
                                    architecture='armv7h')
             record = manifests.read_release(path)
-            self.assertEqual(record['boot_method'], 'recovery-autogo')
-            self.assertEqual(sorted(record['loaders']), ['cascadia p105'])
-            self.assertIsNone(record['pongo'])
             self.assertIsNone(record['logo'])
-
+            for absent in ('cascadia', 'm1n1_armv7', 'pongo', 'platforms', 'install_tools', 'boot_method'):
+                self.assertNotIn(absent, manifests.tomllib.loads(path.read_text()))
 
 if __name__ == '__main__':
     unittest.main()

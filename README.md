@@ -51,8 +51,10 @@ the command once:
 curl -fsSL https://github.com/OrchardLinux/tools/releases/latest/download/install.sh | sh
 ```
 
-Here, `orchard` builds from orchard's newest nightly, whose kernels, m1n1, Pongo
-and tools this build then takes as they are. To work against your own orchard
+Here, `orchard` builds from orchard's newest nightly, whose static tools
+(BusyBox, dropbear) the root takes as they are. The release is the root alone:
+kernels, m1n1, Pongo and install tools come at install time from the Orchard
+build the user chooses. To work against your own orchard
 checkout, e.g. a branch with a driver you need, run that checkout's launcher
 instead (`../orchard-installer/bin/orchard build`): it is the same command on
 that checkout. To test package changes (Labwc,
@@ -80,7 +82,7 @@ orchard install      # install the last build
 
 `orchard build` runs `tools/build.py`, which keeps each component (desktop,
 base, artwork, …) in `out/components/` and rebuilds it only when its files
-change; orchard brings Pongo, the recovery tools and the kernels.
+change; orchard brings the static tools the root carries.
 [BUILD.md](BUILD.md) describes the steps one by one.
 
 RAM experiments and device bring-up happen in orchard itself, with its

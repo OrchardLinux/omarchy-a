@@ -2,11 +2,11 @@
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` runs unit tests on pull requests and `main`. Version tags (`v*`), manual dispatches and the nightly additionally generate the loader artwork on macOS, build m1n1 on Linux ARM64, and the signed Arch Linux ARM userspace on a native ARM64 worker using the same pinned Arch job image and `install-toolchain` recipes as local builds. The one package built is `omarchy-a`, this commit's own files (below), with the Orchard package repository's recipe; the image installs it and Mesa, wlroots, Labwc, the video bridge, Omafox, Omactivity and Files from the Orchard package repository. A push to `main` builds only that package, for the nightly channel (below), which is the one place it is published as a package. What is compiled is only the keyboard and the cursor helper; rootfs package assembly runs as root in the disposable job. No nested Podman is used. Shared recipe path variables select actual CI paths instead of container mounts. Native execution is not a security or network sandbox.
+`.github/workflows/build.yml` runs unit tests on pull requests and `main`. Version tags (`v*`), manual dispatches and the nightly additionally generate the boot artwork on macOS and build the signed Arch Linux ARM userspace on a native ARM64 worker using the same pinned Arch job image and `install-toolchain` recipes as local builds. The one package built is `omarchy-a`, this commit's own files (below), with the Orchard package repository's recipe; the image installs it and Mesa, wlroots, Labwc, the video bridge, Omafox, Omactivity and Files from the Orchard package repository. A push to `main` builds only that package, for the nightly channel (below), which is the one place it is published as a package. What is compiled is only the keyboard and the cursor helper; rootfs package assembly runs as root in the disposable job. No nested Podman is used. Shared recipe path variables select actual CI paths instead of container mounts. Native execution is not a security or network sandbox.
 
 The build jobs start beside the tests; assembly, and with it every draft release and preview, waits for the tests. One result is kept between runs in GitHub's cache: the boot artwork, per content of `boot/` (`boot-artwork-v1-…`), drawn on a Mac only when that changed; a newer ImageMagick or librsvg alone does not redraw it. Raise `v1` in the key to start from nothing.
 
-`ci/dependencies` takes orchard from the published orchard release a build names (`nightly`, the default, is orchard's newest nightly): its tooling is that release's `orchard-source.tar.gz`, unpacked, and its kernels, loaders and tools are the component bundles beside it, each checked against the release's `SHA256SUMS`. A build checks out and compiles nothing of orchard. Only the tests clone orchard's `main` (`ORCHARD_REF`), to notice early what changes there, and a build from an orchard run whose release is not published yet (`hardware_run_id`) clones that release's tag. Select another release tag during manual dispatch. The release receipt records the exact orchard commit.
+`ci/dependencies` takes orchard from the published orchard build a run names (`nightly`, the default, is orchard's newest nightly): its producers are that build's `orchard-source.tar.gz`, unpacked, and the root's static BusyBox and dropbear its `tool-components.tar.gz`, each checked against its `SHA256SUMS`. No kernel, loader or install tool is fetched: the release is the root alone, and the installer takes those from the Orchard build the user chooses. A build checks out and compiles nothing of orchard. Only the tests clone orchard's `main` (`ORCHARD_REF`), to notice early what changes there. Select another orchard tag during manual dispatch. The release receipt records the exact orchard commit.
 
 ### Nightly
 
@@ -19,7 +19,7 @@ Every night at 04:30 UTC, after orchard's own nightly, the workflow compares wha
 curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/nightly/install.sh | sh
 ```
 
-installs the newest nightly; the same address under a dated name installs that one. Nightlies are untested on hardware and never GitHub's "latest" release, so the README's install command keeps installing the last version. A nightly links orchard's kernels and loaders from orchard's nightly instead of carrying copies, and orchard removes its nightlies after 14 days (its newest stays): an old nightly stops being installable then.
+installs the newest nightly; the same address under a dated name installs that one. Nightlies are untested on hardware and never GitHub's "latest" release, so the README's install command keeps installing the last version.
 
 `ci/nightly` holds the decision and the record. What a nightly is made of is a list of named inputs (`--input NAME=VALUE` in the workflow's first job and where the nightly is recorded, today `orchard` and `packages`); one more there adds an input. A dispatch with `nightly` ticked builds and publishes a nightly from `main` whether or not anything changed; from another branch it builds under the nightly's name and publishes nothing.
 
@@ -76,9 +76,9 @@ Python 3.11.
 
 - `make` / `make install DESTDIR=DIR` (with the pinned sources the recipe fetches): the files of the `omarchy-a` package; `python -m release.package --output DIR` makes the package of this checkout with the Orchard package repository's recipe; see [Packages](#packages).
 - `system/build-rootfs --package DIR`: signed Arch Linux ARM base and package receipt; see [system/README.md](system/README.md). It installs `omarchy-a` and, as its dependencies, the platform's packages from the Orchard package repository.
-- orchard supplies the kernel, DTBs and modules of every platform, its platform layer, and the static BusyBox/Dropbear recipes; see [orchard's build instructions](https://github.com/OrchardLinux/orchard/blob/main/BUILD.md). Local assembly builds or reuses each platform's kernel through orchard's shared cache. Build the static tools separately; supply explicit kernel bundles only when overriding that default.
+- orchard supplies the static BusyBox and dropbear the root carries for SSH and the USB network (its `tools` part, `orchard.toml`'s only input); see [orchard's build instructions](https://github.com/OrchardLinux/orchard/blob/main/BUILD.md). Kernels, DTBs, modules and the platform layer are not part of a release: the installer takes them from the Orchard build the user chooses.
 - `python boot/build-artwork --output DIR`: the Omarchy mark: `splash` (480 px, painted for an installed boot entry) and `logo.bin` (256 and 128 px).
-- No loader is built here: a release names orchard's loaders as orchard's index lists them (arm64: Pongo and m1n1).
+- No loader is built or named here: Pongo, m1n1 and the 32-bit boards' loaders come from the chosen Orchard at install time.
 
 Retain each component's receipt. Do not change hardware activation or timing as part of presentation changes.
 
@@ -161,22 +161,16 @@ ships needs nothing more. Two kinds do:
 
 The following example uses distro-owned components collected under `out/components/`.
 A release has one root of one userspace architecture, and the same shape for
-both: the root as a block image (`root.blocks.zst`, `root.map.json`), its logo,
-and orchard's platform layers, loaders and install tools, which
-`orchard.image.platforms_index` supplies from orchard's index of that
-architecture (`platforms.toml` for arm64, the separate 32-bit index for
-armv7h). No recovery image is part of a release.
-The kernels come from the same orchard builder and cache as `orchard build` in
-orchard's examples; matching inputs reuse the compiled bundles. Boot artwork,
-userspace and assembly remain owned by this repository; the m1n1 is orchard's.
-First what orchard supplies finished, as one JSON file (kernel bundles, boards,
-m1n1, Pongo, tools; the nightly's when they match):
+both: the root as a block image (`root.blocks.zst`, `root.map.json`) and, on
+arm64, its logo. Nothing of orchard's is in it: platform layers, loaders,
+install tools and board data come from the Orchard build the user chooses at
+install time. Boot artwork, userspace and assembly are owned by this
+repository. The root carries orchard's static BusyBox and dropbear, given
+here as files:
 
 ```sh
-PYTHONPATH=$ORCHARD_CHECKOUT/src python -m orchard.inputs --output out/inputs.json
 python -m release.build \
   --release 0.1.0-orchard.3 \
-  --inputs out/inputs.json \
   --base out/components/base/rootfs.tar.gz \
   --base-receipt out/components/base/rootfs.tar.gz.json \
   --splash out/components/artwork/splash \
@@ -187,18 +181,17 @@ python -m release.build \
   --output out/releases/0.1.0-orchard.3
 ```
 
-To use a staged kernel bundle, pass `--kernel-dir PLATFORM=DIRECTORY` to
-`orchard.inputs`. Select a subset there with `--platform PLATFORM`; the index
-consumes that document's exact selection. `release.build --orchard-release TAG`
-takes finished AArch64 files from a published Orchard build and accepts
-`--platform PLATFORM` to select its layers. `--architecture armv7h` builds the
-32-bit release; from a published build it names its platforms
-(`--platform apple-armv7`). The cache respects `XDG_CACHE_HOME`
-and `ORCHARD_CACHE_DIR`, just like RAM builds.
+`--inputs FILE` (the document `orchard build` hands over) names orchard's
+revision when the snapshot itself (a git checkout, or a published
+`orchard-source.tar.gz` with its `.source-commit`) does not. `--architecture armv7h` builds the 32-bit release,
+with orchard's ARMv7 static tools and no logo.
 
 Choose a new version and output directory for each build. Root builds first,
-then orchard's files and the block image; `release.toml` and the index are
-written last. The cached base retains `base-<package-key>` in
+then the block image; `release.toml` and the index are written last. To
+publish both roots under one tag, pass each release directory to
+`python -m release.publish --tag TAG --release-dir out/aarch64 --release-dir out/armv7 --output DIR`:
+the hosted index pins the 64-bit root as `[release]` and the 32-bit one as
+`[releases.armv7]`. The cached base retains `base-<package-key>` in
 `etc/ipadlinux/release`; `etc/orchard/release.json` identifies the final
 release.
 
@@ -213,11 +206,9 @@ release step itself runs only arm64 tools.
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -v
 python -m release.audit out/releases/0.1.0-orchard.3/release.toml
-PYTHONPATH=$ORCHARD_CHECKOUT/src python -m orchard.manifests --verify-local out/releases/0.1.0-orchard.3/index.toml
 ```
 
-The auditor checks the block image, map, logo, loaders and install tools, the
-platform layers against their receipts and SHA256SUMS, every file of the `omarchy-a` package as pacman recorded it (and its hook's and `/etc/skel`'s work),
+The auditor checks the block image, map and logo against their receipts, every file of the `omarchy-a` package as pacman recorded it (and its hook's and `/etc/skel`'s work),
 package privileges, that the desktop helpers are of the root's architecture,
 and the absence of private session and firmware data.
 
