@@ -33,7 +33,8 @@ def armv7_files(output):
                'install_tools': manifests.receipt(output / 'install-tools-armv7.tar.gz'),
                'platforms': {'apple-armv7': {**manifests.receipt(output / 'platform-apple-armv7.tar.gz'),
                                              'compression': 'gzip', 'expanded_bytes': 10, 'members': 2,
-                                             'kernel_release': '6.12.0-armv7', 'boards': ['p105']}}}
+                                             'kernel_release': '6.12.0-armv7', 'boards': ['p105'],
+                                             'architecture': 'arm'}}}
     return root, offered
 
 
@@ -119,6 +120,7 @@ class ReleaseContracts(unittest.TestCase):
         self.assertEqual(document['boot_method'], 'recovery-autogo')
         self.assertEqual(document['cascadia']['p105']['file'], 'cascadia-p105.bin')
         self.assertEqual(document['m1n1']['file'], 'm1n1-armv7.macho')
+        self.assertNotIn('architecture', document['platforms']['apple-armv7']['layer'])
         validate(document, schema=True)
         for absent in ('pongo', 'logo'):
             self.assertNotIn(absent, document)

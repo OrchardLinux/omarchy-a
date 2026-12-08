@@ -67,7 +67,10 @@ def write(output, version, root, offered, orchard, *, architecture='aarch64'):
         document += table('board_data', offered['board_data'])
     for name, layer in sorted(offered['platforms'].items()):
         document += f'\n[platforms.{name}]\nboards = {json.dumps(layer["boards"])}\n'
-        document += table(f'platforms.{name}.layer', {key: value for key, value in layer.items() if key != 'boards'})
+        # The producer index describes the platform's architecture. The v2
+        # install manifest already represents one root and carries only its layer receipt.
+        document += table(f'platforms.{name}.layer', {key: value for key, value in layer.items()
+                                                      if key not in ('boards', 'architecture')})
     manifest = output / 'release.toml'
     with manifest.open('x') as stream:
         stream.write(document)
