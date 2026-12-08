@@ -50,8 +50,11 @@ jobs:
           git commit -m 'README: supported devices from orchard'"'"'s compatibility table'
           git push --force origin "$BRANCH"
           if [[ -z $number ]]; then
+            # The organization may not let workflows open pull requests: then the
+            # branch waits for a person to open it, and the run says so instead of failing every hour.
             gh pr create --head "$BRANCH" --base main --title "README: supported devices from orchard's table" \
-              --body "The README's list of chips and devices, rewritten by \`ci/supported-devices write\` from orchard main's compatibility table. Opened and kept up to date by the hourly Supported devices workflow."
+              --body "The README's list of chips and devices, rewritten by \`ci/supported-devices write\` from orchard main's compatibility table. Opened and kept up to date by the hourly Supported devices workflow." ||
+              { echo "::warning::Could not open the pull request (workflows may not create pull requests here); branch $BRANCH holds the block."; exit 0; }
           fi
           # Auto-merge, when the repository allows it; otherwise the pull request waits for a merge.
           gh pr merge "$BRANCH" --auto --merge ||
