@@ -2357,6 +2357,22 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_TIMEOUT);
 		return NULL;
 	}
+	/* Armed only now, for a suspend that is really asked for: writing
+	 * wakeup_count turns the kernel's wakeup event check on for the rest of
+	 * the boot, so after an unavailable, refused or blocked suspend the next
+	 * key press would make every later suspend fail with EBUSY
+	 * (omarchy-a#175). A press from here on still aborts this one. */
+	if (!arm_wakeup(d)) {
+		daemon_post_event(d, EV_SUSPEND_BUSY);
+		return NULL;
+	}
+	pthread_mutex_lock(&d->lock);
+	cancelled = d->cancel_flag;
+	pthread_mutex_unlock(&d->lock);
+	if (cancelled) {
+		daemon_post_event(d, EV_TIMEOUT);
+		return NULL;
+	}
 	char *argv[] = { "systemctl", "suspend", NULL };
 	if (run_cmd(argv, NULL, NULL, 10.0, NULL, NULL) != 0) {
 		log_msg("systemctl suspend failed");
@@ -2897,9 +2913,9 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 				 * CanSuspend "na" does. */
 				log_msg("no suspend on this kernel: no %s", d->wakeup_count_path);
 				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
-			} else if (!arm_wakeup(d)) {
-				daemon_post_event(d, EV_SUSPEND_BUSY);
 			} else {
+				/* request_suspend_thread arms wakeup_count once logind
+				 * would really suspend. */
 				pthread_t tid;
 				if (pthread_create(&tid, NULL, request_suspend_thread, d) == 0)
 					pthread_detach(tid);
