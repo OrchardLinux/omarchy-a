@@ -111,7 +111,10 @@ Item {
   readonly property var appLibrary: root.shell ? root.shell.appLibrary : null
   property bool deleteConfirmOpen: false
   property var deleteTarget: null
-  onOpenedChanged: if (!opened) { deleteConfirmOpen = false; deleteTarget = null }
+  onOpenedChanged: {
+    if (opened && guardsDeferred) evaluateGuards()
+    if (!opened) { deleteConfirmOpen = false; deleteTarget = null }
+  }
   // Bound to the central [menu] section in shell.toml via Commons.Color.qml.
   // Each color already includes its alpha companion (composed in the
   // singleton), so consumers can drop them straight into a Rectangle.
@@ -1285,15 +1288,22 @@ Item {
   }
 
   property bool guardsDeferred: false
+  readonly property bool needsGuards: opened || !!(root.shell && root.shell.settings && root.shell.settings.opened)
   Connections {
     target: ShellFacts
     function onUpdated() { guardInputsChanged.restart() }
   }
+  Connections {
+    target: root.shell && root.shell.settings ? root.shell.settings : null
+    ignoreUnknownSignals: true
+    function onOpenedChanged() {
+      if (root.needsGuards && root.guardsDeferred) root.evaluateGuards()
+    }
+  }
   function scheduleGuards() {
-    if (Startup.ready || opened) evaluateGuards()
+    if (needsGuards) evaluateGuards()
     else guardsDeferred = true
   }
-  AfterStartup { onTriggered: if (root.guardsDeferred) root.evaluateGuards() }
 
   function evaluateGuards() {
     if (!ShellFacts.settled) { guardsDeferred = true; return }
