@@ -231,7 +231,7 @@ instant, and sleep only follows 10 s after the last one left it dark.
 | Idle lock grace | 8 s | Quick wake does not require a new PIN; explicit lock is unchanged |
 | Screen fade | 240 ms | Smoothstep easing, reversible immediately; event loop never sleeps for animation |
 | Settle (lock requested → sleep) | 10 s | After Power immediately, or after the idle grace expires |
-| Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake |
+| Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels step down to ≥ 24 Hz while idle and ≥ 30 Hz during hands-off video playback or Stay Awake, restoring on first input |
 | Desktop idle → dark | 5 min | the shell's `idle.lock` |
 | Lock screen idle → dark | 30 s | the lock's blank timer, sent as `idle` |
 | Playback check | 1 s, only while dark | `SETTLING` is longer, so it is seen first |

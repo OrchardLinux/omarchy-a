@@ -53,6 +53,53 @@ class IdleRefreshModelTests(unittest.TestCase):
             self.assertEqual(plan['output'], 'Unknown-1')
             self.assertEqual(plan['activeMode'], f'1668x2224@{int(current_hz)}Hz')
             self.assertEqual(plan['idleMode'], '1668x2224@24Hz')
+            self.assertEqual(plan['mediaMode'], '1668x2224@30Hz')
+
+    def test_media_tier_requires_30hz_or_higher_and_switches_tiers_cleanly(self):
+        # 60 / 24 Hz panel has no >= 30 Hz lower mode -> mediaMode is empty so video stays at 60 Hz.
+        two_mode = [{
+            'name': 'Unknown-1',
+            'enabled': True,
+            'modes': [
+                {'width': 1668, 'height': 2224, 'refresh': 60.0, 'current': True},
+                {'width': 1668, 'height': 2224, 'refresh': 24.0, 'current': False},
+            ],
+        }]
+        plan = eval_js('m.selectIdleRefreshPlan(JSON.parse(process.argv[2]))', two_mode)
+        self.assertEqual(plan['idleMode'], '1668x2224@24Hz')
+        self.assertEqual(plan['mediaMode'], '')
+
+        # ProMotion panel lowered to 24 Hz transitioning to media tier switches to 30 Hz against saved 60 Hz.
+        promo_at_24 = [{
+            'name': 'Unknown-1',
+            'enabled': True,
+            'modes': [
+                {'width': 1668, 'height': 2224, 'refresh': 60.0, 'current': False},
+                {'width': 1668, 'height': 2224, 'refresh': 30.0, 'current': False},
+                {'width': 1668, 'height': 2224, 'refresh': 24.0, 'current': True},
+            ],
+        }]
+        self.assertEqual(
+            eval_js('m.selectRefreshTierMode(JSON.parse(process.argv[2]), "Unknown-1", 60, "media")', promo_at_24),
+            '1668x2224@30Hz',
+        )
+        self.assertEqual(
+            eval_js('m.selectRefreshTierMode(JSON.parse(process.argv[2]), "Unknown-1", 60, "idle")', promo_at_24),
+            '1668x2224@24Hz',
+        )
+        # 60 / 24 Hz panel lowered to 24 Hz transitioning to media tier returns "" so caller restores 60 Hz.
+        two_at_24 = [{
+            'name': 'Unknown-1',
+            'enabled': True,
+            'modes': [
+                {'width': 1668, 'height': 2224, 'refresh': 60.0, 'current': False},
+                {'width': 1668, 'height': 2224, 'refresh': 24.0, 'current': True},
+            ],
+        }]
+        self.assertEqual(
+            eval_js('m.selectRefreshTierMode(JSON.parse(process.argv[2]), "Unknown-1", 60, "media")', two_at_24),
+            '',
+        )
 
     def test_already_at_lowest_mode_stays_supported_but_does_not_switch(self):
         outputs = [{
@@ -186,7 +233,9 @@ class IdleRefreshModelTests(unittest.TestCase):
 
 
 class IdleRefreshTeardownTests(unittest.TestCase):
-    def run_teardown(self, responses, output, idle_mode, saved_mode, inflight, apply_codes=(0,)):
+    def run_teardown(self, responses, output, idle_modes, saved_mode, inflight, apply_codes=(0,)):
+        if isinstance(idle_modes, str):
+            idle_modes = [idle_modes]
         script = extract_teardown_script()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -217,7 +266,7 @@ class IdleRefreshTeardownTests(unittest.TestCase):
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
             env = dict(os.environ, PATH=f'{tmp}:{os.environ.get("PATH", "")}')
             subprocess.run(
-                ['python3', '-c', script, output, idle_mode, saved_mode, '1' if inflight else '0'],
+                ['python3', '-c', script, output, saved_mode, '1' if inflight else '0', *idle_modes],
                 env=env, check=True,
             )
             return calls_file.read_text().splitlines() if calls_file.exists() else []
@@ -255,16 +304,44 @@ class IdleRefreshTeardownTests(unittest.TestCase):
             self.run_teardown([at_24, at_48], 'Unknown-1', '1668x2224@24Hz', '1668x2224@120Hz', False, apply_codes=(1, 0)),
             ['--output Unknown-1 --mode 1668x2224@120Hz'],
         )
+        # Teardown during a 24 -> 30 Hz tier switch restores 120 Hz whether the
+        # switch landed at 30 Hz, stayed at 24 Hz, or landed at 30 Hz right
+        # after restoring from 24 Hz.
+        at_30 = [{'name': 'Unknown-1', 'enabled': True, 'modes': [{'width': 1668, 'height': 2224, 'refresh': 30.0, 'current': True}]}]
+        self.assertEqual(
+            self.run_teardown([at_24, at_120], 'Unknown-1', ['1668x2224@24Hz', '1668x2224@30Hz'], '1668x2224@120Hz', True),
+            ['--output Unknown-1 --mode 1668x2224@120Hz'],
+        )
+        self.assertEqual(
+            self.run_teardown([at_24, at_30, at_120], 'Unknown-1', ['1668x2224@24Hz', '1668x2224@30Hz'], '1668x2224@120Hz', True),
+            [
+                '--output Unknown-1 --mode 1668x2224@120Hz',
+                '--output Unknown-1 --mode 1668x2224@120Hz',
+            ],
+        )
+        self.assertEqual(
+            self.run_teardown([at_30, at_120], 'Unknown-1', ['1668x2224@24Hz', '1668x2224@30Hz'], '1668x2224@120Hz', True),
+            ['--output Unknown-1 --mode 1668x2224@120Hz'],
+        )
+        self.assertEqual(
+            self.run_teardown([at_48], 'Unknown-1', ['1668x2224@24Hz', '1668x2224@30Hz'], '1668x2224@120Hz', True),
+            [],
+        )
 
     def test_service_guards_rejected_lowers_and_screen_changes(self):
         text = SERVICE.read_text()
         self.assertIn('readonly property bool idleRefreshEnabled: idleEnabled && idleRefreshSupported && idleRefreshTimeoutSeconds > 0', text)
+        self.assertIn('readonly property bool mediaRefreshEnabled: stayAwakeStateLoaded && idleRefreshSupported && idleRefreshTimeoutSeconds > 0', text)
         self.assertIn('function retimeRefreshIdleMonitor()', text)
         self.assertIn('refreshIdleMonitorRearmTimer', text)
+        self.assertIn('mediaRefreshIdleMonitorRearmTimer', text)
         self.assertIn('refreshLowerFailedThisIdle', text)
+        self.assertIn('refreshManualOverrideThisIdle', text)
         self.assertIn('function onScreensChanged()', text)
         self.assertIn('respectInhibitors: true', text)
+        self.assertIn('respectInhibitors: false', text)
         self.assertIn('shouldRestoreIdleRefresh', text)
+        self.assertIn('selectRefreshTierMode', text)
 
 
 if __name__ == '__main__':
