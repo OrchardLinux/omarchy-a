@@ -16,6 +16,9 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Tapping the screen wakes the display on devices with touchscreen wake
+  support.
+
 - The home screen's app names are readable on light themes: they take the
   theme's text colour with a light shadow there, and stay white on dark ones.
 

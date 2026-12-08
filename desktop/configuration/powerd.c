@@ -731,6 +731,9 @@ static bool reports_cover(const char *cap_sw)
 	return ((bits >> SW_MACHINE_COVER) & 1ULL) != 0;
 }
 
+static const int watched_keys[] = { KEY_POWER, KEY_HOMEPAGE, KEY_VOLUMEDOWN, KEY_WAKEUP };
+#define BITS_PER_WORD (sizeof(unsigned long) * 8)
+
 static bool reports_keys(const char *cap_key)
 {
 	unsigned long words[32];
@@ -751,11 +754,9 @@ static bool reports_keys(const char *cap_key)
 	if (count == 0)
 		return false;
 
-	const int word_bits = (int)(sizeof(unsigned long) * 8);
-	const int codes[] = { KEY_POWER, KEY_HOMEPAGE, KEY_VOLUMEDOWN };
-	for (size_t i = 0; i < 3; i++) {
-		int idx_from_right = codes[i] / word_bits;
-		int bit = codes[i] % word_bits;
+	for (size_t i = 0; i < sizeof(watched_keys) / sizeof(watched_keys[0]); i++) {
+		int idx_from_right = watched_keys[i] / BITS_PER_WORD;
+		int bit = watched_keys[i] % BITS_PER_WORD;
 		if (idx_from_right < count) {
 			unsigned long w = words[count - 1 - idx_from_right];
 			if ((w >> bit) & 1UL)
@@ -2926,6 +2927,7 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 
 static int open_input(const char *path)
 {
+	/* Each reader has its own evdev queue; leave the device ungrabbed. */
 	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return -1;
@@ -2935,6 +2937,27 @@ static int open_input(const char *path)
 		return -1;
 	}
 	return fd;
+}
+
+/* Evdev masks are per reader. Touch and pointer motion stay with the
+ * compositor instead of filling our queue between the wake key's edges. */
+static void mask_key_input(int fd, int (*set_mask)(int, unsigned long, ...))
+{
+	unsigned long keys[(KEY_CNT + BITS_PER_WORD - 1) / BITS_PER_WORD] = {0};
+	for (size_t i = 0; i < sizeof(watched_keys) / sizeof(watched_keys[0]); i++) {
+		int code = watched_keys[i];
+		keys[code / BITS_PER_WORD] |= 1UL << (code % BITS_PER_WORD);
+	}
+	struct input_mask masks[] = {
+		{ .type = EV_KEY, .codes_size = sizeof(keys), .codes_ptr = (uintptr_t)keys },
+		{ .type = EV_ABS },
+		{ .type = EV_MSC },
+		{ .type = EV_REL },
+	};
+	for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
+		if (set_mask(fd, EVIOCSMASK, &masks[i]) < 0 && errno != ENOTTY)
+			log_msg("cannot mask input events (type %u): %s", masks[i].type, strerror(errno));
+	}
 }
 
 static bool cover_is_closed(int fd, bool *out_closed)
@@ -2976,32 +2999,30 @@ static void scan_keys(struct daemon *d)
 		char sw_buf[256], key_buf[512];
 		snprintf(sw_path, sizeof(sw_path), "/sys/class/input/%s/device/capabilities/sw", de->d_name);
 		snprintf(key_path, sizeof(key_path), "/sys/class/input/%s/device/capabilities/key", de->d_name);
-		if (!read_text_file(sw_path, sw_buf, sizeof(sw_buf)) ||
-		    !read_text_file(key_path, key_buf, sizeof(key_buf)))
-			continue;
-
-		if (reports_cover(sw_buf) && d->cover_count < MAX_INPUT_FDS) {
+		if (d->cover_count < MAX_INPUT_FDS &&
+		    read_text_file(sw_path, sw_buf, sizeof(sw_buf)) && reports_cover(sw_buf)) {
 			int fd = open_input(path);
 			bool closed = false;
 			if (fd < 0 || !cover_is_closed(fd, &closed)) {
 				if (fd >= 0) close(fd);
 				log_msg("cannot read %s: %s", path, strerror(errno));
-				continue;
+			} else {
+				d->covers[d->cover_count].fd = fd;
+				snprintf(d->covers[d->cover_count].path, sizeof(d->covers[0].path), "%s", path);
+				d->covers[d->cover_count].dropped = false;
+				d->cover_count++;
+				cover_set_initial(&d->cover, fd, closed);
+				log_msg("cover: %s (%s)", path, closed ? "closed" : "open");
 			}
-			d->covers[d->cover_count].fd = fd;
-			snprintf(d->covers[d->cover_count].path, sizeof(d->covers[0].path), "%s", path);
-			d->covers[d->cover_count].dropped = false;
-			d->cover_count++;
-			cover_set_initial(&d->cover, fd, closed);
-			log_msg("cover: %s (%s)", path, closed ? "closed" : "open");
-			continue;
 		}
-		if (reports_keys(key_buf) && d->key_count < MAX_INPUT_FDS) {
+		if (d->key_count < MAX_INPUT_FDS &&
+		    read_text_file(key_path, key_buf, sizeof(key_buf)) && reports_keys(key_buf)) {
 			int fd = open_input(path);
 			if (fd < 0) {
 				log_msg("cannot read %s: %s", path, strerror(errno));
 				continue;
 			}
+			mask_key_input(fd, ioctl);
 			d->keys[d->key_count].fd = fd;
 			snprintf(d->keys[d->key_count].path, sizeof(d->keys[0].path), "%s", path);
 			d->keys[d->key_count].dropped = false;
@@ -3486,6 +3507,7 @@ static void daemon_run(struct daemon *d)
 		}
 
 		/* Keys first */
+		bool woke_by_wakeup_key = false;
 		for (int i = d->key_count - 1; i >= 0; i--) {
 			short rev = pfds[key_start + i].revents;
 			if (!(rev & (POLLIN | POLLHUP | POLLERR)))
@@ -3502,15 +3524,36 @@ static void daemon_run(struct daemon *d)
 			}
 			int count = (int)(n / (ssize_t)sizeof(struct input_event));
 			for (int j = 0; j < count; j++) {
+				if (evs[j].type == EV_SYN && evs[j].code == SYN_DROPPED) {
+					d->keys[i].dropped = true;
+					/* Cancel pending holds and chords: an edge may have been lost. */
+					d->buttons = (struct buttons){0};
+				}
+				if (d->keys[i].dropped) {
+					if (evs[j].type == EV_SYN && evs[j].code == SYN_REPORT)
+						d->keys[i].dropped = false;
+					continue;
+				}
 				if (evs[j].type != EV_KEY || (evs[j].value != 0 && evs[j].value != 1))
 					continue;
 				if (evs[j].code != KEY_POWER && evs[j].code != KEY_HOMEPAGE &&
-				    evs[j].code != KEY_VOLUMEDOWN)
+				    evs[j].code != KEY_VOLUMEDOWN && evs[j].code != KEY_WAKEUP)
 					continue;
 				double when = (double)evs[j].time.tv_sec + (double)evs[j].time.tv_usec / 1e6;
-				enum button_result br = buttons_edge(&d->buttons, evs[j].code,
-								     evs[j].value == 1, when,
-								     d->machine.state == ST_ON);
+				bool down = evs[j].value == 1;
+				bool lit = d->machine.state == ST_ON;
+				if (woke_by_wakeup_key && evs[j].code == KEY_POWER &&
+				    down && when <= d->lit_at)
+					continue;
+				enum button_result br;
+				if (evs[j].code == KEY_WAKEUP) {
+					/* Wake like Power, without entering its toggle or hold logic. */
+					if (!down || lit)
+						continue;
+					br = BTN_POWER;
+				} else {
+					br = buttons_edge(&d->buttons, evs[j].code, down, when, lit);
+				}
 				if (br == BTN_NONE)
 					continue;
 				if (br == BTN_SCREENSHOT) {
@@ -3529,8 +3572,11 @@ static void daemon_run(struct daemon *d)
 				enum pevent pev = (br == BTN_POWER) ? EV_POWER : EV_HOME;
 				if (d->machine.inflight && d->has_lit_at && when <= d->lit_at)
 					log_msg("t=%.6f %s: consumed by the wake", when, EVENT_NAMES[pev]);
-				else
+				else {
 					daemon_feed(d, pev, true, when);
+					if (evs[j].code == KEY_WAKEUP && d->machine.state == ST_ON)
+						woke_by_wakeup_key = true;
+				}
 			}
 		}
 
@@ -3674,6 +3720,23 @@ static void daemon_run(struct daemon *d)
  * Unit-test harness (--test)
  * -------------------------------------------------------------------------- */
 
+static int test_print_input_mask(int fd, unsigned long request, ...)
+{
+	if (request != EVIOCSMASK || fd != 42)
+		return -1;
+	va_list args;
+	va_start(args, request);
+	const struct input_mask *mask = va_arg(args, struct input_mask *);
+	va_end(args);
+	printf(" %u:", mask->type);
+	const unsigned long *bits = (const unsigned long *)(uintptr_t)mask->codes_ptr;
+	for (size_t bit = 0; bit < mask->codes_size * 8; bit++) {
+		if (bits[bit / BITS_PER_WORD] & (1UL << (bit % BITS_PER_WORD)))
+			printf("%zu,", bit);
+	}
+	return 0;
+}
+
 static int run_test_mode(void)
 {
 	struct machine m;
@@ -3773,6 +3836,10 @@ static int run_test_mode(void)
 			printf("VAL %d\n", reports_keys(line + 13) ? 1 : 0);
 		} else if (strcmp(line, "reports_keys") == 0) {
 			printf("VAL 0\n");
+		} else if (strcmp(line, "input_masks") == 0) {
+			printf("MASK");
+			mask_key_input(42, test_print_input_mask);
+			putchar('\n');
 		} else if (strncmp(line, "streams ", 8) == 0) {
 			printf("VAL %d\n", streams_running(line + 8, strlen(line + 8)) ? 1 : 0);
 		} else if (strcmp(line, "monitor_reset") == 0) {
