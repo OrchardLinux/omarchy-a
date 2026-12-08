@@ -700,10 +700,9 @@ QtObject {
   // watcher — parented to it — is left alone. The [i] keeps this script's
   // own command line from matching its search.
   property bool hasThirdParty: false
-  readonly property bool watchLocalPlugins: Quickshell.env("OMARCHY_PLUGIN_WATCH") !== "0"
 
   function syncLocalPluginWatcher() {
-    var want = watchLocalPlugins && hasThirdParty
+    var want = hasThirdParty
     if (!want) {
       localPluginWatcherRestart.stop()
       localPluginWatcher.running = false
@@ -756,7 +755,7 @@ QtObject {
       }
     }
     onExited: {
-      if (registry.watchLocalPlugins && registry.hasThirdParty)
+      if (registry.hasThirdParty)
         localPluginWatcherRestart.restart()
     }
   }
