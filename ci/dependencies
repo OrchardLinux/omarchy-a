@@ -17,7 +17,9 @@ retry() {
   "$@"
 }
 : "${HARDWARE_TAG:?Set HARDWARE_TAG to the orchard build whose producers and static tools the root takes}"
-# A release (vMAJOR.MINOR.PATCH), a nightly (nightly-YYYYMMDD-COMMIT), or
+# A release (vMAJOR.MINOR.PATCH), a dev build (dev-YYYYMMDD.HHMM: what
+# orchard's nightly pointer names since its dev builds), a nightly
+# (nightly-YYYYMMDD-COMMIT), or
 # nightly: the newest one, resolved once here so that orchard's tools and its
 # components come from the same nightly for the whole build.
 if [[ "$HARDWARE_TAG" == nightly ]]; then
@@ -29,8 +31,8 @@ if [[ "$HARDWARE_TAG" == nightly ]]; then
   HARDWARE_TAG=$(retry newest_nightly)
   echo "nightly is $HARDWARE_TAG"
 fi
-[[ "$HARDWARE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$HARDWARE_TAG" =~ ^nightly-[0-9]{8}-[0-9a-f]{12}$ ]] || {
-  echo 'The component release tag must be vMAJOR.MINOR.PATCH, nightly-YYYYMMDD-COMMIT or nightly' >&2; exit 2;
+[[ "$HARDWARE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$HARDWARE_TAG" =~ ^nightly-[0-9]{8}-[0-9a-f]{12}$ || "$HARDWARE_TAG" =~ ^dev-[0-9]{8}\.[0-9]{4}$ ]] || {
+  echo 'The component release tag must be vMAJOR.MINOR.PATCH, dev-YYYYMMDD.HHMM, nightly-YYYYMMDD-COMMIT or nightly' >&2; exit 2;
 }
 # A build uses the orchard build it names as published: its producers (root
 # image, install script) are its orchard-source.tar.gz, and the root's static
