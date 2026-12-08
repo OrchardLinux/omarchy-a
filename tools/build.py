@@ -23,6 +23,7 @@ none of its Python is imported (orchard docs/distribution-contract.md). The
 release itself is always assembled anew.
 """
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -222,7 +223,21 @@ def main():
             shutil.rmtree(staged)
         staged.mkdir(parents=True)
         for file, _ in built.values():
-            os.link(file, staged / file.name)
+            dst = staged / file.name
+            try:
+                os.link(file, dst)
+            except OSError as exc:
+                if exc.errno not in (errno.EPERM, errno.EACCES, errno.EXDEV,
+                                     errno.EMLINK, errno.EOPNOTSUPP):
+                    raise
+                fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                try:
+                    with os.fdopen(fd, 'wb') as dst_f, open(file, 'rb') as src_f:
+                        shutil.copyfileobj(src_f, dst_f)
+                    shutil.copystat(file, dst)
+                except BaseException:
+                    dst.unlink(missing_ok=True)
+                    raise
         local_args = ['--local-packages', staged]
         local_extra = [json.dumps({name: key for name, (_, key) in built.items()}, sort_keys=True)]
     # The base names the component, not a release: it serves every build with the same inputs.
