@@ -1,0 +1,61 @@
+name: Supported devices
+# README.md's supported block (chips and devices with a confirmed install)
+# follows orchard main's compatibility table (ci/supported-devices). Hourly,
+# this rewrites the block and, when it changed, opens or updates one pull
+# request with it on the branch bot/supported-devices, set to merge itself
+# once it may (auto-merge, when the repository allows it). Builds only warn
+# about a lagging block; nothing fails on it.
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: supported-devices
+  cancel-in-progress: false
+jobs:
+  propose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: bot/supported-devices
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rewrite the block from orchard's table
+        run: timeout 60 python3 ci/supported-devices write
+      - name: Open or update the pull request
+        run: |
+          number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if git diff --quiet -- README.md; then
+            echo "README.md's block matches orchard's table."
+            # main caught up another way: the proposal is no longer needed.
+            if [[ -n $number ]]; then gh pr close "$number" --delete-branch --comment 'main has this block already.'; fi
+            exit 0
+          fi
+          # The open pull request proposes this block already: nothing to push.
+          if [[ -n $number ]] && git fetch --depth 1 origin "$BRANCH" && git diff --quiet FETCH_HEAD -- README.md; then
+            echo "Pull request #$number has this block already."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$BRANCH"
+          git add README.md
+          git commit -m 'README: supported devices from orchard'"'"'s compatibility table'
+          git push --force origin "$BRANCH"
+          if [[ -z $number ]]; then
+            # The organization may not let workflows open pull requests: then the
+            # branch waits for a person to open it, and the run says so instead of failing every hour.
+            gh pr create --head "$BRANCH" --base main --title "README: supported devices from orchard's table" \
+              --body "The README's list of chips and devices, rewritten by \`ci/supported-devices write\` from orchard main's compatibility table. Opened and kept up to date by the hourly Supported devices workflow." ||
+              { echo "::warning::Could not open the pull request (workflows may not create pull requests here); branch $BRANCH holds the block."; exit 0; }
+          fi
+          # Auto-merge, when the repository allows it; otherwise the pull request waits for a merge.
+          gh pr merge "$BRANCH" --auto --merge ||
+            echo "::notice::Auto-merge is not available here; the pull request waits for a merge."

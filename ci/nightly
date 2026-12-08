@@ -3,9 +3,10 @@
 
 A nightly is made of its inputs, each a name and the value that identifies it:
 this repository's commit ("omarchy-a") and the orchard nightly whose tooling
-and components it takes ("orchard"). The record of the last nightly
-(latest.json of the release `nightly`) names the inputs it was built from; a
-scheduled run builds only when they differ from today's. A further input
+and components it takes ("orchard"). Every push to main is a nightly. The
+record of the last nightly (latest.json of the release `nightly`) names the
+inputs it was built from; a scheduled run (the catch-up for changes outside
+this repository) builds only when they differ from now's. A further input
 (--input NAME=VALUE, e.g. the checksum of a package repository's database)
 takes part without any other change.
 
@@ -52,7 +53,9 @@ def previous_inputs(path):
 
 
 def plan(event, wanted, current, previous):
-    """(build, reason): a scheduled run builds when the inputs changed, a dispatch when it asks for a nightly."""
+    """(build, reason): a push to main always builds, a scheduled run when the inputs changed, a dispatch when it asks."""
+    if event == 'push':
+        return True, 'every push to main is a nightly'
     if event == 'workflow_dispatch':
         return (True, 'asked for by this dispatch') if wanted else (False, 'this dispatch asked for no nightly')
     if event != 'schedule':

@@ -72,12 +72,15 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.planned(last, '--input', 'packages=sha256:2222')['nightly'], 'true')
         self.assertEqual(self.planned(last)['nightly'], 'true')
 
-    def test_a_dispatch_builds_only_when_it_asks_and_other_events_never(self):
+    def test_a_dispatch_builds_only_when_it_asks_and_a_pull_request_never(self):
         last = self.last(orchard=ORCHARD)
         self.assertEqual(self.planned(last, event='workflow_dispatch', wanted='true')['nightly'], 'true')
         self.assertEqual(self.planned(last, event='workflow_dispatch', wanted='false'), {'nightly': 'false', 'name': ''})
-        for event in ('push', 'pull_request'):
-            self.assertEqual(self.planned(None, event=event, commit=OTHER)['nightly'], 'false')
+        self.assertEqual(self.planned(None, event='pull_request', commit=OTHER)['nightly'], 'false')
+
+    def test_every_push_to_main_is_a_nightly_even_with_unchanged_inputs(self):
+        self.assertEqual(self.planned(self.last(orchard=ORCHARD), event='push'),
+                         {'nightly': 'true', 'name': 'nightly-20261116-' + 'a' * 12})
 
     def test_the_record_names_what_the_nightly_was_built_from(self):
         self.assertEqual(self.last(orchard=ORCHARD),
@@ -109,8 +112,11 @@ class Workflow(unittest.TestCase):
     def job(self, name):
         return re.search(r'^  ' + re.escape(name) + r':\n(.*?)(?=^  [\w-]+:\n|\Z)', self.text, re.M | re.S).group(1)
 
-    def test_scheduled_after_orchards_nightly_and_decided_in_the_first_job(self):
-        self.assertIn("    - cron: '30 4 * * *'", self.text)
+    def test_checked_hourly_and_decided_in_the_first_job(self):
+        self.assertIn("    - cron: '23 * * * *'", self.text)
+        # Main: one build running, only the newest waiting; pull requests cancel their older build.
+        self.assertIn("concurrency:\n  group: build-${{ github.ref }}\n"
+                      "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", self.text)
         plan = self.job('orchard')
         self.assertIn('ci/nightly plan', plan)
         self.assertIn('--input "orchard=$ORCHARD_TAG"', plan)
@@ -126,13 +132,11 @@ class Workflow(unittest.TestCase):
         for name in ('artwork-check', 'artwork'):
             self.assertIn("    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
                           "needs.orchard.outputs.nightly == 'true'\n", self.job(name), name)
-        # The userspace job also runs on a push to main, for the package alone, without the artwork.
+        # The userspace job always builds the image, after the artwork: a push to main is a nightly.
         userspace = self.job('userspace')
+        self.assertIn("needs.orchard.result == 'success' && needs.artwork.result == 'success'\n", userspace)
         self.assertIn("&& (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
-                      "needs.orchard.outputs.nightly == 'true' || (github.event_name == 'push' && github.ref == "
-                      "'refs/heads/main'))\n", userspace)
-        self.assertIn("&& (needs.artwork.result == 'success' || (github.event_name == 'push' && "
-                      "needs.orchard.outputs.release == '')) }}\n", userspace)
+                      "needs.orchard.outputs.nightly == 'true') }}\n", userspace)
 
     def test_only_a_nightly_run_on_main_publishes_and_the_pointer_installs_it(self):
         publish = self.job('nightly')
@@ -145,19 +149,13 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.text.count('contents: write'), 3)
         self.assertIn("    if: ${{ !cancelled() && needs.orchard.outputs.release != '' }}\n", self.job('release'))
 
-    def test_a_push_to_main_builds_the_package_alone_and_publishes_it_to_the_nightly_channel(self):
+    def test_a_push_to_main_publishes_the_full_nightly_and_its_package_to_the_nightly_channel(self):
         userspace = self.job('userspace')
-        self.assertIn("IMAGE: ${{ github.event_name != 'push' || needs.orchard.outputs.release != '' }}", userspace)
-        self.assertIn("if: env.IMAGE == 'true'\n", userspace)
-        self.assertIn('if [[ $IMAGE == true ]]; then\n            bash system/install-toolchain\n', userspace)
-        self.assertIn('            bash ci/dependencies --tools-only\n', userspace)
+        self.assertNotIn('IMAGE', userspace)
+        self.assertNotIn('--tools-only', userspace)
         self.assertIn('run: ci/nightly-repo out/package out/pacman-nightly', userspace)
-        # No image: no assembly, no image nightly, no release (every image step needs IMAGE).
-        for name in ('Build the signed Arch root filesystem', 'Assemble, audit and stage hosted assets'):
-            self.assertIn('- name: ' + name + "\n        if: env.IMAGE == 'true'\n", userspace)
         channel = self.job('pacman-nightly')
-        self.assertIn("    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || "
-                      "needs.orchard.outputs.nightly == 'true')\n", channel)
+        self.assertIn("    if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'\n", channel)
         self.assertIn('needs: [orchard, test, userspace]', channel)
         # Its own rolling release, apart from the image nightly's; no concurrency group, which cancels waiting runs.
         self.assertNotIn('    concurrency:', channel)

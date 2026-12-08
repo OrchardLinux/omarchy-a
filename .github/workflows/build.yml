@@ -17,13 +17,14 @@ on:
         description: Publish this run as the rolling nightly pre-release (from main only)
         type: boolean
         default: false
-  # Nightly: main with orchard's newest nightly and the Orchard package
-  # repository's packages, as the rolling `nightly` pre-release, when any of
-  # them changed since the last one. After orchard's own nightly (03:17 UTC),
-  # so a change there is usually in the same night's build.
-  # The nightly channel's pacman repository (release `pacman-nightly`) does
-  # not wait for it: a push to main builds only the omarchy-a package and
-  # publishes it there (the userspace and pacman-nightly jobs).
+  # Nightly: every push to main is a full build published as the rolling
+  # `nightly` pre-release (and its package to `pacman-nightly`), so a merge
+  # reaches new installs as soon as its build is done. The schedule is the
+  # catch-up for what changes outside this repository: hourly it builds main
+  # again with orchard's newest nightly and the Orchard package repository's
+  # packages when either changed since the last nightly (ci/nightly). An hour
+  # keeps a new orchard dev build or package at most an hour from the nightly,
+  # while a quiet check costs only the orchard job (well under a minute).
   # Releases (ci/release, docs/releasing.md): a build of main whose
   # CHANGELOG.md names a version without a tag yet is that release, built
   # and published by this run; so is a pushed tag. A release is the root
@@ -31,7 +32,15 @@ on:
   # from the Orchard build the user chose, so no orchard release is needed.
   # To build with another orchard, dispatch this workflow with hardware_tag=TAG.
   schedule:
-    - cron: '30 4 * * *'
+    - cron: '23 * * * *'
+# Main: one build running and only the newest waiting. GitHub cancels a waiting
+# run when a newer one joins the group, so a newer push (or the hourly check,
+# which builds main's newest commit anyway) takes an older waiting push's
+# place, while the running build always finishes and publishes. Pull requests:
+# a newer push to the branch cancels the running build of the older one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   actions: read
@@ -41,10 +50,10 @@ jobs:
   orchard:
     # The orchard version this run builds with, resolved once for every job:
     # nightly becomes the newest nightly-YYYYMMDD-COMMIT, a tag stays as it is.
-    # And whether this run is a nightly (ci/nightly): a scheduled run is one
-    # only when this commit, orchard's nightly or the Orchard package
-    # repository differs from what the last nightly was built from (its
-    # latest.json), so an unchanged night ends here.
+    # And whether this run is a nightly (ci/nightly): every push to main is
+    # one; a scheduled run only when this commit, orchard's nightly or the
+    # Orchard package repository differs from what the last nightly was built
+    # from (its latest.json), so a quiet hourly check ends here.
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
@@ -119,7 +128,7 @@ jobs:
             --input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" \
             --previous previous/latest.json | tee -a "$GITHUB_OUTPUT"
   test:
-    # Not on a night without a nightly: nothing changed since these last ran.
+    # Not on a scheduled check without a nightly: nothing changed since these last ran.
     # They do not depend on the orchard a build would use: a failure to resolve it leaves them running.
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.orchard.outputs.nightly == 'true') }}
     needs: orchard
@@ -147,10 +156,11 @@ jobs:
           OMARCHY_TEST_REQUIRE_SD_BUS: '1'
   supported-devices:
     # The README's chips and devices (between its supported markers) follow
-    # orchard main's compatibility table. Checked for every nightly and
-    # release; nothing waits for it. When it fails, run
-    # `ci/supported-devices write` and open a pull request with the result.
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
+    # orchard main's compatibility table. A warning here, never a failed
+    # build: the README lags the table until the Supported devices workflow
+    # (supported-devices.yml, hourly) proposes the new block in its pull request.
+    if: ${{ needs.orchard.outputs.nightly == 'true' || needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' }}
+    needs: orchard
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -160,7 +170,9 @@ jobs:
             README.md
             ci/supported-devices
           sparse-checkout-cone-mode: false
-      - run: python3 ci/supported-devices check
+      - run: |
+          python3 ci/supported-devices check ||
+            echo "::warning title=README device list::README.md's supported block differs from orchard's compatibility table; the Supported devices workflow proposes the new block."
   # The build jobs start beside the tests, not after them: a failed test costs
   # some building, and nothing is published (release, nightly, pacman-nightly,
   # a preview of a successful run) unless the tests passed.
@@ -231,15 +243,13 @@ jobs:
     # This commit's omarchy-a package and, for an image, the root built from it,
     # assembled, audited, attested and staged as the hosted assets, all in this
     # one job: the root (gigabytes) never travels between runners as an
-    # artifact. A push to main builds only the package, for the nightly
-    # channel (pacman-nightly); the image is the nightly's, a release's or a
-    # dispatch's. An image waits for the boot artwork (seconds when its kept
-    # result is used); a push skips the artwork and does not wait. The tests
-    # run beside it: what publishes (release, nightly, pacman-nightly) waits for them.
+    # artifact. For a nightly (every push to main), a release or a dispatch.
+    # It waits for the boot artwork (seconds when its kept result is used).
+    # The tests run beside it: what publishes (release, nightly,
+    # pacman-nightly) waits for them.
     if: >-
-      ${{ !cancelled() && needs.orchard.result == 'success'
-      && (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-      && (needs.artwork.result == 'success' || (github.event_name == 'push' && needs.orchard.outputs.release == '')) }}
+      ${{ !cancelled() && needs.orchard.result == 'success' && needs.artwork.result == 'success'
+      && (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true') }}
     needs: [orchard, artwork-check, artwork]
     runs-on: ubuntu-24.04-arm
     container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
@@ -259,8 +269,6 @@ jobs:
       HARDWARE_TAG: ${{ needs.orchard.outputs.tag }}
       # orchard's producers run as commands from this snapshot (ci/dependencies unpacks the release's).
       ORCHARD_CHECKOUT: ${{ github.workspace }}/.orchard
-      # The root image too, or only the package (a push to main that is no release).
-      IMAGE: ${{ github.event_name != 'push' || needs.orchard.outputs.release != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -268,16 +276,12 @@ jobs:
       - name: Install the same signed-package toolchains as local builds
         run: |
           bash desktop/install-toolchain
-          if [[ $IMAGE == true ]]; then
-            bash system/install-toolchain
-            # The root image's own tools (orchard's boot/root-image recipe, run natively here).
-            pacman-download -S --noconfirm --needed e2fsprogs zstd
-            pacman -S --noconfirm --needed e2fsprogs zstd
-            # And orchard's static tools for the root (BusyBox, dropbear).
-            bash ci/dependencies
-          else
-            bash ci/dependencies --tools-only
-          fi
+          bash system/install-toolchain
+          # The root image's own tools (orchard's boot/root-image recipe, run natively here).
+          pacman-download -S --noconfirm --needed e2fsprogs zstd
+          pacman -S --noconfirm --needed e2fsprogs zstd
+          # And orchard's static tools for the root (BusyBox, dropbear).
+          bash ci/dependencies
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       # The one package built here: this commit as omarchy-a, with the Orchard
@@ -294,13 +298,12 @@ jobs:
           [[ -n $OMARCHY_A_VERSION ]]
           export OMARCHY_A_VERSION
           python -m release.package --output out/package --architecture aarch64
-      # The nightly channel's pacman repository from this package: on a push
-      # to main, and from a nightly's own package.
+      # The nightly channel's pacman repository from a nightly's own package.
       - name: The nightly channel's repository
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || needs.orchard.outputs.nightly == 'true')
+        if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'
         run: ci/nightly-repo out/package out/pacman-nightly
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || needs.orchard.outputs.nightly == 'true')
+        if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'
         with:
           name: pacman-nightly
           path: out/pacman-nightly/*
@@ -308,7 +311,6 @@ jobs:
           if-no-files-found: error
           retention-days: 2
       - name: Build the signed Arch root filesystem
-        if: env.IMAGE == 'true'
         env:
           RELEASE: ${{ needs.orchard.outputs.release }}
           RUN_ID: ${{ github.run_id }}
@@ -319,19 +321,16 @@ jobs:
           bash system/build-rootfs --package out/package --release "$VERSION" --output out/base
       # The boot artwork (the artwork job's, a small artifact), beside the root.
       - uses: actions/download-artifact@v4
-        if: env.IMAGE == 'true'
         with:
           name: omarchy-boot-inputs
           path: out/downloads
       # This commit's source for its archive: the first checkout came without
       # git (the container had none yet), so it has no repository to archive.
       - uses: actions/checkout@v4
-        if: env.IMAGE == 'true'
         with:
           persist-credentials: false
           path: source
       - name: Assemble, audit and stage hosted assets
-        if: env.IMAGE == 'true'
         env:
           # The root image keeps its owners: as root, directly in this container.
           ORCHARD_BUILD_ENV_ID: archlinuxarm-1db43d1-root-image
@@ -374,18 +373,17 @@ jobs:
           git -C source archive --format=tar.gz -o "$GITHUB_WORKSPACE/out/publication/omarchy-linux-source.tar.gz" HEAD
           (cd out/publication && sha256sum ./* > ../SHA256SUMS && mv ../SHA256SUMS .)
       - name: Attest public build
-        if: toJSON(github.event.repository.private) == 'false' && env.IMAGE == 'true'
+        if: toJSON(github.event.repository.private) == 'false'
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: out/publication/*
       - name: Include public attestation bundle
-        if: toJSON(github.event.repository.private) == 'false' && env.IMAGE == 'true'
+        if: toJSON(github.event.repository.private) == 'false'
         env:
           BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
         run: cp "$BUNDLE_PATH" "out/publication/omarchy-a-build.sigstore.jsonl"
       - uses: actions/upload-artifact@v4
-        if: env.IMAGE == 'true'
         with:
           name: omarchy-release-assets
           path: out/publication/*
@@ -527,14 +525,14 @@ jobs:
   pacman-nightly:
     # The nightly channel's pacman repository, [omarchy-a-nightly]
     # (omarchy-channel): the rolling release pacman-nightly holds the newest
-    # omarchy-a package from main and its database (ci/nightly-repo), apart
-    # from the image nightly, which updates at another time. No concurrency
+    # omarchy-a package from main and its database (ci/nightly-repo), the
+    # package of the nightly this run publishes. No concurrency
     # group, which would cancel a waiting run: runs close together may publish
     # at once. Each uploads its package before the database that names it and
     # removes only packages older than the newest few, so the database never
     # names a missing file; the last database written wins, and a tablet keeps
     # a newer package it has (pacman -Syu never goes back).
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || needs.orchard.outputs.nightly == 'true')
+    if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'
     needs: [orchard, test, userspace]
     runs-on: ubuntu-24.04
     permissions:

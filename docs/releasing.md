@@ -27,7 +27,7 @@ The version lives in one place, the newest `## [X] - DATE` heading of
    it). No second build, no draft. About 13 minutes from the merge.
 3. A failed, skipped or timed-out job fails the release and publishes
    nothing; the next build of main (another merge, a manual dispatch of the
-   workflow on main, or the nightly schedule) tries again, since vX still has
+   workflow on main, or the hourly schedule) tries again, since vX still has
    no tag.
 
 **A release needs no orchard release.** The root takes from orchard only its
@@ -49,7 +49,7 @@ A hand-pushed `v*` tag still works: its build releases that tag the same way.
 A manual dispatch on another branch builds downloadable workflow artifacts
 only. See [BUILD.md](../BUILD.md#github-actions).
 
-Public release/manual builds attest all final assets, including `SHA256SUMS`, and retain `omarchy-a-build.sigstore.jsonl` with workflow/release assets. Private or unknown-visibility builds skip signing and bundle copying. Signing permissions belong only to the job that builds and assembles the root (`userspace`), and it signs only when it builds the image; public signing failures prevent release creation. The bundle is not listed in the signed checksum manifest. Verify a file with `gh attestation verify FILE --repo OrchardLinux/omarchy-a`; this does not qualify the image on a device.
+Public release/manual builds attest all final assets, including `SHA256SUMS`, and retain `omarchy-a-build.sigstore.jsonl` with workflow/release assets. Private or unknown-visibility builds skip signing and bundle copying. Signing permissions belong only to the job that builds and assembles the root (`userspace`), and it signs what it builds; public signing failures prevent release creation. The bundle is not listed in the signed checksum manifest. Verify a file with `gh attestation verify FILE --repo OrchardLinux/omarchy-a`; this does not qualify the image on a device.
 
 ## Prepare hosted assets
 
