@@ -4,8 +4,10 @@ import functools
 import json
 import os
 from pathlib import Path
+import select
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -27,6 +29,14 @@ ABORTS_BEFORE_DARK = 3
 IDLE_GRACE_SECONDS = 8.0
 SETTLE_SECONDS = 10.0
 INPUT_EVENT = struct.Struct('llHHi')
+EV_SYN, EV_KEY = 0, 1
+SYN_REPORT, SYN_DROPPED = 0, 3
+KEY_POWER, KEY_WAKEUP, KEY_HOMEPAGE = 116, 143, 172
+
+
+def input_event(event_type, code, value, when=None):
+    when = time.monotonic() if when is None else when
+    return INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), event_type, code, value)
 
 
 @functools.lru_cache(maxsize=1)
@@ -448,6 +458,19 @@ class SmartCover(unittest.TestCase):
         self.assertEqual(h.ask('reports_keys 1f0000 0 0 0 0'), 'VAL 0')
         self.assertEqual(h.ask('reports_keys'), 'VAL 0')
 
+    def test_a_touchscreen_is_watched_if_it_reports_wakeup(self):
+        h = shared_harness()
+        word_bits = struct.calcsize('L') * 8
+
+        def bitmap(*codes):
+            words = [0] * (max(codes) // word_bits + 1)
+            for code in codes:
+                words[code // word_bits] |= 1 << (code % word_bits)
+            return ' '.join(f'{word:x}' for word in reversed(words))
+
+        self.assertEqual(h.ask(f'reports_keys {bitmap(330)}'), 'VAL 0')  # BTN_TOUCH
+        self.assertEqual(h.ask(f'reports_keys {bitmap(330, KEY_WAKEUP)}'), 'VAL 1')
+
     def test_closing_locks_once_and_opening_wakes_once_across_both_sensors(self):
         h = shared_harness()
         h.ask('c_reset')
@@ -472,6 +495,9 @@ class SmartCover(unittest.TestCase):
 
 
 class Buttons(unittest.TestCase):
+    def test_evdev_mask_keeps_only_the_watched_keys_and_drops_motion(self):
+        self.assertEqual(shared_harness().ask('input_masks'), 'MASK 1:114,116,143,172, 3: 4: 2:')
+
     def edge(self, name, down, when, lit=True):
         reply = shared_harness().ask(f'b_edge {name} {int(down)} {when} {int(lit)}')
         _, res, in_combo, woke = reply.split()
@@ -841,6 +867,7 @@ class EventLoopFixture(unittest.TestCase):
         self.remembered.parent.mkdir()
         self.remembered.write_text('1563\n')
         self.socket_path = self.work / 'ctl'
+        self.daemon_log = self.work / 'powerd.log'
         self.req_log = self.work / 'requests.log'
         self.unit_state_file = self.work / 'unit_state'
         self.unit_state_file.write_text('activating\n')
@@ -863,8 +890,8 @@ class EventLoopFixture(unittest.TestCase):
 
         self.key_read, self.key_write = os.pipe()
         self.monitor_read, self.monitor_write = os.pipe()
-        self.addCleanup(os.close, self.key_write)
-        self.addCleanup(os.close, self.monitor_write)
+        for fd in (self.key_read, self.key_write, self.monitor_read, self.monitor_write):
+            self.addCleanup(os.close, fd)
         self.bin_dir = bin_dir
 
     def _start_daemon(self, extra_env=None):
@@ -890,32 +917,42 @@ class EventLoopFixture(unittest.TestCase):
             **(extra_env or {}),
         }
         env = {key: value for key, value in env.items() if value is not None}
-        self.proc = subprocess.Popen(
-            [str(compiled_binary())],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            pass_fds=(self.key_read, self.monitor_read),
-        )
-        self.addCleanup(self._stop_daemon)
+        # The daemon's command helpers redirect stdout/stderr. Give them a
+        # separate inherited fd so EOF tells us they have finished too.
+        children_read, children_write = os.pipe()
+        self.addCleanup(os.close, children_read)
+        try:
+            with self.daemon_log.open('wb') as log:
+                self.proc = subprocess.Popen(
+                    [str(compiled_binary())],
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    pass_fds=(self.key_read, self.monitor_read, children_write),
+                    start_new_session=True,
+                )
+        finally:
+            os.close(children_write)
+        self.addCleanup(self._stop_daemon, children_read)
         self.wait(lambda: self.socket_path.exists())
 
-    def _stop_daemon(self):
-        if self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
-        for s in (self.proc.stdout, self.proc.stderr):
-            if s and not s.closed:
-                s.close()
-        for fd in (self.key_read, self.monitor_read):
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+    def _stop_daemon(self, children_read):
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=3)
+            if select.select([children_read], [], [], 3)[0]:
+                return
+        except subprocess.TimeoutExpired:
+            pass
+
+        # The process group belongs to this test, including any helper whose
+        # parent has already exited.
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait(timeout=3)
+        self.assertTrue(select.select([children_read], [], [], 3)[0], 'powerd helpers still running')
 
     def set_stats(self, success, fail):
         for name, value in (('fail', fail), ('success', success)):
@@ -936,11 +973,10 @@ class EventLoopFixture(unittest.TestCase):
             'lit_at': float(parts[5]),
         }
 
-    def press(self, code=116, when=None):
+    def press(self, code=KEY_POWER, when=None):
         when = time.monotonic() if when is None else when
-        up = when + 0.05
-        os.write(self.key_write, INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), 1, code, 1) +
-                 INPUT_EVENT.pack(int(up), int(up % 1 * 1e6), 1, code, 0))
+        os.write(self.key_write, input_event(EV_KEY, code, 1, when) +
+                 input_event(EV_KEY, code, 0, when + 0.05))
 
     def wait(self, condition, seconds=3):
         deadline = time.monotonic() + seconds
@@ -1040,6 +1076,88 @@ class EventLoop(EventLoopFixture):
         self.wait(lambda: not self.state_tuple()['inflight'])
         self.assertEqual(self.brightness(), '0')
         self.assertIn(self.state_tuple()['state'], (SETTLING, SUSPENDING))
+
+    def test_wakeup_key_lights_the_dark_panel_and_is_ignored_while_on(self):
+        (self.work / 'wakeup_count').unlink()
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        self.assertEqual(self.brightness(), '0')
+
+        self.press(code=KEY_WAKEUP)
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.power.read_text(), '0\n')
+        self.assertEqual(self.state_tuple()['state'], ON)
+
+        self.press(code=KEY_WAKEUP)
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.assertEqual(self.brightness(), '1563')
+
+    def test_wakeup_key_lights_while_resume_is_in_flight(self):
+        self.press()
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(self.state_tuple()['state'], SUSPENDING)
+        self.assertEqual(self.brightness(), '0')
+
+        self.press(code=KEY_WAKEUP)
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: not self.state_tuple()['inflight'])
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.assertEqual(self.requests().count('systemctl suspend'), 1)
+
+    def test_wakeup_consumes_a_power_press_that_arrived_in_the_same_wake(self):
+        (self.work / 'wakeup_count').unlink()
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        when = time.monotonic() - 0.05
+        os.write(self.key_write, input_event(EV_KEY, KEY_WAKEUP, 1, when) +
+                 input_event(EV_KEY, KEY_POWER, 1, when))
+        self.wait(lambda: self.state_tuple()['state'] == ON)
+        log_offset = self.daemon_log.stat().st_size
+        # A Home press is logged after the Power release from the same pipe.
+        # Waiting for it ensures the release ran before we check the state.
+        os.write(self.key_write, input_event(EV_KEY, KEY_POWER, 0) +
+                 input_event(EV_KEY, KEY_HOMEPAGE, 1))
+        self.wait(lambda: b' home: ' in self.daemon_log.read_bytes()[log_offset:])
+        log = self.daemon_log.read_bytes()[log_offset:].decode()
+        self.assertIn('home: ON -> ON -', log)
+        self.assertNotIn('power:', log)
+        self.assertNotIn('power-long:', log)
+        self.assertNotIn('screenshot', log)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.assertEqual(self.brightness(), '1563')
+
+    def test_wakeup_leaves_a_pending_power_press_and_chord_alone(self):
+        when = time.monotonic()
+        os.write(self.key_write, input_event(EV_KEY, KEY_POWER, 1, when))
+        self.press(code=KEY_WAKEUP, when=when + 0.01)
+        os.write(self.key_write, input_event(EV_KEY, KEY_POWER, 0, when + 0.1))
+        self.wait(lambda: self.brightness() == '0')
+
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == ON)
+        os.write(self.key_write, input_event(EV_KEY, KEY_POWER, 1) +
+                 input_event(EV_KEY, KEY_HOMEPAGE, 1))
+        self.wait(lambda: self.state_tuple()['home_in_combo'])
+        self.press(code=KEY_WAKEUP)
+        self.assertTrue(self.state_tuple()['home_in_combo'])
+        self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_dropped_key_events_are_ignored_through_the_next_report(self):
+        (self.work / 'wakeup_count').unlink()
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+
+        os.write(self.key_write, input_event(EV_SYN, SYN_DROPPED, 0))
+        self.assertEqual(self.state_tuple()['state'], DARK)
+        self.press(code=KEY_WAKEUP)
+        self.assertEqual(self.state_tuple()['state'], DARK)
+        os.write(self.key_write, input_event(EV_SYN, SYN_REPORT, 0))
+        self.press(code=KEY_WAKEUP)
+        self.wait(lambda: self.brightness() == '1563')
 
     def test_a_kernel_without_suspend_stays_dark_without_retrying(self):
         # The iPhone 5's kernel has no /sys/power/wakeup_count: the dark

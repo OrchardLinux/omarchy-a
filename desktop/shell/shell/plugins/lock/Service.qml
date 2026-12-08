@@ -735,8 +735,9 @@ Item {
   readonly property var backgroundService: shell ? shell.firstPartyServiceFor("omarchy.background") : null
   readonly property var lockWallpaperSize: backgroundService && backgroundService.nativeSizes
     ? backgroundService.nativeSizes[lockWallpaperPath] : null
-  readonly property string lockWallpaperUrl: lockWallpaperPath && !Util.isVideoPath(lockWallpaperPath)
-    ? Util.fileUrl(lockWallpaperPath) + (Wallpaper.revision ? "?v=" + Wallpaper.revision : "")
+  readonly property string lockWallpaperFile: Wallpaper.display(lockWallpaperPath)
+  readonly property string lockWallpaperUrl: lockWallpaperFile && !Util.isVideoPath(lockWallpaperFile)
+    ? Util.fileUrl(lockWallpaperFile) + (Wallpaper.revision ? "?v=" + Wallpaper.revision : "")
     : ""
 
   Variants {
