@@ -11,7 +11,10 @@ Loader {
   Timer {
     interval: 1500
     running: loader.active && !loader.requested && !loader.keepAlive
-    onTriggered: loader.active = false
+    onTriggered: {
+      loader.active = false
+      Qt.callLater(function() { gc() })
+    }
   }
 
   function load() {
