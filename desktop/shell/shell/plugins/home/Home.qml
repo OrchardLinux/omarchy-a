@@ -644,15 +644,6 @@ Item {
         scrim: false
         dock: homeDock
         below: true
-        // Every app's uninstall answer up front, so menus open at once.
-        Component.onCompleted: prefetchAll()
-        function prefetchAll() {
-          prefetch(root.dockEntries.concat(root.looseEntries).map(function(e) { return String(e.id || "") }))
-        }
-        Connections {
-          target: root
-          function onLooseEntriesChanged() { appMenu.prefetchAll() }
-        }
       }
     }
   }
