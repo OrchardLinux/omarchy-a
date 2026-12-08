@@ -667,9 +667,11 @@ QtObject {
       merged[tk] = thirdParty[tk]
     }
 
+    hasThirdParty = Object.keys(thirdParty).length > 0
     installedPlugins = merged
     registryRevision++
     scanning = false
+    syncLocalPluginWatcher()
     pluginsChanged()
     scanFinished()
   }
@@ -697,9 +699,20 @@ QtObject {
   // any plugin watcher whose parent is no longer a shell; a live shell's
   // watcher — parented to it — is left alone. The [i] keeps this script's
   // own command line from matching its search.
+  property bool hasThirdParty: false
+
+  function syncLocalPluginWatcher() {
+    var want = hasThirdParty
+    if (!want) {
+      localPluginWatcherRestart.stop()
+      localPluginWatcher.running = false
+    } else if (!localPluginWatcher.running) {
+      localPluginWatcher.running = true
+    }
+  }
+
   property Process watcherReaper: Process {
     onExited: {
-      localPluginWatcher.running = true
       registry.rescan()
     }
   }
@@ -741,12 +754,15 @@ QtObject {
         if (pluginId) registry.localPluginChanged(pluginId)
       }
     }
-    onExited: localPluginWatcherRestart.restart()
+    onExited: {
+      if (registry.hasThirdParty)
+        localPluginWatcherRestart.restart()
+    }
   }
 
   property Timer localPluginWatcherRestart: Timer {
     interval: 1000
-    onTriggered: localPluginWatcher.running = true
+    onTriggered: registry.syncLocalPluginWatcher()
   }
 
   function rescan() {
