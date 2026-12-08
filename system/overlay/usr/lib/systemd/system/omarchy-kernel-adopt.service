@@ -1,0 +1,10 @@
+[Unit]
+Description=Give the kernel back to pacman where it was installed as loose files
+ConditionPathExists=/usr/lib/orchard/platform.json
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omarchy-a/kernel-adopt
+TimeoutStartSec=20min
