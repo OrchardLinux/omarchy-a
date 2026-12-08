@@ -47,6 +47,30 @@ compositor_alive() {
   return 0
 }
 
+# Every Quickshell instance keeps its runtime directory, with its detailed
+# log, in $XDG_RUNTIME_DIR/quickshell/by-id, and nothing removes it when the
+# instance ends: each restart left 4-5 MB in a tmpfs of 10% of RAM, which
+# filled up on 1 GB phones (omarchy-a#159). Before a shell starts, remove the
+# directories no live process links to (by-pid/PID). One younger than a minute
+# may belong to an instance that is still starting, and stays.
+prune_dead_instances() {
+  local base="$XDG_RUNTIME_DIR/quickshell" link pid dir live=" "
+  [[ -d $base/by-id ]] || return 0
+  for link in "$base"/by-pid/*; do
+    [[ -L $link ]] || continue
+    pid=${link##*/}
+    if kill -0 "$pid" 2>/dev/null; then
+      live+="$(readlink -f "$link") "
+    else
+      rm -f -- "$link"
+    fi
+  done
+  while IFS= read -r -d '' dir; do
+    [[ $live == *" $(readlink -f "$dir") "* ]] || rm -rf -- "$dir"
+  done < <(find "$base/by-id" -mindepth 1 -maxdepth 1 -type d -mmin +1 -print0 2>/dev/null)
+  return 0
+}
+
 terminating=0
 restarting=0
 shell_pid=""
@@ -72,9 +96,13 @@ attempts=0
 window_started=$SECONDS
 while true; do
   (( terminating )) && exit 0
+  prune_dead_instances
   startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
+  # --no-detailed-logs: the detailed log took every debug message, the full
+  # text of each QML file the shell loads among them, about 8 MB an hour on
+  # an idle home screen (omarchy-a#159). Warnings and errors are still kept.
   OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 \
-    quickshell -n -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
+    quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
   shell_pid=$!
   # bash runs the trap only once wait returns; wait again while the shell lives.
   while true; do

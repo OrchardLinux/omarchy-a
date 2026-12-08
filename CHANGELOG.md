@@ -42,6 +42,16 @@ release is checked here and released on by hand.
 
 ### System
 
+- Suspend keeps working after a sleep that couldn't happen: on a board
+  without suspend, or when it was refused or blocked, the power daemon no
+  longer leaves the kernel's wakeup check on, which made every later suspend
+  of that boot fail after the next key press (ricktav).
+
+- The shell no longer fills the runtime folder on 1 GB phones: it keeps
+  only warnings and errors in its log, and the folders of earlier shells are
+  removed when it starts again. Restarting a hung shell now always works
+  (tcballard).
+
 - Less battery drain with the screen off on every board: the power daemon
   learns from PipeWire when sound starts or stops, through one process that
   stays open, instead of starting a new check every second the screen is

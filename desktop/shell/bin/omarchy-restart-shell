@@ -63,6 +63,11 @@ if [[ -n $launcher ]] && grep -qx "/bin/bash$OMARCHY_PATH/bin/omarchy-launch-she
   kill -USR1 "$launcher"
   deadline=$((SECONDS + 10))
   while (( SECONDS < deadline )) && [[ $(shell_pids | head -n 1) == "$old" ]]; do sleep 0.1; done
+  # A hung shell never acts on the launcher's TERM, and the launcher waits for
+  # it to end before it starts the next one (omarchy-a#205): end it for good.
+  if [[ -n $old && $(shell_pids | head -n 1) == "$old" ]]; then
+    kill -KILL "$old" 2>/dev/null
+  fi
   wait_ready
   exit
 fi

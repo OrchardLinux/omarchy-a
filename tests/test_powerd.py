@@ -1175,6 +1175,27 @@ class EventLoop(EventLoopFixture):
         self.press()
         self.wait(lambda: self.brightness() == '1563')
 
+    def test_a_board_without_suspend_leaves_the_wakeup_count_unarmed(self):
+        # Writing wakeup_count turns the kernel's wakeup check on for the
+        # boot: armed for a suspend logind then can't do, the next key press
+        # made every later suspend fail with EBUSY (omarchy-a#175).
+        (self.bin_dir / 'busctl').write_text(
+            '#!/bin/sh\n'
+            f'echo "busctl $*" >> "{self.req_log}"\n'
+            'case "$*" in *CanSuspend*) echo \'s "na"\';; *) echo \'s ""\';; esac\n'
+        )
+        count = self.work / 'wakeup_count'
+        before = count.stat().st_mtime_ns
+        time.sleep(0.02)
+        self.press()
+        self.wait(lambda: any('CanSuspend' in line for line in self.requests()))
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.3)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertEqual(count.stat().st_mtime_ns, before)
+        self.press()
+        self.wait(lambda: self.brightness() == '1563')
+
     def test_a_failed_kernel_attempt_is_not_the_end_of_the_sleep(self):
         self.press()
         self.wait(lambda: 'systemctl suspend' in self.requests())
