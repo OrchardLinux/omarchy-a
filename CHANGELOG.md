@@ -19,6 +19,12 @@ release is checked here and released on by hand.
 - The home screen's app names are readable on light themes: they take the
   theme's text colour with a light shadow there, and stay white on dark ones.
 
+- The wallpaper uses far less memory: the shell shows a screen-sized copy,
+  made once when the wallpaper or theme is set and kept in the cache, instead
+  of decoding the full image (about 100 MB for a stock wallpaper) every time.
+  Tablets also keep one decoded wallpaper instead of two for the desktop and
+  the lock. It stays as sharp as before (cDurham).
+
 - Without a GPU (the software desktop) the shell no longer animates: menus,
   the search, panels and the home screen change at once, as with animations
   switched off, so the processor does not draw every moving frame. What

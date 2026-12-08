@@ -495,12 +495,18 @@ Item {
       BackgroundMedia {
         id: base
         anchors.fill: parent
-        path: root.displayedBackground
+        // The screen-sized copy (Wallpaper.display); a copy that fails gives
+        // way to the original before the background is resolved again.
+        path: Wallpaper.display(root.displayedBackground)
         version: Wallpaper.revision
         cached: true
         constrainDecode: true
         decodeSize: panel.decodeSize(root.displayedBackground)
-        onFailedChanged: if (failed) root.recoverBackground(path)
+        onFailedChanged: {
+          if (!failed) return
+          if (path !== root.displayedBackground) Wallpaper.dropCopy(path)
+          else root.recoverBackground(path)
+        }
         onReadyChanged: panel.readyFrames = 0
       }
 
@@ -508,7 +514,8 @@ Item {
         id: oldFrame
         anchors.fill: parent
         readonly property size decode: panel.decodeSize(root.oldBackground)
-        source: decode.width > 0 ? root.imageUrl(root.oldBackground) : ""
+        readonly property string file: Wallpaper.display(root.oldBackground)
+        source: decode.width > 0 && file ? root.imageUrl(file) : ""
         sourceSize.width: decode.width
         sourceSize.height: decode.height
         fillMode: Image.PreserveAspectCrop
@@ -542,7 +549,8 @@ Item {
           // image, so a transition to it can reveal at once.
           readonly property string framePath: root.incomingBackground || root.preparedBackground
           readonly property size decode: panel.decodeSize(framePath)
-          source: decode.width > 0 ? root.imageUrl(framePath) : ""
+          readonly property string file: Wallpaper.display(framePath)
+          source: decode.width > 0 && file ? root.imageUrl(file) : ""
           sourceSize.width: decode.width
           sourceSize.height: decode.height
           fillMode: Image.PreserveAspectCrop
