@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = [["build.yml","assets","omarchy-a-build.sigstore.jsonl","omarchy-release-assets","release"]]
+CASES = [["build.yml","userspace","omarchy-a-build.sigstore.jsonl","omarchy-release-assets","release"]]
 GUARD = "if: toJSON(github.event.repository.private) == 'false'"
 ACTION = 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6'
 
@@ -59,7 +59,7 @@ class WorkflowAttestation(unittest.TestCase):
                 self.assertIn('steps.attest.outputs.bundle-path', body)
                 self.assertIn('cp "$BUNDLE_PATH" "out/publication/' + bundle + '"', body)
                 self.assertLess(body.index('name: Attest public build'), body.index('name: Include public attestation bundle'))
-                self.assertLess(body.index('name: Include public attestation bundle'), body.index('uses: actions/upload-artifact@'))
+                self.assertLess(body.index('name: Include public attestation bundle'), body.index('name: ' + artifact))
                 self.assertIn('name: ' + artifact, body)
                 self.assertIn('path: out/publication/*', body)
                 # Do not mutate the signed checksum manifest after attesting it.
