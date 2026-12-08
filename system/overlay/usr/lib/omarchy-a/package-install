@@ -78,6 +78,18 @@ post_install() {
   enable_oomd
 }
 
+# A tablet whose installer copied the kernel in as loose files gets the
+# kernel package now, after this transaction (kernel-adopt waits for it), so
+# its kernel updates again. Nothing happens where a package owns it.
+adopt_kernel() {
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  pacman -Qqo /usr/lib/orchard/platform.json >/dev/null 2>&1 && return 0
+  systemctl daemon-reload || true
+  systemctl --no-block start omarchy-kernel-adopt.service ||
+    echo "omarchy-a: run /usr/lib/omarchy-a/kernel-adopt by hand" >&2
+}
+
 post_upgrade() {
   local old=${1:-}
   # The login screen is gone (the session starts locked): its copies of the
@@ -87,6 +99,7 @@ post_upgrade() {
   if oomd_never_enabled "$old"; then
     enable_oomd
   fi
+  adopt_kernel
 }
 
 case "${1:-}" in

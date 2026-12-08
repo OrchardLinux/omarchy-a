@@ -266,8 +266,8 @@ class Install(unittest.TestCase):
             self.assertFalse((local / 'libexec').exists())
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
-    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True):
-        """The hook with systemctl and systemd-detect-virt replaced; what systemctl was asked."""
+    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, kernel_owned=True):
+        """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
         bin_dir = root / 'bin'
@@ -277,12 +277,14 @@ class Install(unittest.TestCase):
         (bin_dir / 'systemctl').write_text(
             f'#!/bin/sh\necho "$*" >> "{calls}"\nexit {1 if systemctl_fails else 0}\n')
         (bin_dir / 'systemd-detect-virt').write_text(f'#!/bin/sh\nexit {0 if chroot else 1}\n')
+        # Whether a package owns the kernel (kernel-adopt's question).
+        (bin_dir / 'pacman').write_text(f'#!/bin/sh\nexit {0 if kernel_owned else 1}\n')
         # pacman's vercmp, for the versions these tests use.
         (bin_dir / 'vercmp').write_text(
             '#!/bin/sh\n[ "$1" = "$2" ] && { echo 0; exit; }\n'
             'first=$(printf \'%s\\n%s\\n\' "$1" "$2" | sort -V | head -n 1)\n'
             '[ "$first" = "$1" ] && echo -1 || echo 1\n')
-        for tool in ('systemctl', 'systemd-detect-virt', 'vercmp'):
+        for tool in ('systemctl', 'systemd-detect-virt', 'vercmp', 'pacman'):
             (bin_dir / tool).chmod(0o755)
         psi_path = root / 'psi-memory'
         if psi:
@@ -317,6 +319,15 @@ class Install(unittest.TestCase):
                 calls, result = self.run_hook(root, *argv, systemctl_fails=True)
                 self.assertEqual(calls, oomd)
                 self.assertIn('omarchy-powerd.service', result.stderr)
+
+    def test_an_upgrade_gives_a_loose_kernel_back_to_pacman(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            calls = self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', kernel_owned=False)[0]
+            self.assertEqual(calls[-1], '--no-block start omarchy-kernel-adopt.service')
+            self.assertNotIn('--no-block start omarchy-kernel-adopt.service',
+                             self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1')[0])
 
     def test_oomd_is_enabled_once_not_on_every_upgrade(self):
         # An owner who turned systemd-oomd off keeps it off across later upgrades.

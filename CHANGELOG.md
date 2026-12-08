@@ -42,6 +42,10 @@ release is checked here and released on by hand.
 
 ### System
 
+- Tablets whose installer copied the kernel in as loose files get orchard's
+  kernel package with this update, so their kernel updates with the system
+  again (orchard's dev kernels, the installer's default).
+
 - Suspend keeps working after a sleep that couldn't happen: on a board
   without suspend, or when it was refused or blocked, the power daemon no
   longer leaves the kernel's wakeup check on, which made every later suspend
