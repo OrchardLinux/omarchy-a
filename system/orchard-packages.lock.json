@@ -2,7 +2,7 @@
   "schema": 1,
   "architectures": {
     "armv7h": {
-      "packages_commit": "3b8a881bd7c88b8e2f2efe98d4fe439b594f1251",
+      "packages_commit": "43df3a86e046cdfd909582c91c70e6cbbee27cb7",
       "packages": [
         {
           "name": "wlroots0.20",
@@ -54,11 +54,11 @@
         },
         {
           "name": "omacam",
-          "version": "0.1.1-1",
-          "recipe_sha256": "53a747956764ab67a830a42cf92ef68d387322b873a186ff168b3d9b65733727",
-          "file": "omacam-0.1.1-1-armv7h.pkg.tar.zst",
-          "bytes": 183976,
-          "sha256": "d3dbe77f55e8ff6ec44723e99210c32722801e5b8c48bbf752f8436274b3bdd5"
+          "version": "0.1.2-1",
+          "recipe_sha256": "f33d149f1680ecc7f7758d4955af32ca0d82027753c74352dae8f58edd226921",
+          "file": "omacam-0.1.2-1-armv7h.pkg.tar.zst",
+          "bytes": 192347,
+          "sha256": "884de8f251b7070c4baf5115c88486f12db1faa693a69ed99724a17641e0f907"
         },
         {
           "name": "yay",
@@ -70,11 +70,11 @@
         },
         {
           "name": "mesa",
-          "version": "1:27.0.0.8-1",
-          "recipe_sha256": "8cf32587af7a6d095b01fd98d0682a61eafafc71d62c8b05f787635b8b2a2ad9",
-          "file": "mesa-1.27.0.0.8-1-armv7h.pkg.tar.zst",
-          "bytes": 4347001,
-          "sha256": "cf92c199e817422db8e31d70202e8a254b0d4d839de64443142b742d3f94adc3"
+          "version": "1:27.0.0.9-1",
+          "recipe_sha256": "357aeb74e379937051971888f07e02858a5a2650712cf3bf71dc778746bd5126",
+          "file": "mesa-1.27.0.0.9-1-armv7h.pkg.tar.zst",
+          "bytes": 4346969,
+          "sha256": "836fdb4bfda2aa9d4e08d6ccd970a9e8d2b6ab3cbc292c69919ea9af239620cc"
         },
         {
           "name": "libqmi",
