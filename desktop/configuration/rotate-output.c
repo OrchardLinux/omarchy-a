@@ -30,6 +30,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef __linux__
+#include <sys/inotify.h>
+#include <sys/syscall.h>
+#endif
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -37,11 +42,19 @@
 #define J120_SPEAKERS "/sys/firmware/devicetree/base/sound-speaker-transport"
 
 static volatile sig_atomic_t g_running = 1;
+/* Self-pipe: a signal that lands just before poll() still wakes it. */
+static int g_wake[2] = { -1, -1 };
 
 static void handle_signal(int sig)
 {
 	(void)sig;
 	g_running = 0;
+	if (g_wake[1] >= 0) {
+		int saved = errno;
+		ssize_t ignored = write(g_wake[1], "", 1);
+		(void)ignored;
+		errno = saved;
+	}
 }
 
 static double monotonic_now(void)
@@ -59,6 +72,15 @@ static void sleep_ms(int ms)
 	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
 	while (nanosleep(&ts, &ts) == -1 && errno == EINTR)
 		;
+}
+
+/* For this process's own end of a pipe: no blocking, not inherited by children. */
+static void set_cloexec_nonblock(int fd)
+{
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	int flags = fcntl(fd, F_GETFL, 0);
+	if (flags >= 0)
+		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
 static bool trace_enabled(void)
@@ -202,11 +224,16 @@ static bool orientation_waiting(const struct orientation_state *s)
 	return s->pending != ORIENT_NONE && s->pending != s->applied;
 }
 
+/* The earliest a pending orientation can be applied: settled and cooled down. */
+static double orientation_due(const struct orientation_state *s)
+{
+	return fmax(s->since + s->settle, s->last_apply + s->cooldown);
+}
+
 static enum orient orientation_ready(const struct orientation_state *s, double now,
 				     bool locked, bool turning, enum orient facing)
 {
-	if (locked || s->pending == ORIENT_NONE || s->pending == s->applied ||
-	    now - s->since < s->settle || now - s->last_apply < s->cooldown)
+	if (locked || !orientation_waiting(s) || now < orientation_due(s))
 		return ORIENT_NONE;
 	if (turning && now - s->since < s->settle + s->hold)
 		return ORIENT_NONE;
@@ -270,9 +297,7 @@ static int run_cmd_capture(char *const argv[], double timeout_s,
 	size_t cap = 0, len = 0;
 
 	if (out_buf) {
-		int flags = fcntl(pipefd[0], F_GETFL, 0);
-		if (flags >= 0)
-			fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+		set_cloexec_nonblock(pipefd[0]);
 		cap = 8192;
 		buf = malloc(cap);
 		if (!buf) {
@@ -815,6 +840,9 @@ static void seed_speaker_transform(const char *path)
 	free(buf);
 }
 
+/* The panel's name, cached so a turn runs one wlr-randr; cleared when a request fails. */
+static char panel[64];
+
 /* Returns: 1 applied, 0 no eligible output, -1 error */
 static int apply_orientation(enum orient value, const char *speaker_transform)
 {
@@ -823,54 +851,59 @@ static int apply_orientation(enum orient value, const char *speaker_transform)
 	if (!name || !tf)
 		return 0;
 
-	double started = monotonic_now();
-	TRACE("output query start orientation=%s", name);
+	if (!panel[0]) {
+		double started = monotonic_now();
+		TRACE("output query start orientation=%s", name);
 
-	char *qargv[] = { "wlr-randr", NULL };
-	char *buf = NULL;
-	if (run_cmd_capture(qargv, 3.0, &buf, NULL) != 0 || !buf) {
-		free(buf);
-		return -1;
-	}
-
-	char outputs[16][64];
-	char *ptrs[16];
-	int count = 0;
-	char *p = buf;
-	while (*p && count < 16) {
-		char *nl = strchr(p, '\n');
-		if (nl)
-			*nl = '\0';
-		if (*p && !isspace((unsigned char)*p)) {
-			size_t len = 0;
-			while (p[len] && !isspace((unsigned char)p[len]) && len + 1 < sizeof(outputs[0]))
-				len++;
-			memcpy(outputs[count], p, len);
-			outputs[count][len] = '\0';
-			ptrs[count] = outputs[count];
-			count++;
+		char *qargv[] = { "wlr-randr", NULL };
+		char *buf = NULL;
+		if (run_cmd_capture(qargv, 3.0, &buf, NULL) != 0 || !buf) {
+			free(buf);
+			return -1;
 		}
-		if (!nl)
-			break;
-		p = nl + 1;
-	}
-	free(buf);
 
-	const char *output = internal_output(ptrs, count);
-	if (!output)
-		return 0;
+		char outputs[16][64];
+		char *ptrs[16];
+		int count = 0;
+		char *p = buf;
+		while (*p && count < 16) {
+			char *nl = strchr(p, '\n');
+			if (nl)
+				*nl = '\0';
+			if (*p && !isspace((unsigned char)*p)) {
+				size_t len = 0;
+				while (p[len] && !isspace((unsigned char)p[len]) && len + 1 < sizeof(outputs[0]))
+					len++;
+				memcpy(outputs[count], p, len);
+				outputs[count][len] = '\0';
+				ptrs[count] = outputs[count];
+				count++;
+			}
+			if (!nl)
+				break;
+			p = nl + 1;
+		}
+		free(buf);
+
+		const char *output = internal_output(ptrs, count);
+		if (!output)
+			return 0;
+		snprintf(panel, sizeof(panel), "%s", output);
+		TRACE("output query done ms=%.0f", (monotonic_now() - started) * 1000.0);
+	}
 
 	double queried = monotonic_now();
-	TRACE("output query done ms=%.0f; request %s", (queried - started) * 1000.0, tf);
-
-	char *sargv[] = { "wlr-randr", "--output", (char *)output, "--transform", (char *)tf, NULL };
-	if (run_cmd_capture(sargv, 4.0, NULL, NULL) != 0)
+	TRACE("request %s %s", panel, tf);
+	char *sargv[] = { "wlr-randr", "--output", panel, "--transform", (char *)tf, NULL };
+	if (run_cmd_capture(sargv, 4.0, NULL, NULL) != 0) {
+		panel[0] = '\0';
 		return -1;
+	}
 
 	TRACE("output request done ms=%.0f", (monotonic_now() - queried) * 1000.0);
 	if (speaker_transform)
 		publish_speaker_transform(speaker_transform, tf);
-	printf("rotation applied: %s %s -> %s\n", output, name, tf);
+	printf("rotation applied: %s %s -> %s\n", panel, name, tf);
 	fflush(stdout);
 	return 1;
 }
@@ -908,9 +941,7 @@ static bool start_monitor(struct monitor_proc *m)
 	}
 
 	close(pipefd[1]);
-	int flags = fcntl(pipefd[0], F_GETFL, 0);
-	if (flags >= 0)
-		fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+	set_cloexec_nonblock(pipefd[0]);
 	m->pid = pid;
 	m->fd = pipefd[0];
 	return true;
@@ -1044,6 +1075,64 @@ static double env_double(const char *name, double def)
 	return (end != v && isfinite(parsed)) ? parsed : def;
 }
 
+/* These return -1 without kernel support; the loop then polls once a second. */
+
+/* The lock is a file that comes and goes, so watch the directory it lives in. */
+static int watch_lock_dir(const char *lock_path)
+{
+#ifdef __linux__
+	char dir[PATH_MAX];
+	snprintf(dir, sizeof(dir), "%s", lock_path);
+	char *slash = strrchr(dir, '/');
+	if (!slash)
+		return -1;
+	*slash = '\0';
+	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (fd >= 0 && inotify_add_watch(fd, dir, IN_CREATE | IN_DELETE | IN_MOVED_FROM |
+					 IN_MOVED_TO | IN_MOVE_SELF) < 0) {
+		close(fd);
+		fd = -1;
+	}
+	return fd;
+#else
+	(void)lock_path;
+	return -1;
+#endif
+}
+
+/* False once the watched directory is removed or moved away. */
+static bool lock_watch_alive(int fd)
+{
+#ifdef __linux__
+	char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+	bool alive = true;
+	ssize_t n;
+	while ((n = read(fd, buf, sizeof(buf))) > 0) {
+		for (char *p = buf; p < buf + n;) {
+			const struct inotify_event *ev = (const struct inotify_event *)p;
+			if (ev->mask & (IN_IGNORED | IN_MOVE_SELF))
+				alive = false;
+			p += sizeof(*ev) + ev->len;
+		}
+	}
+	return alive;
+#else
+	(void)fd;
+	return false;
+#endif
+}
+
+/* Readable once the compositor has exited, reaped or not. */
+static int watch_parent(pid_t parent)
+{
+#if defined(__linux__) && defined(SYS_pidfd_open)
+	return parent > 0 ? (int)syscall(SYS_pidfd_open, parent, 0) : -1;
+#else
+	(void)parent;
+	return -1;
+#endif
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "--test") == 0)
@@ -1105,6 +1194,14 @@ int main(int argc, char **argv)
 	double started = monotonic_now();
 	bool saw_proxy = false;
 
+	if (pipe(g_wake) == 0) {
+		set_cloexec_nonblock(g_wake[0]);
+		set_cloexec_nonblock(g_wake[1]);
+	}
+	int lock_fd = watch_lock_dir(lock_path);
+	int parent_fd = watch_parent(parent);
+	bool locked = false;	/* read after every wake, before it is used */
+
 	struct sigaction sa;
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = handle_signal;
@@ -1130,61 +1227,81 @@ int main(int argc, char **argv)
 				break;
 		}
 
-		int wait_ms = (orientation_waiting(&state) || eof) ? 100 : 1000;
-		if (!eof && monitor.fd >= 0) {
-			struct pollfd pfd = { .fd = monitor.fd, .events = POLLIN };
-			int r = poll(&pfd, 1, wait_ms);
-			if (r > 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR))) {
-				for (;;) {
-					char chunk[8192];
-					ssize_t n = read(monitor.fd, chunk, sizeof(chunk));
-					if (n < 0) {
-						if (errno == EAGAIN || errno == EWOULDBLOCK)
-							break;
-						if (errno == EINTR)
-							continue;
-						eof = true;
+		/* Only a pending, unlocked turn runs a clock; everything else waits on events. */
+		bool waiting = orientation_waiting(&state);
+		int wait_ms = -1;
+		if (eof) {
+			wait_ms = 100;
+		} else if (waiting && !locked) {
+			double due = orientation_due(&state) - monotonic_now();
+			wait_ms = (due > 0.0 && due < 0.1) ? (int)ceil(due * 1000.0) : 100;
+		} else if ((parent > 0 && parent_fd < 0) ||
+			   (lock_fd < 0 && locked && waiting) ||
+			   (!has_sensors && !saw_proxy && discovery_timeout > 0.0)) {
+			wait_ms = 1000;
+		}
+
+		struct pollfd pfd[4] = {
+			{ .fd = eof ? -1 : monitor.fd, .events = POLLIN },
+			{ .fd = lock_fd, .events = POLLIN },
+			{ .fd = parent_fd, .events = POLLIN },
+			{ .fd = g_wake[0], .events = POLLIN },
+		};
+		int r = poll(pfd, 4, wait_ms);
+		if (r > 0 && pfd[2].revents)
+			break;	/* the compositor is gone */
+		if (r > 0 && pfd[1].revents && !lock_watch_alive(lock_fd)) {
+			close(lock_fd);
+			lock_fd = -1;
+		}
+		if (r > 0 && (pfd[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+			for (;;) {
+				char chunk[8192];
+				ssize_t n = read(monitor.fd, chunk, sizeof(chunk));
+				if (n < 0) {
+					if (errno == EAGAIN || errno == EWOULDBLOCK)
 						break;
-					}
-					if (n == 0) {
-						eof = true;
-						break;
-					}
-					for (ssize_t i = 0; i < n && g_running; i++) {
-						char c = chunk[i];
-						if (c == '\n') {
-							if (!discard_line) {
-								pending[pending_len] = '\0';
-								if (strstr(pending, "=== No accelerometer") && !has_sensors) {
-									printf("rotation: no accelerometer; exiting\n");
-									fflush(stdout);
-									g_running = 0;
-									break;
-								}
-								if (strstr(pending, "=== Has accelerometer") ||
-								    strstr(pending, "iio-sensor-proxy appeared"))
-									saw_proxy = true;
-								char tok[64];
-								if (extract_orientation_token(pending, tok, sizeof(tok))) {
-									saw_proxy = true;
-									TRACE("sensor orientation=%s", tok);
-									orientation_observe(&state, parse_known_orient(tok),
-											    monotonic_now());
-								}
+					if (errno == EINTR)
+						continue;
+					eof = true;
+					break;
+				}
+				if (n == 0) {
+					eof = true;
+					break;
+				}
+				for (ssize_t i = 0; i < n && g_running; i++) {
+					char c = chunk[i];
+					if (c == '\n') {
+						if (!discard_line) {
+							pending[pending_len] = '\0';
+							if (strstr(pending, "=== No accelerometer") && !has_sensors) {
+								printf("rotation: no accelerometer; exiting\n");
+								fflush(stdout);
+								g_running = 0;
+								break;
 							}
-							pending_len = 0;
-							discard_line = false;
-						} else if (!discard_line) {
-							if (pending_len + 1 < sizeof(pending))
-								pending[pending_len++] = c;
-							else
-								discard_line = true;
+							if (strstr(pending, "=== Has accelerometer") ||
+							    strstr(pending, "iio-sensor-proxy appeared"))
+								saw_proxy = true;
+							char tok[64];
+							if (extract_orientation_token(pending, tok, sizeof(tok))) {
+								saw_proxy = true;
+								TRACE("sensor orientation=%s", tok);
+								orientation_observe(&state, parse_known_orient(tok),
+										    monotonic_now());
+							}
 						}
+						pending_len = 0;
+						discard_line = false;
+					} else if (!discard_line) {
+						if (pending_len + 1 < sizeof(pending))
+							pending[pending_len++] = c;
+						else
+							discard_line = true;
 					}
 				}
 			}
-		} else {
-			sleep_ms(wait_ms);
 		}
 
 		double now = monotonic_now();
@@ -1198,14 +1315,14 @@ int main(int argc, char **argv)
 			break;
 		}
 
+		locked = (access(lock_path, F_OK) == 0);
 		if (motion) {
-			if (orientation_waiting(&state))
+			if (orientation_waiting(&state) && !locked)
 				turning_sample(motion, now);
 			else
 				turning_forget(motion);
 		}
 
-		bool locked = (access(lock_path, F_OK) == 0);
 		enum orient ready = orientation_ready(
 			&state, now, locked,
 			motion && turning_is_turning(motion),
@@ -1219,9 +1336,12 @@ int main(int argc, char **argv)
 				orientation_committed(&state, ready, now);
 				if (motion)
 					turning_judged(motion, ready);
-			} else if (rc < 0) {
-				printf("rotation failed\n");
-				fflush(stdout);
+			} else {
+				if (rc < 0) {
+					printf("rotation failed\n");
+					fflush(stdout);
+				}
+				/* Retry at the cooldown's pace, even when no output fits. */
 				state.last_apply = now;
 			}
 		}

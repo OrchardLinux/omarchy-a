@@ -1,5 +1,6 @@
 """desktop/configuration/rotate-output.c: iio-sensor-proxy orientations to output transforms."""
 import atexit
+import contextlib
 import functools
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1] / 'desktop/configuration/rotate-output.c'
@@ -37,12 +39,52 @@ fi
 '''
 
 
-def monitor(events):
-    """A monitor-sensor stand-in: (delay before the line in seconds, line)."""
+def monitor(events, hold=False):
+    """A monitor-sensor stand-in: (delay before the line in seconds, line).
+    With hold it stays open afterwards, as the real one does."""
     lines = ['#!/bin/sh', "echo '    Waiting for iio-sensor-proxy to appear'"]
     for delay, line in events:
         lines += [f'sleep {delay}', f"echo '{line}'"]
+    if hold:
+        lines.append('exec sleep 60')
     return '\n'.join(lines) + '\n'
+
+
+@contextlib.contextmanager
+def fake_session(events, locked=False, extra_env=None, randr=RANDR):
+    """monitor-sensor and wlr-randr stand-ins on PATH: yields the helper's
+    environment, the wlr-randr log and the lock file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bin_dir = root / 'bin'
+        bin_dir.mkdir()
+        body = events if isinstance(events, str) else monitor(events)
+        for name, body in (('monitor-sensor', body), ('wlr-randr', randr)):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        lock = root / 'config/omarchy/rotation-lock'
+        if locked:
+            lock.parent.mkdir(parents=True)
+            lock.touch()
+        log = root / 'randr.log'
+        yield ({**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}',
+                'XDG_CONFIG_HOME': str(root / 'config'), 'RANDR_LOG': str(log),
+                'ROTATE_SETTLE': '0.1', 'ROTATE_COOLDOWN': '0', **(extra_env or {})},
+               log, lock)
+
+
+@contextlib.contextmanager
+def compositor(seconds):
+    """A labwc stand-in living `seconds`, reaped the moment it ends as the
+    session manager reaps labwc, and ended with the test if still there."""
+    proc = subprocess.Popen(['sleep', str(seconds)])
+    reaper = threading.Thread(target=proc.wait)
+    reaper.start()
+    try:
+        yield proc.pid
+    finally:
+        proc.terminate()
+        reaper.join()
 
 
 BASH = shutil.which('bash')
@@ -53,25 +95,15 @@ def bash_major():
     return int(out.stdout.strip() or 0)
 
 
+def wakeups(pid):
+    """Times the process went to sleep and woke again, so far."""
+    status = Path(f'/proc/{pid}/status').read_text()
+    return int(status.split('voluntary_ctxt_switches:')[1].split()[0])
+
+
 class RotateOutput(unittest.TestCase):
-    def run_script(self, events, locked=False, extra_env=None, timeout=20):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            bin_dir = root / 'bin'
-            bin_dir.mkdir()
-            body = events if isinstance(events, str) else monitor(events)
-            for name, body in (('monitor-sensor', body), ('wlr-randr', RANDR)):
-                (bin_dir / name).write_text(body)
-                (bin_dir / name).chmod(0o755)
-            config = root / 'config'
-            if locked:
-                (config / 'omarchy').mkdir(parents=True)
-                (config / 'omarchy/rotation-lock').touch()
-            log = root / 'randr.log'
-            env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}',
-                   'XDG_CONFIG_HOME': str(config), 'RANDR_LOG': str(log), 'ROTATE_SETTLE': '0.1',
-                   'ROTATE_COOLDOWN': '0',
-                   **(extra_env or {})}
+    def run_script(self, events, locked=False, extra_env=None, timeout=20, randr=RANDR):
+        with fake_session(events, locked, extra_env, randr) as (env, log, _):
             subprocess.run([str(compiled_binary())], env=env, check=True, timeout=timeout)
             return log.read_text().splitlines() if log.exists() else []
 
@@ -100,74 +132,131 @@ class RotateOutput(unittest.TestCase):
             '--output Unknown-1 --transform 180',
         ])
 
+    def test_the_panel_is_looked_up_once_and_again_after_a_failed_turn(self):
+        # The first request fails: the name is forgotten and found anew.
+        randr = ('#!/bin/sh\nif [ "$#" -eq 0 ]; then echo query >> "$RANDR_LOG"; '
+                 'echo \'Unknown-1 "Apple panel"\'; exit 0; fi\necho "$*" >> "$RANDR_LOG"\n'
+                 '[ -e "$RANDR_LOG.failed" ] || { : > "$RANDR_LOG.failed"; exit 1; }\n')
+        events = [(0, '=== Has accelerometer (orientation: normal)'),
+                  (1.5, '    Accelerometer orientation changed: left-up'),
+                  (0.6, '    Accelerometer orientation changed: bottom-up')]
+        self.assertEqual(self.run_script(events, randr=randr), [
+            'query', '--output Unknown-1 --transform normal',
+            'query', '--output Unknown-1 --transform normal',
+            '--output Unknown-1 --transform 90',
+            '--output Unknown-1 --transform 180',
+        ])
+
     def test_lock_holds_the_orientation(self):
         events = [(0, '=== Has accelerometer (orientation: normal)'),
                   (0.3, '    Accelerometer orientation changed: left-up')]
         self.assertEqual(self.run_script(events, locked=True), [])
 
+    @unittest.skipUnless(Path('/proc/self/status').exists(), 'counts wakeups in /proc (Linux)')
+    def test_locked_or_idle_it_sleeps_and_unlocking_turns_at_once(self):
+        # A locked, pending turn used to wake ten times a second.
+        sensor = monitor([(0, '=== Has accelerometer (orientation: normal)'),
+                          (0, '    Accelerometer orientation changed: left-up')], hold=True)
+        with compositor(30) as labwc, \
+                fake_session(sensor, locked=True,
+                             extra_env={'LABWC_PID': str(labwc)}) as (env, log, lock):
+            helper = subprocess.Popen([str(compiled_binary())], env=env)
+            try:
+                time.sleep(0.5)
+                before = wakeups(helper.pid)
+                time.sleep(1)
+                self.assertLessEqual(wakeups(helper.pid) - before, 1, 'awake while locked')
+
+                lock.unlink()
+                unlocked = time.monotonic()
+                while not log.exists() and time.monotonic() - unlocked < 2:
+                    time.sleep(0.01)
+                self.assertLess(time.monotonic() - unlocked, 0.3, 'slow to follow the unlock')
+                self.assertEqual(log.read_text().splitlines(), ['--output Unknown-1 --transform 90'])
+
+                time.sleep(0.3)
+                before = wakeups(helper.pid)
+                time.sleep(2)
+                self.assertLessEqual(wakeups(helper.pid) - before, 1, 'awake while idle')
+            finally:
+                helper.terminate()  # an untimed wait still ends on SIGTERM
+                self.assertEqual(helper.wait(timeout=5), 0)
+
+    @unittest.skipUnless(Path('/proc/self/status').exists(), 'inotify (Linux)')
+    def test_a_moved_config_directory_still_follows_the_lock(self):
+        # A watch follows a renamed directory, so the lock's path must be rechecked.
+        sensor = monitor([(0, '=== Has accelerometer (orientation: normal)'),
+                          (0, '    Accelerometer orientation changed: left-up'),
+                          (1.2, '    Accelerometer orientation changed: bottom-up')], hold=True)
+        with compositor(30) as labwc, \
+                fake_session(sensor, locked=True,
+                             extra_env={'LABWC_PID': str(labwc)}) as (env, log, lock):
+            helper = subprocess.Popen([str(compiled_binary())], env=env)
+            try:
+                time.sleep(0.4)
+                lock.parent.rename(lock.parent.with_name('omarchy.bak'))  # no lock: left-up
+                time.sleep(0.2)
+                lock.parent.mkdir()
+                lock.touch()  # locked again, in a directory nothing watches
+                time.sleep(1.6)  # bottom-up arrives at 1.2 s and is held
+                lock.unlink()
+                time.sleep(1.4)
+                self.assertEqual(log.read_text().splitlines() if log.exists() else [],
+                                 ['--output Unknown-1 --transform 90',
+                                  '--output Unknown-1 --transform 180'])
+            finally:
+                helper.terminate()
+                self.assertEqual(helper.wait(timeout=5), 0)
+
+    def test_no_fitting_output_is_retried_at_the_cooldown_pace(self):
+        # Two outputs, neither the panel: every try finds nothing to turn.
+        randr = ('#!/bin/sh\necho query >> "$RANDR_LOG"\n'
+                 'printf \'DP-1 "Monitor"\\nHDMI-A-1 "TV"\\n\'\n')
+        sensor = monitor([(0, '=== Has accelerometer (orientation: left-up)')], hold=True)
+        with compositor(1.5) as labwc:
+            lines = self.run_script(sensor, randr=randr, timeout=10,
+                                    extra_env={'LABWC_PID': str(labwc), 'ROTATE_COOLDOWN': '0.5'})
+        # one try per cooldown in the compositor's 1.5 s, not one per 100 ms
+        self.assertLessEqual(len(lines), 5)
 
     def test_ends_with_the_compositor(self):
         # monitor-sensor never ends by itself; the helper must stop it once
         # the compositor is gone instead of outliving the session
-        sensor = ("#!/bin/sh\necho '=== Has accelerometer (orientation: normal)'\n"
-                  "exec sleep 60\n")
+        sensor = monitor([(0, '=== Has accelerometer (orientation: normal)')], hold=True)
         # The compositor outlives the helper's start and first rotation,
         # also on a loaded test machine (1 s was too short there).
-        compositor = subprocess.Popen(['sleep', '2'])
-        # reap it as soon as it exits, as the session manager reaps labwc
-        reaper = threading.Thread(target=compositor.wait)
-        reaper.start()
-        try:
-            lines = self.run_script(sensor, extra_env={'LABWC_PID': str(compositor.pid)},
-                                    timeout=10)
-        finally:
-            reaper.join()
+        with compositor(2) as labwc:
+            lines = self.run_script(sensor, extra_env={'LABWC_PID': str(labwc)}, timeout=10)
         self.assertEqual(lines, ['--output Unknown-1 --transform normal'])
 
     def test_exits_cleanly_when_board_has_no_accelerometer(self):
         # On boards without an accelerometer (e.g. J96), exit instead of sitting
         # in memory polling forever.
-        sensor = ("#!/bin/sh\necho '    Waiting for iio-sensor-proxy to appear'\n"
-                  "echo '=== No accelerometer'\nexec sleep 60\n")
-        compositor = subprocess.Popen(['sleep', '15'])
-        try:
-            lines = self.run_script(sensor, extra_env={'LABWC_PID': str(compositor.pid),
+        sensor = monitor([(0, '=== No accelerometer')], hold=True)
+        with compositor(15) as labwc:
+            lines = self.run_script(sensor, extra_env={'LABWC_PID': str(labwc),
                                                        'ROTATE_ACCEL': '/nonexistent'},
                                     timeout=5)
-            self.assertEqual(lines, [])
-        finally:
-            compositor.terminate()
-            compositor.wait()
+        self.assertEqual(lines, [])
 
     def test_exits_cleanly_when_proxy_never_appears(self):
         # When iio-sensor-proxy is not running on a board with no IIO accel,
         # monitor-sensor only prints 'Waiting for iio-sensor-proxy to appear'.
-        sensor = ("#!/bin/sh\necho '    Waiting for iio-sensor-proxy to appear'\n"
-                  "exec sleep 60\n")
-        compositor = subprocess.Popen(['sleep', '15'])
-        try:
-            lines = self.run_script(sensor, extra_env={'LABWC_PID': str(compositor.pid),
-                                                       'ROTATE_ACCEL': '/nonexistent',
-                                                       'ROTATE_DISCOVERY_TIMEOUT': '0.3'},
+        with compositor(15) as labwc:
+            lines = self.run_script(monitor([], hold=True),
+                                    extra_env={'LABWC_PID': str(labwc),
+                                               'ROTATE_ACCEL': '/nonexistent',
+                                               'ROTATE_DISCOVERY_TIMEOUT': '0.3'},
                                     timeout=5)
-            self.assertEqual(lines, [])
-        finally:
-            compositor.terminate()
-            compositor.wait()
+        self.assertEqual(lines, [])
 
     def test_sensor_reader_ending_inside_a_session_is_restarted(self):
         # At login iio-sensor-proxy may not answer yet: the first reader ends
         # at once. Rotation must come back without a new login.
         sensor = ('#!/bin/sh\nif [ ! -e "$RANDR_LOG.started" ]; then : > "$RANDR_LOG.started"; exit 1; fi\n'
                   "echo '=== Has accelerometer (orientation: left-up)'\nexec sleep 60\n")
-        compositor = subprocess.Popen(['sleep', '4'])
-        reaper = threading.Thread(target=compositor.wait)
-        reaper.start()
-        try:
-            lines = self.run_script(sensor, extra_env={'LABWC_PID': str(compositor.pid)},
-                                    timeout=15)
-        finally:
-            reaper.join()
+        with compositor(4) as labwc:
+            lines = self.run_script(sensor, extra_env={'LABWC_PID': str(labwc)}, timeout=15)
         self.assertEqual(lines, ['--output Unknown-1 --transform 90'])
 
 
