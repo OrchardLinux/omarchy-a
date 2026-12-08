@@ -1,0 +1,28 @@
+name: Close unanswered issues
+
+# Henrik's issue policy: an issue we asked the reporter about (label
+# needs-info) closes after 7 days without a reply. A reply reopens the
+# conversation (the label goes); tracking issues are never closed here.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v9
+        with:
+          only-issue-labels: needs-info
+          exempt-issue-labels: tracking
+          days-before-issue-stale: 7
+          days-before-issue-close: 0
+          stale-issue-label: no-reply
+          labels-to-remove-when-unstale: needs-info
+          close-issue-message: "Closing for now since we haven't heard back in a week. Reply here any time and we'll reopen it."
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
