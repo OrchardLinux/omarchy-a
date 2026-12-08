@@ -22,7 +22,7 @@ As with installing any system, back up anything on the device you want to keep. 
 curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/latest/download/install.sh | sh
 ```
 
-**Install Omarchy A** opens and guides you through the rest. Apple's USB-C to Lightning cable isn't supported; use any other USB-C to Lightning cable or a USB-A to Lightning cable. It works with these [devices](https://github.com/OrchardLinux/orchard/blob/main/docs/compatibility.md).
+**Orchard** opens with Omarchy A chosen and guides you through the rest. Apple's USB-C to Lightning cable isn't supported; use any other USB-C to Lightning cable or a USB-A to Lightning cable. It works with these [devices](https://github.com/OrchardLinux/orchard/blob/main/docs/compatibility.md).
 
 For the terminal instead, add `-s -- --cli` to the command.
 

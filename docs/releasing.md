@@ -81,7 +81,7 @@ https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml
 
 Only that entry point follows latest. Its manifest and image references point to specific release tags, preventing cross-release mixing.
 
-Every public release carries its `install.sh`, stamped for the release by tools' `stamp.py --script-only` (from the latest tools release): it installs the `orchard` command of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with that command's own install script (which also offers usbmuxd on Linux, asking first), then opens the installer's window from the `installer` release, or with `-s -- --cli` (or without a display) runs `orchard install` for that release's index in the terminal. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions. Change the README's install command only once a release with `install.sh` is published.
+Every public release carries its `install.sh`: tools' `distribution-install.sh` (from the latest tools release) for Omarchy A. It installs the Orchard app of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with Omarchy A chosen, and with `-s -- --cli` (or without a display) runs `orchard install --system omarchy-a` in the terminal; a nightly's passes `--channel dev`. Nothing is stamped: the app lists the systems orchard's `distributions.toml` names, with Omarchy A's name and wordmark. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions.
 
 Before announcing a release:
 

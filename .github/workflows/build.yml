@@ -373,20 +373,17 @@ jobs:
             --output out/release
           python -m release.audit out/release/release.toml
           python -m release.publish --tag "$TAG" --release-dir out/release --output out/publication
-          # install.sh: the one install script, stamped by tools' stamp.py for this
-          # release: the installer's window (from the installer release), --cli the
-          # terminal, both installing this release; orchard itself comes first.
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          installer="https://github.com/$GITHUB_REPOSITORY/releases/download/installer"
+          # install.sh: tools' script for a distribution, for Omarchy A. It installs
+          # the Orchard app with Omarchy A chosen (--cli: in this terminal); a
+          # nightly's offers Omarchy A's dev channel. Nothing is stamped.
           tools=https://github.com/OrchardLinux/tools/releases/latest/download
-          mkdir -p out/stamp
-          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/stamp.py "$tools/stamp.py"
-          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/install-template.sh "$tools/install-template.sh"
-          launcher=$(timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 "$installer/install.sh" | sed -n 's/^LAUNCHER_VERSION=//p')
-          [[ -n "$launcher" ]] || { echo "The installer release names no launcher version" >&2; exit 1; }
-          python3 -I out/stamp/stamp.py --script-only --out out/publication --name 'Omarchy A' \
-            --release "$installer" --launcher-version "$launcher" \
-            --index "$base/index.toml" --url "$base/install.sh"
+          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/distribution-install.sh "$tools/distribution-install.sh"
+          channel=
+          [[ -z "$RELEASE" && -n "$NIGHTLY" ]] && channel=' --channel dev'
+          sed -e 's/@SYSTEM@/omarchy-a/' -e "s/--system \"\$SYSTEM\"/--system \"\$SYSTEM\"$channel/" \
+            out/distribution-install.sh > out/publication/install.sh
+          grep -q '^SYSTEM=omarchy-a$' out/publication/install.sh
+          sh -n out/publication/install.sh
           cp out/release/rootfs.json out/release/build-receipt.json out/publication/
           git archive --format=tar.gz -o out/publication/omarchy-linux-source.tar.gz HEAD
           (cd out/publication && sha256sum ./* > ../SHA256SUMS && mv ../SHA256SUMS .)
