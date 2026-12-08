@@ -126,15 +126,18 @@ class Workflow(unittest.TestCase):
         for name in ('artwork-check', 'artwork'):
             self.assertIn("    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
                           "needs.orchard.outputs.nightly == 'true'\n", self.job(name), name)
-        # The userspace job also runs on a push to main, for the package alone.
-        self.assertIn("    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
+        # The userspace job also runs on a push to main, for the package alone, without the artwork.
+        userspace = self.job('userspace')
+        self.assertIn("&& (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
                       "needs.orchard.outputs.nightly == 'true' || (github.event_name == 'push' && github.ref == "
-                      "'refs/heads/main')\n", self.job('userspace'))
+                      "'refs/heads/main'))\n", userspace)
+        self.assertIn("&& (needs.artwork.result == 'success' || (github.event_name == 'push' && "
+                      "needs.orchard.outputs.release == '')) }}\n", userspace)
 
     def test_only_a_nightly_run_on_main_publishes_and_the_pointer_installs_it(self):
         publish = self.job('nightly')
         self.assertIn("    if: needs.orchard.outputs.nightly == 'true' && github.ref == 'refs/heads/main'\n", publish)
-        self.assertIn('needs: [orchard, assets]', publish)
+        self.assertIn('needs: [orchard, test, userspace]', publish)
         self.assertIn('sha256sum --check --strict SHA256SUMS', publish)
         self.assertIn('cp assets/nightly.json pointer/latest.json', publish)
         self.assertIn('cp assets/install.sh pointer/', publish)
@@ -145,11 +148,13 @@ class Workflow(unittest.TestCase):
     def test_a_push_to_main_builds_the_package_alone_and_publishes_it_to_the_nightly_channel(self):
         userspace = self.job('userspace')
         self.assertIn("IMAGE: ${{ github.event_name != 'push' || needs.orchard.outputs.release != '' }}", userspace)
-        self.assertIn("if: inputs.reuse_run_id == '' && env.IMAGE == 'true'\n", userspace)
-        self.assertIn('if [[ $IMAGE == true ]]; then bash system/install-toolchain; fi', userspace)
+        self.assertIn("if: env.IMAGE == 'true'\n", userspace)
+        self.assertIn('if [[ $IMAGE == true ]]; then\n            bash system/install-toolchain\n', userspace)
+        self.assertIn('            bash ci/dependencies --tools-only\n', userspace)
         self.assertIn('run: ci/nightly-repo out/package out/pacman-nightly', userspace)
-        # No image: no assembly, no image nightly, no release (they need the image's jobs).
-        self.assertIn('needs: [test, orchard, artwork, userspace]', self.job('assets'))
+        # No image: no assembly, no image nightly, no release (every image step needs IMAGE).
+        for name in ('Build the signed Arch root filesystem', 'Assemble, audit and stage hosted assets'):
+            self.assertIn('- name: ' + name + "\n        if: env.IMAGE == 'true'\n", userspace)
         channel = self.job('pacman-nightly')
         self.assertIn("    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || "
                       "needs.orchard.outputs.nightly == 'true')\n", channel)
@@ -184,7 +189,7 @@ class Workflow(unittest.TestCase):
         # A build takes orchard's static tools for the root, and none of its kernels or loaders.
         self.assertIn('tool-components.tar.gz', dependencies)
         self.assertNotIn('-components.tar.gz"', dependencies)
-        assets = self.job('assets')
+        assets = self.job('userspace')
         for gone in ('orchard.inputs', '--orchard-release', 'hardware_run_id', 'orchard.manifests', 'OrchardLinux/orchard/releases/latest'):
             self.assertNotIn(gone, self.text)
         self.assertIn('--busybox "$tools/busybox"', assets)

@@ -17,13 +17,16 @@ class CIEfficiency(unittest.TestCase):
     def setUp(self):
         self.workflow = (ROOT / '.github/workflows/build.yml').read_text()
 
-    def test_builds_start_beside_the_tests_and_only_assembly_waits_for_them(self):
+    def test_builds_start_beside_the_tests_and_only_publishing_waits_for_them(self):
         for name in ('artwork-check', 'artwork', 'userspace'):
             needs = re.search(r'^    needs: (.*)$', job(self.workflow, name), re.M)
             self.assertNotIn('test', needs.group(1) if needs else '', name)
-        self.assertIn('needs: [test, orchard, artwork, userspace]', job(self.workflow, 'assets'))
-        # The release goes through the assembly, and every job before it must have succeeded.
-        self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace, assets]', job(self.workflow, 'release'))
+        # The userspace job builds and assembles; it waits for the boot artwork only.
+        self.assertIn('    needs: [orchard, artwork-check, artwork]\n', job(self.workflow, 'userspace'))
+        # Every job that publishes waits for the tests, and the release for every job before it.
+        self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace]', job(self.workflow, 'release'))
+        self.assertIn('needs: [orchard, test, userspace]', job(self.workflow, 'nightly'))
+        self.assertIn('needs: [orchard, test, userspace]', job(self.workflow, 'pacman-nightly'))
 
     def test_nothing_here_starts_another_repositorys_build_or_releases_on_orchards(self):
         # No cross-repository token: the package repository's schedule follows releases,
@@ -71,9 +74,14 @@ class CIEfficiency(unittest.TestCase):
             self.assertNotRegex(toolchain, r'(?m)^packages=.*\b' + gone + r'\b')
         self.assertNotIn('labwc', self.workflow.replace('Labwc', ''))
 
-    def test_the_root_archive_is_not_compressed_twice_on_its_way_to_assembly(self):
-        self.assertIn('tar -C out -cf out/omarchy-userspace.tar base', job(self.workflow, 'userspace'))
-        self.assertIn('tar -xf out/downloads/omarchy-userspace.tar* -C out', job(self.workflow, 'assets'))
+    def test_the_root_is_assembled_where_it_is_built_and_never_travels_as_an_artifact(self):
+        body = job(self.workflow, 'userspace')
+        self.assertLess(body.index('system/build-rootfs --package out/package'), body.index('python -m release.build'))
+        self.assertIn('--base out/base/rootfs.tar.gz', body)
+        self.assertNotIn('omarchy-userspace', self.workflow)
+        self.assertNotRegex(self.workflow, r'(?m)^  assets:$')
+        # The one artifact it takes is the small boot artwork, from this run.
+        self.assertIn('name: omarchy-boot-inputs\n          path: out/downloads\n', body)
 
 
 if __name__ == '__main__':
