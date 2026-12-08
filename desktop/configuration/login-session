@@ -72,7 +72,7 @@ if [[ -n $gpu ]]; then
     gpu_icd=/usr/lib/dri/apple_sgx_dri.so
   else
     gpu_icd=/usr/share/vulkan/icd.d/powervr_mesa_icd.json
-    gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
+    gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink ZINK_IDLE_TRIM=1 PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
   fi
   if [[ -n $display ]]; then
     gpu_desktop+=("WLR_DRM_DEVICES=$display")

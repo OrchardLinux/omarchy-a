@@ -102,6 +102,7 @@ while true; do
   # text of each QML file the shell loads among them, about 8 MB an hour on
   # an idle home screen (omarchy-a#159). Warnings and errors are still kept.
   OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 \
+    ZINK_IDLE_TRIM=${ZINK_IDLE_TRIM:-1} ZINK_BO_CACHE_MAX_MIB=${ZINK_BO_CACHE_MAX_MIB:-16} \
     quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
   shell_pid=$!
   # bash runs the trap only once wait returns; wait again while the shell lives.
