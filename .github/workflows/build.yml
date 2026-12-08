@@ -7,12 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       hardware_tag:
-        description: Published orchard release supplying the compiled components
+        description: Published orchard build supplying the root's static tools and orchard's producers
         required: true
         default: nightly
-      hardware_run_id:
-        description: Optional exact orchard run supplying first-release components
-        required: false
       reuse_run_id:
         description: Exact prior run supplying unchanged boot and userspace artifacts
         required: false
@@ -29,9 +26,10 @@ on:
   # publishes it there (the userspace and pacman-nightly jobs).
   # Releases (ci/release, docs/releasing.md): a build of main whose
   # CHANGELOG.md names a version without a tag yet is that release, built
-  # and published by this run; so is a pushed tag. Nothing else releases: a
-  # new orchard release is checked and released on by hand. To build on one,
-  # dispatch this workflow with hardware_tag=vX.
+  # and published by this run; so is a pushed tag. A release is the root
+  # alone: the installer takes kernels, loaders, install tools and board data
+  # from the Orchard build the user chose, so no orchard release is needed.
+  # To build with another orchard, dispatch this workflow with hardware_tag=TAG.
   schedule:
     - cron: '30 4 * * *'
 permissions:
@@ -39,7 +37,6 @@ permissions:
   actions: read
 env:
   HARDWARE_TAG: ${{ inputs.hardware_tag || 'nightly' }}
-  HARDWARE_ARTIFACT_DIR: ${{ inputs.hardware_run_id != '' && 'out/downloads/hardware' || '' }}
 jobs:
   orchard:
     # The orchard version this run builds with, resolved once for every job:
@@ -84,20 +81,10 @@ jobs:
           echo "omarchy-a $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: resolve
-        env:
-          RELEASE: ${{ steps.release.outputs.release }}
-          CHOSEN: ${{ inputs.hardware_tag }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           tag="$HARDWARE_TAG"
-          # A release is built on orchard's newest release, never on a nightly:
-          # orchard removes nightlies after 14 days, and the release links its files.
-          if [[ -n "$RELEASE" && ( -z "$CHOSEN" || "$CHOSEN" == nightly ) ]]; then
-            # With the job's token: the anonymous API is rate-limited on runners.
-            # GitHub's API fails now and then for a moment (HTTP 618): try again.
-            for try in 1 2 3 4; do tag=$(gh api repos/OrchardLinux/orchard/releases/latest --jq .tag_name) && break; sleep 5; done
-            [[ -n "$tag" ]] || { echo "orchard's latest release could not be read" >&2; exit 1; }
-          elif [[ "$tag" == nightly ]]; then
+          # The release links none of orchard's files: a nightly serves a release as well.
+          if [[ "$tag" == nightly ]]; then
             tag=$(curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
               python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
           fi
@@ -196,7 +183,6 @@ jobs:
           path: out/boot-inputs.tar.gz
           key: boot-artwork-v1-${{ hashFiles('boot/**') }}
           lookup-only: true
-  # Pongo is not built here: releases ship hardware's one Pongo (quiet/pongo.bin).
   artwork:
     if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true'
     needs: [orchard, artwork-check]
@@ -358,23 +344,6 @@ jobs:
           merge-multiple: true
       # The runner image has zstd; an apt mirror is asked only if that ever changes.
       - run: command -v zstd || { sudo apt-get update && sudo apt-get install -y zstd; }
-      - name: Await the exact hardware run without rebuilding components
-        if: inputs.hardware_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HARDWARE_RUN_ID: ${{ inputs.hardware_run_id }}
-        run: |
-          [[ "$HARDWARE_RUN_ID" =~ ^[0-9]+$ ]]
-          gh run watch "$HARDWARE_RUN_ID" --repo OrchardLinux/orchard --interval 20 --exit-status
-      - name: Reuse verified first-release components
-        if: inputs.hardware_run_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: orchard-release-assets
-          path: out/downloads/hardware
-          repository: OrchardLinux/orchard
-          run-id: ${{ inputs.hardware_run_id }}
-          github-token: ${{ github.token }}
       - run: bash ci/dependencies
       - name: Assemble, audit and stage hosted assets
         env:
@@ -394,44 +363,27 @@ jobs:
           if [[ -n "$RELEASE" ]]; then TAG="$RELEASE"; VERSION="${TAG#v}"; fi
           # A nightly is its own pre-release: its files are published under its name.
           if [[ -z "$RELEASE" && -n "$NIGHTLY" ]]; then TAG="$NIGHTLY"; VERSION="$NIGHTLY"; fi
-          # Every platform's kernel from orchard's bundles; the shared tools are in each.
-          kernels=()
-          for bundle in out/platforms/*/components; do
-            kernels+=(--kernel-dir "$(basename "$(dirname "$bundle")")=$bundle/kernel")
-          done
-          tools=out/platforms/apple-16k/components
-          # What orchard supplies, as the same inputs file a local build gets; with every
-          # component given from the release bundles, nothing is fetched or built.
-          PYTHONPATH="$ORCHARD_CHECKOUT/src" python -m orchard.inputs --output out/inputs.json "${kernels[@]}" \
-            --m1n1 "$tools/quiet/m1n1.bin" --pongo "$tools/quiet/pongo.bin" --tools "$tools/boot"
-          tool() { python -c 'import json, sys; print(json.load(open("out/inputs.json"))["shared"]["tools"][sys.argv[1]])' "$1"; }
-          # A published orchard build's files are linked from the release; a run's own are hosted with it.
-          source=(--orchard-release "$HARDWARE_TAG")
-          if [[ -n "${HARDWARE_ARTIFACT_DIR:-}" && -d "${HARDWARE_ARTIFACT_DIR:-}" ]]; then
-            source=(--inputs out/inputs.json)
-          fi
-          python -m release.build --release "$VERSION" "${source[@]}" \
+          # The release is the root alone; it carries orchard's static BusyBox and
+          # dropbear (ci/dependencies) for SSH and the USB network of every boot.
+          tools=out/orchard-tools/components/boot
+          python -m release.build --release "$VERSION" \
             --base out/base/rootfs.tar.gz --base-receipt out/base/rootfs.tar.gz.json \
             --splash out/boot/artwork/splash --logo out/boot/artwork/logo.bin \
-            --busybox "$(tool busybox)" --dropbear "$(tool dropbear)" --dropbearkey "$(tool dropbearkey)" \
+            --busybox "$tools/busybox" --dropbear "$tools/dropbear" --dropbearkey "$tools/dropbearkey" \
             --output out/release
           python -m release.audit out/release/release.toml
-          python -m orchard.manifests --verify-local out/release/index.toml
           python -m release.publish --tag "$TAG" --release-dir out/release --output out/publication
-          # install.sh: the one install script, stamped by tools' stamp.py for this
-          # release: the installer's window (from the installer release), --cli the
-          # terminal, both installing this release; orchard itself comes first.
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          installer="https://github.com/$GITHUB_REPOSITORY/releases/download/installer"
+          # install.sh: tools' script for a distribution, for Omarchy A. It installs
+          # the Orchard app with Omarchy A chosen (--cli: in this terminal); a
+          # nightly's offers Omarchy A's dev channel. Nothing is stamped.
           tools=https://github.com/OrchardLinux/tools/releases/latest/download
-          mkdir -p out/stamp
-          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/stamp.py "$tools/stamp.py"
-          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/install-template.sh "$tools/install-template.sh"
-          launcher=$(timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 "$installer/install.sh" | sed -n 's/^LAUNCHER_VERSION=//p')
-          [[ -n "$launcher" ]] || { echo "The installer release names no launcher version" >&2; exit 1; }
-          python3 -I out/stamp/stamp.py --script-only --out out/publication --name 'Omarchy A' \
-            --release "$installer" --launcher-version "$launcher" \
-            --index "$base/index.toml" --url "$base/install.sh"
+          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/distribution-install.sh "$tools/distribution-install.sh"
+          channel=
+          [[ -z "$RELEASE" && -n "$NIGHTLY" ]] && channel=' --channel dev'
+          sed -e 's/@SYSTEM@/omarchy-a/' -e "s/--system \"\$SYSTEM\"/--system \"\$SYSTEM\"$channel/" \
+            out/distribution-install.sh > out/publication/install.sh
+          grep -q '^SYSTEM=omarchy-a$' out/publication/install.sh
+          sh -n out/publication/install.sh
           cp out/release/rootfs.json out/release/build-receipt.json out/publication/
           git archive --format=tar.gz -o out/publication/omarchy-linux-source.tar.gz HEAD
           (cd out/publication && sha256sum ./* > ../SHA256SUMS && mv ../SHA256SUMS .)
@@ -524,9 +476,8 @@ jobs:
     # Every nightly is its own pre-release, nightly-YYYYMMDD-<commit>, with
     # everything a release has; the release `nightly` points at the newest
     # (latest.json, with what it was built from) and carries its install.sh,
-    # so one address always installs the newest. A nightly takes orchard's
-    # kernels and loaders from orchard's nightly, which orchard keeps 14 days:
-    # nightlies older than 7 days go, the newest always stays. GitHub's
+    # so one address always installs the newest. Nightlies older than 7 days
+    # go, the newest always stays. GitHub's
     # "latest" release (the README's install command) never is a pre-release.
     if: needs.orchard.outputs.nightly == 'true' && github.ref == 'refs/heads/main'
     needs: [orchard, assets]

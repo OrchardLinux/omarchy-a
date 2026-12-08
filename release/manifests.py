@@ -1,18 +1,16 @@
-"""Publish the release's install manifest (every platform of its architecture) and the index that pins it."""
+"""Write the release's install manifest and the index that pins it.
+
+A release carries only its own system: the root as a block image, and on
+arm64 its logo. Everything else an install needs (kernels, modules, DTBs,
+initrd, install tools, board data, Pongo, m1n1, the 32-bit boards' loaders)
+the installer takes from the Orchard build the user chose, not from here.
+"""
 import hashlib
 import json
 from pathlib import Path
 import tomllib
 
 from release.architecture import validate
-
-# Per root architecture: the index orchard.image.platforms_index writes (arm64: platforms.toml; the 32-bit
-# platforms have their own), and how the release's boards start when the index doesn't say.
-# Per root architecture: orchard's name for it, its index and the manifest's boot method
-# (orchard docs/distribution-contract.md, "32-bit roots").
-INDEXES = {'aarch64': 'platforms.toml', 'armv7h': 'platforms-armv7.toml'}
-ORCHARD_ARCHITECTURES = {'aarch64': 'arm64', 'armv7h': 'arm'}
-BOOT_METHODS = {'aarch64': 'checkm8-pongo', 'armv7h': 'recovery-autogo'}
 
 
 def sha(path):
@@ -31,43 +29,28 @@ def table(name, row):
     return '\n[' + name + ']\n' + ''.join(key + ' = ' + json.dumps(value) + '\n' for key, value in row.items())
 
 
-def write(output, version, root, offered, orchard, *, architecture='aarch64'):
+def write(output, version, root, orchard, *, architecture='aarch64'):
     """release.toml and index.toml in OUTPUT.
 
-    ROOT is orchard.image.root_image's table, OFFERED orchard's index of the root's architecture
-    beside it (platforms.toml, or the 32-bit index); ORCHARD is the snapshot's revision
-    ({'commit', 'modified'}).
+    ROOT is orchard.image.root_image's table; ORCHARD the revision of the orchard
+    snapshot the root was made with ({'commit', 'modified'}), for provenance.
     """
     validate(architecture)
-    boot_method = BOOT_METHODS[architecture]
     document = ('schema = 2\nkind = "orchard.install"\ndistro = "omarchy-a"\n'
-                'name = "Omarchy A"\nversion = ' + json.dumps(version) + '\n'
-                'boot_method = ' + json.dumps(boot_method) + '\nmin_orchard = "0.2.0"\nprotocol = 1\n')
+                'name = "Omarchy A"\nversion = ' + json.dumps(version) + '\n')
     document += table('orchard', orchard)
     # The tablet user gets the password and the lock-screen PIN at install. The
     # installer waits over this boot's SSH for the session's ready record: its
     # lock, the PIN screen, is on.
-    # base: the root's package manager, which installs orchard's kernel as its package.
+    # base: the root's package manager, which installs the chosen Orchard's kernel as its package.
     document += table('install', {'default_root': '/omarchy', 'base': 'pacman',
                                   'ready': '/run/omarchy-session/ready.json'})
     document += table('install.account', {'user': 'tablet', 'password': True, 'pin': True,
                                           'passwordless_sudo': False})
     document += table('root', {key: value for key, value in root.items() if key != 'map'})
     document += table('root.map', root['map'])
-    if architecture == 'aarch64':
+    if architecture == 'aarch64':   # a 32-bit release has no logo
         document += table('logo', receipt(output / 'logo.bin'))
-        document += table('pongo', offered['loaders']['pongo'])
-        document += table('m1n1', offered['loaders']['m1n1'])
-    else:
-        for kind in ('cascadia', 'm1n1_armv7'):
-            for board, row in sorted(offered['loaders'].get(kind, {}).items()):
-                document += table(f'{kind}.{board}', row)
-    document += table('install_tools', offered['install_tools'])
-    if 'board_data' in offered:     # orchard's board data, for installers that read only the release
-        document += table('board_data', offered['board_data'])
-    for name, layer in sorted(offered['platforms'].items()):
-        document += f'\n[platforms.{name}]\nboards = {json.dumps(layer["boards"])}\n'
-        document += table(f'platforms.{name}.layer', {key: value for key, value in layer.items() if key != 'boards'})
     manifest = output / 'release.toml'
     with manifest.open('x') as stream:
         stream.write(document)
@@ -82,10 +65,5 @@ def read_release(manifest):
     value = tomllib.loads(Path(manifest).read_text())
     if value.get('schema') != 2 or value.get('kind') != 'orchard.install' or value.get('distro') != 'omarchy-a':
         raise ValueError('Expected an Omarchy Orchard installation manifest')
-    loaders = {name: value[name] for name in ('pongo', 'm1n1') if name in value}
-    for kind in ('cascadia', 'm1n1_armv7'):
-        loaders.update((f'{kind} {board}', row) for board, row in value.get(kind, {}).items())
-    return {'schema': value['schema'], 'protocol': value['protocol'], 'release': value['version'],
-            'boot_method': value['boot_method'], 'root': value['root'], 'loaders': loaders,
-            'pongo': value.get('pongo'), 'm1n1': value.get('m1n1'),
-            'install_tools': value['install_tools'], 'logo': value.get('logo'), 'platforms': value['platforms']}
+    return {'schema': value['schema'], 'release': value['version'], 'root': value['root'],
+            'logo': value.get('logo')}

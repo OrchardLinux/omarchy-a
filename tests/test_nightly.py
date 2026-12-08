@@ -175,12 +175,19 @@ class Workflow(unittest.TestCase):
     def test_orchard_comes_from_its_published_release_not_from_a_checkout(self):
         dependencies = (ROOT / 'ci/dependencies').read_text()
         self.assertIn('"$base/orchard-source.tar.gz"', dependencies)
-        # Only the tests, which follow orchard main, and a build from a not yet published orchard run clone it.
+        # Only the tests, which follow orchard main, clone it.
         self.assertEqual(dependencies.count('git clone'), 1)
-        self.assertIn('elif [[ -n "${ORCHARD_REF:-}" || -n "${HARDWARE_ARTIFACT_DIR:-}" ]]; then\n'
+        self.assertIn('elif [[ -n "${ORCHARD_REF:-}" ]]; then\n'
                       '  # git removes what a failed clone left, so a try starts clean.\n  retry git clone', dependencies)
         self.assertEqual(self.text.count('ORCHARD_REF'), 1)
         self.assertIn('ORCHARD_REF: main', self.job('test'))
+        # A build takes orchard's static tools for the root, and none of its kernels or loaders.
+        self.assertIn('tool-components.tar.gz', dependencies)
+        self.assertNotIn('-components.tar.gz"', dependencies)
+        assets = self.job('assets')
+        for gone in ('orchard.inputs', '--orchard-release', 'hardware_run_id', 'orchard.manifests', 'OrchardLinux/orchard/releases/latest'):
+            self.assertNotIn(gone, self.text)
+        self.assertIn('--busybox "$tools/busybox"', assets)
 
 
 class SnapshotRevision(unittest.TestCase):

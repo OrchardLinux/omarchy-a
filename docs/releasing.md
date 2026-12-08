@@ -1,9 +1,14 @@
 # Publishing Omarchy A
 
-Build and validate a coherent local release using [BUILD.md](../BUILD.md). Its
-root and orchard's files must come from that build. The arm64 and the 32-bit
-(armv7h) release are two releases of the same shape, each its root as a block
-image; the 32-bit one is not published by the workflow below yet.
+Build and validate a coherent local release using [BUILD.md](../BUILD.md). A
+release is Omarchy A's own system and nothing else: the root as a block image,
+its map and (arm64) its logo. The installer takes everything else (kernels,
+modules, DTBs, initrd, install tools, board data, Pongo, m1n1, the 32-bit
+boards' loaders) from the Orchard build the user chooses, a dev build or a
+release. The arm64 and the 32-bit (armv7h) release are two releases of the
+same shape; the 32-bit one is not published by the workflow below yet.
+`release.publish` takes one `--release-dir` per root and pins the 32-bit one
+as `[releases.armv7]` in the hosted index.
 
 ## Releases
 
@@ -15,8 +20,8 @@ The version lives in one place, the newest `## [X] - DATE` heading of
    empty Unreleased). Its build already checks the version: newer than every
    release, with notes under it (`ci/release`).
 2. Merging it runs `Build Omarchy A` on main. Its first job sees that vX has
-   no tag yet, so this run is the release vX: it builds the full image on
-   orchard's newest release, and its `release` job tags the commit and
+   no tag yet, so this run is the release vX: it builds the full image, and
+   its `release` job tags the commit and
    publishes the run's own files as the latest release, with that section as
    the notes (prefixed `Built on orchard X.` when the section does not say
    it). No second build, no draft. About 13 minutes from the merge.
@@ -25,12 +30,12 @@ The version lives in one place, the newest `## [X] - DATE` heading of
    workflow on main, or the nightly schedule) tries again, since vX still has
    no tag.
 
-**A new orchard release never releases Omarchy A by itself:** it may need
-changes here first. After an orchard release, check Omarchy A on it (a manual
-dispatch of `Build Omarchy A` with `hardware_tag=vY` builds on it, as
-downloadable artifacts; the nightly takes orchard's newest nightly), land what
-it needs, and release with a version change as above. Nothing in this
-repository starts a release from orchard.
+**A release needs no orchard release.** The root takes from orchard only its
+static BusyBox and dropbear (for SSH and the USB network of every boot) and
+its producers, from the orchard build a run names (`hardware_tag`, by default
+orchard's newest nightly). A new orchard release or dev build reaches users
+through the installer, which takes its kernels and loaders directly, without a
+new Omarchy A release. Nothing in this repository starts a release from orchard.
 
 **Then installed tablets get it.** The Orchard package repository
 (OrchardLinux/packages) follows this repository's releases on its own
@@ -76,13 +81,13 @@ https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml
 
 Only that entry point follows latest. Its manifest and image references point to specific release tags, preventing cross-release mixing.
 
-Every public release carries its `install.sh`, stamped for the release by tools' `stamp.py --script-only` (from the latest tools release): it installs the `orchard` command of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with that command's own install script (which also offers usbmuxd on Linux, asking first), then opens the installer's window from the `installer` release, or with `-s -- --cli` (or without a display) runs `orchard install` for that release's index in the terminal. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions. Publish the pinned [orchard release](https://github.com/OrchardLinux/orchard/blob/main/docs/releases.md) first: its tag provides the components and the loaders. Change the README's install command only once a release with `install.sh` is published.
+Every public release carries its `install.sh`: tools' `distribution-install.sh` (from the latest tools release) for Omarchy A. It installs the Orchard app of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with Omarchy A chosen, and with `-s -- --cli` (or without a display) runs `orchard install omarchy-a` in the terminal; a nightly's passes `--channel dev`. Nothing is stamped: the app lists the systems orchard's `distributions.toml` names, with Omarchy A's name and wordmark. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions.
 
 Before announcing a release:
 
 - Resolve its hosted index with `orchard resolve https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml` from a clean host environment.
 - Test installation and `orchard launch` after a cold restart on supported hardware; do not infer device qualification from unit tests or container checks.
-- Confirm the published root and orchard files come from the audited build and retain their build receipts, source pins, licenses and corresponding source/build inputs.
+- Confirm the published root comes from the audited build and retain their build receipts, source pins, licenses and corresponding source/build inputs.
 
 ## Updates
 

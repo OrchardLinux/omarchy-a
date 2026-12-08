@@ -15,7 +15,7 @@ An Apple A-series device does not offer that ordinary PC boot path. For the curr
 - **Storage:** iPadOS occupies an APFS container. Making room requires resizing it using Apple's APFS facilities, not an ordinary Linux partitioning screen.
 - **Device-specific data:** some firmware preparation requires calibration and configuration captured from the actual device.
 
-Omarchy A therefore packages both the system to install and the components needed to boot its installation environment.
+Omarchy A packages the system to install. The components needed to boot the installation environment come from orchard: the installer takes them from the Orchard build the user chooses (a dev build or a release).
 
 ## The workaround: boot a temporary Linux system first
 
@@ -39,18 +39,16 @@ The installer writes two partitions next to iPadOS: a boot partition and the Oma
 
 ## What a release contains
 
-A release combines the public artifacts for a particular device and boot method:
+A release is the Omarchy A system alone, the same for every device:
 
 | Artifact | Purpose |
 | --- | --- |
-| `index.toml` | Pins the release's installation manifest by size and SHA-256. |
-| `release.toml` | Identifies the release, compatibility requirements and every artifact with its size and SHA-256, per platform. |
-| `pongo.bin` | Early boot environment used by the current checkm8/Pongo path. |
-| `recovery-PLATFORM.bin` | RAM-bootable payload per platform: the loader, every board's device tree, the kernel and recovery userspace. |
-| `platform-PLATFORM.tar.gz` | orchard's platform layer: kernel, initrd, every board's device tree and the modules. |
-| `rootfs.tar.zst` | The persistent Omarchy A filesystem for every device: Arch userspace, desktop, applications and configuration. |
+| `index.toml` | Pins the release's installation manifest by size and SHA-256 (and a 32-bit root's as `[releases.armv7]`). |
+| `release.toml` | Names the release, how the installer sets up its account, and the root image, its map and the logo, each with its size and SHA-256. |
+| `root.blocks.zst`, `root.map.json` | The persistent Omarchy A filesystem as the block image the installer writes: Arch userspace, desktop, applications and configuration. |
+| `logo.bin` | The Omarchy mark shown while the tablet starts (arm64). |
 
-The rootfs carries no kernel. orchard's platform layer for the device's platform goes into it at install time (`/usr/lib/modules/<version>/`), and orchard writes the boot entry from it.
+The root carries no kernel. Everything else an install needs comes from the Orchard build the user chooses: Pongo, m1n1 and the 32-bit boards' loaders, the install tools, board data, and orchard's platform layer (kernel, initrd, every board's device tree and the modules). The layer for the device's platform goes into the root at install time (`/usr/lib/modules/<version>/`), and the installer writes the boot entry from it.
 
 Local manifests can reference files beside them. Hosted releases use explicit HTTPS artifact URLs. The CLI handles acquisition and verification in either case. Hashes establish consistency with the selected metadata, not publisher authenticity on their own.
 
