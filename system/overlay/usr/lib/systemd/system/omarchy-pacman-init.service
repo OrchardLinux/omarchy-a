@@ -2,11 +2,18 @@
 Description=Initialize the pacman keyring
 # build-rootfs ships no keyring so each device generates its own local key.
 ConditionPathExists=!/etc/pacman.d/gnupg/trustdb.gpg
-After=local-fs.target
+# Let multi-user.target start key generation without making the lock screen wait for it.
+DefaultDependencies=no
+After=local-fs.target sysinit.target time-set.target
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
 ExecStart=/usr/bin/pacman-key --init
 # Every installed keyring: Arch Linux ARM, and Omarchy on 64-bit images.
 ExecStart=/usr/bin/pacman-key --populate

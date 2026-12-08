@@ -68,6 +68,14 @@ def vercmp(a, b):
 
 @unittest.skipUnless(shutil.which('bash'), 'bash runs desktop/install-tree')
 class Contents(unittest.TestCase):
+    def test_first_boot_key_generation_can_finish_after_graphical_login_starts(self):
+        unit = (tree() / 'usr/lib/systemd/system/omarchy-pacman-init.service').read_text().splitlines()
+        for setting in ('WantedBy=multi-user.target', 'DefaultDependencies=no',
+                        'After=local-fs.target sysinit.target time-set.target',
+                        'Conflicts=shutdown.target', 'Nice=19', 'IOSchedulingClass=idle', 'CPUSchedulingPolicy=idle'):
+            self.assertIn(setting, unit)
+        self.assertEqual([line for line in unit if line.startswith('Before=')], ['Before=shutdown.target'])
+
     def test_the_package_is_the_payload_the_helpers_and_the_overlay(self):
         root = tree()
         self.assertEqual(os.readlink(root / 'usr/bin/omarchy-update'), '/usr/share/omarchy/bin/omarchy-update')
