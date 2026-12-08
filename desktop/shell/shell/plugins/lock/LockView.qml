@@ -213,7 +213,9 @@ Item {
       id: wallpaper
       objectName: "lockWallpaper"
       anchors.fill: parent
-      path: root.loadBackground ? (root.video ? root.videoPosterPath : root.backgroundPath) : ""
+      // The screen-sized copy (Wallpaper.display); one that fails gives way to the original.
+      path: root.loadBackground ? Wallpaper.display(root.video ? root.videoPosterPath : root.backgroundPath) : ""
+      onFailedChanged: if (failed) Wallpaper.dropCopy(path)
       version: root.backgroundVersion
       // Decode only once sized, at the lock's own size: an unsized first
       // request decoded the file at its native resolution, then again once
