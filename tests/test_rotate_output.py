@@ -42,9 +42,10 @@ fi
 def monitor(events, hold=False):
     """A monitor-sensor stand-in: (delay before the line in seconds, line).
     With hold it stays open afterwards, as the real one does."""
-    lines = ['#!/bin/sh', "echo '    Waiting for iio-sensor-proxy to appear'"]
+    lines = ['#!/bin/sh', 'echo $$ >> "$RANDR_LOG.monitor"',
+             "echo '    Waiting for iio-sensor-proxy to appear'"]
     for delay, line in events:
-        lines += [f'sleep {delay}', f"echo '{line}'"]
+        lines += [f'sleep {delay}', f'echo "{line}"']
     if hold:
         lines.append('exec sleep 60')
     return '\n'.join(lines) + '\n'
@@ -93,6 +94,20 @@ BASH = shutil.which('bash')
 def bash_major():
     out = subprocess.run([BASH, '-c', 'echo ${BASH_VERSINFO[0]}'], capture_output=True, text=True)
     return int(out.stdout.strip() or 0)
+
+
+def claims(log):
+    """monitor-sensor stand-ins started so far, and how many still run."""
+    path = Path(f'{log}.monitor')
+    pids = [int(p) for p in path.read_text().split()] if path.exists() else []
+    running = 0
+    for pid in pids:
+        try:
+            os.kill(pid, 0)
+            running += 1
+        except ProcessLookupError:
+            pass
+    return len(pids), running
 
 
 def wakeups(pid):
@@ -150,11 +165,14 @@ class RotateOutput(unittest.TestCase):
     def test_lock_holds_the_orientation(self):
         events = [(0, '=== Has accelerometer (orientation: normal)'),
                   (0.3, '    Accelerometer orientation changed: left-up')]
-        self.assertEqual(self.run_script(events, locked=True), [])
+        # Locked, it lets go of the sensor and waits: the compositor's end ends it.
+        with compositor(1) as labwc:
+            self.assertEqual(self.run_script(events, locked=True,
+                                             extra_env={'LABWC_PID': str(labwc)}), [])
 
     @unittest.skipUnless(Path('/proc/self/status').exists(), 'counts wakeups in /proc (Linux)')
-    def test_locked_or_idle_it_sleeps_and_unlocking_turns_at_once(self):
-        # A locked, pending turn used to wake ten times a second.
+    def test_locked_it_lets_go_of_the_sensor_and_unlocking_claims_it_again(self):
+        # Locked, the sensor streamed for nothing; a pending turn woke the helper ten times a second.
         sensor = monitor([(0, '=== Has accelerometer (orientation: normal)'),
                           (0, '    Accelerometer orientation changed: left-up')], hold=True)
         with compositor(30) as labwc, \
@@ -163,6 +181,7 @@ class RotateOutput(unittest.TestCase):
             helper = subprocess.Popen([str(compiled_binary())], env=env)
             try:
                 time.sleep(0.5)
+                self.assertEqual(claims(log), (1, 0), 'holds the sensor while locked')
                 before = wakeups(helper.pid)
                 time.sleep(1)
                 self.assertLessEqual(wakeups(helper.pid) - before, 1, 'awake while locked')
@@ -173,6 +192,7 @@ class RotateOutput(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertLess(time.monotonic() - unlocked, 0.3, 'slow to follow the unlock')
                 self.assertEqual(log.read_text().splitlines(), ['--output Unknown-1 --transform 90'])
+                self.assertEqual(claims(log), (2, 1))
 
                 time.sleep(0.3)
                 before = wakeups(helper.pid)
@@ -185,28 +205,32 @@ class RotateOutput(unittest.TestCase):
     @unittest.skipUnless(Path('/proc/self/status').exists(), 'inotify (Linux)')
     def test_a_moved_config_directory_still_follows_the_lock(self):
         # A watch follows a renamed directory, so the lock's path must be rechecked.
-        sensor = monitor([(0, '=== Has accelerometer (orientation: normal)'),
-                          (0, '    Accelerometer orientation changed: left-up'),
-                          (1.2, '    Accelerometer orientation changed: bottom-up')], hold=True)
-        with compositor(30) as labwc, \
-                fake_session(sensor, locked=True,
-                             extra_env={'LABWC_PID': str(labwc)}) as (env, log, lock):
-            helper = subprocess.Popen([str(compiled_binary())], env=env)
-            try:
-                time.sleep(0.4)
-                lock.parent.rename(lock.parent.with_name('omarchy.bak'))  # no lock: left-up
-                time.sleep(0.2)
-                lock.parent.mkdir()
-                lock.touch()  # locked again, in a directory nothing watches
-                time.sleep(1.6)  # bottom-up arrives at 1.2 s and is held
-                lock.unlink()
-                time.sleep(1.4)
-                self.assertEqual(log.read_text().splitlines() if log.exists() else [],
-                                 ['--output Unknown-1 --transform 90',
-                                  '--output Unknown-1 --transform 180'])
-            finally:
-                helper.terminate()
-                self.assertEqual(helper.wait(timeout=5), 0)
+        with tempfile.TemporaryDirectory() as tmp, compositor(30) as labwc:
+            facing = Path(tmp) / 'facing'
+            facing.write_text('left-up')
+            # Each claim reports the orientation the tablet has then, as the real one does.
+            sensor = monitor([(0, f"=== Has accelerometer (orientation: $(cat '{facing}'))")], hold=True)
+            with fake_session(sensor, locked=True,
+                              extra_env={'LABWC_PID': str(labwc)}) as (env, log, lock):
+                helper = subprocess.Popen([str(compiled_binary())], env=env)
+                try:
+                    time.sleep(0.4)
+                    lock.parent.rename(lock.parent.with_name('omarchy.bak'))  # no lock: left-up
+                    time.sleep(0.6)
+                    lock.parent.mkdir()
+                    lock.touch()  # locked again, in a directory nothing watches
+                    facing.write_text('bottom-up')
+                    time.sleep(1.5)  # checked once a second
+                    self.assertEqual(claims(log), (2, 0), 'holds the sensor while locked')
+                    lock.unlink()
+                    time.sleep(1.5)
+                    self.assertEqual(log.read_text().splitlines() if log.exists() else [],
+                                     ['--output Unknown-1 --transform 90',
+                                      '--output Unknown-1 --transform 180'])
+                    self.assertEqual(claims(log), (3, 1))
+                finally:
+                    helper.terminate()
+                    self.assertEqual(helper.wait(timeout=5), 0)
 
     def test_no_fitting_output_is_retried_at_the_cooldown_pace(self):
         # Two outputs, neither the panel: every try finds nothing to turn.
