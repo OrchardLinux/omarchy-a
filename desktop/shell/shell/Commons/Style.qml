@@ -376,7 +376,10 @@ QtObject {
   // pointer: it starts at once and settles without a bounce.
   readonly property var easeOut: [0.23, 1.0, 0.32, 1.0, 1.0, 1.0]
 
+  readonly property bool hasHyprland: (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || "") !== ""
+
   function refresh() {
+    if (!hasHyprland) return
     hyprctlProc.running = true
     gapsOutProc.running = true
     animationsProc.running = true
