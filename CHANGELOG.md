@@ -42,6 +42,14 @@ release is checked here and released on by hand.
 
 ### System
 
+- Channels follow upstream Omarchy: `omarchy-channel-set edge` (or
+  Update > Channel > Edge) takes every merged change of Omarchy A, Omaweb,
+  Camera and Activity as it lands, on 64-bit and 32-bit tablets alike, and
+  `omarchy-channel-set stable` goes back to releases; `omarchy-channel-current`
+  says which one a tablet is on. Tablets on the old nightly channel move to
+  edge by themselves with their next update, and new nightly images start on
+  edge. `omarchy-channel nightly|stable` still works for one more release.
+
 - Tablets whose installer copied the kernel in as loose files get orchard's
   kernel package with this update, so their kernel updates with the system
   again (orchard's dev kernels, the installer's default).

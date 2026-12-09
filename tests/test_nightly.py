@@ -164,8 +164,9 @@ class Workflow(unittest.TestCase):
         self.assertLess(upload, channel.index('gh release upload pacman-nightly repo/omarchy-a-nightly.db '
                                               'repo/omarchy-a-nightly.files --clobber'))
         self.assertIn('| .[3:] |', channel)
-        self.assertIn('https://github.com/OrchardLinux/omarchy-a/releases/download/pacman-nightly',
-                      (ROOT / 'desktop/shell/bin/omarchy-channel').read_text())
+        # Tablets still on it move to edge with the package it publishes (package-install).
+        self.assertIn('[omarchy-a-nightly]',
+                      (ROOT / 'system/overlay/usr/lib/omarchy-a/channel-repository').read_text())
         repo = (ROOT / 'ci/nightly-repo').read_text()
         self.assertIn('cp "$work/$repo.db.tar.gz" "$output/$repo.db"', repo)
 

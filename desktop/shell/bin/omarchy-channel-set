@@ -1,0 +1,101 @@
+#!/bin/sh
+
+# omarchy:summary=Set the Omarchy A package channel
+# omarchy:args=<stable|edge>
+# omarchy:examples=omarchy-channel-set edge | omarchy-channel-set stable
+# omarchy:requires-sudo=true
+
+# Upstream Omarchy's channels, as pacman repositories. edge is
+# [orchard-edge] (OrchardLinux/packages): the -dev twin of each of Omarchy
+# A's packages, built from its newest main commit. A twin provides and
+# conflicts with its package, so swapping is one pacman -S that removes the
+# other (--ask 4 answers that question). stable takes the repository out and
+# swaps the released packages back. Omarchy A has no rc and no dev channel.
+#
+# OMARCHY_CHANNEL_UNATTENDED=1 (omarchy-channel-edge.service) only swaps;
+# otherwise the switch ends with a system update, as omarchy-update's.
+
+set -eu
+
+conf=${OMARCHY_PACMAN_CONF:-/etc/pacman.conf}
+repository=${OMARCHY_CHANNEL_REPOSITORY:-/usr/lib/omarchy-a/channel-repository}
+# The packages with a twin in [orchard-edge]; omarchy-a is always there.
+packages='omarchy-a omaweb omacam omactivity'
+
+usage() {
+  echo 'Usage: omarchy-channel-set stable|edge' >&2
+  exit 2
+}
+
+as_root() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+
+pacman_run() {
+  as_root env OMARCHY_UPDATE_PACMAN=1 pacman "$@"
+}
+
+installed() {
+  pacman -Qq "$1" >/dev/null 2>&1
+}
+
+# CONF rewritten for channel $1, as root, only when it changes; the file keeps its owner and mode.
+set_repository() {
+  new=$(mktemp)
+  if ! "$repository" "$1" "$conf" >"$new"; then
+    rm -f "$new"
+    exit 1
+  fi
+  if ! cmp -s "$new" "$conf" && ! as_root cp "$new" "$conf"; then
+    rm -f "$new"
+    exit 1
+  fi
+  rm -f "$new"
+}
+
+[ $# -eq 1 ] || usage
+case $1 in
+edge)
+  set_repository edge
+  pacman_run -Sy
+  swap=
+  for name in $packages; do
+    if [ "$name" = omarchy-a ] || installed "$name" || installed "$name-dev"; then
+      swap="$swap $name-dev"
+    fi
+  done
+  # shellcheck disable=SC2086 # one word per package
+  pacman_run -S --needed --noconfirm --ask 4 $swap
+  ;;
+stable)
+  set_repository stable
+  pacman_run -Sy
+  swap=
+  for name in $packages; do
+    if installed "$name-dev"; then
+      swap="$swap $name"
+    fi
+  done
+  # shellcheck disable=SC2086 # one word per package
+  [ -z "$swap" ] || pacman_run -S --noconfirm --ask 4 $swap
+  ;;
+rc)
+  echo 'Omarchy A has no rc channel: use stable (releases) or edge (every merged change).' >&2
+  exit 1
+  ;;
+dev)
+  echo 'Omarchy A has no dev channel: its desktop is built into the omarchy-a package from several sources, so there is no checkout to link. Use edge for every merged change.' >&2
+  exit 1
+  ;;
+*)
+  usage
+  ;;
+esac
+
+[ "${OMARCHY_CHANNEL_UNATTENDED:-0}" = 1 ] && exit 0
+# -uu on stable: a package newer than its release (from edge or the retired
+# nightly channel) goes back to the release.
+if [ "$1" = stable ]; then
+  exec omarchy-update-pacman -Syuu
+fi
+exec omarchy-update-pacman -Syu

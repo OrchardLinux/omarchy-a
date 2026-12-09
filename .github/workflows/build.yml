@@ -523,8 +523,9 @@ jobs:
           gh release list --limit 1000 --json tagName --jq '.[].tagName' | source/ci/nightly expired --keep-days 7 |
             while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done
   pacman-nightly:
-    # The nightly channel's pacman repository, [omarchy-a-nightly]
-    # (omarchy-channel): the rolling release pacman-nightly holds the newest
+    # The retired nightly channel's pacman repository, [omarchy-a-nightly]:
+    # tablets still listing it move to edge ([orchard-edge]) by themselves
+    # with the package it publishes (package-install). The rolling release pacman-nightly holds the newest
     # omarchy-a package from main and its database (ci/nightly-repo), the
     # package of the nightly this run publishes. No concurrency
     # group, which would cancel a waiting run: runs close together may publish
@@ -553,7 +554,7 @@ jobs:
           packages=(repo/omarchy-a-*.pkg.tar.zst)
           (( ${#packages[@]} == 1 )) && [[ -f repo/omarchy-a-nightly.db && -f repo/omarchy-a-nightly.files ]]
           package=${packages[0]##*/}
-          notes="The nightly channel's pacman repository: omarchy-a from main, the newest merged change. On a tablet: \`omarchy-channel nightly\` (\`omarchy-channel stable\` goes back)."
+          notes="The retired nightly channel's pacman repository: omarchy-a from main, the newest merged change. A tablet still listing it moves to the edge channel ([orchard-edge]) with this package, by itself. On a tablet: \`omarchy-channel-set edge\` (\`omarchy-channel-set stable\` goes back)."
           if ! gh release view pacman-nightly >/dev/null 2>&1; then
             gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/pacman-nightly -f sha="$GITHUB_SHA" >/dev/null 2>&1 || true
             # Another run may create it at the same moment.

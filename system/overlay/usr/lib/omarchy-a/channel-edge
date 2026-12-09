@@ -1,0 +1,31 @@
+#!/bin/bash
+# Finishes a tablet's move to the edge channel without its owner: swaps in the
+# -dev twins (omarchy-channel-set edge, unattended) where pacman.conf lists
+# [orchard-edge]. Run by omarchy-channel-edge.service: started by
+# package-install after it moved a tablet off the retired nightly channel, and
+# enabled in nightly images (system/assemble-rootfs). It runs again at every
+# boot until the swap has worked once; then the stamp keeps it off.
+set -euo pipefail
+
+conf=/etc/pacman.conf
+stamp=/var/lib/omarchy-a/channel-edge.done
+
+finish() {
+  mkdir -p "${stamp%/*}"
+  : >"$stamp"
+}
+
+if ! grep -qx '\[orchard-edge\]' "$conf"; then
+  echo "omarchy-channel-edge: $conf lists no [orchard-edge] (the tablet is on stable): nothing to do"
+  finish
+  exit 0
+fi
+# The update that started this still holds pacman's lock for a moment.
+for _ in $(seq 1 300); do
+  [[ -e /var/lib/pacman/db.lck ]] || break
+  sleep 1
+done
+echo "omarchy-channel-edge: swapping in the edge packages"
+OMARCHY_CHANNEL_UNATTENDED=1 omarchy-channel-set edge
+finish
+echo "omarchy-channel-edge: done"

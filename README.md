@@ -26,7 +26,7 @@ curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/latest/download/in
 
 For the terminal instead, add `-s -- --cli` to the command.
 
-Update from the device with **Update > Omarchy** in the menu. To get every merged change as it lands instead of waiting for a release, run `omarchy-channel nightly` in a terminal on the device; `omarchy-channel stable` goes back. The Linux storage is not encrypted. For problems, see [Troubleshooting](docs/troubleshooting.md).
+Update from the device with **Update > Omarchy** in the menu. To get every merged change as it lands instead of waiting for a release, choose **Update > Channel > Edge**, or run `omarchy-channel-set edge` in a terminal on the device; `omarchy-channel-set stable` goes back. The Linux storage is not encrypted. For problems, see [Troubleshooting](docs/troubleshooting.md).
 
 ## How it works
 

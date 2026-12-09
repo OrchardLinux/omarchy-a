@@ -5,7 +5,8 @@
 #   ci/nightly-repo PACKAGE_DIR OUTPUT_DIR
 #
 # PACKAGE_DIR is release/package.py's output (package.json and the package).
-# A tablet on the nightly channel (omarchy-channel nightly) has
+# Retired: a tablet still on it moves to the edge channel ([orchard-edge],
+# omarchy-channel-set edge) with the next package published here. It has
 #   [omarchy-a-nightly]
 #   Server = https://github.com/OrchardLinux/omarchy-a/releases/download/pacman-nightly
 # and fetches $Server/omarchy-a-nightly.db (and .files) and then the package

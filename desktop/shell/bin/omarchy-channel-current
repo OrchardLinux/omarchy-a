@@ -1,0 +1,12 @@
+#!/bin/sh
+
+# omarchy:summary=Print the active Omarchy A package channel
+
+# As upstream's: the -dev twins come only from the edge repository
+# ([orchard-edge]), so omarchy-a-dev installed means edge.
+
+if pacman -Qq omarchy-a-dev >/dev/null 2>&1; then
+  echo edge
+else
+  echo stable
+fi
