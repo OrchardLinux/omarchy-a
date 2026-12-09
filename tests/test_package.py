@@ -76,6 +76,8 @@ class Contents(unittest.TestCase):
         self.assertFalse((root / 'usr/lib/omarchy-bluetooth').exists())
         self.assertEqual(mode(root / 'etc/sudoers.d/90-tablet'), 0o440)
         self.assertEqual(mode(root / 'usr/libexec/omarchy-powerd'), 0o755)
+        self.assertEqual(mode(root / 'usr/libexec/omarchy-powerprofilesd'), 0o755)
+        self.assertEqual(mode(root / 'usr/bin/powerprofilesctl'), 0o755)
         self.assertEqual(mode(root / 'usr/share/libalpm/scripts/omarchy-a-etc-overrides'), 0o755)
         self.assertEqual(mode(root / 'usr/lib/omarchy-a/package-install'), 0o755)
         self.assertTrue((root / 'usr/share/libalpm/hooks/omarchy-a-etc-overrides.hook').is_file())
@@ -303,14 +305,15 @@ class Install(unittest.TestCase):
     def test_an_update_restarts_the_running_power_daemon_only_on_a_running_system(self):
         # A logout restarts the session, not its system services: an old
         # omarchy-powerd's lock requests fail against the new shell (#101).
-        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-nand-rootcheck.service']
-        oomd = restart + ['enable --now systemd-oomd.service']
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
+        oomd = restart + ['enable --now systemd-oomd.service', 'enable omarchy-powerprofilesd.service']
+        no_psi = restart + ['enable omarchy-powerprofilesd.service']
         for argv in (('post-install', '1-1'), ('post-upgrade', '0.4.11-1', '0.4.10-1')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'local/bin').mkdir(parents=True)
                 self.assertEqual(self.run_hook(root, *argv)[0], oomd)
-                self.assertEqual(self.run_hook(root, *argv, psi=False)[0], restart)
+                self.assertEqual(self.run_hook(root, *argv, psi=False)[0], no_psi)
                 self.assertEqual(self.run_hook(root, *argv, booted=False)[0], [])
                 self.assertEqual(self.run_hook(root, *argv, chroot=True)[0], [])
                 # A failed restart never fails the package's install.
@@ -320,7 +323,7 @@ class Install(unittest.TestCase):
 
     def test_oomd_is_enabled_once_not_on_every_upgrade(self):
         # An owner who turned systemd-oomd off keeps it off across later upgrades.
-        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-nand-rootcheck.service']
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
@@ -391,6 +394,8 @@ class Audit(unittest.TestCase):
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
         self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
                                               'usr/libexec/omarchy-powerd',
+                                              'usr/libexec/omarchy-powerprofilesd',
+                                              'usr/bin/powerprofilesctl',
                                               'usr/libexec/omarchy-bluetooth-pair',
                                               'usr/libexec/omarchy-mute-switch',
                                               'usr/libexec/omarchy-powerctl',

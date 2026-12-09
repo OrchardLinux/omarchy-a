@@ -1,0 +1,14 @@
+[Unit]
+Description=Omarchy A power profiles daemon
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.UPower.PowerProfiles
+StateDirectory=omarchy-powerprofilesd
+ExecStart=/usr/libexec/omarchy-powerprofilesd
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

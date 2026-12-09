@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-bluetooth-pair" "$build/omarchy-desktop-ready" "$build/omarchy-rotation-lock" "$build/omarchy-launcher-recent-files" "$build/omarchy-render-labwc-theme" "$build/omarchy-render-labwc-buttons" "$build/omarchy-shell-ipc" "$upstream/themes" "$upstream/bin" \
+for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-powerprofilesd" "$build/powerprofilesctl" "$build/omarchy-bluetooth-pair" "$build/omarchy-desktop-ready" "$build/omarchy-rotation-lock" "$build/omarchy-launcher-recent-files" "$build/omarchy-render-labwc-theme" "$build/omarchy-render-labwc-buttons" "$build/omarchy-shell-ipc" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/tokyo-night/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf"; do
@@ -124,6 +124,8 @@ put "$build/omarchy-shell-ipc" "$root/usr/libexec/omarchy-shell-ipc" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"
 put "$build/omarchy-powerd" "$root/usr/libexec/omarchy-powerd" 755
+put "$build/omarchy-powerprofilesd" "$root/usr/libexec/omarchy-powerprofilesd" 755
+put "$build/powerprofilesctl" "$root/usr/bin/powerprofilesctl" 755
 put "$build/omarchy-bluetooth-pair" "$root/usr/libexec/omarchy-bluetooth-pair" 755
 put "$build/omarchy-mute-switch" "$root/usr/libexec/omarchy-mute-switch" 755
 put "$build/omarchy-powerctl" "$root/usr/libexec/omarchy-powerctl" 755

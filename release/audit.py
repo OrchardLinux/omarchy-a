@@ -19,6 +19,8 @@ from .public_root import sha
 HELPERS = {'usr/libexec/omarchy-shell-ipc': 'shell socket client',
            'usr/libexec/omarchy-wtype': 'startup cursor helper',
            'usr/libexec/omarchy-powerd': 'power, lock and sleep daemon',
+           'usr/libexec/omarchy-powerprofilesd': 'power profiles daemon',
+           'usr/bin/powerprofilesctl': 'power profiles client',
            'usr/libexec/omarchy-bluetooth-pair': 'Bluetooth pairing helper',
            'usr/libexec/omarchy-mute-switch': 'mute switch helper',
            'usr/libexec/omarchy-powerctl': 'power control client',
@@ -143,13 +145,19 @@ def audit(manifest, orchard=None):
     if 'usr/share/omarchy/shell/bluetooth-pairing/shell.qml' not in desktop:
         raise ValueError('Pairing UI is absent from the omarchy-a package')
     verify_package_setup(desktop, hashes)
-    for name in ('omarchy-desktop-ready', 'omarchy-wtype', 'omarchy-powerd', 'omarchy-powerctl', 'omarchy-bluetooth-pair'):
+    for name in ('omarchy-desktop-ready', 'omarchy-wtype', 'omarchy-powerd', 'omarchy-powerprofilesd', 'omarchy-powerctl', 'omarchy-bluetooth-pair'):
         if modes.get('usr/libexec/' + name) != 0o755:
             raise ValueError('Required helper is not executable: ' + name)
+    if modes.get('usr/bin/powerprofilesctl') != 0o755:
+        raise ValueError('Required command is not executable: powerprofilesctl')
     if (links.get('etc/systemd/system/multi-user.target.wants/omarchy-powerd.service') !=
             (True, '/usr/lib/systemd/system/omarchy-powerd.service') or
             'usr/lib/systemd/system/omarchy-powerd.service' not in hashes):
         raise ValueError('Power, lock and sleep have no owner: omarchy-powerd is not enabled')
+    if (links.get('etc/systemd/system/multi-user.target.wants/omarchy-powerprofilesd.service') !=
+            (True, '/usr/lib/systemd/system/omarchy-powerprofilesd.service') or
+            'usr/lib/systemd/system/omarchy-powerprofilesd.service' not in hashes):
+        raise ValueError('Power profiles have no owner: omarchy-powerprofilesd is not enabled')
     if links.get('lib') != (True, 'usr/lib') or owners.get('home/tablet') != 1000 or sizes.get('etc/machine-id') != 0:
         raise ValueError('Invalid root/session contract')
     return {'passed': True, 'hardware_validated': False, 'release': record['release'], 'architecture': architecture,
