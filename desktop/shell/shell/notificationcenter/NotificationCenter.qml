@@ -474,8 +474,9 @@ Item {
       width: parent.width
       height: parent.height - root.barInset
       clip: true
-      layer.enabled: root.moving && root.gpu
-      layer.smooth: true
+      // Drawn directly while it slides, as at rest: a sheet of about ten
+      // draws costs less than a full-screen animation texture (12 MiB at
+      // 1536x1996), which every open would allocate and clear again.
       readonly property real follow: Math.min(content.height, height)
       // It slides (pulled, the bottom of what it shows at the finger) and
       // lands with the spring's small swing past its place.
