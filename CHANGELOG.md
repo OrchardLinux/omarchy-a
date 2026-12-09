@@ -228,7 +228,7 @@ release is checked here and released on by hand.
   and upstream Omarchy commands also work in SSH and console logins
   (17xande).
 
-- Menu: Update > Channel offers Stable and Nightly, Omarchy A's own channels,
+- Menu: Update > Channel offers Stable and Edge, Omarchy A's own channels,
   instead of upstream's that could not work here. Update > Password > Drive
   Encryption shows only where the drive is encrypted, and browsers that cannot
   install on the device are no longer offered (17xande).
