@@ -44,7 +44,8 @@ def compiled_binaries():
     return daemon, ctl
 
 
-def make_sysroot(root, *, include_aspm=True, include_thresholds=True, include_iio=True):
+def make_sysroot(root, *, include_aspm=True, include_thresholds=True, include_iio=True,
+                 gpu_autosuspend_ms=1000):
     files = {}
     if include_aspm:
         p = root / 'sys/module/pcie_aspm/parameters/policy'
@@ -72,6 +73,30 @@ def make_sysroot(root, *, include_aspm=True, include_thresholds=True, include_ii
         (gpu / 'downdifferential').write_text('10\n')
         files['gpu_upthreshold'] = gpu / 'upthreshold'
         files['gpu_downdifferential'] = gpu / 'downdifferential'
+
+    if gpu_autosuspend_ms is not None:
+        gpu_dev = root / 'sys/devices/platform/201000000.gpu'
+        (gpu_dev / 'power').mkdir(parents=True, exist_ok=True)
+        (gpu_dev / 'power/autosuspend_delay_ms').write_text(f'{gpu_autosuspend_ms}\n')
+        (gpu / 'device').symlink_to(gpu_dev)
+        render = root / 'sys/class/drm/renderD128'
+        render.mkdir(parents=True, exist_ok=True)
+        (render / 'device').symlink_to(gpu_dev)
+        files['gpu_autosuspend'] = gpu_dev / 'power/autosuspend_delay_ms'
+
+    # Display-only DRM card (even with a devfreq parent) must remain untouched.
+    disp_dev = root / 'sys/devices/platform/disp0'
+    (disp_dev / 'power').mkdir(parents=True, exist_ok=True)
+    (disp_dev / 'power/autosuspend_delay_ms').write_text('5000\n')
+    (disp_dev / 'drm/card0').mkdir(parents=True, exist_ok=True)
+    disp_card = root / 'sys/class/drm/card0'
+    disp_card.mkdir(parents=True, exist_ok=True)
+    (disp_card / 'device').symlink_to(disp_dev)
+    disp_df = root / 'sys/class/devfreq/disp0'
+    disp_df.mkdir(parents=True, exist_ok=True)
+    (disp_df / 'polling_interval').write_text('50\n')
+    (disp_df / 'device').symlink_to(disp_dev)
+    files['disp_autosuspend'] = disp_dev / 'power/autosuspend_delay_ms'
 
     # Non-GPU devfreq device (e.g. UFS / memory controller) must remain untouched.
     dmc = root / 'sys/class/devfreq/dmc'
@@ -108,6 +133,8 @@ class Packaging(unittest.TestCase):
         self.assertIn('Type=dbus', unit)
         self.assertIn('BusName=org.freedesktop.UPower.PowerProfiles', unit)
         self.assertIn('StateDirectory=omarchy-powerprofilesd', unit)
+        self.assertIn('RuntimeDirectory=omarchy-powerprofilesd', unit)
+        self.assertIn('RuntimeDirectoryPreserve=yes', unit)
         self.assertIn('ExecStart=/usr/libexec/omarchy-powerprofilesd', unit)
 
         policy = files['usr/share/dbus-1/system.d/org.freedesktop.UPower.PowerProfiles.conf'][0].decode()
@@ -515,8 +542,137 @@ import ctypes
 """
         self.run_in_session_bus(
             script,
-            sysroot_kwargs={'include_aspm': False, 'include_thresholds': False, 'include_iio': False},
+            sysroot_kwargs={'include_aspm': False, 'include_thresholds': False, 'include_iio': False,
+                            'gpu_autosuspend_ms': None},
         )
+
+    def test_gpu_autosuspend_scales_a7_a8_and_preserves_ceiling_across_restart(self):
+        script = """
+    def read(rel):
+        return (sysroot / rel).read_text().strip()
+
+    # Boot default is 10000 ms (A7/A8): balanced caps at 3000, power-saver at 2000,
+    # performance restores 10000, display-only card0 stays untouched at 5000.
+    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '3000'
+    assert read('sys/class/drm/card0/device/power/autosuspend_delay_ms') == '5000'
+
+    subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
+    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
+
+    subprocess.run([ctl_bin, '--session', 'set', 'performance'], check=True)
+    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+
+    # Restart daemon with --runtime-file while sysfs holds 2000: must remember 10000 ceiling.
+    proc.terminate()
+    proc.wait(timeout=3)
+    (sysroot / 'sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms').write_text('10000\\n')
+    runtime_file = state_dir / 'gpu_autosuspend_initial_ms'
+    persist = state_dir / 'profile'
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    def start_daemon():
+        p = subprocess.Popen([daemon_bin, '--session', '--sysroot', str(sysroot),
+                              '--state-file', str(persist), '--runtime-file', str(runtime_file)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            r = subprocess.run([ctl_bin, '--session', 'get'], capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                return p
+            if p.poll() is not None:
+                raise RuntimeError(f'daemon exited early: {p.returncode} {p.stderr.read()}')
+            time.sleep(0.05)
+        p.kill()
+        raise RuntimeError('daemon never appeared')
+
+    p1 = start_daemon()
+    try:
+        assert '=10000' in runtime_file.read_text()
+        subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
+    finally:
+        p1.terminate()
+        p1.wait(timeout=3)
+
+    # Sysfs is still 2000 on restart; runtime_file preserves the 10000 boot ceiling.
+    p2 = start_daemon()
+    try:
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
+        subprocess.run([ctl_bin, '--session', 'set', 'performance'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+    finally:
+        p2.terminate()
+        p2.wait(timeout=3)
+
+    # Unwritable runtime_file refuses to lower 10000 so boot ceiling is never lost.
+    (sysroot / 'sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms').write_text('10000\\n')
+    bad_rt = state_dir / 'missing-rt-dir' / 'gpu_autosuspend_initial_ms'
+    p3 = subprocess.Popen([daemon_bin, '--session', '--sysroot', str(sysroot),
+                           '--runtime-file', str(bad_rt)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if subprocess.run([ctl_bin, '--session', 'get'], capture_output=True).returncode == 0:
+                break
+            time.sleep(0.05)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+    finally:
+        p3.terminate()
+        p3.wait(timeout=3)
+
+    # Second distinct GPU (1000 ms) keeps its own ceiling and is never raised to 3000.
+    gpu2 = sysroot / 'sys/devices/platform/202000000.gpu'
+    (gpu2 / 'power').mkdir(parents=True, exist_ok=True)
+    (gpu2 / 'power/autosuspend_delay_ms').write_text('1000\\n')
+    r2 = sysroot / 'sys/class/drm/renderD129'
+    r2.mkdir(parents=True, exist_ok=True)
+    (r2 / 'device').symlink_to(gpu2)
+    p4 = start_daemon()
+    try:
+        subprocess.run([ctl_bin, '--session', 'set', 'balanced'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '3000'
+        assert read('sys/devices/platform/202000000.gpu/power/autosuspend_delay_ms') == '1000'
+        assert read('sys/devices/platform/disp0/power/autosuspend_delay_ms') == '5000'
+        subprocess.run([ctl_bin, '--session', 'set', 'performance'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+        assert read('sys/devices/platform/202000000.gpu/power/autosuspend_delay_ms') == '1000'
+    finally:
+        p4.terminate()
+        p4.wait(timeout=3)
+"""
+        self.run_in_session_bus(script, sysroot_kwargs={'gpu_autosuspend_ms': 10000})
+
+    def test_gpu_autosuspend_never_raises_a9_a10_zero_or_enables_disabled(self):
+        script_a9 = """
+    def read(rel):
+        return (sysroot / rel).read_text().strip()
+
+    for prof in ('balanced', 'power-saver', 'performance'):
+        subprocess.run([ctl_bin, '--session', 'set', prof], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '1000'
+"""
+        self.run_in_session_bus(script_a9, sysroot_kwargs={'gpu_autosuspend_ms': 1000})
+
+        script_zero = """
+    def read(rel):
+        return (sysroot / rel).read_text().strip()
+
+    for prof in ('balanced', 'power-saver', 'performance'):
+        subprocess.run([ctl_bin, '--session', 'set', prof], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '0'
+"""
+        self.run_in_session_bus(script_zero, sysroot_kwargs={'gpu_autosuspend_ms': 0})
+
+        script_disabled = """
+    def read(rel):
+        return (sysroot / rel).read_text().strip()
+
+    for prof in ('balanced', 'power-saver', 'performance'):
+        subprocess.run([ctl_bin, '--session', 'set', prof], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '-1'
+"""
+        self.run_in_session_bus(script_disabled, sysroot_kwargs={'gpu_autosuspend_ms': -1})
 
 
 if __name__ == '__main__':

@@ -41,6 +41,8 @@
 
 #define DAEMON_VERSION       "0.1"
 #define DEFAULT_STATE_FILE   "/var/lib/omarchy-powerprofilesd/profile"
+#define DEFAULT_RUNTIME_FILE "/run/omarchy-powerprofilesd/gpu_autosuspend_initial_ms"
+#define MAX_GPU_PM_DEVS      8
 #define MAX_HOLDS            32
 #define MAX_HOLDS_PER_SENDER 4
 #define MAX_HOLD_STR         256
@@ -60,6 +62,7 @@ struct profile_knobs {
 	unsigned int gpu_poll_ms;
 	unsigned int gpu_upthreshold;
 	unsigned int gpu_downdifferential;
+	unsigned int gpu_autosuspend_ms; /* 0 = boot default ceiling */
 	const char *accel_hz;
 };
 
@@ -72,6 +75,7 @@ static const struct profile_knobs PROFILES[PROFILE_COUNT] = {
 		.gpu_poll_ms          = 100,
 		.gpu_upthreshold      = 85,
 		.gpu_downdifferential = 20,
+		.gpu_autosuspend_ms   = 2000,
 		.accel_hz             = "2",
 	},
 	[PROFILE_BALANCED] = {
@@ -82,6 +86,7 @@ static const struct profile_knobs PROFILES[PROFILE_COUNT] = {
 		.gpu_poll_ms          = 50,
 		.gpu_upthreshold      = 75,
 		.gpu_downdifferential = 15,
+		.gpu_autosuspend_ms   = 3000,
 		.accel_hz             = "10",
 	},
 	[PROFILE_PERFORMANCE] = {
@@ -92,6 +97,7 @@ static const struct profile_knobs PROFILES[PROFILE_COUNT] = {
 		.gpu_poll_ms          = 20,
 		.gpu_upthreshold      = 40,
 		.gpu_downdifferential = 10,
+		.gpu_autosuspend_ms   = 0,
 		.accel_hz             = "10",
 	},
 };
@@ -105,6 +111,11 @@ struct profile_hold {
 	char *sender;
 };
 
+struct gpu_pm_ceiling {
+	char key[PATH_MAX];
+	unsigned int initial_ms;
+};
+
 struct daemon {
 	sd_bus *bus;
 	sd_bus_slot *slot_upower;
@@ -112,6 +123,10 @@ struct daemon {
 	sd_bus_slot *slot_owner;
 	const char *sysroot;
 	const char *state_file;
+	const char *runtime_file;
+	bool gpu_pm_loaded;
+	struct gpu_pm_ceiling gpu_pm_ceilings[MAX_GPU_PM_DEVS];
+	size_t gpu_pm_ceiling_count;
 	enum profile_id user_profile;
 	enum profile_id effective_profile;
 	struct profile_hold holds[MAX_HOLDS];
@@ -201,12 +216,17 @@ static void apply_devfreq_thresholds(const char *dir,
 
 static bool is_gpu_devfreq(const char *dir)
 {
-	char drm_path[PATH_MAX];
-	struct stat st;
+	char drm_pat[PATH_MAX];
+	glob_t g;
 
-	if (snprintf(drm_path, sizeof(drm_path), "%s/device/drm", dir) < (int)sizeof(drm_path) &&
-	    stat(drm_path, &st) == 0 && S_ISDIR(st.st_mode))
-		return true;
+	/* Require a DRM render node (renderD*) so display-only KMS cards are skipped. */
+	if (snprintf(drm_pat, sizeof(drm_pat), "%s/device/drm/renderD*", dir) < (int)sizeof(drm_pat)) {
+		memset(&g, 0, sizeof(g));
+		bool has_render = (glob(drm_pat, GLOB_NOSORT, NULL, &g) == 0 && g.gl_pathc > 0);
+		globfree(&g);
+		if (has_render)
+			return true;
+	}
 
 	const char *base = strrchr(dir, '/');
 	base = base ? base + 1 : dir;
@@ -265,7 +285,240 @@ static bool load_saved_profile(const struct daemon *d, enum profile_id *out)
 	return parse_profile_name(buf, out) == 0;
 }
 
-static void apply_knobs(const struct daemon *d, const struct profile_knobs *k)
+static bool parse_nonneg_ms(const char *s, unsigned int *out)
+{
+	if (!s || !s[0] || s[0] == '-' || s[0] == '+')
+		return false;
+	char *end = NULL;
+	errno = 0;
+	unsigned long v = strtoul(s, &end, 10);
+	if (errno != 0 || !end || *end != '\0' || v > 3600000UL)
+		return false;
+	*out = (unsigned int)v;
+	return true;
+}
+
+static size_t find_gpu_autosuspend_paths(const struct daemon *d,
+					 char paths[][PATH_MAX], size_t max_paths)
+{
+	const char *root = d->sysroot ? d->sysroot : "";
+	dev_t seen_dev[MAX_GPU_PM_DEVS];
+	ino_t seen_ino[MAX_GPU_PM_DEVS];
+	size_t count = 0;
+	char pat[PATH_MAX];
+	glob_t g;
+
+	if (max_paths > MAX_GPU_PM_DEVS)
+		max_paths = MAX_GPU_PM_DEVS;
+
+	/* 1. Render-capable DRM nodes (skips display-only KMS cards). */
+	if (snprintf(pat, sizeof(pat), "%s/sys/class/drm/renderD*/device/power/autosuspend_delay_ms",
+		     root) < (int)sizeof(pat)) {
+		memset(&g, 0, sizeof(g));
+		if (glob(pat, GLOB_NOSORT, NULL, &g) == 0) {
+			for (size_t i = 0; i < g.gl_pathc && count < max_paths; i++) {
+				struct stat st;
+				if (stat(g.gl_pathv[i], &st) != 0 || !S_ISREG(st.st_mode))
+					continue;
+				bool dup = false;
+				for (size_t j = 0; j < count; j++) {
+					if (seen_dev[j] == st.st_dev && seen_ino[j] == st.st_ino) {
+						dup = true;
+						break;
+					}
+				}
+				if (dup)
+					continue;
+				if (snprintf(paths[count], PATH_MAX, "%s", g.gl_pathv[i]) >= PATH_MAX)
+					continue;
+				seen_dev[count] = st.st_dev;
+				seen_ino[count] = st.st_ino;
+				count++;
+			}
+		}
+		globfree(&g);
+	}
+
+	/* 2. GPU devfreq devices (deduplicated against renderD* via dev/ino). */
+	if (count < max_paths &&
+	    snprintf(pat, sizeof(pat), "%s/sys/class/devfreq/*", root) < (int)sizeof(pat)) {
+		memset(&g, 0, sizeof(g));
+		if (glob(pat, GLOB_NOSORT, NULL, &g) == 0) {
+			for (size_t i = 0; i < g.gl_pathc && count < max_paths; i++) {
+				if (!is_gpu_devfreq(g.gl_pathv[i]))
+					continue;
+				char cand[PATH_MAX];
+				if (snprintf(cand, sizeof(cand), "%s/device/power/autosuspend_delay_ms",
+					     g.gl_pathv[i]) >= (int)sizeof(cand))
+					continue;
+				struct stat st;
+				if (stat(cand, &st) != 0 || !S_ISREG(st.st_mode))
+					continue;
+				bool dup = false;
+				for (size_t j = 0; j < count; j++) {
+					if (seen_dev[j] == st.st_dev && seen_ino[j] == st.st_ino) {
+						dup = true;
+						break;
+					}
+				}
+				if (dup)
+					continue;
+				snprintf(paths[count], PATH_MAX, "%s", cand);
+				seen_dev[count] = st.st_dev;
+				seen_ino[count] = st.st_ino;
+				count++;
+			}
+		}
+		globfree(&g);
+	}
+
+	return count;
+}
+
+static void gpu_pm_device_key(const char *path, char *key, size_t cap)
+{
+	char resolved[PATH_MAX];
+	const char *src = (realpath(path, resolved) != NULL) ? resolved : path;
+	size_t n = strnlen(src, cap - 1);
+	memcpy(key, src, n);
+	key[n] = '\0';
+}
+
+static void load_gpu_pm_ceilings(struct daemon *d)
+{
+	if (d->gpu_pm_loaded)
+		return;
+	d->gpu_pm_loaded = true;
+	if (!d->runtime_file || !d->runtime_file[0])
+		return;
+
+	int fd = open(d->runtime_file, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	FILE *f = fdopen(fd, "r");
+	if (!f) {
+		close(fd);
+		return;
+	}
+
+	char line[PATH_MAX + 32];
+	while (d->gpu_pm_ceiling_count < MAX_GPU_PM_DEVS && fgets(line, sizeof(line), f)) {
+		size_t len = strlen(line);
+		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+			line[--len] = '\0';
+		char *eq = strrchr(line, '=');
+		if (!eq || eq == line)
+			continue;
+		*eq = '\0';
+		unsigned int ms = 0;
+		if (!parse_nonneg_ms(eq + 1, &ms))
+			continue;
+		struct gpu_pm_ceiling *c = &d->gpu_pm_ceilings[d->gpu_pm_ceiling_count];
+		if (snprintf(c->key, sizeof(c->key), "%s", line) >= (int)sizeof(c->key))
+			continue;
+		c->initial_ms = ms;
+		d->gpu_pm_ceiling_count++;
+	}
+	fclose(f);
+}
+
+static bool save_gpu_pm_ceilings(const struct daemon *d)
+{
+	if (!d->runtime_file || !d->runtime_file[0])
+		return true;
+
+	char tmp_path[PATH_MAX];
+	if (snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", d->runtime_file) >= (int)sizeof(tmp_path))
+		return false;
+
+	int fd = open(tmp_path, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return false;
+	FILE *f = fdopen(fd, "w");
+	if (!f) {
+		close(fd);
+		unlink(tmp_path);
+		return false;
+	}
+
+	bool ok = true;
+	for (size_t i = 0; i < d->gpu_pm_ceiling_count; i++) {
+		if (fprintf(f, "%s=%u\n", d->gpu_pm_ceilings[i].key,
+			    d->gpu_pm_ceilings[i].initial_ms) < 0)
+			ok = false;
+	}
+	if (fclose(f) != 0)
+		ok = false;
+	if (!ok || rename(tmp_path, d->runtime_file) < 0) {
+		unlink(tmp_path);
+		return false;
+	}
+	return true;
+}
+
+static bool ensure_gpu_pm_ceiling(struct daemon *d, const char *path,
+				  unsigned int *initial_out, bool *is_new_out)
+{
+	load_gpu_pm_ceilings(d);
+	if (is_new_out)
+		*is_new_out = false;
+
+	char key[PATH_MAX];
+	gpu_pm_device_key(path, key, sizeof(key));
+
+	for (size_t i = 0; i < d->gpu_pm_ceiling_count; i++) {
+		if (strcmp(d->gpu_pm_ceilings[i].key, key) == 0) {
+			*initial_out = d->gpu_pm_ceilings[i].initial_ms;
+			return true;
+		}
+	}
+
+	if (d->gpu_pm_ceiling_count >= MAX_GPU_PM_DEVS)
+		return false;
+
+	char buf[64];
+	unsigned int val = 0;
+	if (read_small_file(path, buf, sizeof(buf)) != 0 || !parse_nonneg_ms(buf, &val))
+		return false;
+
+	struct gpu_pm_ceiling *c = &d->gpu_pm_ceilings[d->gpu_pm_ceiling_count];
+	snprintf(c->key, sizeof(c->key), "%s", key);
+	c->initial_ms = val;
+	d->gpu_pm_ceiling_count++;
+
+	/* Do not lower a GPU's delay unless its boot ceiling was safely recorded. */
+	if (!save_gpu_pm_ceilings(d)) {
+		d->gpu_pm_ceiling_count--;
+		return false;
+	}
+
+	*initial_out = val;
+	if (is_new_out)
+		*is_new_out = true;
+	return true;
+}
+
+static void apply_gpu_autosuspend(struct daemon *d, unsigned int requested_ms)
+{
+	char paths[MAX_GPU_PM_DEVS][PATH_MAX];
+	size_t n = find_gpu_autosuspend_paths(d, paths, MAX_GPU_PM_DEVS);
+	char cur[64], val[32];
+	for (size_t i = 0; i < n; i++) {
+		unsigned int cur_ms = 0, dev_initial = 0;
+		/* Never enable autosuspend on a device whose driver disabled it (-1). */
+		if (read_small_file(paths[i], cur, sizeof(cur)) != 0 ||
+		    !parse_nonneg_ms(cur, &cur_ms))
+			continue;
+		if (!ensure_gpu_pm_ceiling(d, paths[i], &dev_initial, NULL))
+			continue;
+		unsigned int target = (requested_ms == 0 || requested_ms > dev_initial)
+			? dev_initial : requested_ms;
+		snprintf(val, sizeof(val), "%u\n", target);
+		write_sys_optional(paths[i], val);
+	}
+}
+
+static void apply_knobs(struct daemon *d, const struct profile_knobs *k)
 {
 	char path[PATH_MAX];
 	char val[64];
@@ -317,7 +570,10 @@ static void apply_knobs(const struct daemon *d, const struct profile_knobs *k)
 		globfree(&g);
 	}
 
-	/* 5. Accelerometer IIO sampling frequency */
+	/* 5. GPU runtime PM autosuspend delay (capped at boot-time initial value) */
+	apply_gpu_autosuspend(d, k->gpu_autosuspend_ms);
+
+	/* 6. Accelerometer IIO sampling frequency */
 	if (k->accel_hz &&
 	    snprintf(path, sizeof(path), "%s/sys/bus/iio/devices/iio:device*", root) < (int)sizeof(path)) {
 		memset(&g, 0, sizeof(g));
@@ -726,6 +982,8 @@ int main(int argc, char **argv)
 			d.sysroot = argv[++i];
 		} else if (strcmp(argv[i], "--state-file") == 0 && i + 1 < argc) {
 			d.state_file = argv[++i];
+		} else if (strcmp(argv[i], "--runtime-file") == 0 && i + 1 < argc) {
+			d.runtime_file = argv[++i];
 		} else if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
 			enum profile_id id;
 			if (parse_profile_name(argv[++i], &id) < 0) {
@@ -736,13 +994,15 @@ int main(int argc, char **argv)
 			d.effective_profile = id;
 			profile_explicit = true;
 		} else {
-			fprintf(stderr, "Usage: omarchy-powerprofilesd [--session] [--sysroot DIR] [--state-file PATH] [--profile NAME]\n");
+			fprintf(stderr, "Usage: omarchy-powerprofilesd [--session] [--sysroot DIR] [--state-file PATH] [--runtime-file PATH] [--profile NAME]\n");
 			return 2;
 		}
 	}
 
 	if (!d.state_file && !d.sysroot)
 		d.state_file = DEFAULT_STATE_FILE;
+	if (!d.runtime_file && !d.sysroot)
+		d.runtime_file = DEFAULT_RUNTIME_FILE;
 
 	if (!profile_explicit) {
 		enum profile_id saved;
