@@ -416,6 +416,14 @@ Item {
         }
       }
 
+      // A tap outside the field and the results (the side margins, the gap
+      // above them) closes the search; what is on top takes its own taps.
+      MouseArea {
+        anchors.fill: parent
+        enabled: root.opened
+        onClicked: root.close()
+      }
+
       Item {
         id: body
         layer.enabled: root.leaving
@@ -549,6 +557,14 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             clip: true
 
+            // A tap beside the recents or below them closes the search.
+            MouseArea {
+              z: -1
+              width: recentFlick.width
+              height: recentFlick.contentHeight
+              onClicked: root.close()
+            }
+
             Grid {
               id: recentGrid
               width: parent.width
@@ -592,6 +608,14 @@ Item {
             contentHeight: Math.max(resultsColumn.height, height)
             boundsBehavior: Flickable.StopAtBounds
             clip: true
+
+            // A tap beside the results or below them closes the search.
+            MouseArea {
+              z: -1
+              width: resultsFlick.width
+              height: resultsFlick.contentHeight
+              onClicked: root.close()
+            }
 
             Column {
               id: resultsColumn

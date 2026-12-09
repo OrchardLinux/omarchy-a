@@ -351,13 +351,19 @@ Panel {
     if (scannerDevice) scannerDevice.scannerEnabled = false
   }
 
+  // The keyboard coming up keeps the passphrase field focused. Only coming
+  // up: a field focused as it goes would bring it straight back, and one the
+  // person put away stays away until they tap a field. Nor while connecting,
+  // when the field is put away for the status.
   Connections {
     target: root.bar && root.bar.shell ? root.bar.shell : null
     function onKeyboardVisibleChanged() {
+      if (!root.bar.shell.keyboardVisible) return
       if (!root.opened || root.passwordSsid === "" || !root.credentialFocusTarget) return
       Qt.callLater(function() {
-        if (root.opened && root.passwordSsid !== "" && root.credentialFocusTarget)
-          root.credentialFocusTarget.forceActiveFocus()
+        var target = root.credentialFocusTarget
+        if (root.opened && root.passwordSsid !== "" && target && target.visible && target.enabled)
+          target.forceActiveFocus()
       })
     }
   }
@@ -2153,7 +2159,10 @@ Panel {
         foreground: root.bar.foreground
         horizontalPadding: Style.spacing.controlGap
         verticalPadding: Style.spacing.controlPaddingY
-        enabled: !row.isBusy
+        // Off once the prompt closes, not only while connecting: a field
+        // keeps its focus while disabled and takes it back when enabled
+        // again, which would bring the keyboard back as the connect ends.
+        enabled: row.isPasswordOpen && !row.isBusy
         text: row.isPasswordOpen ? root.identityText : ""
 
         onAccepted: pwField.forceActiveFocus()
@@ -2161,8 +2170,8 @@ Panel {
         onTextChanged: if (row.isPasswordOpen && text !== root.identityText) root.identityText = text
         Keys.onEscapePressed: root.cancelPasswordPrompt()
 
-        onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
-        Component.onCompleted: if (visible) Qt.callLater(forceActiveFocus)
+        onVisibleChanged: if (visible && row.isPasswordOpen) Qt.callLater(forceActiveFocus)
+        Component.onCompleted: if (visible && row.isPasswordOpen) Qt.callLater(forceActiveFocus)
       }
 
       TextField {
@@ -2181,7 +2190,7 @@ Panel {
         foreground: root.bar.foreground
         horizontalPadding: Style.spacing.controlGap
         verticalPadding: Style.spacing.controlPaddingY
-        enabled: !row.isBusy
+        enabled: row.isPasswordOpen && !row.isBusy
         text: row.isPasswordOpen ? root.passwordText : ""
 
         onAccepted: row.submitCredentials()
@@ -2189,8 +2198,10 @@ Panel {
         onTextChanged: if (row.isPasswordOpen && text !== root.passwordText) root.passwordText = text
         Keys.onEscapePressed: root.cancelPasswordPrompt()
 
-        onVisibleChanged: if (visible && !row.isEnterprise) Qt.callLater(forceActiveFocus)
-        Component.onCompleted: if (visible && !row.isEnterprise) Qt.callLater(forceActiveFocus)
+        // Only for the prompt opening (or back after a wrong passphrase),
+        // not as the connect ends and the closing prompt fades out.
+        onVisibleChanged: if (visible && row.isPasswordOpen && !row.isEnterprise) Qt.callLater(forceActiveFocus)
+        Component.onCompleted: if (visible && row.isPasswordOpen && !row.isEnterprise) Qt.callLater(forceActiveFocus)
       }
 
       BorderSurface {

@@ -16,6 +16,22 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- A keyboard put away while a Wi-Fi network signs in stays away: it no
+  longer comes back when the connection completes, nor after a weather
+  location is saved. It shows again when a text field is tapped.
+
+- The control center's keyboard button no longer stutters the control
+  center going out as the keyboard comes or goes, and swiping between home
+  screen pages no longer stalls at the start of each swipe.
+
+- On the iPad, the home screen's Today cards are half width, two side by
+  side; phones keep them full width.
+
+- A tap beside or below the home screen search's results closes the search.
+
+- The overview goes on to the home screen when its last window is closed,
+  and 2 seconds after it opens with no windows.
+
 - On the iPad 2 and iPad mini 1, taps land where the finger is: touch is
   mapped to the GPU's screen output, no longer to the boot framebuffer's when
   the session sees both.

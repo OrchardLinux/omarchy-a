@@ -407,7 +407,10 @@ Item {
         highlightRangeMode: ListView.StrictlyEnforceRange
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: 250
-        cacheBuffer: 0
+        // Every page kept built, so a swipe follows the finger from its
+        // first frame: built as they came into view, the next page's icons
+        // (images, shadowed labels) were made at the start of each swipe.
+        cacheBuffer: Math.max(0, width * (pageCount - 1))
         clip: true
         // An int property, so a recount that comes to the same number is no
         // change: a new model value resets the view to the first page.
@@ -461,17 +464,20 @@ Item {
             contentHeight: todayColumn.height
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            Column {
+            // A phone's cards are full width, one under another; a tablet's
+            // half, two side by side.
+            Flow {
               id: todayColumn
               width: parent.width
               spacing: 12
+              readonly property real cardWidth: home.phone ? width : (width - spacing) / 2
               Repeater {
                 model: page.today ? root.todayIds : []
                 delegate: Rectangle {
                   id: todayCard
                   required property string modelData
                   readonly property var content: root.todayContents[modelData] || null
-                  width: todayColumn.width
+                  width: todayColumn.cardWidth
                   height: cardContent.item ? Math.min(cardContent.item.implicitHeight + 16, pages.height - 28) : 60
                   radius: Style.cornerRadius
                   color: Commons.Color.popups.background

@@ -14,9 +14,12 @@ opened)
   # of the window it types into and tells the keyboard service itself when
   # the overview opens and closes.
   omarchy-shell -q omarchy.dock closeApps
+  # With no window in it, the shell takes it on to the home screen.
+  omarchy-shell -q omarchy.overview opened
   ;;
 closed)
   rm -f "$state"
+  omarchy-shell -q omarchy.overview closed
   ;;
 *)
   echo "Usage: omarchy-overview-changed opened|closed" >&2
