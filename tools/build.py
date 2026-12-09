@@ -264,9 +264,6 @@ def main():
              for part in ('--' + name, tools[name])),
            *target_args, '--output', args.output)
     python('-m', 'release.audit', args.output / 'release.toml')
-    # install.sh: installs the orchard command and runs `orchard install` for the index beside it.
-    python(orchard / 'producers/install_script.py', '--name', 'Omarchy A', '--index', 'index.toml',
-           '--url', 'install.sh', '--output', Path(args.output) / 'install.sh')
 
 
 if __name__ == '__main__':

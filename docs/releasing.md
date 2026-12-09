@@ -56,37 +56,17 @@ only. See [BUILD.md](../BUILD.md#github-actions).
 
 Public release/manual builds attest all final assets, including `SHA256SUMS`, and retain `omarchy-a-build.sigstore.jsonl` with workflow/release assets. Private or unknown-visibility builds skip signing and bundle copying. Signing permissions belong only to the job that builds and assembles the root (`userspace`), and it signs what it builds; public signing failures prevent release creation. The bundle is not listed in the signed checksum manifest. Verify a file with `gh attestation verify FILE --repo OrchardLinux/omarchy-a`; this does not qualify the image on a device.
 
-## Prepare hosted assets
+## What a release carries
 
-From `omarchy-a/`:
-
-```sh
-python3 -m release.publish \
-  --release-dir out/releases/0.1.0-orchard.3 \
-  --tag v0.1.0-orchard.3 \
-  --output out/publication/v0.1.0-orchard.3
-```
-
-Use the intended immutable GitHub release tag. The tool:
-
-1. Verifies the local index, manifests, and artifact receipts.
-2. Rewrites manifest artifact references as versioned GitHub HTTPS URLs.
-3. Recomputes each manifest's size/hash in the hosted index.
-4. Stages the images and metadata in a new output directory, leaving local metadata unchanged.
-
-Image files are hardlinked when possible, copied otherwise. Treat the staged files and original release as immutable. This prepares assets; it neither uploads nor qualifies a build on hardware.
-
-## Publish
-
-Upload all files from the publication directory to the matching `OrchardLinux/omarchy-a` GitHub release. Mark the release as latest so this stable entry point works:
+CI stages the hosted assets with `release.publish` (BUILD.md): it rewrites the
+manifests' artifact references as versioned GitHub URLs, so a release's index
+never mixes releases. Only the entry point follows latest:
 
 ```text
 https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml
 ```
 
-Only that entry point follows latest. Its manifest and image references point to specific release tags, preventing cross-release mixing.
-
-Every public release carries its `install.sh`: tools' `distribution-install.sh` (from the latest tools release) for Omarchy A. It installs the Orchard app of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with Omarchy A chosen, and with `-s -- --cli` (or without a display) runs `orchard install omarchy-a` in the terminal; a nightly's passes `--channel dev`. Nothing is stamped: the app lists the systems orchard's `distributions.toml` names, with Omarchy A's name and wordmark. The README's command runs the latest release's `install.sh`; the repository's `install.sh` only forwards to it, for older instructions.
+Every public release carries its `install.sh`: tools' `distribution-install.sh` (from the latest tools release) for Omarchy A. It installs the Orchard app of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with Omarchy A chosen, and with `-s -- --cli` (or without a display) runs `orchard install omarchy-a` in the terminal; a nightly's passes `--channel dev`. Nothing is stamped: the app lists the systems orchard's `distributions.toml` names, with Omarchy A's name and wordmark. The README's command runs the latest release's `install.sh`.
 
 Before announcing a release:
 
@@ -96,6 +76,4 @@ Before announcing a release:
 
 ## Updates
 
-`install.sh` leaves the `orchard` command on the user's computer (`install`, `launch`, `devices`, `update`, and the rest); `orchard update` replaces it with its latest release (an as-new or newer one stays), and running an `install.sh` again does the same.
-
-Running the README command again installs the latest release. Cached images are verified and reused by hash. This updates available installation data; upgrading an existing desktop installation is a separate, currently unimplemented workflow.
+`install.sh` leaves the Orchard app and the `orchard` command on the user's computer; they update themselves from OrchardLinux/tools' releases. Installed tablets update with pacman (Update > Omarchy): the `omarchy-a` package from `[orchard]`, or its `-dev` twin from `[orchard-edge]` on the edge channel.
