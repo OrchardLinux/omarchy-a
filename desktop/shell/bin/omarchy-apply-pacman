@@ -1,0 +1,57 @@
+#!/bin/sh
+
+# omarchy:summary=Restore Omarchy A's channel repositories in pacman.conf, of this system or an installed target
+# omarchy:args=<stable|edge> [target-root] | --render <stable|edge> <output-dir> [target-root]
+# omarchy:requires-sudo=true
+# omarchy:hidden=true
+
+# Upstream Omarchy's name and arguments, Omarchy A's implementation.
+# Upstream's copies its own channel templates over pacman.conf and the
+# mirrorlist (install/helpers/pacman.sh), which would take [orchard], where
+# the tablet's desktop and platform packages come from, off the tablet. Here
+# pacman.conf keeps its repositories and gets the channel's the way
+# omarchy-channel-set sets them (channel-repository): [orchard-edge] after
+# [orchard] on edge, taken out on stable. The mirrorlist stays as it is.
+# As upstream's, it keeps pacman.conf.bak and updates nothing:
+# omarchy-refresh-pacman does both.
+
+set -eu
+
+repository=${OMARCHY_CHANNEL_REPOSITORY:-/usr/lib/omarchy-a/channel-repository}
+
+usage() {
+  echo 'Usage: omarchy-apply-pacman <stable|edge> [target-root]' >&2
+  echo '       omarchy-apply-pacman --render <stable|edge> <output-dir> [target-root]' >&2
+  exit 1
+}
+
+render=
+if [ "${1:-}" = --render ]; then
+  [ $# -eq 3 ] || [ $# -eq 4 ] || usage
+  channel=$2 render=$3 root=${4:-}
+  [ -d "$render" ] || { echo "Render directory not found: $render" >&2; exit 1; }
+else
+  [ $# -eq 1 ] || [ $# -eq 2 ] || usage
+  channel=$1 root=${2:-}
+fi
+case $channel in
+stable | edge) ;;
+*)
+  echo "Invalid pacman channel: $channel (Omarchy A has stable and edge)" >&2
+  exit 1
+  ;;
+esac
+
+conf=$root/etc/pacman.conf
+if [ -n "$render" ]; then
+  "$repository" "$channel" "$conf" >"$render/pacman.conf"
+  exit 0
+fi
+
+new=$(mktemp)
+trap 'rm -f "$new"' EXIT
+"$repository" "$channel" "$conf" >"$new"
+cmp -s "$new" "$conf" && exit 0
+cp -f "$conf" "$conf.bak"
+# Copying over the file keeps its owner and mode.
+cp -f "$new" "$conf"

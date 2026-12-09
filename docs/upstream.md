@@ -36,7 +36,10 @@ over wlr-foreign-toplevel), `omarchy-system` (logout ends labwc),
 `omarchy-battery-status` (measured iPad battery data), the update chain
 (`omarchy-update`, `-restart`, `-system-pkgs`, `omarchy-migrate`:
 one pacman upgrade of the omarchy-a package, then upstream's AUR update; no
-snapshots, mise or boot verification), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
+snapshots, mise or boot verification), the pacman commands
+(`omarchy-refresh-pacman`, `omarchy-apply-pacman`, `omarchy-reinstall-pkgs`:
+the channel's repositories as `omarchy-channel-set` sets them, never
+upstream's templates), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-toggle-enabled`, `omarchy-menu-images`, `omarchy-bluetooth-device`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
 apps need Chromium).

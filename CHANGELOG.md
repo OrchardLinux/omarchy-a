@@ -42,6 +42,12 @@ release is checked here and released on by hand.
 
 ### System
 
+- `omarchy-refresh-pacman`, `omarchy-apply-pacman` and `omarchy-reinstall-pkgs`
+  work instead of failing with a missing `pacman.sh`: they restore the
+  tablet's own package repositories for its channel (stable or edge), and
+  refresh then brings every package to its repository's version, while
+  reinstall also reinstalls Omarchy A and anything it needs that is missing.
+
 - Channels follow upstream Omarchy: `omarchy-channel-set edge` (or
   Update > Channel > Edge) takes every merged change of Omarchy A, Omaweb,
   Camera and Activity as it lands, on 64-bit and 32-bit tablets alike, and

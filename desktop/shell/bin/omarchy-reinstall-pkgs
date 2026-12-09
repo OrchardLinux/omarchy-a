@@ -1,0 +1,19 @@
+#!/bin/sh
+
+# omarchy:summary=Reinstall Omarchy A's packages on the current channel: restore its repositories, move every package to its repository's version, and reinstall the omarchy-a package with whatever it needs that is missing.
+# omarchy:requires-sudo=true
+
+# Upstream Omarchy's name, Omarchy A's implementation. Upstream's moves the
+# machine to its platform's default channel and installs upstream's default
+# package lists (install/omarchy-*.packages), which the tablet does not have:
+# Omarchy A's package set is the omarchy-a package and what it depends on.
+# The tablet keeps its channel; on edge its package is the twin omarchy-a-dev.
+
+set -eu
+
+[ $# -eq 0 ] || { echo 'Usage: omarchy-reinstall-pkgs' >&2; exit 2; }
+channel=$(omarchy-channel-current)
+omarchy-refresh-pacman "$channel"
+package=omarchy-a
+[ "$channel" != edge ] || package=omarchy-a-dev
+exec omarchy-update-pacman -S --noconfirm "$package"
