@@ -20,6 +20,11 @@ release is checked here and released on by hand.
   longer comes back when the connection completes, nor after a weather
   location is saved. It shows again when a text field is tapped.
 
+- The keyboard no longer pops up on its own from a swipe up from the bottom
+  edge in the overview, or as a pull down opens the home screen search; a
+  tap on the search field brings it up. Super+Space still opens the search
+  ready to type.
+
 - The control center's keyboard button no longer stutters the control
   center going out as the keyboard comes or goes, and swiping between home
   screen pages no longer stalls at the start of each swipe.

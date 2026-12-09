@@ -268,7 +268,7 @@ Item {
       if (!root.active) return "inactive"
       if (search.opened) { search.close(); return "ok" }
       Quickshell.execDetached(["labwc", "--home"])
-      search.open()
+      search.open(true)
       return "ok"
     }
   }

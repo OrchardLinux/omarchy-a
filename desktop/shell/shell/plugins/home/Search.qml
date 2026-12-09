@@ -289,11 +289,18 @@ Item {
     easing.type: Easing.OutCubic
   }
 
-  function open() {
+  // On a touch screen a pull opening the search is no one asking to type,
+  // and a focused field brings up the on-screen keyboard (FilterInput's
+  // rule): the field takes focus when it is tapped. Super+Space (byKey) is
+  // someone at a keyboard, who types at once.
+  readonly property bool touch: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
+  property bool focusOnOpen: true
+  function open(byKey) {
     if (!root.visibleNow) root.reset()
+    root.focusOnOpen = byKey === true || !root.touch
     root.opened = true
     root.settleTo(1)
-    if (panel.contentRevealed) root.focusField()
+    if (panel.contentRevealed && root.focusOnOpen) root.focusField()
   }
 
   function close() {
@@ -381,7 +388,7 @@ Item {
     shown: root.visibleNow
     WlrLayershell.namespace: "omarchy-home-search"
 
-    onContentRevealedChanged: if (contentRevealed && root.opened) root.focusField()
+    onContentRevealedChanged: if (contentRevealed && root.opened && root.focusOnOpen) root.focusField()
 
     Rectangle {
       anchors.fill: parent

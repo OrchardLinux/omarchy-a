@@ -195,7 +195,7 @@
        (labwc/0014; the Home button runs the same). A device without a Home
        button has no other way to either, so it works over the on-screen
        keyboard too (its taps are left alone). omarchy-bottom-swipe is for when the overview cannot
-       open. The keyboard opens on its own for a text field. -->
+       open: it never opens the keyboard, which opens on its own for a text field. -->
   <touch mouseEmulation="no"
     bottomSwipeCommand="omarchy-bottom-swipe"
     bottomSwipeOverview="yes"

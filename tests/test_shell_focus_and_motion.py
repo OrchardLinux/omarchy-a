@@ -17,6 +17,7 @@ HOME = SHELL / 'plugins/home/Home.qml'
 SEARCH = SHELL / 'plugins/home/Search.qml'
 SHELL_QML = SHELL / 'shell.qml'
 OVERVIEW_CHANGED = SHELL.parent / 'bin/omarchy-overview-changed'
+BOTTOM_SWIPE = SHELL.parent / 'bin/omarchy-bottom-swipe'
 
 
 def field(text, field_id):
@@ -91,6 +92,30 @@ class SearchClosesOnATapOutside(unittest.TestCase):
                           '              onClicked: root.close()' % (flick, flick), text)
         # And outside the field and results: the margins, the gap above them.
         self.assertIn('enabled: root.opened\n        onClicked: root.close()', text)
+
+
+class HomeGesturesLeaveTheKeyboard(unittest.TestCase):
+    """The keyboard opens for a tapped text field, not for a swipe or a pull."""
+
+    def test_the_bottom_swipe_never_opens_the_keyboard(self):
+        # labwc runs it when the overview cannot open (it is open already).
+        script = BOTTOM_SWIPE.read_text()
+        self.assertNotIn('omarchy-keyboard', script)
+
+    def test_a_pull_on_a_touch_screen_does_not_focus_the_search_field(self):
+        text = SEARCH.read_text()
+        self.assertIn('root.focusOnOpen = byKey === true || !root.touch', text)
+        self.assertIn('if (panel.contentRevealed && root.focusOnOpen) root.focusField()', text)
+        self.assertIn('onContentRevealedChanged: if (contentRevealed && root.opened && root.focusOnOpen)', text)
+        # A pull settles open through open() with no argument.
+        self.assertIn('if (keep) root.open()\n', text)
+
+    def test_super_space_still_types_at_once(self):
+        self.assertIn('search.open(true)', HOME.read_text())
+
+    def test_a_tap_on_the_search_field_focuses_it(self):
+        text = SEARCH.read_text()
+        self.assertIn('onClicked: root.focusField()', text)
 
 
 class EmptyOverviewGoesHome(unittest.TestCase):
