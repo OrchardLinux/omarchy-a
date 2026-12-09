@@ -12,7 +12,7 @@ The build jobs start beside the tests; every job that publishes (release, nightl
 
 Every push to `main` builds as for a release and publishes the result as the nightly, so a merge reaches new installs (the Orchard app's dev channel reads `nightly/latest.json`) about 12 minutes later. On `main` one build runs at a time and only the newest waits: a newer push replaces an older waiting one, and the running build always finishes. Every hour (minute 23) the schedule catches up with what changes outside this repository: it compares what a nightly is made of with what the last one was built from, this repository's `main` commit, the orchard nightly it would take, and the Orchard package repository (the checksum of its index, `orchard.db`, which changes with every package published there). If none changed, the run ends in its first job (well under a minute) and nothing is built; otherwise it builds a nightly. Hourly keeps a new orchard dev build or package at most an hour from the nightly at the cost of 24 short checks a day. A nightly publishes two pre-releases:
 
-- `nightly-YYYYMMDD-COMMIT`: everything a release has (root image, manifests, `install.sh`, installer), plus `nightly.json`, the record of what it was built from. Kept 7 days; the newest always stays.
+- `nightly-YYYYMMDD-COMMIT`: everything a release has (root image, manifests, `install.sh`), plus `nightly.json`, the record of what it was built from. Kept 7 days; the newest always stays.
 - `nightly`: only a pointer to the newest: `latest.json` (the same record) and that nightly's `install.sh`.
 
 ```sh
