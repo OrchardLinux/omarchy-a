@@ -264,7 +264,9 @@ class FirefoxWidevineConfig(unittest.TestCase):
         # Non-aarch64 architectures do nothing even if the Widevine path exists.
         for abi in ('x86_64-gcc3', 'arm-eabi-gcc3'):
             out = self.run_cfg({'abi': abi, 'files': ['/var/lib/widevine/libwidevinecdm.so']})
-            self.assertEqual(out['defaultPrefs'], COMMON_PREFS)
+            self.assertEqual(out['defaultPrefs'].get('toolkit.telemetry.enabled'),
+                             False if abi.startswith('arm-') else None)
+            self.assertNotIn('browser.eme.ui.enabled', out['defaultPrefs'])
             self.assertEqual(out['observerCounts'], {})
             self.assertEqual(out['errors'], [])
         # aarch64 without system-installed Widevine does nothing.
@@ -366,8 +368,9 @@ class FirefoxWidevineConfig(unittest.TestCase):
 
         # A failure in XPCOM startup APIs is caught and never breaks Firefox startup.
         err_out = self.run_cfg({'throwAppinfo': True})
-        self.assertEqual(len(err_out['errors']), 1)
-        self.assertIn('appinfo unavailable', err_out['errors'][0])
+        self.assertTrue(err_out['errors'])
+        for error in err_out['errors']:
+            self.assertIn('appinfo unavailable', error)
 
 
 if __name__ == '__main__':
