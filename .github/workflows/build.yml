@@ -351,7 +351,7 @@ jobs:
           tools=https://github.com/OrchardLinux/tools/releases/latest/download
           timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/distribution-install.sh "$tools/distribution-install.sh"
           channel=
-          [[ -z "$RELEASE" && -n "$NIGHTLY" ]] && channel=' --channel dev'
+          [[ -z "$RELEASE" && -n "$NIGHTLY" ]] && channel=' --channel edge'
           sed -e 's/@SYSTEM@/omarchy-a/' -e "s/--system \"\$SYSTEM\"/--system \"\$SYSTEM\"$channel/" \
             out/distribution-install.sh > out/publication/install.sh
           grep -q '^SYSTEM=omarchy-a$' out/publication/install.sh
