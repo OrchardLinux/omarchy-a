@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### Desktop
+
+- When the desktop session is ended or restarted (for example by greetd), its
+  compositor now ends with it. Before, the old compositor kept the screen and
+  the next session could not start, leaving the tablet without a desktop.
+
 ## [0.5.0] - 2026-12-09
 
 ### Desktop
