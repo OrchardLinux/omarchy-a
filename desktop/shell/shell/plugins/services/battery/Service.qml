@@ -18,7 +18,17 @@ Item {
   // shell started, so a one-off read on startup, on a power source change and
   // after omarchy-powerprofiles-set (which asks for it over IPC) recovers.
   property string activePowerProfile: ""
+  property var powerProfileConfig: null
+  readonly property bool activeProfileMediaRefresh30Hz: {
+    if (activePowerProfile === "") return false
+    var cfg = powerProfileConfig
+    if (cfg && cfg.profiles && cfg.profiles[activePowerProfile] &&
+        typeof cfg.profiles[activePowerProfile].media_refresh_30hz === "boolean")
+      return cfg.profiles[activePowerProfile].media_refresh_30hz
+    return activePowerProfile === "power-saver"
+  }
   property bool powerProfileReadPending: false
+  property bool powerProfileConfigReadPending: false
   property int powerProfileSignals: 0
   property int powerProfileReadSignals: 0
 
@@ -63,6 +73,7 @@ Item {
   }
 
   function refreshPowerProfile() {
+    refreshPowerProfileConfig()
     // A read already running may have sampled the profile before the change
     // this refresh is for, so run another once it finishes.
     if (powerProfileReadProcess.running) {
@@ -72,6 +83,15 @@ Item {
     powerProfileReadPending = false
     powerProfileReadSignals = powerProfileSignals
     powerProfileReadProcess.running = true
+  }
+
+  function refreshPowerProfileConfig() {
+    if (powerProfileConfigProcess.running) {
+      powerProfileConfigReadPending = true
+      return
+    }
+    powerProfileConfigReadPending = false
+    powerProfileConfigProcess.running = true
   }
 
   function profileName(profile) {
@@ -108,6 +128,39 @@ Item {
       // Deferred: the process still reports running while it signals exit.
       if (root.powerProfileReadPending) Qt.callLater(root.refreshPowerProfile)
     }
+  }
+
+  Process {
+    id: powerProfileConfigProcess
+    command: ["powerprofilesctl", "config"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          if (parsed && parsed.profiles) root.powerProfileConfig = parsed
+        } catch (e) {}
+      }
+    }
+    onExited: {
+      if (root.powerProfileConfigReadPending) Qt.callLater(root.refreshPowerProfileConfig)
+    }
+  }
+
+  Timer {
+    id: powerProfileConfigWatcherRestart
+    interval: 2000
+    onTriggered: powerProfileConfigWatcher.running = true
+  }
+
+  Process {
+    id: powerProfileConfigWatcher
+    command: ["powerprofilesctl", "watch"]
+    running: true
+    stdout: SplitParser {
+      onRead: root.refreshPowerProfileConfig()
+    }
+    onExited: powerProfileConfigWatcherRestart.restart()
   }
 
   Connections {

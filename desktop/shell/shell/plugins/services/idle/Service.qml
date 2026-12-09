@@ -29,10 +29,10 @@ Item {
   readonly property int screensaverDelaySeconds: IdleModel.delayAfterFirstIdle(screensaverTimeoutSeconds, firstIdleTimeoutSeconds)
   readonly property int lockDelaySeconds: IdleModel.delayAfterFirstIdle(lockTimeoutSeconds, firstIdleTimeoutSeconds)
   readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
-  readonly property bool powerSaverActive: batteryService !== null && batteryService.activePowerProfile === "power-saver"
+  readonly property bool mediaRefreshAllowed: batteryService !== null && batteryService.activeProfileMediaRefresh30Hz === true
   readonly property bool idleEnabled: stayAwakeStateLoaded && !stayAwake
   readonly property bool idleRefreshEnabled: idleEnabled && idleRefreshSupported && idleRefreshTimeoutSeconds > 0
-  readonly property bool mediaRefreshEnabled: stayAwakeStateLoaded && idleRefreshSupported && idleRefreshTimeoutSeconds > 0 && powerSaverActive
+  readonly property bool mediaRefreshEnabled: stayAwakeStateLoaded && idleRefreshSupported && idleRefreshTimeoutSeconds > 0 && mediaRefreshAllowed
 
   // A retimed IdleMonitor can reuse its notification's address and never rebind isIdle; pulsing it off sends the pointer through null.
   // While idle that pulse would read as the user coming back, so retiming waits until they have.
@@ -76,6 +76,7 @@ Item {
   property bool idledThisCycle: false
   property bool screensaverStartedThisCycle: false
   property bool idleRefreshSupported: false
+  property bool mediaRefreshSupported: false
   property bool refreshProbeConfirmed: false
   property bool refreshLowered: false
   property string refreshLoweredTier: ""
@@ -312,6 +313,7 @@ Item {
       root.refreshProbeRetries = 0
       root.refreshProbeConfirmed = true
       root.idleRefreshSupported = detected.supported
+      root.mediaRefreshSupported = !!detected.mediaSupported
       Qt.callLater(root.reconcileRefreshRate)
       return
     }
@@ -334,6 +336,7 @@ Item {
         return
       }
       root.idleRefreshSupported = plan.supported
+      root.mediaRefreshSupported = !!plan.mediaSupported
       var targetMode = targetTier === "media" ? plan.mediaMode : plan.idleMode
       if (!targetMode || !plan.output) return
 
@@ -524,8 +527,9 @@ Item {
       },
       refreshRate: {
         supported: root.idleRefreshSupported,
+        mediaSupported: root.mediaRefreshSupported,
         enabled: root.idleRefreshEnabled || root.mediaRefreshEnabled,
-        mediaAllowed: root.powerSaverActive,
+        mediaAllowed: root.mediaRefreshAllowed,
         lowered: root.refreshLowered,
         tier: root.refreshLowered ? root.refreshLoweredTier : "active",
         timeout: root.idleRefreshTimeoutSeconds,
