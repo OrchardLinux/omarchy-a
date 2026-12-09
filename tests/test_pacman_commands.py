@@ -26,14 +26,16 @@ class PacmanCommands(unittest.TestCase):
         (bin / 'omarchy-hook').write_text(f'#!/bin/sh\necho "hook $*" >> "{self.calls}"\n')
         (bin / 'omarchy-hook').chmod(0o755)
         self.env = {**os.environ, 'PATH': f'{bin}:{BIN}:{os.environ["PATH"]}', 'OMARCHY_PACMAN_CONF': str(self.conf),
-                    'OMARCHY_CHANNEL_REPOSITORY': str(REPOSITORY), 'INSTALLED': 'omarchy-a'}
+                    'OMARCHY_CHANNEL_REPOSITORY': str(REPOSITORY), 'INSTALLED': 'omarchy-a',
+                    # No platform layer: the kernel is test_channel's.
+                    'OMARCHY_PLATFORM_LAYER': str(self.root / 'none'), 'OMARCHY_CHANNEL_STATE': str(self.root / 'state')}
 
     def run_command(self, script, *args, **env):
         self.calls.write_text('')
         result = subprocess.run(['sh', str(script), *args], env={**self.env, **env},
                                 capture_output=True, text=True, timeout=30)
         return result.returncode, [c for c in self.calls.read_text().splitlines()
-                                   if not c.startswith(('pacman -Qq', 'sudo env', 'sudo cp'))], result
+                                   if not c.startswith(('pacman -Qq', 'sudo env', 'sudo cp', 'sudo rm'))], result
 
     def test_apply_sets_the_channel_in_a_target_and_keeps_a_backup(self):
         code, calls, result = self.run_command(APPLY, 'edge', str(self.root / 'target'))
@@ -71,6 +73,8 @@ class PacmanCommands(unittest.TestCase):
         code, calls, _ = self.run_command(REFRESH)
         self.assertEqual((code, self.conf.read_text()), (0, CONF))
         self.assertEqual(calls, ['pacman -Sy', 'hook pre-refresh-pacman', 'update -Syyuu --noconfirm'])
+        # Restoring stable is not the owner choosing it: the move to edge still comes.
+        self.assertFalse((self.root / 'state/channel-stable.chosen').exists())
 
     def test_refresh_takes_a_named_channel_and_refuses_others_before_any_change(self):
         code, _, _ = self.run_command(REFRESH, 'edge')

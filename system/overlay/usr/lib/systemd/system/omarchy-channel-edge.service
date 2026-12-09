@@ -1,6 +1,6 @@
 [Unit]
-Description=Swap in the edge channel's packages on a tablet moved to edge
-ConditionPathExists=!/var/lib/omarchy-a/channel-edge.done
+Description=Move the tablet to the edge channel and orchard's dev kernel
+ConditionPathExists=!/var/lib/omarchy-a/edge-move.done
 Wants=network-online.target
 After=network-online.target
 
