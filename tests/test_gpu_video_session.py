@@ -19,11 +19,11 @@ def detection():
     """The hardware block of the session, reading a fake /sys, running a fake probe and printing what it exported."""
     text = SESSION.read_text()
     block = text[text.index(START):text.index(END)]
-    assert PROBE in block and 'tick < 100' in block and '[[ -c /dev/dri/${gpu##*/} && -c $display ]]' in block
+    assert PROBE in block and 'tick < 100' in block and '[[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]]' in block
     return block.replace('/sys/', '"$FAKE"/sys/').replace(PROBE, '"$FAKE"/gpu-probe').replace(
         '-e $gpu_icd', '-n ${ICD:-}').replace('tick < 100', 'tick < ${TICKS:-100}').replace(
-        # udev's device files: present unless a test names them missing ($NODES_LATE ticks late)
-        '[[ -c /dev/dri/${gpu##*/} && -c $display ]]', '{ (( dri_tick >= ${NODES_LATE:-0} )) && : > "$FAKE/dev-dri"; }')
+        # udev's access to the device files: there unless a test names it late ($NODES_LATE ticks)
+        '[[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]]', '{ (( dri_tick >= ${NODES_LATE:-0} )) && : > "$FAKE/dev-dri"; }')
 
 
 class Session(unittest.TestCase):
@@ -160,7 +160,7 @@ class Session(unittest.TestCase):
         self.assertEqual(self.journal, 'software desktop: GPU-PROBE FAIL: drew green, read back 0,0,0\n')
 
     def test_probe_waits_for_udevs_device_files(self):
-        # The cards are in sysfs before udev has made /dev/dri's files: the probe runs once they are there.
+        # /dev/dri's files exist before udev lets the user open them: the probe runs once it can.
         probe = 'test -e "$FAKE/dev-dri" || { echo "GPU-PROBE FAIL: render >= 0 && kms >= 0" >&2; exit 1; }\n' + PASS
         self.run_session(self.GPU, probe=probe, nodes_late=5)
         self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card1'])

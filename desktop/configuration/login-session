@@ -98,12 +98,13 @@ if [[ -n $gpu ]]; then
   elif [[ -z $display || ! -x $gpu_probe ]]; then
     gpu_verdict='software desktop: no display card or no gpu-probe to test the GPU with'
   else
-    # The kernel's GPU and display cards are in sysfs before udev has made
-    # their device files: the login could start between the two (6 s apart on
-    # an iPhone 8 Plus) and the probe found no device to open. Wait for them,
-    # 15 s at most; with them in place this costs nothing.
+    # The kernel makes the GPU's and the display's device files (devtmpfs) as
+    # soon as their drivers load, but only root can open them until udev has
+    # given them their group and the seat's ACL: the login could start between
+    # the two (6 s apart on an iPhone 8 Plus) and the probe could open neither.
+    # Wait until this user can, 15 s at most; once it can this costs nothing.
     for ((dri_tick = 0; dri_tick < 150; dri_tick++)); do
-      [[ -c /dev/dri/${gpu##*/} && -c $display ]] && break
+      [[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]] && break
       sleep 0.1
     done
     # Cache a passing GPU probe keyed by kernel release, display driver and
