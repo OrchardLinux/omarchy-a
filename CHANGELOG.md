@@ -48,7 +48,7 @@ release is checked here and released on by hand.
   `omarchy-channel-set stable` goes back to releases; `omarchy-channel-current`
   says which one a tablet is on. Tablets on the old nightly channel move to
   edge by themselves with their next update, and new nightly images start on
-  edge. `omarchy-channel nightly|stable` still works for one more release.
+  edge.
 
 - Tablets whose installer copied the kernel in as loose files get orchard's
   kernel package with this update, so their kernel updates with the system

@@ -12,7 +12,6 @@ PROJECT = Path(__file__).resolve().parents[1]
 BIN = PROJECT / 'desktop/shell/bin'
 SET = BIN / 'omarchy-channel-set'
 CURRENT = BIN / 'omarchy-channel-current'
-ALIAS = BIN / 'omarchy-channel'
 LIB = PROJECT / 'system/overlay/usr/lib/omarchy-a'
 REPOSITORY = LIB / 'channel-repository'
 EDGE_SERVICE = LIB / 'channel-edge'
@@ -44,7 +43,7 @@ SigLevel = Optional TrustAll
 Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch
 
 '''
-# A tablet on the nightly channel: omarchy-channel nightly put it above [orchard].
+# A tablet on the old nightly channel: the old omarchy-channel nightly put it above [orchard].
 NIGHTLY_CONF = CONF.replace('[orchard]\n', NIGHTLY + '[orchard]\n')
 EDGE_CONF = CONF.replace('[omarchy]\n', EDGE + '[omarchy]\n')
 
@@ -143,23 +142,14 @@ class ChannelSet(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(calls, [])
 
-    def test_the_old_command_maps_nightly_to_edge(self):
-        code, calls, result = self.run_command(ALIAS, 'nightly')
-        self.assertEqual(code, 0, result.stderr)
-        self.assertEqual(self.conf.read_text(), EDGE_CONF)
-        self.assertIn('deprecated', result.stderr)
-        code, _, _ = self.run_command(ALIAS, 'stable')
-        self.assertEqual((code, self.conf.read_text()), (0, CONF))
-        self.assertEqual(self.run_command(ALIAS, 'beta')[0], 2)
-
     def test_current(self):
         self.assertEqual(self.run_command(CURRENT, INSTALLED='omarchy-a')[2].stdout, 'stable\n')
         self.assertEqual(self.run_command(CURRENT, INSTALLED='omarchy-a-dev')[2].stdout, 'edge\n')
 
     def test_commands_of_the_menu_s_kind(self):
-        for script in (SET, CURRENT, ALIAS, REPOSITORY, EDGE_SERVICE):
+        for script in (SET, CURRENT, REPOSITORY, EDGE_SERVICE):
             self.assertTrue(os.access(script, os.X_OK), script)
-        for script in (SET, ALIAS):
+        for script in (SET,):
             text = script.read_text()
             self.assertTrue(text.startswith('#!/bin/sh\n'))
             self.assertRegex(text, r'(?m)^# omarchy:summary=')

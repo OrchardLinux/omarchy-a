@@ -174,8 +174,8 @@ jobs:
           python3 ci/supported-devices check ||
             echo "::warning title=README device list::README.md's supported block differs from orchard's compatibility table; the Supported devices workflow proposes the new block."
   # The build jobs start beside the tests, not after them: a failed test costs
-  # some building, and nothing is published (release, nightly,
-  # a preview of a successful run) unless the tests passed.
+  # some building, and nothing is published (release, nightly) unless the
+  # tests passed.
   artwork-check:
     # The artwork is drawn on a Mac, and only when boot/ changed: otherwise the
     # kept result of its last drawing is used, on a Linux runner. An Intel
