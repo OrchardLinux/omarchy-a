@@ -275,6 +275,20 @@ class FirefoxWidevineConfig(unittest.TestCase):
         self.assertEqual(out['observerCounts'], {})
         self.assertEqual(out['errors'], [])
 
+    def test_arm32_memory_defaults_survive_autoconfig_reevaluation(self):
+        for abi in ('arm-eabi-gcc3', 'aarch64-gcc3', 'x86_64-gcc3'):
+            with self.subTest(abi=abi):
+                out = self.run_cfg({'abi': abi, 'evalCount': 2})
+                prefs = out['defaultPrefs']
+                if abi.startswith('arm-'):
+                    self.assertEqual(prefs['browser.startup.homepage'], 'about:blank')
+                    self.assertEqual(prefs['browser.sessionhistory.max_total_viewers'], 0)
+                    self.assertIs(prefs['dom.ipc.processPrelaunch.enabled'], False)
+                    self.assertIs(prefs['extensions.webextensions.remote'], False)
+                else:
+                    self.assertEqual(prefs, COMMON_PREFS)
+                self.assertEqual(out['errors'], [])
+
     def test_activates_for_either_widevine_path(self):
         for path in (
             '/var/lib/widevine/libwidevinecdm.so',
