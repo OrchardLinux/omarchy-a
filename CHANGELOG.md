@@ -14,6 +14,14 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+### Desktop
+
+- On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
+  login. The A11's GPU goes to Mesa's own drivers instead of Zink, which hung
+  it, and the tablet stays on the software desktop until those drivers pass
+  the GPU check. At boot, the GPU check also waits for the GPU's device files
+  instead of failing when it runs before them.
+
 ## [0.5.0] - 2026-12-09
 
 ### Desktop
