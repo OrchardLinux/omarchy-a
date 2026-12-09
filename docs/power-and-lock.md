@@ -235,7 +235,7 @@ instant, and sleep only follows 10 s after the last one left it dark.
 | Lock: wait for `secure` | 8 s | after the shell answered `ok`; the shell itself keeps asking the compositor until the lock holds |
 | Screen fade | 240 ms | Smoothstep easing, reversible immediately; event loop never sleeps for animation |
 | Settle (lock requested → sleep) | 10 s | After Power immediately, or after the idle grace expires |
-| Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake |
+| Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, ≥ 24 Hz when uninhibited and idle, and ≥ 30 Hz during hands-off media playback / Stay Awake in the `power-saver` profile |
 | Desktop idle → dark | 5 min | the shell's `idle.lock` |
 | Lock screen idle → dark | 30 s | the lock's blank timer, sent as `idle` |
 | Playback check | 1 s, only while dark | `SETTLING` is longer, so it is seen first |
