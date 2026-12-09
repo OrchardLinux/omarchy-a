@@ -65,6 +65,7 @@ class HostedPublication(unittest.TestCase):
             path = publish([root / 'armv7', root / 'arm64'], 'v2', root / 'public')
             index = manifests.tomllib.loads(path.read_text())
             self.assertTrue(index['release']['url'].endswith('/v2/release.toml'))
+            self.assertEqual(set(index['releases']), {'armv7'})
             self.assertTrue(index['releases']['armv7']['url'].endswith('/v2/release-armv7.toml'))
             arm = manifests.tomllib.loads((root / 'public/release-armv7.toml').read_text())
             self.assertTrue(arm['root']['url'].endswith('/root-armv7.blocks.zst'))

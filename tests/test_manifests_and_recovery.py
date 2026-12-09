@@ -27,7 +27,8 @@ class Publication(unittest.TestCase):
             doc = manifests.tomllib.loads(path.read_text())
             index = manifests.tomllib.loads((output / 'index.toml').read_text())
             self.assertEqual(index, {'schema': 2, 'kind': 'orchard.index', 'distro': 'omarchy-a',
-                                     'release': manifests.receipt(path)})
+                                     'release': manifests.receipt(path),
+                                     'releases': {'aarch64': manifests.receipt(path)}})
             self.assertEqual((doc['schema'], doc['kind'], doc['distro'], doc['name'], doc['version']),
                              (2, 'orchard.install', 'omarchy-a', 'Omarchy A', 'test-1'))
             self.assertEqual(doc['root'], root)
@@ -44,6 +45,15 @@ class Publication(unittest.TestCase):
                 manifests.write(output, 'test-1', root, ORCHARD)
             path.write_text(path.read_text() + '# modified\n')
             self.assertNotEqual(index['release']['sha256'], manifests.receipt(path)['sha256'])
+
+    def test_a_local_armv7_release_pins_its_manifest_for_the_32_bit_installer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            path = manifests.write(output, 'test-arm', release_files(output), ORCHARD, architecture='armv7h')
+            index = manifests.tomllib.loads((output / 'index.toml').read_text())
+            pinned = manifests.receipt(path)
+            self.assertEqual(index['releases'], {'armv7': pinned})
+            self.assertEqual(index['release'], pinned)
 
     def test_another_distro_is_not_accepted_by_omarchy_auditor_adapter(self):
         with tempfile.TemporaryDirectory() as directory:
