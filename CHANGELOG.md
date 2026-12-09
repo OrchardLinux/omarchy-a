@@ -16,6 +16,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- On the iPad 2 and iPad mini 1, taps land where the finger is: touch is
+  mapped to the GPU's screen output, no longer to the boot framebuffer's when
+  the session sees both.
+
 - Tapping the screen wakes the display on devices with touchscreen wake
   support.
 
