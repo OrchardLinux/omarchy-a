@@ -128,6 +128,13 @@ var SECTIONS = [
     groups: []
   },
   {
+    id: "power",
+    label: "settings.power",
+    icon: "󰁹",
+    page: "power",
+    groups: []
+  },
+  {
     id: "keyboard",
     label: "settings.keyboard",
     iconEntry: "setup.keyboard",

@@ -50,7 +50,7 @@ def make_sysroot(root, *, include_aspm=True, include_thresholds=True, include_ii
     if include_aspm:
         p = root / 'sys/module/pcie_aspm/parameters/policy'
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text('default\n')
+        p.write_text('[default] performance powersave powersupersave \n')
         files['pcie_aspm'] = p
 
     p = root / 'proc/sys/kernel/sched_util_clamp_min_rt_default'
@@ -140,6 +140,10 @@ class Packaging(unittest.TestCase):
         policy = files['usr/share/dbus-1/system.d/org.freedesktop.UPower.PowerProfiles.conf'][0].decode()
         self.assertIn('own="org.freedesktop.UPower.PowerProfiles"', policy)
         self.assertIn('own="net.hadess.PowerProfiles"', policy)
+        self.assertIn('send_member="SetKnob"', policy)
+        self.assertIn('send_member="ResetProfile"', policy)
+        self.assertIn('<policy group="wheel">', policy)
+        self.assertLess(policy.index('<policy context="default">'), policy.index('<policy group="wheel">'))
 
         for bus_name in ('org.freedesktop.UPower.PowerProfiles', 'net.hadess.PowerProfiles'):
             svc_path = f'usr/share/dbus-1/system-services/{bus_name}.service'
@@ -534,6 +538,15 @@ import ctypes
     def read(rel):
         return (sysroot / rel).read_text().strip()
 
+    cfg = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+    assert cfg['available']['pcie_aspm'] == [], cfg['available']
+    assert cfg['available']['gpu_thresholds'] is False, cfg['available']
+    assert cfg['available']['gpu_autosuspend_ms'] is False, cfg['available']
+    assert cfg['available']['gpu_autosuspend_max_ms'] == 0, cfg['available']
+    assert cfg['available']['accel_hz'] is False, cfg['available']
+    assert cfg['available']['gpu_poll_ms'] is True, cfg['available']
+    assert cfg['available']['cpu_rate_limit_us'] is True, cfg['available']
+
     subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
     assert subprocess.check_output([ctl_bin, '--session', 'get'], text=True).strip() == 'power-saver'
     assert read('proc/sys/kernel/sched_util_clamp_min_rt_default') == '0'
@@ -555,6 +568,13 @@ import ctypes
     # performance restores 10000, display-only card0 stays untouched at 5000.
     assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '3000'
     assert read('sys/class/drm/card0/device/power/autosuspend_delay_ms') == '5000'
+
+    cfg = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+    assert cfg['available']['gpu_autosuspend_ms'] is True
+    assert cfg['available']['gpu_autosuspend_max_ms'] == 10000
+    assert cfg['defaults']['power-saver']['gpu_autosuspend_ms'] == 2000
+    assert cfg['defaults']['balanced']['gpu_autosuspend_ms'] == 3000
+    assert cfg['defaults']['performance']['gpu_autosuspend_ms'] == 10000
 
     subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
     assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
@@ -648,7 +668,11 @@ import ctypes
     def read(rel):
         return (sysroot / rel).read_text().strip()
 
+    cfg = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+    assert cfg['available']['gpu_autosuspend_ms'] is True
+    assert cfg['available']['gpu_autosuspend_max_ms'] == 1000
     for prof in ('balanced', 'power-saver', 'performance'):
+        assert cfg['defaults'][prof]['gpu_autosuspend_ms'] == 1000
         subprocess.run([ctl_bin, '--session', 'set', prof], check=True)
         assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '1000'
 """
@@ -668,11 +692,279 @@ import ctypes
     def read(rel):
         return (sysroot / rel).read_text().strip()
 
+    cfg = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+    assert cfg['available']['gpu_autosuspend_ms'] is False
     for prof in ('balanced', 'power-saver', 'performance'):
         subprocess.run([ctl_bin, '--session', 'set', prof], check=True)
         assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '-1'
 """
         self.run_in_session_bus(script_disabled, sysroot_kwargs={'gpu_autosuspend_ms': -1})
+
+    def test_custom_knob_overrides_persistence_validation_and_reset(self):
+        script = """
+    def read(rel):
+        return (sysroot / rel).read_text().strip()
+
+    cfg_file = state_dir / 'overrides.conf'
+    runtime_file = state_dir / 'gpu_autosuspend_initial_ms'
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    # Restart daemon with --config-file and --runtime-file enabled.
+    proc.terminate()
+    proc.wait(timeout=3)
+    (sysroot / 'sys/module/pcie_aspm/parameters/policy').write_text('[default] performance powersave powersupersave \\n')
+
+    def start_with_cfg():
+        p = subprocess.Popen([daemon_bin, '--session', '--sysroot', str(sysroot),
+                              '--config-file', str(cfg_file),
+                              '--runtime-file', str(runtime_file)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            r = subprocess.run([ctl_bin, '--session', 'get'], capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                return p
+            if p.poll() is not None:
+                raise RuntimeError(f'daemon exited early: {p.returncode} {p.stderr.read()}')
+            time.sleep(0.05)
+        p.kill()
+        raise RuntimeError('daemon never appeared')
+
+    p1 = start_with_cfg()
+    try:
+        # Probe available capabilities.
+        cfg = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+        assert cfg['active'] == 'balanced'
+        assert cfg['available']['pcie_aspm'] == ['default', 'performance', 'powersave', 'powersupersave'], cfg['available']
+        assert cfg['available']['gpu_thresholds'] is True
+        assert cfg['available']['gpu_autosuspend_ms'] is True
+        assert cfg['available']['gpu_autosuspend_max_ms'] == 1000
+        assert cfg['available']['accel_hz'] is True
+        assert cfg['defaults']['power-saver']['media_refresh_30hz'] is True
+        assert cfg['defaults']['balanced']['media_refresh_30hz'] is False
+
+        # Modifying the active profile applies immediately to sysfs and persists.
+        subprocess.run([ctl_bin, '--session', 'set-knob', 'balanced', 'cpu_rate_limit_us', '2000'], check=True)
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '2000'
+        assert read('sys/devices/system/cpu/cpufreq/policy1/schedutil/rate_limit_us') == '2000'
+        subprocess.run([ctl_bin, '--session', 'set-knob', 'balanced', 'gpu_autosuspend_ms', '600'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '600'
+        subprocess.run([ctl_bin, '--session', 'set-knob', 'balanced', 'media_refresh_30hz', '1'], check=True)
+
+        # Threshold clamping keeps downdifferential <= upthreshold.
+        subprocess.run([ctl_bin, '--session', 'set-knob', 'power-saver', 'gpu_upthreshold', '30'], check=True)
+        subprocess.run([ctl_bin, '--session', 'set-knob', 'power-saver', 'gpu_downdifferential', '35'], check=True)
+        cfg2 = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+        assert cfg2['profiles']['power-saver']['gpu_upthreshold'] == 35
+        assert cfg2['profiles']['power-saver']['gpu_downdifferential'] == 35
+        assert cfg2['profiles']['balanced']['cpu_rate_limit_us'] == 2000
+        assert cfg2['defaults']['balanced']['cpu_rate_limit_us'] == 4000
+        assert cfg2['profiles']['balanced']['gpu_autosuspend_ms'] == 600
+        assert cfg2['defaults']['balanced']['gpu_autosuspend_ms'] == 1000
+        assert cfg2['profiles']['balanced']['media_refresh_30hz'] is True
+
+        # Reject invalid values, keys, and profiles.
+        for bad_args in (
+            ['set-knob', 'balanced', 'cpu_rate_limit_us', '50'],
+            ['set-knob', 'balanced', 'rt_uclamp_min', '2000'],
+            ['set-knob', 'balanced', 'gpu_autosuspend_ms', '-1'],
+            ['set-knob', 'balanced', 'gpu_autosuspend_ms', '60000'],
+            ['set-knob', 'balanced', 'pcie_aspm', 'bogus'],
+            ['set-knob', 'balanced', 'unknown_knob', '1'],
+            ['set-knob', 'turbo', 'rt_uclamp_min', '0'],
+            ['reset', 'turbo'],
+        ):
+            r = subprocess.run([ctl_bin, '--session', *bad_args], capture_output=True, text=True)
+            assert r.returncode != 0, f'expected failure for {bad_args}'
+    finally:
+        p1.terminate()
+        p1.wait(timeout=3)
+
+    # Restart daemon and confirm overrides.conf reloaded and applied on boot.
+    p2 = start_with_cfg()
+    try:
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '2000'
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '600'
+        cfg3 = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+        assert cfg3['profiles']['balanced']['cpu_rate_limit_us'] == 2000
+        assert cfg3['profiles']['balanced']['gpu_autosuspend_ms'] == 600
+        assert cfg3['profiles']['balanced']['media_refresh_30hz'] is True
+        assert cfg3['profiles']['power-saver']['gpu_upthreshold'] == 35
+
+        # Watch emits a line on ConfigChanged and exits cleanly on SIGTERM.
+        watcher = subprocess.Popen([ctl_bin, '--session', 'watch'],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            time.sleep(0.15)
+            subprocess.run([ctl_bin, '--session', 'set-knob', 'balanced', 'cpu_rate_limit_us', '3000'], check=True)
+            import select
+            ready, _, _ = select.select([watcher.stdout], [], [], 3.0)
+            assert ready, 'powerprofilesctl watch did not emit on ConfigChanged'
+            line = watcher.stdout.readline().strip()
+            assert line == 'changed', f'unexpected watch line: {line!r}'
+            watcher.terminate()
+            assert watcher.wait(timeout=3) == 0
+        finally:
+            if watcher.poll() is None:
+                watcher.kill()
+                watcher.wait(timeout=3)
+
+        # Reset balanced back to defaults -> re-applies immediately.
+        subprocess.run([ctl_bin, '--session', 'reset', 'balanced'], check=True)
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '4000'
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '1000'
+        cfg4 = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+        assert cfg4['profiles']['balanced'] == cfg4['defaults']['balanced']
+
+        # Late-probing GPU gets the active profile delay immediately on GetConfig,
+        # and if all GPUs later drop to -1, available.gpu_autosuspend_ms becomes False.
+        late = sysroot / 'sys/devices/platform/203000000.gpu'
+        (late / 'power').mkdir(parents=True, exist_ok=True)
+        (late / 'power/autosuspend_delay_ms').write_text('10000\\n')
+        r_late = sysroot / 'sys/class/drm/renderD130'
+        r_late.mkdir(parents=True, exist_ok=True)
+        (r_late / 'device').symlink_to(late)
+        cfg_late = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+        assert cfg_late['available']['gpu_autosuspend_ms'] is True
+        assert cfg_late['available']['gpu_autosuspend_max_ms'] == 10000
+        assert read('sys/devices/platform/203000000.gpu/power/autosuspend_delay_ms') == '3000'
+
+        (sysroot / 'sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms').write_text('-1\\n')
+        (late / 'power/autosuspend_delay_ms').write_text('-1\\n')
+        cfg_off = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+        assert cfg_off['available']['gpu_autosuspend_ms'] is False
+    finally:
+        p2.terminate()
+        p2.wait(timeout=3)
+
+    # Unwritable config-file path causes set-knob and reset to fail and roll back cleanly.
+    bad_cfg = state_dir / 'missing-parent' / 'overrides.conf'
+    p3 = subprocess.Popen([daemon_bin, '--session', '--sysroot', str(sysroot),
+                           '--config-file', str(bad_cfg)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            r = subprocess.run([ctl_bin, '--session', 'get'], capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                break
+            time.sleep(0.05)
+        r_set = subprocess.run([ctl_bin, '--session', 'set-knob', 'balanced', 'cpu_rate_limit_us', '1500'],
+                               capture_output=True, text=True)
+        assert r_set.returncode != 0, 'expected set-knob to fail when config file cannot be written'
+        cfg_bad = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+        assert cfg_bad['profiles']['balanced']['cpu_rate_limit_us'] == 4000
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '4000'
+        r_rst = subprocess.run([ctl_bin, '--session', 'reset', 'balanced'], capture_output=True, text=True)
+        assert r_rst.returncode != 0, 'expected reset to fail when config file cannot be written'
+    finally:
+        p3.terminate()
+        p3.wait(timeout=3)
+"""
+        self.run_in_session_bus(script)
+
+        # 0 ms immediate autosuspend is valid: advertised as available and customizable.
+        script_zero_custom = """
+    def read(rel):
+        return (sysroot / rel).read_text().strip()
+
+    cfg = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+    assert cfg['available']['gpu_autosuspend_ms'] is True
+    assert cfg['defaults']['balanced']['gpu_autosuspend_ms'] == 0
+    subprocess.run([ctl_bin, '--session', 'set-knob', 'balanced', 'gpu_autosuspend_ms', '2000'], check=True)
+    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
+    subprocess.run([ctl_bin, '--session', 'reset', 'balanced'], check=True)
+    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '0'
+"""
+        self.run_in_session_bus(script_zero_custom, sysroot_kwargs={'gpu_autosuspend_ms': 0})
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is required for PowerPageModel.js')
+class PowerSettingsModelTests(unittest.TestCase):
+    def test_presets_sliders_and_modified_detection(self):
+        model = PROJECT / 'desktop/shell/shell/settings/PowerPageModel.js'
+        script = r'''
+const assert = require('node:assert/strict');
+const M = require(process.argv[1]);
+
+assert.equal(M.cpuPresetId(500), 'fast');
+assert.equal(M.cpuPresetId(4000), 'balanced');
+assert.equal(M.cpuPresetId(10000), 'power-saving');
+assert.equal(M.cpuPresetId(7500), 'custom');
+assert.equal(M.nextCpuPreset(500).rateLimitUs, 4000);
+assert.equal(M.nextCpuPreset(10000).rateLimitUs, 500);
+assert.equal(M.nextCpuPreset(7500).rateLimitUs, 4000);
+assert.equal(M.formatRateLimitMs(500), '0.5 ms');
+assert.equal(M.formatRateLimitMs(4000), '4 ms');
+
+assert.equal(M.gpuPresetId({ gpu_poll_ms: 20, gpu_upthreshold: 40, gpu_downdifferential: 10 }, true), 'responsive');
+assert.equal(M.gpuPresetId({ gpu_poll_ms: 20, gpu_upthreshold: 55, gpu_downdifferential: 10 }, true), 'custom');
+assert.equal(M.gpuPresetId({ gpu_poll_ms: 20, gpu_upthreshold: 55, gpu_downdifferential: 10 }, false), 'responsive');
+assert.equal(M.nextGpuPreset({ gpu_poll_ms: 100, gpu_upthreshold: 85, gpu_downdifferential: 20 }, true).id, 'responsive');
+
+assert.equal(M.formatAutosuspendMs(0), '0 ms');
+assert.equal(M.formatAutosuspendMs(500), '500 ms');
+assert.equal(M.formatAutosuspendMs(1500), '1.5 s');
+assert.equal(M.formatAutosuspendMs(10000), '10 s');
+assert.equal(M.nextGpuAutosuspendMs(1000, 1000), 2000);
+assert.equal(M.nextGpuAutosuspendMs(10000, 10000), 500);
+assert.equal(M.nextGpuAutosuspendMs(10000, 15000), 15000);
+assert.equal(M.nextGpuAutosuspendMs(10000, 60000), 30000);
+
+assert.equal(M.nextAccelHz(10), 2);
+assert.equal(M.nextAccelHz(2), 10);
+assert.equal(M.nextAspmPolicy('powersave', ['default', 'powersave', 'powersupersave']), 'powersupersave');
+assert.equal(M.nextAspmPolicy('powersupersave', ['default', 'powersave', 'powersupersave']), 'default');
+
+const base = { pcie_aspm: 'powersave', cpu_rate_limit_us: 4000, rt_uclamp_min: 1024,
+               gpu_poll_ms: 50, gpu_upthreshold: 75, gpu_downdifferential: 15,
+               gpu_autosuspend_ms: 1000, accel_hz: 10, media_refresh_30hz: false };
+assert.equal(M.isProfileModified(base, base), false);
+assert.equal(M.isProfileModified({ ...base, gpu_autosuspend_ms: 2000 }, base), true);
+assert.equal(M.isProfileModified({ ...base, media_refresh_30hz: true }, base), true);
+
+assert.equal(M.sliderToInt(0, 500, 20000, 500), 500);
+assert.equal(M.sliderToInt(1, 500, 20000, 500), 20000);
+assert.equal(M.sliderToInt(M.intToSlider(4000, 500, 20000), 500, 20000, 500), 4000);
+
+// Coalesced GPU upthreshold drag (75/35 -> 20 -> 60) stays exact to what daemon will see.
+const srv = {
+  active: 'balanced',
+  defaults: { balanced: { ...base, gpu_upthreshold: 75, gpu_downdifferential: 35 } },
+  profiles: { balanced: { ...base, gpu_upthreshold: 75, gpu_downdifferential: 35 } }
+};
+let q = M.enqueueCommand([], ['powerprofilesctl', 'set-knob', 'balanced', 'gpu_upthreshold', '20']);
+q = M.enqueueCommand(q, ['powerprofilesctl', 'set-knob', 'balanced', 'gpu_upthreshold', '60']);
+assert.equal(q.length, 1);
+const derivedCoalesced = M.deriveConfig(srv, null, q);
+assert.equal(derivedCoalesced.profiles.balanced.gpu_upthreshold, 60);
+assert.equal(derivedCoalesced.profiles.balanced.gpu_downdifferential, 35);
+
+// When 20 is already in-flight (activeCommand) and 60 is queued, daemon clamps down to 20 then raises up to 60 -> 60/20.
+const derivedInFlight = M.deriveConfig(
+  srv,
+  ['powerprofilesctl', 'set-knob', 'balanced', 'gpu_upthreshold', '20'],
+  [['powerprofilesctl', 'set-knob', 'balanced', 'gpu_upthreshold', '60']]
+);
+assert.equal(derivedInFlight.profiles.balanced.gpu_upthreshold, 60);
+assert.equal(derivedInFlight.profiles.balanced.gpu_downdifferential, 20);
+'''
+        res = subprocess.run(['node', '-e', script, str(model)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_settings_power_page_is_wired_and_i18n_is_valid_json(self):
+        i18n = json.loads((PROJECT / 'desktop/shell/default/i18n/en/shell.json').read_text())
+        self.assertEqual(i18n['settings.power'], 'Power')
+        self.assertIn('settings.powerExactValues', i18n)
+        self.assertIn('settings.powerGpuAutosuspend', i18n)
+        qml = (PROJECT / 'desktop/shell/shell/settings/PowerPage.qml').read_text()
+        self.assertIn('property bool ready', qml)
+        self.assertIn('powerprofilesctl', qml)
+        self.assertIn('["powerprofilesctl", "watch"]', qml)
+        self.assertIn('st.refreshRate.mediaSupported', qml)
+        self.assertIn('page.activeCommand && commandRunner.running', qml)
+        self.assertIn('gpu_autosuspend_ms', qml)
+        self.assertIn('power: "Power"', (PROJECT / 'desktop/shell/shell/settings/SettingsContent.qml').read_text())
 
 
 if __name__ == '__main__':
