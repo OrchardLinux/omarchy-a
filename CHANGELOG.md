@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-09
+
 ### Desktop
 
 - On the iPad 2 and iPad mini 1, taps land where the finger is: touch is
