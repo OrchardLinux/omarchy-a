@@ -146,29 +146,27 @@ class Workflow(unittest.TestCase):
         self.assertIn('cp assets/nightly.json pointer/latest.json', publish)
         self.assertIn('cp assets/install.sh pointer/', publish)
         self.assertEqual(publish.count('--prerelease --verify-tag --latest=false'), 2)
-        self.assertEqual(self.text.count('contents: write'), 3)
+        self.assertEqual(self.text.count('contents: write'), 2)
         self.assertIn("    if: ${{ !cancelled() && needs.orchard.outputs.release != '' }}\n", self.job('release'))
 
-    def test_a_push_to_main_publishes_the_full_nightly_and_its_package_to_the_nightly_channel(self):
+    def test_a_push_to_main_publishes_the_full_nightly(self):
         userspace = self.job('userspace')
         self.assertNotIn('IMAGE', userspace)
         self.assertNotIn('--tools-only', userspace)
-        self.assertIn('run: ci/nightly-repo out/package out/pacman-nightly', userspace)
-        channel = self.job('pacman-nightly')
-        self.assertIn("    if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'\n", channel)
-        self.assertIn('needs: [orchard, test, userspace]', channel)
-        # Its own rolling release, apart from the image nightly's; no concurrency group, which cancels waiting runs.
-        self.assertNotIn('    concurrency:', channel)
         self.assertNotIn('omarchy-a-nightly.db', self.job('nightly'))
-        upload = channel.index('gh release upload pacman-nightly "repo/$package" --clobber')
-        self.assertLess(upload, channel.index('gh release upload pacman-nightly repo/omarchy-a-nightly.db '
-                                              'repo/omarchy-a-nightly.files --clobber'))
-        self.assertIn('| .[3:] |', channel)
-        # Tablets still on it move to edge with the package it publishes (package-install).
+
+    def test_no_job_publishes_to_pacman_nightly(self):
+        # pacman-nightly is frozen at the package that moves its tablets to edge: no workflow
+        # writes to it or removes it, so a tablet that updates late still gets that package.
+        for workflow in sorted((ROOT / '.github/workflows').glob('*.y*ml')):
+            text = workflow.read_text()
+            self.assertNotIn('pacman-nightly', text, workflow.name)
+            self.assertNotIn('nightly-repo', text, workflow.name)
+        self.assertFalse((ROOT / 'ci/nightly-repo').exists())
+        # The move itself stays in the package (package-install, channel-repository).
         self.assertIn('[omarchy-a-nightly]',
                       (ROOT / 'system/overlay/usr/lib/omarchy-a/channel-repository').read_text())
-        repo = (ROOT / 'ci/nightly-repo').read_text()
-        self.assertIn('cp "$work/$repo.db.tar.gz" "$output/$repo.db"', repo)
+        self.assertIn('omarchy-a-nightly', (ROOT / 'system/overlay/usr/lib/omarchy-a/package-install').read_text())
 
     def test_the_package_version_is_read_where_git_has_the_history(self):
         plan = self.job('orchard')

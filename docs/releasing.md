@@ -45,6 +45,11 @@ Update > Omarchy. No token is needed. To check after a release:
 OrchardLinux/packages has a *Follow sources* run that committed "omarchy-a:
 the source's new release", and the *Build and publish* run after it is green.
 
+CI publishes no package of its own. The old `pacman-nightly` release is
+frozen at its last package, the one that moves tablets still listing
+`[omarchy-a-nightly]` to the edge channel; nothing publishes to it or
+removes it, and it will be deleted later.
+
 A hand-pushed `v*` tag still works: its build releases that tag the same way.
 A manual dispatch on another branch builds downloadable workflow artifacts
 only. See [BUILD.md](../BUILD.md#github-actions).
