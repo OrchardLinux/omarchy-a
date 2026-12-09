@@ -50,7 +50,7 @@ class ReleaseInputs(unittest.TestCase):
                 assemble.assert_not_called()
 
     def test_a_release_takes_no_orchard_release_or_platforms(self):
-        for argv in (('--orchard-release', 'nightly-1'), ('--platform', 'apple-16k')):
+        for argv in (('--orchard-release', 'dev-1'), ('--platform', 'apple-16k')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary, \
                     redirect_stderr(io.StringIO()), patch.object(build, 'build_root') as assemble, \
                     patch.object(sys, 'argv', self.argv(Path(temporary), *argv)), self.assertRaises(SystemExit):

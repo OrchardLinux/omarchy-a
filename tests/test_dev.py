@@ -1,4 +1,4 @@
-"""ci/nightly: a scheduled run builds only when the nightly's inputs changed; no GitHub calls."""
+"""ci/dev: a scheduled run builds only when the dev build's inputs changed; no GitHub calls."""
 import contextlib
 from datetime import datetime, timezone
 from importlib.machinery import SourceFileLoader
@@ -11,12 +11,12 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-loader = SourceFileLoader('ci_nightly', str(ROOT / 'ci/nightly'))
-nightly = module_from_spec(spec_from_loader('ci_nightly', loader))
-loader.exec_module(nightly)
+loader = SourceFileLoader('ci_dev', str(ROOT / 'ci/dev'))
+dev = module_from_spec(spec_from_loader('ci_dev', loader))
+loader.exec_module(dev)
 
 COMMIT, OTHER = 'a' * 40, 'b' * 40
-ORCHARD = 'nightly-20261115-8c6374fa3157'
+ORCHARD = 'dev-20261115.0312'
 NOW = datetime(2026, 11, 16, 4, 30, 5, tzinfo=timezone.utc)
 
 
@@ -26,7 +26,7 @@ def run(*argv, stdin=''):
         import sys
         saved, sys.stdin = sys.stdin, io.StringIO(stdin)
         try:
-            nightly.main(list(argv), now=NOW)
+            dev.main(list(argv), now=NOW)
         finally:
             sys.stdin = saved
     return output.getvalue()
@@ -46,45 +46,45 @@ class Plan(unittest.TestCase):
             return dict(line.split('=', 1) for line in run(*argv).splitlines())
 
     def last(self, **inputs):
-        return json.loads(run('record', '--name', 'nightly-20261115-' + 'a' * 12, '--commit', COMMIT, '--run-id', '7',
+        return json.loads(run('record', '--name', 'dev-20261115.0430', '--commit', COMMIT, '--run-id', '7',
                               *(part for name, value in inputs.items() for part in ('--input', f'{name}={value}'))))
 
-    def test_a_scheduled_run_with_the_inputs_of_the_last_nightly_builds_nothing(self):
-        self.assertEqual(self.planned(self.last(orchard=ORCHARD)), {'nightly': 'false', 'name': ''})
+    def test_a_scheduled_run_with_the_inputs_of_the_last_dev_build_builds_nothing(self):
+        self.assertEqual(self.planned(self.last(orchard=ORCHARD)), {'dev': 'false', 'name': ''})
 
-    def test_a_new_commit_here_or_a_new_orchard_nightly_builds(self):
+    def test_a_new_commit_here_or_a_new_orchard_dev_build_builds(self):
         last = self.last(orchard=ORCHARD)
-        self.assertEqual(self.planned(last, commit=OTHER), {'nightly': 'true', 'name': 'nightly-20261116-' + 'b' * 12})
-        self.assertEqual(self.planned(last, orchard='nightly-20261116-0123456789ab'),
-                         {'nightly': 'true', 'name': 'nightly-20261116-' + 'a' * 12})
+        self.assertEqual(self.planned(last, commit=OTHER), {'dev': 'true', 'name': 'dev-20261116.0430'})
+        self.assertEqual(self.planned(last, orchard='dev-20261116.0100'),
+                         {'dev': 'true', 'name': 'dev-20261116.0430'})
 
     def test_no_or_an_unreadable_earlier_record_builds(self):
         for previous in (None, 'not json', {'schema': 1, 'name': 'x'}, {'inputs': 'none'}):
             with self.subTest(previous=previous):
-                self.assertEqual(self.planned(previous)['nightly'], 'true')
+                self.assertEqual(self.planned(previous)['dev'], 'true')
 
     def test_a_further_input_takes_part_in_the_comparison(self):
         packages = ('--input', 'packages=sha256:1111')
-        # The first night with the new input builds once; after that only its change does.
-        self.assertEqual(self.planned(self.last(orchard=ORCHARD), *packages)['nightly'], 'true')
+        # The first run with the new input builds once; after that only its change does.
+        self.assertEqual(self.planned(self.last(orchard=ORCHARD), *packages)['dev'], 'true')
         last = self.last(orchard=ORCHARD, packages='sha256:1111')
-        self.assertEqual(self.planned(last, *packages)['nightly'], 'false')
-        self.assertEqual(self.planned(last, '--input', 'packages=sha256:2222')['nightly'], 'true')
-        self.assertEqual(self.planned(last)['nightly'], 'true')
+        self.assertEqual(self.planned(last, *packages)['dev'], 'false')
+        self.assertEqual(self.planned(last, '--input', 'packages=sha256:2222')['dev'], 'true')
+        self.assertEqual(self.planned(last)['dev'], 'true')
 
     def test_a_dispatch_builds_only_when_it_asks_and_a_pull_request_never(self):
         last = self.last(orchard=ORCHARD)
-        self.assertEqual(self.planned(last, event='workflow_dispatch', wanted='true')['nightly'], 'true')
-        self.assertEqual(self.planned(last, event='workflow_dispatch', wanted='false'), {'nightly': 'false', 'name': ''})
-        self.assertEqual(self.planned(None, event='pull_request', commit=OTHER)['nightly'], 'false')
+        self.assertEqual(self.planned(last, event='workflow_dispatch', wanted='true')['dev'], 'true')
+        self.assertEqual(self.planned(last, event='workflow_dispatch', wanted='false'), {'dev': 'false', 'name': ''})
+        self.assertEqual(self.planned(None, event='pull_request', commit=OTHER)['dev'], 'false')
 
-    def test_every_push_to_main_is_a_nightly_even_with_unchanged_inputs(self):
+    def test_every_push_to_main_is_a_dev_build_even_with_unchanged_inputs(self):
         self.assertEqual(self.planned(self.last(orchard=ORCHARD), event='push'),
-                         {'nightly': 'true', 'name': 'nightly-20261116-' + 'a' * 12})
+                         {'dev': 'true', 'name': 'dev-20261116.0430'})
 
-    def test_the_record_names_what_the_nightly_was_built_from(self):
+    def test_the_record_names_what_the_dev_build_was_built_from(self):
         self.assertEqual(self.last(orchard=ORCHARD),
-                         {'schema': 1, 'name': 'nightly-20261115-' + 'a' * 12, 'commit': COMMIT,
+                         {'schema': 1, 'name': 'dev-20261115.0430', 'commit': COMMIT,
                           'built': '2026-11-16T04:30:05Z', 'run_id': 7,
                           'inputs': {'omarchy-a': COMMIT, 'orchard': ORCHARD}})
 
@@ -96,16 +96,15 @@ class Plan(unittest.TestCase):
 
 
 class Expired(unittest.TestCase):
-    def test_old_nightlies_go_but_never_the_newest_and_nothing_else(self):
-        tags = ['v0.3.0', 'vpreview-43089136668', 'nightly', 'nightly-20261101-' + 'a' * 12,
-                'nightly-20261109-' + 'b' * 12, 'nightly-20261114-' + 'c' * 12]
-        self.assertEqual(run('expired', '--keep-days', '7', stdin='\n'.join(tags)).split(),
-                         ['nightly-20261101-' + 'a' * 12])
-        self.assertEqual(run('expired', '--keep-days', '7', stdin='nightly-20260101-' + 'a' * 12), '')
+    def test_old_dev_builds_go_but_never_the_newest_and_nothing_else(self):
+        tags = ['v0.3.0', 'vpreview-43089136668', 'dev', 'nightly-20261101-' + 'a' * 12, 'dev-20261101.0100',
+                'dev-20261109.0200', 'dev-20261114.0300']
+        self.assertEqual(run('expired', '--keep-days', '7', stdin='\n'.join(tags)).split(), ['dev-20261101.0100'])
+        self.assertEqual(run('expired', '--keep-days', '7', stdin='dev-20260101.0100'), '')
 
 
 class Workflow(unittest.TestCase):
-    """The workflow around it: only a nightly run publishes, only from main, and tags release as before."""
+    """The workflow around it: only a dev build run publishes, only from main, and tags release as before."""
     def setUp(self):
         self.text = (ROOT / '.github/workflows/build.yml').read_text()
 
@@ -118,42 +117,42 @@ class Workflow(unittest.TestCase):
         self.assertIn("concurrency:\n  group: build-${{ github.ref }}\n"
                       "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", self.text)
         plan = self.job('orchard')
-        self.assertIn('ci/nightly plan', plan)
+        self.assertIn('ci/dev plan', plan)
         self.assertIn('--input "orchard=$ORCHARD_TAG"', plan)
         # The third input: the Orchard package repository's index, planned and recorded alike.
         self.assertIn('releases/download/repo-aarch64/orchard.db', plan)
         # A missing index fails the job: it is downloaded before it is hashed, never piped into the checksum.
         self.assertIn('-o orchard.db https://github.com/OrchardLinux/packages/releases/download/repo-aarch64/orchard.db\n', plan)
         self.assertIn('--input "packages=$PACKAGES"', plan)
-        self.assertIn('--input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" > assets/nightly.json',
-                      self.job('nightly'))
-        self.assertIn('PACKAGES: ${{ needs.orchard.outputs.packages }}', self.job('nightly'))
+        self.assertIn('--input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" > assets/dev.json',
+                      self.job('dev'))
+        self.assertIn('PACKAGES: ${{ needs.orchard.outputs.packages }}', self.job('dev'))
         self.assertNotIn('needs:', plan)
         for name in ('artwork-check', 'artwork'):
             self.assertIn("    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
-                          "needs.orchard.outputs.nightly == 'true'\n", self.job(name), name)
-        # The userspace job always builds the image, after the artwork: a push to main is a nightly.
+                          "needs.orchard.outputs.dev == 'true'\n", self.job(name), name)
+        # The userspace job always builds the image, after the artwork: a push to main is a dev build.
         userspace = self.job('userspace')
         self.assertIn("needs.orchard.result == 'success' && needs.artwork.result == 'success'\n", userspace)
         self.assertIn("&& (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || "
-                      "needs.orchard.outputs.nightly == 'true') }}\n", userspace)
+                      "needs.orchard.outputs.dev == 'true') }}\n", userspace)
 
-    def test_only_a_nightly_run_on_main_publishes_and_the_pointer_installs_it(self):
-        publish = self.job('nightly')
-        self.assertIn("    if: needs.orchard.outputs.nightly == 'true' && github.ref == 'refs/heads/main'\n", publish)
+    def test_only_a_dev_build_run_on_main_publishes_and_the_pointer_installs_it(self):
+        publish = self.job('dev')
+        self.assertIn("    if: needs.orchard.outputs.dev == 'true' && github.ref == 'refs/heads/main'\n", publish)
         self.assertIn('needs: [orchard, test, userspace]', publish)
         self.assertIn('sha256sum --check --strict SHA256SUMS', publish)
-        self.assertIn('cp assets/nightly.json pointer/latest.json', publish)
+        self.assertIn('cp assets/dev.json pointer/latest.json', publish)
         self.assertIn('cp assets/install.sh pointer/', publish)
         self.assertEqual(publish.count('--prerelease --verify-tag --latest=false'), 2)
+        self.assertIn('for pointer in dev nightly; do', publish)
         self.assertEqual(self.text.count('contents: write'), 2)
         self.assertIn("    if: ${{ !cancelled() && needs.orchard.outputs.release != '' }}\n", self.job('release'))
 
-    def test_a_push_to_main_publishes_the_full_nightly(self):
+    def test_a_push_to_main_publishes_the_full_dev_build(self):
         userspace = self.job('userspace')
         self.assertNotIn('IMAGE', userspace)
         self.assertNotIn('--tools-only', userspace)
-        self.assertNotIn('omarchy-a-nightly.db', self.job('nightly'))
 
     def test_no_job_publishes_to_pacman_nightly(self):
         # pacman-nightly is frozen at the package that moves its tablets to edge: no workflow

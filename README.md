@@ -51,7 +51,7 @@ the command once:
 curl -fsSL https://github.com/OrchardLinux/tools/releases/latest/download/install.sh | sh
 ```
 
-Here, `orchard` builds from orchard's newest nightly, whose static tools
+Here, `orchard` builds from orchard's newest dev build, whose static tools
 (BusyBox, dropbear) the root takes as they are. The release is the root alone:
 kernels, m1n1, Pongo and install tools come at install time from the Orchard
 build the user chooses. To work against your own orchard

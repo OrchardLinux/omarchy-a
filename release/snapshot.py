@@ -1,7 +1,7 @@
 """The orchard snapshot a build uses: its producers run as commands; none of its Python is imported.
 
 The snapshot is a directory with orchard's src/ and data: a checkout, the
-newest nightly's tooling (what the orchard launcher runs), or a release's
+newest dev build's tooling (what the orchard launcher runs), or a release's
 orchard-source.tar.gz unpacked (orchard docs/distribution-contract.md).
 orchard build names it in ORCHARD_CHECKOUT; a build without orchard passes
 --orchard DIR.

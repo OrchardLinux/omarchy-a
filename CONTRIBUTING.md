@@ -49,7 +49,7 @@ orchard --version
 ```
 
 Install the `orchard` command first (the install line is in the README). `orchard`
-builds from orchard's newest nightly here; your own orchard checkout runs with its
+builds from orchard's newest dev build here; your own orchard checkout runs with its
 `bin/orchard`, and
 `orchard.local.toml` (never committed) can name your board. See [BUILD.md](BUILD.md) for compiler and container
 dependencies.

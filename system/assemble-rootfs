@@ -149,7 +149,7 @@ systemd-tmpfiles --root="$root" --create --boot --exclude-prefix=/dev --exclude-
 journalctl --root="$root" --update-catalog
 test -s "$root/var/lib/systemd/catalog/database"
 repositories "$root/etc/pacman.conf" "$root/etc/pacman.conf"
-# A nightly or preview image (its release is not a version) is on the edge
+# A dev or preview image (its release is not a version) is on the edge
 # channel, as `omarchy-channel-set edge` sets it up: pacman.conf lists
 # [orchard-edge] and, at the first boot with a network,
 # omarchy-channel-edge.service swaps the image's omarchy-a (built from this

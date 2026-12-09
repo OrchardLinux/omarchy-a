@@ -33,7 +33,7 @@ The version lives in one place, the newest `## [X] - DATE` heading of
 **A release needs no orchard release.** The root takes from orchard only its
 static BusyBox and dropbear (for SSH and the USB network of every boot) and
 its producers, from the orchard build a run names (`hardware_tag`, by default
-orchard's newest nightly). A new orchard release or dev build reaches users
+orchard's newest dev build). A new orchard release or dev build reaches users
 through the installer, which takes its kernels and loaders directly, without a
 new Omarchy A release. Nothing in this repository starts a release from orchard.
 
