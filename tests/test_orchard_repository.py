@@ -81,8 +81,9 @@ class Repositories(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return conf.read_text()
 
-    def test_a_dev_image_is_on_the_edge_channel(self):
-        for release in ('dev-20261128.0312', 'preview-46147313746'):
+    def test_every_image_is_on_the_edge_channel(self):
+        # Release images too: edge is every tablet's default.
+        for release in ('dev-20261128.0312', 'preview-46147313746', '0.3.9'):
             for architecture in ('aarch64', 'armv7h'):
                 text = self.image(release, architecture)
                 names = re.findall(r'^\[([\w-]+)\]$', text, re.M)
@@ -93,9 +94,8 @@ class Repositories(unittest.TestCase):
                               text)
                 self.assertNotIn('omarchy-a-nightly', text)
 
-    def test_a_release_image_stays_on_releases(self):
-        self.assertNotIn('orchard-edge', self.image('0.3.9'))
-        self.assertNotIn('orchard-edge', self.image('0.3.9', 'armv7h'))
+    def test_every_image_enables_the_move_to_edge(self):
+        self.assertRegex(ASSEMBLE.read_text(), r'systemctl --root="\$root" enable [^\n]*\\\n\s*omarchy-channel-edge\.service\n')
 
     def test_a_file_that_already_lists_one_is_refused(self):
         for name in ('orchard', 'omarchy'):
@@ -122,6 +122,10 @@ class Installation(unittest.TestCase):
         block = section('for name in "${orchard_packages[@]}"; do\n  [[ " ${requested[*]} "', 'useradd --root')
         block = block.replace('"$project/system/pacman-download"', 'pacman download').replace(
             'repositories "$root/etc/pacman.conf" "$root/etc/pacman.conf"', 'echo repositories >> "$LOG"')
+        # The edge channel's pacman.conf edit: Repositories.image covers it.
+        start = block.index('"$project/system/overlay/usr/lib/omarchy-a/channel-repository" edge')
+        end = 'rm "$root/etc/pacman.conf.new"\n'
+        block = block[:start] + block[block.index(end, start) + len(end):]
         packages = section('mapfile -t orchard_packages', '# Install signed packages into a clean target')
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'calls'

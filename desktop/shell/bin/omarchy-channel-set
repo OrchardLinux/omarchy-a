@@ -9,8 +9,12 @@
 # [orchard-edge] (OrchardLinux/packages): the -dev twin of each of Omarchy
 # A's packages, built from its newest main commit. A twin provides and
 # conflicts with its package, so swapping is one pacman -S that removes the
-# other (--ask 4 answers that question). stable takes the repository out and
-# swaps the released packages back. Omarchy A has no rc and no dev channel.
+# other (--ask 4 answers that question). edge also puts orchard's dev kernel
+# in place, the one every Omarchy A channel runs. stable takes the repository
+# out, swaps the released packages back and keeps the kernel; run by the
+# owner (not unattended), it records their choice, so the automatic move to
+# edge (omarchy-channel-edge.service) never runs on this tablet again. Omarchy
+# A has no rc and no dev channel.
 #
 # OMARCHY_CHANNEL_UNATTENDED=1 (omarchy-channel-edge.service) only swaps;
 # otherwise the switch ends with a system update, as omarchy-update's.
@@ -19,6 +23,8 @@ set -eu
 
 conf=${OMARCHY_PACMAN_CONF:-/etc/pacman.conf}
 repository=${OMARCHY_CHANNEL_REPOSITORY:-/usr/lib/omarchy-a/channel-repository}
+layer=${OMARCHY_PLATFORM_LAYER:-/usr/lib/orchard/platform.json}
+chosen=${OMARCHY_CHANNEL_STATE:-/var/lib/omarchy-a}/channel-stable.chosen
 # The packages with a twin in [orchard-edge]; omarchy-a is always there.
 packages='omarchy-a omaweb omacam omactivity'
 
@@ -53,6 +59,23 @@ set_repository() {
   rm -f "$new"
 }
 
+# orchard's dev kernel for the platform, in place of the release kernel
+# (linux-orchard-$platform, which it provides and conflicts with: --ask 4).
+# Where an earlier installer copied the kernel in as loose files (no package
+# owns the platform layer), the package takes them over: --overwrite.
+dev_kernel() {
+  platform=$(sed -n 's/.*"platform"[[:space:]]*:[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' "$layer" 2>/dev/null | head -n 1)
+  if [ -z "$platform" ]; then
+    echo "omarchy-channel-set: $layer names no platform: the kernel stays as it is" >&2
+    return 0
+  fi
+  if pacman -Qqo "$layer" >/dev/null 2>&1; then
+    pacman_run -S --needed --noconfirm --ask 4 "linux-orchard-dev-$platform"
+  else
+    pacman_run -S --needed --noconfirm --ask 4 --overwrite '/usr/*' "linux-orchard-dev-$platform"
+  fi
+}
+
 [ $# -eq 1 ] || usage
 case $1 in
 edge)
@@ -66,9 +89,17 @@ edge)
   done
   # shellcheck disable=SC2086 # one word per package
   pacman_run -S --needed --noconfirm --ask 4 $swap
+  dev_kernel
+  as_root rm -f "$chosen"
   ;;
 stable)
   set_repository stable
+  # The owner's choice; not omarchy-refresh-pacman restoring a tablet that is
+  # on stable only because it has not moved yet.
+  if [ "${OMARCHY_CHANNEL_UNATTENDED:-0}" != 1 ]; then
+    as_root mkdir -p "${chosen%/*}"
+    as_root touch "$chosen"
+  fi
   pacman_run -Sy
   swap=
   for name in $packages; do

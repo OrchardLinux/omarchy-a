@@ -52,21 +52,20 @@ release is checked here and released on by hand.
   refresh then brings every package to its repository's version, while
   reinstall also reinstalls Omarchy A and anything it needs that is missing.
 
-- Channels follow upstream Omarchy: `omarchy-channel-set edge` (or
-  Update > Channel > Edge) takes every merged change of Omarchy A, Omaweb,
-  Camera and Activity as it lands, on 64-bit and 32-bit tablets alike, and
-  `omarchy-channel-set stable` goes back to releases; `omarchy-channel-current`
-  says which one a tablet is on. Tablets on the old nightly channel move to
-  edge by themselves with their next update, and new dev images start on
-  edge.
+- Channels follow upstream Omarchy: edge takes every merged change of
+  Omarchy A, Omaweb, Camera and Activity as it lands, on 64-bit and 32-bit
+  tablets alike, and `omarchy-channel-current` says which channel a tablet is
+  on. Every tablet moves to the edge channel and orchard's dev kernel with its
+  next update, and new installs start there; `omarchy-channel-set stable` (or
+  Update > Channel > Stable) stays a choice, which the tablet keeps.
 
 - The newest build of main is a dev build, `dev-YYYYMMDD.HHMM`, and installs
   with `curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/dev/install.sh | sh`
   (it was `nightly`).
 
 - Tablets whose installer copied the kernel in as loose files get orchard's
-  kernel package with this update, so their kernel updates with the system
-  again (orchard's dev kernels, the installer's default).
+  dev kernel package with the move to edge, so their kernel updates with the
+  system again.
 
 - Suspend keeps working after a sleep that couldn't happen: on a board
   without suspend, or when it was refused or blocked, the power daemon no

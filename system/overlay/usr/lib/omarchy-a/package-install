@@ -79,27 +79,16 @@ post_install() {
   move_to_edge
 }
 
-# A tablet whose installer copied the kernel in as loose files gets the
-# kernel package now, after this transaction (kernel-adopt waits for it), so
-# its kernel updates again. Nothing happens where a package owns it.
-adopt_kernel() {
-  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
-  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
-  pacman -Qqo /usr/lib/orchard/platform.json >/dev/null 2>&1 && return 0
-  systemctl daemon-reload || true
-  systemctl --no-block start omarchy-kernel-adopt.service ||
-    echo "omarchy-a: run /usr/lib/omarchy-a/kernel-adopt by hand" >&2
-}
-
-# The nightly channel ([omarchy-a-nightly], omarchy-a from main) is now edge
-# ([orchard-edge], the -dev twins from main, as upstream Omarchy names it).
-# A tablet on nightly moves by itself: its repository is replaced here, and
-# omarchy-channel-edge.service swaps the twins in after this transaction (a
-# scriptlet cannot run pacman: the transaction holds its lock). The service is
-# enabled, so it runs again at boot until the swap has worked once. A tablet
-# on stable lists neither repository and is left alone.
+# Every tablet moves to the edge channel ([orchard-edge], the -dev twins from
+# main, as upstream Omarchy names it) and orchard's dev kernel once, unless its
+# owner chose stable (omarchy-channel-set stable leaves channel-stable.chosen).
+# A scriptlet cannot run pacman (the transaction holds its lock), so
+# omarchy-channel-edge.service runs omarchy-channel-set edge after this
+# transaction. The service is enabled, so it runs again at boot until the move
+# has worked once (edge-move.done). A tablet on the retired nightly channel
+# ([omarchy-a-nightly]) gets its repository replaced here first.
 move_to_edge() {
-  local conf=/etc/pacman.conf new
+  local conf=/etc/pacman.conf state=/var/lib/omarchy-a new
   [[ -f $conf ]] || return 0
   if grep -qx '\[omarchy-a-nightly\]' "$conf"; then
     new=$(mktemp)
@@ -112,9 +101,15 @@ move_to_edge() {
     fi
     rm -f "$new"
   fi
-  grep -qx '\[orchard-edge\]' "$conf" || return 0
-  [[ ! -e /var/lib/omarchy-a/channel-edge.done ]] || return 0
-  pacman -Qq omarchy-a-dev >/dev/null 2>&1 && return 0
+  # The stamp of the earlier move (nightly tablets and dev images): where
+  # pacman.conf no longer lists [orchard-edge], the owner went back to stable
+  # after it, and that choice stands; a tablet still on edge moves again, for
+  # the dev kernel.
+  if [[ -e $state/channel-edge.done ]]; then
+    grep -qx '\[orchard-edge\]' "$conf" || : >"$state/channel-stable.chosen"
+    rm -f "$state/channel-edge.done"
+  fi
+  [[ ! -e $state/edge-move.done && ! -e $state/channel-stable.chosen ]] || return 0
   [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
   ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
   systemctl daemon-reload || true
@@ -131,7 +126,6 @@ post_upgrade() {
   if oomd_never_enabled "$old"; then
     enable_oomd
   fi
-  adopt_kernel
   move_to_edge
 }
 
