@@ -130,6 +130,8 @@ class Packaging(unittest.TestCase):
 
         cc_qml = (PROJECT / 'desktop/shell/shell/controlcenter/ControlCenter.qml').read_text()
         self.assertIn('function cyclePowerProfile()', cc_qml)
+        self.assertIn('readonly property string defaultPowerProfile: UPower.onBattery ? "balanced" : "performance"', cc_qml)
+        self.assertIn('root.activePowerProfile !== root.defaultPowerProfile', cc_qml)
         self.assertIn('omarchy("omarchy-powerprofiles-set")', cc_qml)
 
         migration = PROJECT / 'desktop/shell/migrations/1796783055.sh'

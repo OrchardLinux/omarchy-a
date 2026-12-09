@@ -253,6 +253,7 @@ Item {
   // center's header switches it.
   readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
   readonly property string activePowerProfile: batteryService ? batteryService.activePowerProfile : ""
+  readonly property string defaultPowerProfile: UPower.onBattery ? "balanced" : "performance"
   function cyclePowerProfile() {
     if (!batteryService || root.activePowerProfile === "" || powerProfileSet.running) return
     var order = ["balanced", "power-saver", "performance"]
@@ -269,7 +270,7 @@ Item {
     { key: "power-profile",
       glyph: PowerModel.profileIcon(root.activePowerProfile || "balanced"),
       label: PowerModel.profileLabel(root.activePowerProfile || "balanced", Commons.I18n.t),
-      on: root.activePowerProfile !== "" && root.activePowerProfile !== "balanced",
+      on: root.activePowerProfile !== "" && root.activePowerProfile !== root.defaultPowerProfile,
       enabled: !!root.batteryService && root.activePowerProfile !== "",
       act: root.cyclePowerProfile },
     { key: "focus", glyph: "󰖔", label: Commons.I18n.t("controlCenter.focus"),
