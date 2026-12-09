@@ -66,7 +66,7 @@ never mixes releases. Only the entry point follows latest:
 https://github.com/OrchardLinux/omarchy-a/releases/latest/download/index.toml
 ```
 
-Every public release carries its `install.sh`: tools' `distribution-install.sh` (from the latest tools release) for Omarchy A. It installs the Orchard app of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with Omarchy A chosen, and with `-s -- --cli` (or without a display) runs `orchard install omarchy-a` in the terminal; a nightly's passes `--channel dev`. Nothing is stamped: the app lists the systems orchard's `distributions.toml` names, with Omarchy A's name and wordmark. The README's command runs the latest release's `install.sh`.
+Every public release carries its `install.sh`: tools' `distribution-install.sh` (from the latest tools release) for Omarchy A. It installs the Orchard app of [OrchardLinux/tools](https://github.com/OrchardLinux/tools) with Omarchy A chosen, and with `-s -- --cli` (or without a display) runs `orchard install omarchy-a` in the terminal; a build of main passes `--channel edge`. Nothing is stamped: the app lists the systems orchard's `distributions.toml` names, with Omarchy A's name and wordmark. The README's command runs the latest release's `install.sh`.
 
 Before announcing a release:
 
