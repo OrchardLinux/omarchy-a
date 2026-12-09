@@ -128,6 +128,10 @@ class Packaging(unittest.TestCase):
         shell_cfg = json.loads((PROJECT / 'desktop/shell/config/omarchy/shell.json').read_text())
         self.assertNotIn('omarchy.battery', shell_cfg.get('disabledPlugins', []))
 
+        cc_qml = (PROJECT / 'desktop/shell/shell/controlcenter/ControlCenter.qml').read_text()
+        self.assertIn('function cyclePowerProfile()', cc_qml)
+        self.assertIn('omarchy("omarchy-powerprofiles-set")', cc_qml)
+
         migration = PROJECT / 'desktop/shell/migrations/1796783055.sh'
         self.assertTrue(migration.is_file())
         with tempfile.TemporaryDirectory(prefix='omarchy-ppd-mig-') as tmp:
