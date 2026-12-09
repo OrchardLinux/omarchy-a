@@ -1,0 +1,14 @@
+[Unit]
+Description=Swap in the edge channel's packages on a tablet moved to edge
+ConditionPathExists=!/var/lib/omarchy-a/channel-edge.done
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+ExecStart=/usr/lib/omarchy-a/channel-edge
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target

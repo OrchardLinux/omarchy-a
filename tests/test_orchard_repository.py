@@ -77,23 +77,25 @@ class Repositories(unittest.TestCase):
             conf.write_text(PACMAN_CONF)
             script = (section('orchard_siglevel=', 'build_pacman=$(mktemp -d)')
                       + section('repositories "$root/etc/pacman.conf"', '# Every dependency'))
-            result = bash(script, root=root, release=release, architecture=architecture)
+            result = bash(script, root=root, release=release, architecture=architecture, project=str(PROJECT))
             self.assertEqual(result.returncode, 0, result.stderr)
             return conf.read_text()
 
-    def test_a_nightly_image_takes_updates_from_the_nightly_channel(self):
+    def test_a_nightly_image_is_on_the_edge_channel(self):
         for release in ('nightly-20261128-b65edc8ee0b1', 'preview-46147313746'):
-            text = self.image(release)
-            self.assertEqual(re.findall(r'^\[([\w-]+)\]$', text, re.M),
-                             ['options', 'omarchy-a-nightly', 'orchard', 'omarchy', 'core', 'extra', 'alarm'])
-            # The section omarchy-channel writes and removes.
-            self.assertIn('[omarchy-a-nightly]\nSigLevel = Optional TrustAll\n'
-                          'Server = https://github.com/OrchardLinux/omarchy-a/releases/download/pacman-nightly\n\n'
-                          '[orchard]\n', text)
+            for architecture in ('aarch64', 'armv7h'):
+                text = self.image(release, architecture)
+                names = re.findall(r'^\[([\w-]+)\]$', text, re.M)
+                self.assertEqual(names[:3], ['options', 'orchard', 'orchard-edge'])
+                # The section omarchy-channel-set writes and removes.
+                self.assertIn('[orchard-edge]\nSigLevel = Optional TrustAll\n'
+                              'Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch\n\n',
+                              text)
+                self.assertNotIn('omarchy-a-nightly', text)
 
-    def test_a_release_image_and_a_32_bit_one_stay_on_releases(self):
-        self.assertNotIn('omarchy-a-nightly', self.image('0.3.9'))
-        self.assertNotIn('omarchy-a-nightly', self.image('nightly-20261128-b65edc8ee0b1', 'armv7h'))
+    def test_a_release_image_stays_on_releases(self):
+        self.assertNotIn('orchard-edge', self.image('0.3.9'))
+        self.assertNotIn('orchard-edge', self.image('0.3.9', 'armv7h'))
 
     def test_a_file_that_already_lists_one_is_refused(self):
         for name in ('orchard', 'omarchy'):

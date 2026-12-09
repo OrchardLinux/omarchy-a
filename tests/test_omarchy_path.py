@@ -15,10 +15,9 @@ INSTALL_SOURCE = re.compile(
 # Known gaps at the real upstream pin, by command and path. This test exercises
 # their stand-ins in package_tree.py; it does not read the upstream checkout.
 MISSING_INSTALL_SOURCES = {
-    # Update > Channel is still in the menu. pacman.sh must stay out: it
-    # overwrites the tablet's pacman.conf with upstream's channel templates.
-    ('omarchy-channel-set', 'install/helpers/pacman.sh'),
-    # These other pacman commands are outside the tablet's update flow.
+    # pacman.sh must stay out: it overwrites the tablet's pacman.conf with
+    # upstream's channel templates. These pacman commands are outside the
+    # tablet's update flow (omarchy-channel-set is Omarchy A's own).
     ('omarchy-apply-pacman', 'install/helpers/pacman.sh'),
     ('omarchy-refresh-pacman', 'install/helpers/pacman.sh'),
     ('omarchy-reinstall-pkgs', 'install/helpers/pacman.sh'),
