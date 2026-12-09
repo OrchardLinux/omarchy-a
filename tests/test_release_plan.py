@@ -13,7 +13,7 @@ release = module_from_spec(spec_from_loader('ci_release', loader))
 loader.exec_module(release)
 
 MAIN = 'refs/heads/main'
-TAGS = {'v0.4.1', 'v0.4.2', 'nightly', 'vpreview-1'}
+TAGS = {'v0.4.1', 'v0.4.2', 'dev', 'vpreview-1'}
 RELEASED = """# Changelog
 
 ## Unreleased

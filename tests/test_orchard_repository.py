@@ -81,8 +81,8 @@ class Repositories(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return conf.read_text()
 
-    def test_a_nightly_image_is_on_the_edge_channel(self):
-        for release in ('nightly-20261128-b65edc8ee0b1', 'preview-46147313746'):
+    def test_a_dev_image_is_on_the_edge_channel(self):
+        for release in ('dev-20261128.0312', 'preview-46147313746'):
             for architecture in ('aarch64', 'armv7h'):
                 text = self.image(release, architecture)
                 names = re.findall(r'^\[([\w-]+)\]$', text, re.M)

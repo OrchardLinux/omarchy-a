@@ -3,7 +3,7 @@
 # -dev twins (omarchy-channel-set edge, unattended) where pacman.conf lists
 # [orchard-edge]. Run by omarchy-channel-edge.service: started by
 # package-install after it moved a tablet off the retired nightly channel, and
-# enabled in nightly images (system/assemble-rootfs). It runs again at every
+# enabled in dev images (system/assemble-rootfs). It runs again at every
 # boot until the swap has worked once; then the stamp keeps it off.
 set -euo pipefail
 

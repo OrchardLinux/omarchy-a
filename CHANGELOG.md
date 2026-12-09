@@ -57,8 +57,12 @@ release is checked here and released on by hand.
   Camera and Activity as it lands, on 64-bit and 32-bit tablets alike, and
   `omarchy-channel-set stable` goes back to releases; `omarchy-channel-current`
   says which one a tablet is on. Tablets on the old nightly channel move to
-  edge by themselves with their next update, and new nightly images start on
+  edge by themselves with their next update, and new dev images start on
   edge.
+
+- The newest build of main is a dev build, `dev-YYYYMMDD.HHMM`, and installs
+  with `curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/dev/install.sh | sh`
+  (it was `nightly`).
 
 - Tablets whose installer copied the kernel in as loose files get orchard's
   kernel package with this update, so their kernel updates with the system

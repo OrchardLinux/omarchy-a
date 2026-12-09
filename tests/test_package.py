@@ -134,7 +134,7 @@ class Version(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.described('0123abc')
 
-    def test_pacman_takes_a_nightly_over_its_release_and_the_next_release_over_it(self):
+    def test_pacman_takes_a_build_of_main_over_its_release_and_the_next_release_over_it(self):
         # Oldest first, as pacman orders them (with their pkgrel, as the repositories list them).
         ordered = ['0.3.7-1', '0.3.8-1', '0.3.8.r1.g0000000-1', '0.3.8.r9.gfff0000-1', '0.3.8.r12.gabc1234-1',
                    '0.3.8.r100.g0000000-1', '0.3.9-1', '0.3.9.r1.gabc1234-1', '0.3.10-1']

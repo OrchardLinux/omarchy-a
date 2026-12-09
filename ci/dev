@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""The rolling nightly: whether to build one, what it is called, and which old ones go.
+"""Dev builds: whether to build one, what it is called, and which old ones go.
 
-A nightly is made of its inputs, each a name and the value that identifies it:
-this repository's commit ("omarchy-a") and the orchard nightly whose tooling
-and components it takes ("orchard"). Every push to main is a nightly. The
-record of the last nightly (latest.json of the release `nightly`) names the
+A dev build is made of its inputs, each a name and the value that identifies it:
+this repository's commit ("omarchy-a") and the orchard dev build whose tooling
+and components it takes ("orchard"). Every push to main is a dev build. The
+record of the last one (latest.json of the release `dev`) names the
 inputs it was built from; a scheduled run (the catch-up for changes outside
 this repository) builds only when they differ from now's. A further input
 (--input NAME=VALUE, e.g. the checksum of a package repository's database)
 takes part without any other change.
 
-  ci/nightly plan --event EVENT --wanted BOOL --commit SHA --input NAME=VALUE ... [--previous latest.json]
-      prints nightly=true|false and name=nightly-YYYYMMDD-COMMIT (GitHub step outputs)
-  ci/nightly record --name NAME --commit SHA --run-id ID --input NAME=VALUE ...
-      prints the record: latest.json, and nightly.json of the dated release
-  ci/nightly expired --keep-days N < tags
-      prints the dated nightlies older than N days, never the newest
+  ci/dev plan --event EVENT --wanted BOOL --commit SHA --input NAME=VALUE ... [--previous latest.json]
+      prints dev=true|false and name=dev-YYYYMMDD.HHMM (UTC; GitHub step outputs)
+  ci/dev record --name NAME --commit SHA --run-id ID --input NAME=VALUE ...
+      prints the record: latest.json, and dev.json of the dated release
+  ci/dev expired --keep-days N < tags
+      prints the dev builds older than N days, never the newest
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -25,12 +25,12 @@ import re
 import sys
 
 SCHEMA = 1
-NAME = re.compile(r'nightly-([0-9]{8})-[0-9a-f]{12}')
+NAME = re.compile(r'dev-([0-9]{8})[.][0-9]{4}')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 
 
 def inputs(commit, pairs):
-    """{name: value} of what a nightly is built from; this repository's commit is always one."""
+    """{name: value} of what a dev build is built from; this repository's commit is always one."""
     if not COMMIT.fullmatch(commit):
         raise ValueError('Not a commit: ' + commit)
     result = {'omarchy-a': commit}
@@ -43,7 +43,7 @@ def inputs(commit, pairs):
 
 
 def previous_inputs(path):
-    """The inputs the last nightly was built from; None when there is none or its record is unreadable."""
+    """The inputs the last dev build was built from; None when there is none or its record is unreadable."""
     try:
         record = json.loads(Path(path).read_text())
         found = record['inputs']
@@ -55,36 +55,36 @@ def previous_inputs(path):
 def plan(event, wanted, current, previous):
     """(build, reason): a push to main always builds, a scheduled run when the inputs changed, a dispatch when it asks."""
     if event == 'push':
-        return True, 'every push to main is a nightly'
+        return True, 'every push to main is a dev build'
     if event == 'workflow_dispatch':
-        return (True, 'asked for by this dispatch') if wanted else (False, 'this dispatch asked for no nightly')
+        return (True, 'asked for by this dispatch') if wanted else (False, 'this dispatch asked for no dev build')
     if event != 'schedule':
-        return False, f'{event} runs publish no nightly'
+        return False, f'{event} runs publish no dev build'
     if previous is None:
-        return True, 'no earlier nightly names its inputs'
+        return True, 'no earlier dev build names its inputs'
     changed = sorted(name for name in {*current, *previous} if current.get(name) != previous.get(name))
     if not changed:
-        return False, 'unchanged since the last nightly'
-    return True, 'changed since the last nightly: ' + ', '.join(
+        return False, 'unchanged since the last dev build'
+    return True, 'changed since the last dev build: ' + ', '.join(
         f'{name} {previous.get(name, "(new)")} -> {current.get(name, "(gone)")}' for name in changed)
 
 
-def name(commit, now):
-    return f'nightly-{now:%Y%m%d}-{commit[:12]}'
+def name(now):
+    return f'dev-{now:%Y%m%d.%H%M}'
 
 
 def record(name, commit, run_id, built, current):
     if not NAME.fullmatch(name):
-        raise ValueError('Not a nightly name: ' + name)
+        raise ValueError('Not a dev build name: ' + name)
     return {'schema': SCHEMA, 'name': name, 'commit': commit, 'built': f'{built:%Y-%m-%dT%H:%M:%SZ}',
             'run_id': run_id, 'inputs': current}
 
 
 def expired(tags, keep_days, today):
-    """The dated nightlies among TAGS older than KEEP_DAYS, except the newest one."""
-    nightlies = sorted(tag for tag in tags if NAME.fullmatch(tag))
+    """The dev builds among TAGS older than KEEP_DAYS, except the newest one."""
+    builds = sorted(tag for tag in tags if NAME.fullmatch(tag))
     cutoff = f'{today - timedelta(days=keep_days):%Y%m%d}'
-    return [tag for tag in nightlies[:-1] if NAME.fullmatch(tag).group(1) < cutoff]
+    return [tag for tag in builds[:-1] if NAME.fullmatch(tag).group(1) < cutoff]
 
 
 def main(argv=None, now=None):
@@ -117,9 +117,9 @@ def main(argv=None, now=None):
                              previous_inputs(args.previous) if args.previous else None)
     except ValueError as error:
         parser.error(str(error))
-    print(('Nightly: ' if build else 'No nightly: ') + reason, file=sys.stderr)
-    print('nightly=' + ('true' if build else 'false'))
-    print('name=' + (name(args.commit, now) if build else ''))
+    print(('Dev build: ' if build else 'No dev build: ') + reason, file=sys.stderr)
+    print('dev=' + ('true' if build else 'false'))
+    print('name=' + (name(now) if build else ''))
     return 0
 
 
