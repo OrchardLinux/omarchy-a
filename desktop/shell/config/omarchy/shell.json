@@ -22,7 +22,6 @@
   "home": { "dock": ["folio", "foot", "org.omarchy.settings"] },
   "disabledPlugins": [
     "omarchy.dock",
-    "omarchy.media",
     "omarchy.battery", "omarchy.nightlight", "omarchy.remote-session",
     "omarchy.reminders", "omarchy.emojis",
     "omarchy.clipboard"

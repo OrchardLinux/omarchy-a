@@ -248,18 +248,26 @@ Item {
     { key: "keyboard", glyph: "󰌌", label: Commons.I18n.t("controlCenter.keyboard"),
       on: root.keyboardShown, enabled: true, act: root.showKeyboard }
   ]
-  // Live once their backend exists (power profiles, Night Light, media); Focus is.
+  // Live once their backend exists (power profiles, Night Light); Focus and Media are.
   // Focus is live: the notifications' Do Not Disturb, as the notification
   // center's header switches it.
   readonly property var notifications: shell ? shell.firstPartyServiceFor("omarchy.notifications") : null
   readonly property bool focusOn: !!notifications && notifications.doNotDisturb === true
   function toggleFocus() { if (notifications) notifications.setDoNotDisturb(!root.focusOn) }
+
+  // Media is live via omarchy.media (Quickshell.Services.Mpris + PipeWire).
+  readonly property var mediaService: shell ? shell.firstPartyServiceFor("omarchy.media") : null
+  readonly property bool mediaAvailable: !!(mediaService && mediaService.activePlayer)
+  readonly property bool mediaPlaying: !!(mediaService && mediaService.activePlayer && mediaService.activePlayer.isPlaying)
+  function toggleMedia() { if (mediaService) mediaService.runAction("playPause", true) }
+
   readonly property var later: [
     { glyph: "󰓅", label: Commons.I18n.t("controlCenter.balanced") },
     { glyph: "󰖔", label: Commons.I18n.t("controlCenter.focus"),
       on: root.focusOn, enabled: !!root.notifications, act: root.toggleFocus },
     { glyph: "󰽟", label: Commons.I18n.t("controlCenter.night") },
-    { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media") }
+    { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media"),
+      on: root.mediaPlaying, enabled: root.mediaAvailable, act: root.toggleMedia }
   ]
 
   // Keyboard: the focused cell, by its name, or none until the keyboard is
