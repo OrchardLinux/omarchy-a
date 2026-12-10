@@ -8,6 +8,7 @@ import QtQml.Models
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 
 import qs.Commons
 import qs.Commons as Commons
@@ -41,6 +42,31 @@ ShellRoot {
     function search(): void { Quickshell.execDetached(["omarchy-shell", "omarchy.home", "toggleSearch"]) }
     function closeApps(): void { Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.home", "closeSearch"]) }
     function openApps(): void { Quickshell.execDetached(["labwc", "--home"]) }
+  }
+
+  // The overview (labwc's) with no window left to pick goes on to the home
+  // screen, as Home does from it: at once when its last window closes, and
+  // 2 s after it opened with none. omarchy-overview-changed tells it.
+  property bool overviewOpen: false
+  readonly property int openWindowCount: ToplevelManager.toplevels.values.length
+  onOpenWindowCountChanged: if (overviewOpen && openWindowCount === 0 && !overviewEmpty.running)
+    Quickshell.execDetached(["labwc", "--home"])
+  Timer {
+    id: overviewEmpty
+    interval: 2000
+    onTriggered: if (shell.overviewOpen && shell.openWindowCount === 0)
+      Quickshell.execDetached(["labwc", "--home"])
+  }
+  ShellIpc {
+    target: "omarchy.overview"
+    function opened(): void {
+      shell.overviewOpen = true
+      if (shell.openWindowCount === 0) overviewEmpty.restart()
+    }
+    function closed(): void {
+      shell.overviewOpen = false
+      overviewEmpty.stop()
+    }
   }
 
   component CenterLoader: OnDemandLoader {

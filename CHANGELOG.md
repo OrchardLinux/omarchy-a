@@ -16,6 +16,11 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
+  login. The A11's GPU goes to Mesa's own drivers instead of Zink, which hung
+  it, and the tablet stays on the software desktop until those drivers pass
+  the GPU check. At boot, the GPU check also waits for the GPU's device files
+  instead of failing when it runs before them.
 - When the desktop session is ended or restarted (for example by greetd), its
   compositor now ends with it. Before, the old compositor kept the screen and
   the next session could not start, leaving the tablet without a desktop.
@@ -23,6 +28,27 @@ release is checked here and released on by hand.
 ## [0.5.0] - 2026-12-09
 
 ### Desktop
+
+- A keyboard put away while a Wi-Fi network signs in stays away: it no
+  longer comes back when the connection completes, nor after a weather
+  location is saved. It shows again when a text field is tapped.
+
+- The keyboard no longer pops up on its own from a swipe up from the bottom
+  edge in the overview, or as a pull down opens the home screen search; a
+  tap on the search field brings it up. Super+Space still opens the search
+  ready to type.
+
+- The control center's keyboard button no longer stutters the control
+  center going out as the keyboard comes or goes, and swiping between home
+  screen pages no longer stalls at the start of each swipe.
+
+- On the iPad, the home screen's Today cards are half width, two side by
+  side; phones keep them full width.
+
+- A tap beside or below the home screen search's results closes the search.
+
+- The overview goes on to the home screen when its last window is closed,
+  and 2 seconds after it opens with no windows.
 
 - On the iPad 2 and iPad mini 1, taps land where the finger is: touch is
   mapped to the GPU's screen output, no longer to the boot framebuffer's when
