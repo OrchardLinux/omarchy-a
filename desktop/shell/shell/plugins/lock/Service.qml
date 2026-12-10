@@ -21,6 +21,8 @@ Item {
 
   property bool lockRequested: false
   property bool pendingSessionLock: false
+  // Session lock attempts Quickshell refused in a row (requestSessionLock).
+  property int sessionLockRefusals: 0
   property bool authenticatingPassword: false
   property bool fingerprintAuthenticating: false
   property bool passwordPamConfigured: false
@@ -150,6 +152,8 @@ Item {
 
   function queueSessionLock() {
     pendingSessionLock = true
+    sessionLockRefusals = 0
+    pendingSessionLockTimer.interval = pendingSessionLockTimer.screenMs
     if (!sessionLockStabilizeTimer.running) logEvent("lock-pending: screen-stabilizing")
     sessionLockStabilizeTimer.restart()
     if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
@@ -162,13 +166,50 @@ Item {
     if (!hasRealScreen()) {
       if (!pendingSessionLock || lastEvent !== "lock-pending: no-real-screen") logEvent("lock-pending: no-real-screen")
       pendingSessionLock = true
+      pendingSessionLockTimer.interval = pendingSessionLockTimer.screenMs
       if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
       return
     }
 
-    pendingSessionLock = false
-    pendingSessionLockTimer.stop()
     sessionLock.locked = true
+    // Quickshell takes the lock at once or not at all. When it cannot (no
+    // ext-session-lock global yet, no lock surface, another lock of this
+    // process still held) it logs why and gives up without lockStateChanged,
+    // so nothing else would ever ask again: the request stayed with no lock
+    // and no lock screen while status said locked, and every later lock
+    // (powerd's included) took it for one in progress and failed waiting for
+    // "secure". Read the answer back and keep asking until it holds.
+    if (sessionLock.locked) {
+      pendingSessionLock = false
+      pendingSessionLockTimer.stop()
+      sessionLockRefusals = 0
+      return
+    }
+    sessionLockRefusals += 1
+    // Quickshell logs each refusal itself; keep this log to the first ones.
+    if (sessionLockRefusals <= 3 || sessionLockRefusals % 30 === 0) logEvent("lock-pending: refused attempt=" + sessionLockRefusals)
+    pendingSessionLock = true
+    pendingSessionLockTimer.interval = pendingSessionLockTimer.refusedMs
+    if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
+  }
+
+  // A lock asked for again while the earlier request has no session lock yet:
+  // try now instead of taking the earlier request for done.
+  function retrySessionLock() {
+    if (!lockRequested || sessionLock.locked || sessionLock.secure) return
+    pendingSessionLock = true
+    if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
+    requestSessionLock()
+  }
+
+  // What the lock really is: "unlocked"; "requested" (no session lock yet, the
+  // desktop can still be seen); "locking" (asked of the compositor, not yet
+  // confirmed); "secure" (the compositor hides the session).
+  function lockState() {
+    if (sessionLock.secure) return "secure"
+    if (sessionLock.locked) return "locking"
+    if (lockRequested) return "requested"
+    return "unlocked"
   }
 
   // ext-session-lock outlives its client, and a restart carries no lock over, so
@@ -938,7 +979,11 @@ Item {
 
   Timer {
     id: pendingSessionLockTimer
-    interval: 100
+    // Waiting for a screen: soon. After a refused lock: once a second, as
+    // Quickshell logs a warning for each refusal.
+    readonly property int screenMs: 100
+    readonly property int refusedMs: 1000
+    interval: screenMs
     repeat: true
     onTriggered: root.requestSessionLock()
   }
@@ -1084,6 +1129,9 @@ Item {
       // omarchy-system-sleep-lock asks for the lock before every suspend.
       if (root.currentlyLocked()) root.noteSleepRequested()
       if (!root.currentlyLocked() && !root.beginLock()) return "failed"
+      // An earlier request still without its session lock is tried again
+      // now; the caller waits for "secure" in status.
+      root.retrySessionLock()
       return "ok"
     }
 
@@ -1100,8 +1148,12 @@ Item {
     }
 
     function status(): string {
+      // "locked" counts a request too (Home and the idle screensaver hold off
+      // for it); only "secure" says the desktop cannot be seen.
       return JSON.stringify({
         locked: root.currentlyLocked(),
+        state: root.lockState(),
+        refusals: root.sessionLockRefusals,
         requested: root.lockRequested,
         pending: root.pendingSessionLock,
         sessionLocked: sessionLock.locked,

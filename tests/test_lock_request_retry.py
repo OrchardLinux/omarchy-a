@@ -1,0 +1,94 @@
+"""A lock request is retried until the session lock holds (lock/Service.qml, powerd.c).
+
+Quickshell takes a session lock at once or not at all, and a refusal comes with
+no lockStateChanged: the shell kept the request with no lock and no lock
+screen while status said locked, and every later lock (powerd's) then failed
+waiting for "secure" with "Unable to lock". powerd also gave up at once when
+the shell could not be reached yet, during its first start after boot.
+"""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICE = ROOT / 'desktop/shell/shell/plugins/lock/Service.qml'
+POWERD = ROOT / 'desktop/configuration/powerd.c'
+
+
+def body(text, start):
+    """The braced block that follows START."""
+    i = text.index('{', text.index(start))
+    depth = 0
+    for j in range(i, len(text)):
+        depth += {'{': 1, '}': -1}.get(text[j], 0)
+        if depth == 0:
+            return text[i:j + 1]
+    raise AssertionError(start)
+
+
+class ShellRetriesARefusedLock(unittest.TestCase):
+    def setUp(self):
+        self.text = SERVICE.read_text()
+
+    def test_the_answer_is_read_back_and_a_refusal_keeps_the_request_pending(self):
+        request = body(self.text, 'function requestSessionLock(')
+        ask = request.index('sessionLock.locked = true')
+        check = request.index('if (sessionLock.locked)', ask)
+        self.assertLess(ask, check)
+        refused = request[check:]
+        refused = refused[refused.index('return', 0) + len('return'):]
+        self.assertIn('pendingSessionLock = true', refused)
+        self.assertIn('pendingSessionLockTimer.start()', refused)
+        self.assertIn('sessionLockRefusals += 1', refused)
+        # Never given up: nothing in the refusal path drops the request.
+        self.assertNotIn('lockRequested = false', request)
+
+    def test_refusals_are_retried_less_often_than_a_missing_screen(self):
+        at = self.text.index('id: pendingSessionLockTimer')
+        timer = self.text[at:self.text.index('onTriggered', at)]
+        screen = int(re.search(r'screenMs: (\d+)', timer).group(1))
+        refused = int(re.search(r'refusedMs: (\d+)', timer).group(1))
+        self.assertLess(screen, refused)
+
+    def test_a_new_lock_call_tries_a_stuck_request_again(self):
+        ipc = body(self.text, 'function lock(): string')
+        self.assertIn('root.retrySessionLock()', ipc)
+        self.assertLess(ipc.index('root.retrySessionLock()'), ipc.index('return "ok"', ipc.index('beginLock')))
+
+    def test_status_tells_a_request_from_a_lock(self):
+        state = body(self.text, 'function lockState(')
+        order = [state.index(f'return "{name}"') for name in ('secure', 'locking', 'requested', 'unlocked')]
+        self.assertEqual(order, sorted(order))
+        status = body(self.text, 'function status(): string')
+        self.assertIn('state: root.lockState()', status)
+        self.assertIn('secure: sessionLock.secure', status)
+
+
+class PowerdWaitsForTheShell(unittest.TestCase):
+    def setUp(self):
+        self.text = POWERD.read_text()
+        self.lock = body(self.text, 'static bool lock_session(')
+
+    def test_an_unreachable_shell_is_asked_again_until_the_budget_ends(self):
+        self.assertIn('for (;;)', self.lock)
+        loop = body(self.lock, 'for (;;)')
+        self.assertIn('if (rc == 0)', loop)
+        self.assertIn('shell_deadline', loop)
+        self.assertIn('sleep_ms(', loop)
+        # An answer from the shell other than "ok" stays final.
+        answered = body(loop, 'if (rc == 0)')
+        self.assertIn('return false', answered)
+
+    def test_the_budget_is_long_enough_for_a_slow_first_start_and_settable(self):
+        wait = float(re.search(r'#define DEFAULT_LOCK_SHELL_WAIT_SECONDS ([\d.]+)', self.text).group(1))
+        self.assertGreaterEqual(wait, 30)
+        self.assertIn('env_double("OMARCHY_POWERD_LOCK_SHELL_WAIT_SECONDS", DEFAULT_LOCK_SHELL_WAIT_SECONDS)', self.text)
+        self.assertIn('lock_session(&u, d->lock_shell_wait_seconds)', self.text)
+
+    def test_secure_is_still_what_confirms_the_lock(self):
+        self.assertIn('json_has_secure_true(out, len)', self.lock)
+        self.assertIn('LOCK_SECURE_SECONDS', self.lock)
+
+
+if __name__ == '__main__':
+    unittest.main()

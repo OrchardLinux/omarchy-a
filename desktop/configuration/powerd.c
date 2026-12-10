@@ -61,6 +61,12 @@
 #define DEFAULT_IDLE_GRACE_SECONDS  8.0
 #define DEFAULT_FADE_SECONDS        0.24
 #define DEFAULT_SETTLE_SECONDS      10.0
+/* How long a lock request waits for a shell that cannot take it yet (still
+ * starting, its lock not yet loaded, too busy to answer): a shell's first
+ * start after boot takes tens of seconds on the slowest boards. */
+#define DEFAULT_LOCK_SHELL_WAIT_SECONDS 60.0
+/* Once the shell said "ok": how long until the compositor confirms the lock. */
+#define LOCK_SECURE_SECONDS         8.0
 #define RETRY_SECONDS               60.0
 /* While dark: how often logind's block inhibitors are asked again, and how
  * long after `pw-dump --monitor` ended (no session, PipeWire restarting) it
@@ -1681,6 +1687,7 @@ struct daemon {
 	double settle_seconds;
 	double fade_seconds;
 	double idle_grace_seconds;
+	double lock_shell_wait_seconds;
 	bool no_dbus;
 	bool no_chown;
 
@@ -1792,6 +1799,7 @@ static void daemon_init(struct daemon *d)
 	d->settle_seconds = env_double("OMARCHY_POWERD_SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS);
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
 	d->idle_grace_seconds = env_double("OMARCHY_POWERD_IDLE_GRACE_SECONDS", DEFAULT_IDLE_GRACE_SECONDS);
+	d->lock_shell_wait_seconds = env_double("OMARCHY_POWERD_LOCK_SHELL_WAIT_SECONDS", DEFAULT_LOCK_SHELL_WAIT_SECONDS);
 	d->no_dbus = getenv("OMARCHY_POWERD_NO_DBUS") != NULL;
 	d->no_chown = getenv("OMARCHY_POWERD_NO_CHOWN") != NULL;
 
@@ -2451,21 +2459,50 @@ static void *request_suspend_thread(void *arg)
 	return NULL;
 }
 
-static bool lock_session(const struct user_info *u)
+/* omarchy-shell exits non-zero when it cannot reach the shell's lock: no
+ * shell, one still starting ("not ready", "Target not found." before the lock
+ * service has loaded) or one too busy to answer in time. A lock asked for then
+ * (at boot, while the shell's first start takes tens of seconds on an A6)
+ * failed at once, lit the screen and said "Unable to lock". Ask again
+ * until the shell answers or shell_wait runs out; asking twice is harmless, a
+ * lock already taken answers "ok". An answer from the shell other than "ok"
+ * (missing-pam, failed) is final. The shell takes its own start lock when it
+ * comes up, so a lock that waits here is never the only one. */
+static bool lock_session(const struct user_info *u, double shell_wait)
 {
 	char *a1[] = { "omarchy-shell", "lock", "lock", NULL };
-	char *out = NULL;
-	int rc = run_as_user(u, a1, 5.0, &out, NULL);
-	bool ok = (rc == 0 && out && strcmp(trim_ws(out), "ok") == 0);
-	free(out);
-	if (!ok)
-		return false;
+	double shell_deadline = monotonic_now() + shell_wait;
+	int tries = 0;
+	for (;;) {
+		char *out = NULL;
+		int rc = run_as_user(u, a1, 5.0, &out, NULL);
+		tries++;
+		if (rc == 0) {
+			bool ok = out && strcmp(trim_ws(out), "ok") == 0;
+			if (!ok)
+				log_msg("lock: the shell answered '%s'", out ? trim_ws(out) : "");
+			free(out);
+			if (!ok)
+				return false;
+			break;
+		}
+		free(out);
+		if (monotonic_now() >= shell_deadline) {
+			log_msg("lock: the shell did not take the lock in %.0f s (%d tries)", shell_wait, tries);
+			return false;
+		}
+		if (tries == 1)
+			log_msg("lock: the shell cannot lock yet; waiting for it");
+		sleep_ms(500);
+	}
+	if (tries > 1)
+		log_msg("lock: the shell took the lock after %d tries", tries);
 
-	double deadline = monotonic_now() + 8.0;
+	double deadline = monotonic_now() + LOCK_SECURE_SECONDS;
 	while (monotonic_now() < deadline) {
 		char *a2[] = { "omarchy-shell", "lock", "status", NULL };
 		size_t len = 0;
-		out = NULL;
+		char *out = NULL;
 		if (run_as_user(u, a2, 5.0, &out, &len) == 0 && out &&
 		    json_has_secure_true(out, len)) {
 			free(out);
@@ -2474,6 +2511,7 @@ static bool lock_session(const struct user_info *u)
 		free(out);
 		sleep_ms(100);
 	}
+	log_msg("lock: the session lock was not confirmed in %.0f s", LOCK_SECURE_SECONDS);
 	return false;
 }
 
@@ -2500,7 +2538,7 @@ static void *session_worker_thread(void *arg)
 				char *ka[] = { "omarchy-keyboard", "hide", NULL };
 				run_as_user(&u, ka, 5.0, NULL, NULL);
 			}
-			bool locked = !has_user || lock_session(&u);
+			bool locked = !has_user || lock_session(&u, d->lock_shell_wait_seconds);
 			if (locked)
 				usb_new_devices(d->usb_devices_dir, false);
 			daemon_post_event(d, locked ? EV_LOCK_OK : EV_LOCK_FAILED);
