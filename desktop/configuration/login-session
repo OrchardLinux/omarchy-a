@@ -184,6 +184,13 @@ done
 for video in /sys/class/video4linux/video*; do
   if [[ $(basename "$(readlink -f "$video/device/driver")") == apple-vxd ]]; then
     export LIBVA_DRIVER_NAME=v4l2_request
+    # Prefer H.264 in GStreamer browsers on boards with the stateless decoder.
+    if [[ -z ${GST_PLUGIN_FEATURE_RANK+x} ]]; then
+      export GST_PLUGIN_FEATURE_RANK=v4l2slh264dec:MAX
+      if [[ ${OMARCHY_ALLOW_SW_VP9_AV1:-0} != 1 ]]; then
+        GST_PLUGIN_FEATURE_RANK+=,vp9dec:NONE,avdec_vp9:NONE,dav1ddec:NONE,av1dec:NONE
+      fi
+    fi
     if [[ ${WLR_RENDERER:-} == gles2 ]]; then export MOZ_DISABLE_RDD_SANDBOX=1; fi
   fi
 done
@@ -202,6 +209,7 @@ OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate 2>&1 | logger -t omarchy
 # Quickshell. Do not spawn a separate dbus-run-session instance.
 systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ OMARCHY_PATH
 if [[ -n ${LIBVA_DRIVER_NAME:-} ]]; then systemctl --user import-environment LIBVA_DRIVER_NAME; fi
+if [[ -n ${GST_PLUGIN_FEATURE_RANK+x} ]]; then systemctl --user import-environment GST_PLUGIN_FEATURE_RANK; fi
 if [[ -n ${QT_QPA_PLATFORMTHEME:-} ]]; then systemctl --user import-environment QT_QPA_PLATFORMTHEME; fi
 if [[ -n ${MOZ_GMP_PATH:-} ]]; then systemctl --user import-environment MOZ_GMP_PATH; fi
 /usr/libexec/arch-ipad-first-theme
