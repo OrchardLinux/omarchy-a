@@ -248,7 +248,7 @@ Item {
     { key: "keyboard", glyph: "󰌌", label: Commons.I18n.t("controlCenter.keyboard"),
       on: root.keyboardShown, enabled: true, act: root.showKeyboard }
   ]
-  // Live once their backend exists (media); power profiles, Focus and Night Light are.
+  // Power profiles, Focus, Night Light and Media are live.
   // Focus is live: the notifications' Do Not Disturb, as the notification
   // center's header switches it.
   readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
@@ -270,6 +270,12 @@ Item {
   readonly property var nightlight: shell ? shell.firstPartyServiceFor("omarchy.nightlight") : null
   readonly property bool nightOn: !!nightlight && nightlight.enabled === true
   function toggleNight() { if (nightlight) nightlight.setNightlight(!root.nightOn) }
+
+  // Media is live via omarchy.media (Quickshell.Services.Mpris + PipeWire).
+  readonly property var mediaService: shell ? shell.firstPartyServiceFor("omarchy.media") : null
+  readonly property bool mediaAvailable: !!(mediaService && mediaService.activePlayer)
+  readonly property bool mediaPlaying: !!(mediaService && mediaService.activePlayer && mediaService.activePlayer.isPlaying)
+  function toggleMedia() { if (mediaService) mediaService.runAction("playPause", true) }
   readonly property var later: [
     { key: "power-profile",
       glyph: PowerModel.profileIcon(root.activePowerProfile || "balanced"),
@@ -282,7 +288,8 @@ Item {
     { key: "night", glyph: "󰽟", label: Commons.I18n.t("controlCenter.night"),
       on: root.nightOn, enabled: !!root.nightlight && root.nightlight.available === true,
       act: root.toggleNight },
-    { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media") }
+    { key: "media", glyph: "󰝚", label: Commons.I18n.t("controlCenter.media"),
+      on: root.mediaPlaying, enabled: root.mediaAvailable, act: root.toggleMedia }
   ]
 
   // Keyboard: the focused cell, by its name, or none until the keyboard is
