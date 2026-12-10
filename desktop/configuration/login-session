@@ -220,10 +220,33 @@ export OMARCHY_START_LOCKED=1
 # here, behind the lock: there is no login screen to go back to. A desktop that
 # ends within 10 s three times in a row (a second apart) is not restarted: greetd then runs
 # omarchy-session-failed, and serial and SSH are there.
+# When the session itself is told to end (greetd stopping or restarting,
+# logind closing it), Labwc ends with it. Run in the foreground, Labwc
+# outlived this script: it kept the screen and the input devices, and the next
+# login's Labwc failed three times on them (no desktop). Bash runs a trap only
+# between commands, so Labwc runs in the background and the script waits for it.
+labwc_pid=
+end_desktop() {
+  trap - TERM HUP INT
+  if [[ -n $labwc_pid ]]; then
+    kill -TERM "$labwc_pid" 2>/dev/null || true
+    # 5 s for Labwc to close its clients, then it is ended.
+    for ((end_tick = 0; end_tick < 50; end_tick++)); do
+      kill -0 "$labwc_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$labwc_pid" 2>/dev/null || true
+  fi
+  exit 0
+}
+trap end_desktop TERM HUP INT
 quick=0
 while :; do
   started=$SECONDS
-  /usr/bin/labwc -m || true
+  /usr/bin/labwc -m </dev/null &
+  labwc_pid=$!
+  wait "$labwc_pid" || true
+  labwc_pid=
   if (( SECONDS - started < 10 )); then
     (( ++quick < 3 )) || { logger -t omarchy-session 'The desktop ended at once three times; not restarting it'; exit 1; }
     sleep 1

@@ -21,6 +21,9 @@ release is checked here and released on by hand.
   it, and the tablet stays on the software desktop until those drivers pass
   the GPU check. At boot, the GPU check also waits for the GPU's device files
   instead of failing when it runs before them.
+- When the desktop session is ended or restarted (for example by greetd), its
+  compositor now ends with it. Before, the old compositor kept the screen and
+  the next session could not start, leaving the tablet without a desktop.
 
 ## [0.5.0] - 2026-12-09
 
