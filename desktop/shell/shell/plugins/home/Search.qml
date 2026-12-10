@@ -289,11 +289,18 @@ Item {
     easing.type: Easing.OutCubic
   }
 
-  function open() {
+  // On a touch screen a pull opening the search is no one asking to type,
+  // and a focused field brings up the on-screen keyboard (FilterInput's
+  // rule): the field takes focus when it is tapped. Super+Space (byKey) is
+  // someone at a keyboard, who types at once.
+  readonly property bool touch: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
+  property bool focusOnOpen: true
+  function open(byKey) {
     if (!root.visibleNow) root.reset()
+    root.focusOnOpen = byKey === true || !root.touch
     root.opened = true
     root.settleTo(1)
-    if (panel.contentRevealed) root.focusField()
+    if (panel.contentRevealed && root.focusOnOpen) root.focusField()
   }
 
   function close() {
@@ -381,7 +388,7 @@ Item {
     shown: root.visibleNow
     WlrLayershell.namespace: "omarchy-home-search"
 
-    onContentRevealedChanged: if (contentRevealed && root.opened) root.focusField()
+    onContentRevealedChanged: if (contentRevealed && root.opened && root.focusOnOpen) root.focusField()
 
     Rectangle {
       anchors.fill: parent
@@ -414,6 +421,14 @@ Item {
             event.accepted = true
           }
         }
+      }
+
+      // A tap outside the field and the results (the side margins, the gap
+      // above them) closes the search; what is on top takes its own taps.
+      MouseArea {
+        anchors.fill: parent
+        enabled: root.opened
+        onClicked: root.close()
       }
 
       Item {
@@ -549,6 +564,14 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             clip: true
 
+            // A tap beside the recents or below them closes the search.
+            MouseArea {
+              z: -1
+              width: recentFlick.width
+              height: recentFlick.contentHeight
+              onClicked: root.close()
+            }
+
             Grid {
               id: recentGrid
               width: parent.width
@@ -592,6 +615,14 @@ Item {
             contentHeight: Math.max(resultsColumn.height, height)
             boundsBehavior: Flickable.StopAtBounds
             clip: true
+
+            // A tap beside the results or below them closes the search.
+            MouseArea {
+              z: -1
+              width: resultsFlick.width
+              height: resultsFlick.contentHeight
+              onClicked: root.close()
+            }
 
             Column {
               id: resultsColumn

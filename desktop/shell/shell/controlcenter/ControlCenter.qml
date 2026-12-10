@@ -780,33 +780,39 @@ Item {
         Grid {
           columns: 4
           spacing: root.gap
+          // By count, each tile reading its entry: the lists are rebuilt
+          // with every state, and as a model each rebuild remade every tile
+          // (the keyboard tile's mid-way through the control center going,
+          // as the keyboard comes or goes), a stall in that animation.
           Repeater {
-            model: root.toggles
+            model: root.toggles.length
             Toggle {
-              required property var modelData
+              required property int index
+              readonly property var entry: root.toggles[index]
               width: (content.width - root.gap * 3) / 4
               height: root.phone ? width : Style.space(64)
-              glyph: modelData.glyph
-              label: modelData.label
-              on: modelData.on
-              available: modelData.enabled
-              focusKey: modelData.key
-              onActivated: modelData.act()
+              glyph: entry.glyph
+              label: entry.label
+              on: entry.on
+              available: entry.enabled
+              focusKey: entry.key
+              onActivated: entry.act()
             }
           }
           Repeater {
-            model: root.later
+            model: root.later.length
             Toggle {
-              required property var modelData
+              required property int index
+              readonly property var entry: root.later[index]
               width: (content.width - root.gap * 3) / 4
               height: root.phone ? width : Style.space(64)
-              glyph: modelData.glyph
-              label: modelData.label
+              glyph: entry.glyph
+              label: entry.label
               // Dimmed until its backend exists; then live like the others.
-              on: modelData.on === true
-              available: !!modelData.act && modelData.enabled === true
-              focusKey: "later:" + modelData.label
-              onActivated: if (modelData.act) modelData.act()
+              on: entry.on === true
+              available: !!entry.act && entry.enabled === true
+              focusKey: "later:" + entry.label
+              onActivated: if (entry.act) entry.act()
             }
           }
         }
