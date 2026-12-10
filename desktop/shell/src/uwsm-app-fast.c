@@ -67,9 +67,6 @@ int main(int argc, char **argv)
 
     if (getenv("WLR_RENDERER") && !strcmp(getenv("WLR_RENDERER"), "gles2"))
         unsetenv("QT_QUICK_BACKEND");
-    unsetenv("LIBGL_KOPPER_DISABLE");
-    unsetenv("egl_wayland_max_buffers");
-    unsetenv("GALLIUM_THREAD");
 
     sd_bus *bus = NULL;
     const char *runtime = getenv("XDG_RUNTIME_DIR");

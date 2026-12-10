@@ -34,8 +34,12 @@ class FastScopeTests(unittest.TestCase):
                                 env=env, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 42)
         self.assertTrue(result.stdout.endswith(b'one argument'))
-        for key in ('QT_QUICK_BACKEND', 'LIBGL_KOPPER_DISABLE', 'egl_wayland_max_buffers', 'GALLIUM_THREAD'):
-            self.assertNotIn(key.encode() + b'=', result.stdout)
+        # Like the uwsm-app script, only the shell's own Qt backend is dropped;
+        # everything else the session sets reaches the app.
+        self.assertNotIn(b'QT_QUICK_BACKEND=', result.stdout)
+        for key, value in (('LIBGL_KOPPER_DISABLE', '1'), ('egl_wayland_max_buffers', '2'),
+                           ('GALLIUM_THREAD', '0')):
+            self.assertIn(f'{key}={value}\n'.encode(), result.stdout)
 
     @unittest.skipUnless(all(shutil.which(x) for x in ('dbus-run-session', 'dbus-test-tool', 'dbus-monitor',
                                                        'busctl', 'stdbuf')), 'D-Bus test tools required')
