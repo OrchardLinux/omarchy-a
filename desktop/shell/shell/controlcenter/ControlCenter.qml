@@ -248,19 +248,41 @@ Item {
     { key: "keyboard", glyph: "󰌌", label: Commons.I18n.t("controlCenter.keyboard"),
       on: root.keyboardShown, enabled: true, act: root.showKeyboard }
   ]
-  // Live once their backend exists (power profiles, Night Light, media); Focus is.
+  // Live once their backend exists (power profiles, media); Focus and Night are.
   // Focus is live: the notifications' Do Not Disturb, as the notification
   // center's header switches it.
   readonly property var notifications: shell ? shell.firstPartyServiceFor("omarchy.notifications") : null
   readonly property bool focusOn: !!notifications && notifications.doNotDisturb === true
   function toggleFocus() { if (notifications) notifications.setDoNotDisturb(!root.focusOn) }
+
+  // Night Light: click-through warm amber overlay, since simpledrm boards have
+  // no hardware DRM gamma LUT (zwlr_gamma_control_manager_v1 fails on simpledrm).
+  property bool nightOn: false
+  function toggleNight() { root.nightOn = !root.nightOn }
+
   readonly property var later: [
     { glyph: "󰓅", label: Commons.I18n.t("controlCenter.balanced") },
     { glyph: "󰖔", label: Commons.I18n.t("controlCenter.focus"),
       on: root.focusOn, enabled: !!root.notifications, act: root.toggleFocus },
-    { glyph: "󰽟", label: Commons.I18n.t("controlCenter.night") },
+    { glyph: "󰽟", label: Commons.I18n.t("controlCenter.night"),
+      on: root.nightOn, enabled: true, act: root.toggleNight },
     { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media") }
   ]
+
+  Variants {
+    model: root.nightOn ? Quickshell.screens : []
+    PanelWindow {
+      required property var modelData
+      screen: modelData
+      anchors { top: true; bottom: true; left: true; right: true }
+      color: Qt.rgba(1.0, 0.52, 0.10, 0.16)
+      exclusionMode: ExclusionMode.Ignore
+      WlrLayershell.namespace: "omarchy-nightlight"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      mask: Region {}
+    }
+  }
 
   // Keyboard: the focused cell, by its name, or none until the keyboard is
   // used. By name, since a switch remakes the toggles (their list is
