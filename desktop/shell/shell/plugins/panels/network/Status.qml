@@ -132,7 +132,10 @@ Item {
   }
   readonly property bool hasCaptivePortal: connectivity === "portal"
   readonly property bool restricted: hasCaptivePortal || connectivity === "limited"
-  readonly property string icon: Model.connectionIcon(kind, signalStrength, connectivity)
+  // Held against a signal wavering at an edge: each change redraws the bar, waking the GPU.
+  property int wifiLevel: -1
+  onSignalStrengthChanged: wifiLevel = Model.wifiLevel(signalStrength, wifiLevel)
+  readonly property string icon: Model.connectionIcon(kind, signalStrength, connectivity, wifiLevel)
 
   // Reads the in-use access point's strength without triggering a scan, for
   // the connected network that has none of its own (see signalStrength).

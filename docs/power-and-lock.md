@@ -85,8 +85,10 @@ measured as 3.36 s); the key timestamps can. It:
   brightness if nothing is remembered, never below 5%). `systemd-backlight` is
   disabled: it would save the dark 0 and start every later boot at its minimum;
 - asks the session's shell to lock (as the session's user: `omarchy-shell lock
-  lock`, then `status` until `secure`). No session (or greetd's fallback)
-  has nothing to lock;
+  lock`, then `status` until `secure`). A shell it cannot reach yet (still
+  starting after boot) is asked again for up to 60 s; once it answers, the
+  compositor has 8 s to confirm. No session (or greetd's fallback) has nothing
+  to lock;
 - requests sleep through logind, and holds a logind delay inhibitor so that a
   suspend from anywhere else comes through here first (`PrepareForSleep`);
 - takes the session's inputs over `/run/omarchy-powerd.sock` (group `video`):
@@ -229,6 +231,8 @@ instant, and sleep only follows 10 s after the last one left it dark.
 | | Value | Why |
 |---|---|---|
 | Idle lock grace | 8 s | Quick wake does not require a new PIN; explicit lock is unchanged |
+| Lock: wait for the shell | 60 s | `OMARCHY_POWERD_LOCK_SHELL_WAIT_SECONDS`; a shell's first start after boot takes tens of seconds on the slowest boards |
+| Lock: wait for `secure` | 8 s | after the shell answered `ok`; the shell itself keeps asking the compositor until the lock holds |
 | Screen fade | 240 ms | Smoothstep easing, reversible immediately; event loop never sleeps for animation |
 | Settle (lock requested → sleep) | 10 s | After Power immediately, or after the idle grace expires |
 | Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake |

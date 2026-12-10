@@ -53,8 +53,11 @@ INPUTS = {
 }
 
 
-# The ARMv7 Arch Linux ARM builder system/build-armv7-builder prepares; it runs ARMv7 code (emulated on arm64).
-ARMV7_BUILDER = 'localhost/omarchy-a-arch-builder:armv7h'
+# system/build-armv7-builder prepares the pinned compiler. A release derives
+# its current desktop builder from it, so changes to desktop/install-toolchain
+# cannot leave a stale compiler tag missing a package-time tool.
+ARMV7_COMPILER = 'localhost/omarchy-a-arch-builder:armv7h'
+ARMV7_BUILDER = 'localhost/omarchy-a-desktop-builder:armv7h'
 
 
 def run(*argv):
@@ -161,6 +164,19 @@ def builder_key(image):
     return subprocess.check_output(['podman', 'image', 'inspect', '--format', '{{.Id}}', image], text=True).strip()
 
 
+def prepare_builder(architecture, image, environment=None):
+    """Refresh the default ARMv7 desktop builder from this checkout's toolchain."""
+    if architecture != 'armv7h' or image != ARMV7_COMPILER:
+        return image
+    if environment is None:
+        from desktop.snapshot_buildenv import buildenv
+        environment = buildenv
+    if environment.native():
+        return image
+    environment.build(ARMV7_BUILDER, PROJECT / 'system/armv7/Containerfile', PROJECT, arch='arm')
+    return ARMV7_BUILDER
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--version', required=True)
@@ -194,7 +210,8 @@ def main():
         parser.error(str(error))
     target_args = ['--architecture', architecture]
     if architecture == 'armv7h' and not args.builder_image:
-        args.builder_image = ARMV7_BUILDER  # what system/build-armv7-builder prepares
+        args.builder_image = ARMV7_COMPILER  # the pinned compiler prepared once for this host
+    args.builder_image = prepare_builder(architecture, args.builder_image)
     builder_args = ['--builder-image', args.builder_image] if args.builder_image else []
     identity = builder_key(args.builder_image)
 
@@ -264,9 +281,6 @@ def main():
              for part in ('--' + name, tools[name])),
            *target_args, '--output', args.output)
     python('-m', 'release.audit', args.output / 'release.toml')
-    # install.sh: installs the orchard command and runs `orchard install` for the index beside it.
-    python(orchard / 'producers/install_script.py', '--name', 'Omarchy A', '--index', 'index.toml',
-           '--url', 'install.sh', '--output', Path(args.output) / 'install.sh')
 
 
 if __name__ == '__main__':

@@ -15,13 +15,6 @@ INSTALL_SOURCE = re.compile(
 # Known gaps at the real upstream pin, by command and path. This test exercises
 # their stand-ins in package_tree.py; it does not read the upstream checkout.
 MISSING_INSTALL_SOURCES = {
-    # Update > Channel is still in the menu. pacman.sh must stay out: it
-    # overwrites the tablet's pacman.conf with upstream's channel templates.
-    ('omarchy-channel-set', 'install/helpers/pacman.sh'),
-    # These other pacman commands are outside the tablet's update flow.
-    ('omarchy-apply-pacman', 'install/helpers/pacman.sh'),
-    ('omarchy-refresh-pacman', 'install/helpers/pacman.sh'),
-    ('omarchy-reinstall-pkgs', 'install/helpers/pacman.sh'),
     # Update > Password > Drive Encryption is still in the menu, but the
     # tablet does not ship upstream's LUKS provisioning helper.
     ('omarchy-drive-password', 'install/provisioning/luks-rekey.sh'),
@@ -77,6 +70,15 @@ class OmarchyPath(unittest.TestCase):
         self.assertIn(('omarchy-install-browser', 'install/helpers/browser-policy.sh'), sources)
         missing = {(command, path) for command, path in sources if not (omarchy / path).is_file()}
         self.assertSetEqual(missing, MISSING_INSTALL_SOURCES)
+
+    def test_upstreams_pacman_commands_ship_as_omarchy_a_s_own(self):
+        # Upstream's source install/helpers/pacman.sh, which stays out: it
+        # overwrites the tablet's pacman.conf with upstream's channel templates.
+        for name in ('omarchy-apply-pacman', 'omarchy-refresh-pacman', 'omarchy-reinstall-pkgs'):
+            with self.subTest(command=name):
+                self.assertEqual((tree() / 'usr/share/omarchy/bin' / name).read_text(),
+                                 (PROJECT / 'desktop/shell/bin' / name).read_text())
+        self.assertFalse((tree() / 'usr/share/omarchy/install/helpers/pacman.sh').exists())
 
 
 if __name__ == '__main__':

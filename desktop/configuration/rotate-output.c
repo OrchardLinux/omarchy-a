@@ -2,7 +2,7 @@
  *
  * Only a sustained orientation is applied. Repeated identical sensor messages do
  * not reset the deadline; undefined/flat readings cancel a pending transition.
- * A cooldown prevents rapid flips back. Unlock applies the latest stable reading.
+ * A cooldown prevents rapid flips back. The lock lets go of the sensor.
  * A quick half turn becomes one 180 degree change instead of two of 90: a settled
  * reading waits a little longer while the tablet is still being turned, or while
  * gravity already points at another orientation than the one reported (the
@@ -915,12 +915,18 @@ static int apply_orientation(enum orient value, const char *speaker_transform)
 struct monitor_proc {
 	pid_t pid;
 	int fd;
+	bool eof;
+	double restart_at;	/* 0 until an ended reader is due back */
+	char pending[8192];
+	size_t pending_len;
+	bool discard_line;
 };
+
+static void stop_monitor(struct monitor_proc *m);
 
 static bool start_monitor(struct monitor_proc *m)
 {
-	m->pid = -1;
-	m->fd = -1;
+	stop_monitor(m);
 	int pipefd[2];
 	if (pipe(pipefd) < 0)
 		return false;
@@ -971,6 +977,10 @@ static void stop_monitor(struct monitor_proc *m)
 		close(m->fd);
 		m->fd = -1;
 	}
+	m->eof = false;
+	m->restart_at = 0.0;
+	m->pending_len = 0;
+	m->discard_line = false;
 }
 
 /* --------------------------------------------------------------------------
@@ -1208,18 +1218,11 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 
-	struct monitor_proc monitor;
+	struct monitor_proc monitor = { .pid = -1, .fd = -1 };
 	if (!start_monitor(&monitor)) {
 		perror("start_monitor");
 		return 1;
 	}
-
-	bool has_restart_at = false;
-	double restart_at = 0.0;
-	char pending[8192];
-	size_t pending_len = 0;
-	bool discard_line = false;
-	bool eof = false;
 
 	while (g_running) {
 		if (parent > 0) {
@@ -1230,19 +1233,19 @@ int main(int argc, char **argv)
 		/* Only a pending, unlocked turn runs a clock; everything else waits on events. */
 		bool waiting = orientation_waiting(&state);
 		int wait_ms = -1;
-		if (eof) {
+		if (monitor.eof) {
 			wait_ms = 100;
 		} else if (waiting && !locked) {
 			double due = orientation_due(&state) - monotonic_now();
 			wait_ms = (due > 0.0 && due < 0.1) ? (int)ceil(due * 1000.0) : 100;
 		} else if ((parent > 0 && parent_fd < 0) ||
-			   (lock_fd < 0 && locked && waiting) ||
+			   lock_fd < 0 ||
 			   (!has_sensors && !saw_proxy && discovery_timeout > 0.0)) {
 			wait_ms = 1000;
 		}
 
 		struct pollfd pfd[4] = {
-			{ .fd = eof ? -1 : monitor.fd, .events = POLLIN },
+			{ .fd = monitor.eof ? -1 : monitor.fd, .events = POLLIN },
 			{ .fd = lock_fd, .events = POLLIN },
 			{ .fd = parent_fd, .events = POLLIN },
 			{ .fd = g_wake[0], .events = POLLIN },
@@ -1263,42 +1266,42 @@ int main(int argc, char **argv)
 						break;
 					if (errno == EINTR)
 						continue;
-					eof = true;
+					monitor.eof = true;
 					break;
 				}
 				if (n == 0) {
-					eof = true;
+					monitor.eof = true;
 					break;
 				}
 				for (ssize_t i = 0; i < n && g_running; i++) {
 					char c = chunk[i];
 					if (c == '\n') {
-						if (!discard_line) {
-							pending[pending_len] = '\0';
-							if (strstr(pending, "=== No accelerometer") && !has_sensors) {
+						if (!monitor.discard_line) {
+							monitor.pending[monitor.pending_len] = '\0';
+							if (strstr(monitor.pending, "=== No accelerometer") && !has_sensors) {
 								printf("rotation: no accelerometer; exiting\n");
 								fflush(stdout);
 								g_running = 0;
 								break;
 							}
-							if (strstr(pending, "=== Has accelerometer") ||
-							    strstr(pending, "iio-sensor-proxy appeared"))
+							if (strstr(monitor.pending, "=== Has accelerometer") ||
+							    strstr(monitor.pending, "iio-sensor-proxy appeared"))
 								saw_proxy = true;
 							char tok[64];
-							if (extract_orientation_token(pending, tok, sizeof(tok))) {
+							if (extract_orientation_token(monitor.pending, tok, sizeof(tok))) {
 								saw_proxy = true;
 								TRACE("sensor orientation=%s", tok);
 								orientation_observe(&state, parse_known_orient(tok),
 										    monotonic_now());
 							}
 						}
-						pending_len = 0;
-						discard_line = false;
-					} else if (!discard_line) {
-						if (pending_len + 1 < sizeof(pending))
-							pending[pending_len++] = c;
+						monitor.pending_len = 0;
+						monitor.discard_line = false;
+					} else if (!monitor.discard_line) {
+						if (monitor.pending_len + 1 < sizeof(monitor.pending))
+							monitor.pending[monitor.pending_len++] = c;
 						else
-							discard_line = true;
+							monitor.discard_line = true;
 					}
 				}
 			}
@@ -1316,6 +1319,13 @@ int main(int argc, char **argv)
 		}
 
 		locked = (access(lock_path, F_OK) == 0);
+		/* Locked, nothing reads the sensor: let go of it, so it stops streaming. */
+		if (locked && monitor.pid > 0 && saw_proxy) {
+			stop_monitor(&monitor);
+			orientation_observe(&state, ORIENT_NONE, now);	/* stale once let go */
+		} else if (!locked && monitor.pid < 0 && !start_monitor(&monitor)) {
+			break;
+		}
 		if (motion) {
 			if (orientation_waiting(&state) && !locked)
 				turning_sample(motion, now);
@@ -1346,25 +1356,18 @@ int main(int argc, char **argv)
 			}
 		}
 
-		if (eof) {
+		if (monitor.eof) {
 			if (!(locked || state.pending == ORIENT_NONE || state.pending == state.applied ||
 			      now - state.since > state.settle + state.cooldown + 5.0))
 				continue;
 			if (!parent)
 				break;
-			if (!has_restart_at) {
+			if (monitor.restart_at == 0.0) {
 				printf("rotation: monitor-sensor ended; restarting\n");
 				fflush(stdout);
-				has_restart_at = true;
-				restart_at = now + 2.0;
-			} else if (now >= restart_at) {
-				stop_monitor(&monitor);
-				if (!start_monitor(&monitor))
-					break;
-				pending_len = 0;
-				discard_line = false;
-				eof = false;
-				has_restart_at = false;
+				monitor.restart_at = now + 2.0;
+			} else if (now >= monitor.restart_at && !start_monitor(&monitor)) {
+				break;
 			}
 		}
 	}

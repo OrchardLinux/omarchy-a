@@ -1,0 +1,40 @@
+#!/bin/sh
+# pacman.conf for a channel: prints FILE with the channel's repositories, for
+# omarchy-channel-set, the nightly-to-edge move (package-install) and
+# system/assemble-rootfs.
+#
+#   channel-repository edge|stable FILE
+#
+# edge lists [orchard-edge] (OrchardLinux/packages' repo-edge-$arch release:
+# the -dev twins of Omarchy A's packages, built from main) right after
+# [orchard], once. stable takes it out. Both take out [omarchy-a-nightly], the
+# retired nightly channel's repository. A section runs to the next one.
+set -eu
+
+[ $# -eq 2 ] || { echo 'Usage: channel-repository edge|stable FILE' >&2; exit 2; }
+channel=$1 file=$2
+case $channel in
+edge)
+  grep -qx '\[orchard\]' "$file" || { echo "No [orchard] repository in $file" >&2; exit 1; }
+  add=1
+  ;;
+stable) add=0 ;;
+*) echo 'Usage: channel-repository edge|stable FILE' >&2; exit 2 ;;
+esac
+
+# Unsigned, as [orchard] is (system/assemble-rootfs): pacman trusts what
+# GitHub serves over HTTPS.
+exec awk -v add="$add" '
+  function edge() {
+    if (last != "") print ""
+    print "[orchard-edge]"; print "SigLevel = Optional TrustAll"
+    print "Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch"
+    print ""; last = ""; done = 1
+  }
+  /^\[/ {
+    if (add && after && !done) edge()
+    after = ($0 == "[orchard]")
+    drop = ($0 == "[omarchy-a-nightly]" || $0 == "[orchard-edge]")
+  }
+  !drop { print; last = $0 }
+  END { if (add && after && !done) edge() }' "$file"

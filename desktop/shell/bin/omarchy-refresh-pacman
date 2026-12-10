@@ -1,0 +1,23 @@
+#!/bin/sh
+
+# omarchy:summary=Restore Omarchy A's package repositories for the current channel, or the one named, then move every package to its repository's version.
+# omarchy:args=[stable|edge]
+# omarchy:requires-sudo=true
+
+# Upstream Omarchy's name, Omarchy A's implementation. Upstream's overwrites
+# pacman.conf and the mirrorlist with its own channel templates, which would
+# take [orchard] off the tablet. Here the channel's repositories are set as
+# omarchy-channel-set sets them, its -dev twins swapped in or out to match,
+# and, as upstream's, every package database is fetched again and each
+# package moved to its repository's version (-Syyuu), after the
+# pre-refresh-pacman hook.
+
+set -eu
+
+[ $# -le 1 ] || { echo 'Usage: omarchy-refresh-pacman [stable|edge]' >&2; exit 2; }
+channel=${1:-$(omarchy-channel-current)}
+
+# omarchy-channel-set refuses any other channel before it changes anything.
+OMARCHY_CHANNEL_UNATTENDED=1 omarchy-channel-set "$channel"
+omarchy-hook pre-refresh-pacman
+exec omarchy-update-pacman -Syyuu --noconfirm

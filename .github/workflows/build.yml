@@ -9,21 +9,21 @@ on:
       hardware_tag:
         description: Published orchard build supplying the root's static tools and orchard's producers
         required: true
-        default: nightly
+        default: dev
       reuse_run_id:
         description: Exact prior run supplying its unchanged boot artwork (the userspace is always built again)
         required: false
-      nightly:
-        description: Publish this run as the rolling nightly pre-release (from main only)
+      dev:
+        description: Publish this run as a dev build (from main only)
         type: boolean
         default: false
-  # Nightly: every push to main is a full build published as the rolling
-  # `nightly` pre-release (and its package to `pacman-nightly`), so a merge
+  # Dev builds: every push to main is a full build published as a dev build,
+  # so a merge
   # reaches new installs as soon as its build is done. The schedule is the
   # catch-up for what changes outside this repository: hourly it builds main
-  # again with orchard's newest nightly and the Orchard package repository's
-  # packages when either changed since the last nightly (ci/nightly). An hour
-  # keeps a new orchard dev build or package at most an hour from the nightly,
+  # again with orchard's newest dev build and the Orchard package repository's
+  # packages when either changed since the last dev build (ci/dev). An hour
+  # keeps a new orchard dev build or package at most an hour from ours,
   # while a quiet check costs only the orchard job (well under a minute).
   # Releases (ci/release, docs/releasing.md): a build of main whose
   # CHANGELOG.md names a version without a tag yet is that release, built
@@ -45,20 +45,20 @@ permissions:
   contents: read
   actions: read
 env:
-  HARDWARE_TAG: ${{ inputs.hardware_tag || 'nightly' }}
+  HARDWARE_TAG: ${{ inputs.hardware_tag || 'dev' }}
 jobs:
   orchard:
     # The orchard version this run builds with, resolved once for every job:
-    # nightly becomes the newest nightly-YYYYMMDD-COMMIT, a tag stays as it is.
-    # And whether this run is a nightly (ci/nightly): every push to main is
-    # one; a scheduled run only when this commit, orchard's nightly or the
-    # Orchard package repository differs from what the last nightly was built
+    # dev becomes orchard's newest dev-YYYYMMDD.HHMM, a tag stays as it is.
+    # And whether this run is a dev build (ci/dev): every push to main is
+    # one; a scheduled run only when this commit, orchard's dev build or the
+    # Orchard package repository differs from what the last dev build was built
     # from (its latest.json), so a quiet hourly check ends here.
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       packages: ${{ steps.packages.outputs.index }}
-      nightly: ${{ steps.plan.outputs.nightly }}
+      dev: ${{ steps.plan.outputs.dev }}
       name: ${{ steps.plan.outputs.name }}
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.release.outputs.release }}
@@ -80,7 +80,7 @@ jobs:
           ci/release plan --event "$EVENT" --ref "$GITHUB_REF" --tags "$RUNNER_TEMP/tags" | tee -a "$GITHUB_OUTPUT"
       # The omarchy-a package's version (release/package.py): this run's
       # release, or between releases <last release>.r<commits>.g<commit>,
-      # which pacman takes over the last release (the nightly channel). Here,
+      # which pacman takes over the last release (the edge channel). Here,
       # where git has the history: the package job's container has no git.
       - id: version
         env:
@@ -92,9 +92,9 @@ jobs:
       - id: resolve
         run: |
           tag="$HARDWARE_TAG"
-          # The release links none of orchard's files: a nightly serves a release as well.
-          if [[ "$tag" == nightly ]]; then
-            tag=$(curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
+          # The release links none of orchard's files: a dev build serves a release as well.
+          if [[ "$tag" == dev ]]; then
+            tag=$(curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 https://github.com/OrchardLinux/orchard/releases/download/dev/latest.json |
               python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
           fi
           echo "orchard $tag"
@@ -114,23 +114,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          WANTED: ${{ inputs.nightly }}
+          WANTED: ${{ inputs.dev }}
           ORCHARD_TAG: ${{ steps.resolve.outputs.tag }}
           PACKAGES: ${{ steps.packages.outputs.index }}
           RELEASE: ${{ steps.release.outputs.release }}
         run: |
-          # A release is no nightly: its files name its own tag.
-          if [[ -n "$RELEASE" ]]; then printf '%s\n' nightly=false name= | tee -a "$GITHUB_OUTPUT"; exit 0; fi
-          # No earlier nightly, or none that can be read: the run builds one.
-          gh release download nightly --pattern latest.json --dir previous 2>/dev/null || true
-          # A further input of the nightly is one more --input NAME=VALUE here and where it is recorded (the nightly job).
-          ci/nightly plan --event "$EVENT" --wanted "$WANTED" --commit "$GITHUB_SHA" \
+          # A release is no dev build: its files name its own tag.
+          if [[ -n "$RELEASE" ]]; then printf '%s\n' dev=false name= | tee -a "$GITHUB_OUTPUT"; exit 0; fi
+          # No earlier dev build, or none that can be read: the run builds one.
+          gh release download dev --pattern latest.json --dir previous 2>/dev/null || true
+          # A further input is one more --input NAME=VALUE here and where it is recorded (the dev job).
+          ci/dev plan --event "$EVENT" --wanted "$WANTED" --commit "$GITHUB_SHA" \
             --input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" \
             --previous previous/latest.json | tee -a "$GITHUB_OUTPUT"
   test:
-    # Not on a scheduled check without a nightly: nothing changed since these last ran.
+    # Not on a scheduled check without a dev build: nothing changed since these last ran.
     # They do not depend on the orchard a build would use: a failure to resolve it leaves them running.
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.orchard.outputs.nightly == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.orchard.outputs.dev == 'true') }}
     needs: orchard
     runs-on: ubuntu-24.04
     strategy:
@@ -159,7 +159,7 @@ jobs:
     # orchard main's compatibility table. A warning here, never a failed
     # build: the README lags the table until the Supported devices workflow
     # (supported-devices.yml, hourly) proposes the new block in its pull request.
-    if: ${{ needs.orchard.outputs.nightly == 'true' || needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ needs.orchard.outputs.dev == 'true' || needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' }}
     needs: orchard
     runs-on: ubuntu-24.04
     steps:
@@ -174,14 +174,14 @@ jobs:
           python3 ci/supported-devices check ||
             echo "::warning title=README device list::README.md's supported block differs from orchard's compatibility table; the Supported devices workflow proposes the new block."
   # The build jobs start beside the tests, not after them: a failed test costs
-  # some building, and nothing is published (release, nightly, pacman-nightly,
-  # a preview of a successful run) unless the tests passed.
+  # some building, and nothing is published (release, dev build) unless the
+  # tests passed.
   artwork-check:
     # The artwork is drawn on a Mac, and only when boot/ changed: otherwise the
     # kept result of its last drawing is used, on a Linux runner. An Intel
     # Mac: GitHub is short of arm64 Mac runners and drops a job that gets none
     # within 15 minutes; the drawing is the same on either kind.
-    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true'
+    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.dev == 'true'
     needs: orchard
     runs-on: ubuntu-24.04
     outputs:
@@ -197,7 +197,7 @@ jobs:
           key: boot-artwork-v1-${{ hashFiles('boot/**') }}
           lookup-only: true
   artwork:
-    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true'
+    if: needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.dev == 'true'
     needs: [orchard, artwork-check]
     runs-on: ${{ needs.artwork-check.outputs.runner }}
     timeout-minutes: 30
@@ -243,13 +243,13 @@ jobs:
     # This commit's omarchy-a package and, for an image, the root built from it,
     # assembled, audited, attested and staged as the hosted assets, all in this
     # one job: the root (gigabytes) never travels between runners as an
-    # artifact. For a nightly (every push to main), a release or a dispatch.
+    # artifact. For a dev build (every push to main), a release or a dispatch.
     # It waits for the boot artwork (seconds when its kept result is used).
-    # The tests run beside it: what publishes (release, nightly,
-    # pacman-nightly) waits for them.
+    # The tests run beside it: what publishes (release, dev build)
+    # waits for them.
     if: >-
       ${{ !cancelled() && needs.orchard.result == 'success' && needs.artwork.result == 'success'
-      && (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.nightly == 'true') }}
+      && (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.dev == 'true') }}
     needs: [orchard, artwork-check, artwork]
     runs-on: ubuntu-24.04-arm
     container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
@@ -298,26 +298,14 @@ jobs:
           [[ -n $OMARCHY_A_VERSION ]]
           export OMARCHY_A_VERSION
           python -m release.package --output out/package --architecture aarch64
-      # The nightly channel's pacman repository from a nightly's own package.
-      - name: The nightly channel's repository
-        if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'
-        run: ci/nightly-repo out/package out/pacman-nightly
-      - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'
-        with:
-          name: pacman-nightly
-          path: out/pacman-nightly/*
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 2
       - name: Build the signed Arch root filesystem
         env:
           RELEASE: ${{ needs.orchard.outputs.release }}
           RUN_ID: ${{ github.run_id }}
-          NIGHTLY: ${{ needs.orchard.outputs.name }}
+          DEV: ${{ needs.orchard.outputs.name }}
         run: |
           VERSION="preview-$RUN_ID"
-          if [[ -n "$RELEASE" ]]; then VERSION="${RELEASE#v}"; elif [[ -n "$NIGHTLY" ]]; then VERSION="$NIGHTLY"; fi
+          if [[ -n "$RELEASE" ]]; then VERSION="${RELEASE#v}"; elif [[ -n "$DEV" ]]; then VERSION="$DEV"; fi
           bash system/build-rootfs --package out/package --release "$VERSION" --output out/base
       # The boot artwork (the artwork job's, a small artifact), beside the root.
       - uses: actions/download-artifact@v4
@@ -336,7 +324,7 @@ jobs:
           ORCHARD_BUILD_ENV_ID: archlinuxarm-1db43d1-root-image
           RELEASE: ${{ needs.orchard.outputs.release }}
           RUN_ID: ${{ github.run_id }}
-          NIGHTLY: ${{ needs.orchard.outputs.name }}
+          DEV: ${{ needs.orchard.outputs.name }}
         run: |
           # orchard's snapshot in .orchard is its published source archive and no
           # repository: git must not take this checkout around it for orchard's.
@@ -345,8 +333,8 @@ jobs:
           VERSION="preview-$RUN_ID"
           TAG="v$VERSION"
           if [[ -n "$RELEASE" ]]; then TAG="$RELEASE"; VERSION="${TAG#v}"; fi
-          # A nightly is its own pre-release: its files are published under its name.
-          if [[ -z "$RELEASE" && -n "$NIGHTLY" ]]; then TAG="$NIGHTLY"; VERSION="$NIGHTLY"; fi
+          # A dev build is its own pre-release: its files are published under its name.
+          if [[ -z "$RELEASE" && -n "$DEV" ]]; then TAG="$DEV"; VERSION="$DEV"; fi
           # The release is the root alone; it carries orchard's static BusyBox and
           # dropbear (ci/dependencies) for SSH and the USB network of every boot.
           tools=out/orchard-tools/components/boot
@@ -359,11 +347,11 @@ jobs:
           python -m release.publish --tag "$TAG" --release-dir out/release --output out/publication
           # install.sh: tools' script for a distribution, for Omarchy A. It installs
           # the Orchard app with Omarchy A chosen (--cli: in this terminal); a
-          # nightly's offers Omarchy A's dev channel. Nothing is stamped.
+          # dev build's offers Omarchy A's dev channel. Nothing is stamped.
           tools=https://github.com/OrchardLinux/tools/releases/latest/download
           timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/distribution-install.sh "$tools/distribution-install.sh"
           channel=
-          [[ -z "$RELEASE" && -n "$NIGHTLY" ]] && channel=' --channel dev'
+          [[ -z "$RELEASE" && -n "$DEV" ]] && channel=' --channel edge'
           sed -e 's/@SYSTEM@/omarchy-a/' -e "s/--system \"\$SYSTEM\"/--system \"\$SYSTEM\"$channel/" \
             out/distribution-install.sh > out/publication/install.sh
           grep -q '^SYSTEM=omarchy-a$' out/publication/install.sh
@@ -457,21 +445,21 @@ jobs:
           fi
           echo "Released $TAG: https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
           echo "published=true" >> "$GITHUB_OUTPUT"
-  nightly:
-    # Every nightly is its own pre-release, nightly-YYYYMMDD-<commit>, with
-    # everything a release has; the release `nightly` points at the newest
+  dev:
+    # Every dev build is its own pre-release, dev-YYYYMMDD.HHMM (UTC), with
+    # everything a release has; the release `dev` points at the newest
     # (latest.json, with what it was built from) and carries its install.sh,
-    # so one address always installs the newest. Nightlies older than 7 days
+    # so one address always installs the newest. Dev builds older than 7 days
     # go, the newest always stays. GitHub's
     # "latest" release (the README's install command) never is a pre-release.
-    if: needs.orchard.outputs.nightly == 'true' && github.ref == 'refs/heads/main'
+    if: needs.orchard.outputs.dev == 'true' && github.ref == 'refs/heads/main'
     needs: [orchard, test, userspace]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       attestations: read
     concurrency:
-      group: omarchy-a-nightly
+      group: omarchy-a-dev
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
@@ -485,9 +473,9 @@ jobs:
         with:
           persist-credentials: false
           path: source
-          sparse-checkout: ci/nightly
+          sparse-checkout: ci/dev
           sparse-checkout-cone-mode: false
-      - name: Publish the nightly and point nightly at it
+      - name: Publish the dev build and point dev at it
         env:
           NAME: ${{ needs.orchard.outputs.name }}
           ORCHARD_TAG: ${{ needs.orchard.outputs.tag }}
@@ -497,81 +485,34 @@ jobs:
           (cd assets && sha256sum --check --strict SHA256SUMS)
           # A public build is attested (the userspace job); its bundle is among the assets.
           if [[ -f assets/omarchy-a-build.sigstore.jsonl ]]; then gh attestation verify assets/SHA256SUMS --repo "$GH_REPO"; fi
-          source/ci/nightly record --name "$NAME" --commit "$GITHUB_SHA" --run-id "$RUN_ID" \
-            --input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" > assets/nightly.json
+          source/ci/dev record --name "$NAME" --commit "$GITHUB_SHA" --run-id "$RUN_ID" \
+            --input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" > assets/dev.json
           base="https://github.com/$GH_REPO/releases/download"
-          printf '%s\n' "omarchy-a main $GITHUB_SHA with orchard $ORCHARD_TAG (run $RUN_ID). A nightly build, not a release; kept 7 days." \
+          printf '%s\n' "omarchy-a main $GITHUB_SHA with orchard $ORCHARD_TAG (run $RUN_ID). A dev build, not a release; kept 7 days." \
             '' "Install: \`curl -fsSL $base/$NAME/install.sh | sh\`" > notes.md
-          # A rerun of the same commit on the same day replaces that nightly.
+          # A rerun within the same minute replaces that build.
           gh release delete "$NAME" --cleanup-tag --yes 2>/dev/null || true
           gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$NAME" -f sha="$GITHUB_SHA" >/dev/null
           gh release create "$NAME" assets/* --prerelease --verify-tag --latest=false --title "$NAME" --notes-file notes.md
-          # The pointer: tag nightly at the same commit; its install.sh is the
-          # nightly's own, which fetches and checks that nightly's installer.
+          # The pointer, tagged at the same commit; its install.sh is the dev
+          # build's own, which fetches and checks that build's installer.
           mkdir pointer
-          cp assets/nightly.json pointer/latest.json
+          cp assets/dev.json pointer/latest.json
           cp assets/install.sh pointer/
-          printf '%s\n' "Points at the newest nightly, $NAME (latest.json): omarchy-a main with orchard's newest nightly." \
-            '' "Install it: \`curl -fsSL $base/nightly/install.sh | sh\`" > pointer-notes.md
-          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
-          gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/nightly -f sha="$GITHUB_SHA" >/dev/null
-          gh release create nightly pointer/* --prerelease --verify-tag --latest=false --title "nightly → $NAME" \
-            --notes-file pointer-notes.md
-          echo "$base/nightly/install.sh" >> "$GITHUB_STEP_SUMMARY"
-      - name: Remove nightlies older than 7 days
+          # `nightly`, the same pointer, is for the Orchard apps released before
+          # tools read dev: their Edge channel reads nightly/latest.json (an app
+          # takes a newer release at its next start). Remove it two weeks after
+          # that tools release.
+          for pointer in dev nightly; do
+            printf '%s\n' "Points at the newest dev build, $NAME (latest.json): omarchy-a main with orchard's newest dev build." \
+              '' "Install it: \`curl -fsSL $base/$pointer/install.sh | sh\`" > pointer-notes.md
+            gh release delete "$pointer" --cleanup-tag --yes 2>/dev/null || true
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$pointer" -f sha="$GITHUB_SHA" >/dev/null
+            gh release create "$pointer" pointer/* --prerelease --verify-tag --latest=false --title "$pointer → $NAME" \
+              --notes-file pointer-notes.md
+          done
+          echo "$base/dev/install.sh" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove dev builds older than 7 days
         run: |
-          gh release list --limit 1000 --json tagName --jq '.[].tagName' | source/ci/nightly expired --keep-days 7 |
+          gh release list --limit 1000 --json tagName --jq '.[].tagName' | source/ci/dev expired --keep-days 7 |
             while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done
-  pacman-nightly:
-    # The nightly channel's pacman repository, [omarchy-a-nightly]
-    # (omarchy-channel): the rolling release pacman-nightly holds the newest
-    # omarchy-a package from main and its database (ci/nightly-repo), the
-    # package of the nightly this run publishes. No concurrency
-    # group, which would cancel a waiting run: runs close together may publish
-    # at once. Each uploads its package before the database that names it and
-    # removes only packages older than the newest few, so the database never
-    # names a missing file; the last database written wins, and a tablet keeps
-    # a newer package it has (pacman -Syu never goes back).
-    if: github.ref == 'refs/heads/main' && needs.orchard.outputs.nightly == 'true'
-    needs: [orchard, test, userspace]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: pacman-nightly
-          path: repo
-      - name: Publish the package and its database to pacman-nightly
-        env:
-          VERSION: ${{ needs.orchard.outputs.version }}
-        run: |
-          shopt -s nullglob
-          packages=(repo/omarchy-a-*.pkg.tar.zst)
-          (( ${#packages[@]} == 1 )) && [[ -f repo/omarchy-a-nightly.db && -f repo/omarchy-a-nightly.files ]]
-          package=${packages[0]##*/}
-          notes="The nightly channel's pacman repository: omarchy-a from main, the newest merged change. On a tablet: \`omarchy-channel nightly\` (\`omarchy-channel stable\` goes back)."
-          if ! gh release view pacman-nightly >/dev/null 2>&1; then
-            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/pacman-nightly -f sha="$GITHUB_SHA" >/dev/null 2>&1 || true
-            # Another run may create it at the same moment.
-            gh release create pacman-nightly --prerelease --verify-tag --latest=false --title pacman-nightly --notes "$notes" ||
-              gh release view pacman-nightly >/dev/null
-          fi
-          # The package before the database that names it.
-          gh release upload pacman-nightly "repo/$package" --clobber
-          gh release upload pacman-nightly repo/omarchy-a-nightly.db repo/omarchy-a-nightly.files --clobber
-          gh release edit pacman-nightly --notes "$notes"$'\n\n'"Last published: omarchy-a $VERSION ($GITHUB_SHA, run $GITHUB_RUN_ID)."
-          # Older packages go; the newest three stay for runs publishing at the same time.
-          # Such a run may remove the same old package first: one already gone counts as removed.
-          gh api "repos/$GH_REPO/releases/tags/pacman-nightly" \
-            --jq '.assets | map(select(.name | endswith(".pkg.tar.zst"))) | sort_by(.created_at) | reverse | .[3:] | .[] | "\(.id) \(.name)"' |
-            while read -r id name; do
-              [[ $name == "$package" ]] && continue
-              echo "Removing $name"
-              gh api -X DELETE "repos/$GH_REPO/releases/assets/$id" && continue
-              if gh api "repos/$GH_REPO/releases/assets/$id" >/dev/null 2>&1; then exit 1; fi
-            done
-          echo "omarchy-a $VERSION: https://github.com/$GH_REPO/releases/download/pacman-nightly" >> "$GITHUB_STEP_SUMMARY"

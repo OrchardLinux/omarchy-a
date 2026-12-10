@@ -61,6 +61,12 @@
 #define DEFAULT_IDLE_GRACE_SECONDS  8.0
 #define DEFAULT_FADE_SECONDS        0.24
 #define DEFAULT_SETTLE_SECONDS      10.0
+/* How long a lock request waits for a shell that cannot take it yet (still
+ * starting, its lock not yet loaded, too busy to answer): a shell's first
+ * start after boot takes tens of seconds on the slowest boards. */
+#define DEFAULT_LOCK_SHELL_WAIT_SECONDS 60.0
+/* Once the shell said "ok": how long until the compositor confirms the lock. */
+#define LOCK_SECURE_SECONDS         8.0
 #define RETRY_SECONDS               60.0
 /* While dark: how often logind's block inhibitors are asked again, and how
  * long after `pw-dump --monitor` ended (no session, PipeWire restarting) it
@@ -79,6 +85,7 @@
  * it is up about 1.5 s after the press. Shorter is a press. */
 #define POWER_HOLD_SECONDS          1.0
 #define EMPTY_PERCENT               2
+#define INPUT_EVENT_BATCH          64
 
 #define DEFAULT_SOCKET        "/run/omarchy-powerd.sock"
 #define SHELL_ROOT            "/usr/share/omarchy"
@@ -1588,7 +1595,76 @@ struct input_dev {
 	int fd;
 	char path[128];
 	bool dropped;
+	unsigned char partial[sizeof(struct input_event)];
+	size_t partial_len;
 };
+
+static bool input_events_feed(struct input_dev *dev, const void *data, size_t length,
+			      struct input_event *events, size_t capacity, size_t *event_count)
+{
+	const unsigned char *bytes = data;
+	const size_t event_size = sizeof(struct input_event);
+	if (dev->partial_len >= event_size || (dev->partial_len + length) / event_size > capacity)
+		return false;
+
+	size_t count = 0;
+	if (dev->partial_len > 0) {
+		size_t needed = event_size - dev->partial_len;
+		size_t take = length < needed ? length : needed;
+		memcpy(dev->partial + dev->partial_len, bytes, take);
+		dev->partial_len += take;
+		bytes += take;
+		length -= take;
+		if (dev->partial_len == event_size) {
+			memcpy(&events[count++], dev->partial, event_size);
+			dev->partial_len = 0;
+		}
+	}
+
+	while (length >= event_size) {
+		memcpy(&events[count++], bytes, event_size);
+		bytes += event_size;
+		length -= event_size;
+	}
+	if (length > 0) {
+		memcpy(dev->partial, bytes, length);
+		dev->partial_len = length;
+	}
+	*event_count = count;
+	return true;
+}
+
+static bool input_events_finish(struct input_dev *dev)
+{
+	if (dev->partial_len == 0)
+		return true;
+	dev->partial_len = 0;
+	return false;
+}
+
+static ssize_t input_events_read(struct input_dev *dev, struct input_event *events,
+				 size_t capacity, size_t *event_count)
+{
+	unsigned char raw[INPUT_EVENT_BATCH * sizeof(struct input_event)];
+	*event_count = 0;
+	if (capacity > INPUT_EVENT_BATCH)
+		capacity = INPUT_EVENT_BATCH;
+	ssize_t n = read(dev->fd, raw, capacity * sizeof(struct input_event));
+	if (n < 0)
+		return n;
+	if (n == 0) {
+		if (!input_events_finish(dev)) {
+			errno = EPROTO;
+			return -1;
+		}
+		return 0;
+	}
+	if (!input_events_feed(dev, raw, (size_t)n, events, capacity, event_count)) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+	return n;
+}
 
 struct fade_state {
 	bool active;
@@ -1611,6 +1687,7 @@ struct daemon {
 	double settle_seconds;
 	double fade_seconds;
 	double idle_grace_seconds;
+	double lock_shell_wait_seconds;
 	bool no_dbus;
 	bool no_chown;
 
@@ -1722,6 +1799,7 @@ static void daemon_init(struct daemon *d)
 	d->settle_seconds = env_double("OMARCHY_POWERD_SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS);
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
 	d->idle_grace_seconds = env_double("OMARCHY_POWERD_IDLE_GRACE_SECONDS", DEFAULT_IDLE_GRACE_SECONDS);
+	d->lock_shell_wait_seconds = env_double("OMARCHY_POWERD_LOCK_SHELL_WAIT_SECONDS", DEFAULT_LOCK_SHELL_WAIT_SECONDS);
 	d->no_dbus = getenv("OMARCHY_POWERD_NO_DBUS") != NULL;
 	d->no_chown = getenv("OMARCHY_POWERD_NO_CHOWN") != NULL;
 
@@ -2381,21 +2459,50 @@ static void *request_suspend_thread(void *arg)
 	return NULL;
 }
 
-static bool lock_session(const struct user_info *u)
+/* omarchy-shell exits non-zero when it cannot reach the shell's lock: no
+ * shell, one still starting ("not ready", "Target not found." before the lock
+ * service has loaded) or one too busy to answer in time. A lock asked for then
+ * (at boot, while the shell's first start takes tens of seconds on an A6)
+ * failed at once, lit the screen and said "Unable to lock". Ask again
+ * until the shell answers or shell_wait runs out; asking twice is harmless, a
+ * lock already taken answers "ok". An answer from the shell other than "ok"
+ * (missing-pam, failed) is final. The shell takes its own start lock when it
+ * comes up, so a lock that waits here is never the only one. */
+static bool lock_session(const struct user_info *u, double shell_wait)
 {
 	char *a1[] = { "omarchy-shell", "lock", "lock", NULL };
-	char *out = NULL;
-	int rc = run_as_user(u, a1, 5.0, &out, NULL);
-	bool ok = (rc == 0 && out && strcmp(trim_ws(out), "ok") == 0);
-	free(out);
-	if (!ok)
-		return false;
+	double shell_deadline = monotonic_now() + shell_wait;
+	int tries = 0;
+	for (;;) {
+		char *out = NULL;
+		int rc = run_as_user(u, a1, 5.0, &out, NULL);
+		tries++;
+		if (rc == 0) {
+			bool ok = out && strcmp(trim_ws(out), "ok") == 0;
+			if (!ok)
+				log_msg("lock: the shell answered '%s'", out ? trim_ws(out) : "");
+			free(out);
+			if (!ok)
+				return false;
+			break;
+		}
+		free(out);
+		if (monotonic_now() >= shell_deadline) {
+			log_msg("lock: the shell did not take the lock in %.0f s (%d tries)", shell_wait, tries);
+			return false;
+		}
+		if (tries == 1)
+			log_msg("lock: the shell cannot lock yet; waiting for it");
+		sleep_ms(500);
+	}
+	if (tries > 1)
+		log_msg("lock: the shell took the lock after %d tries", tries);
 
-	double deadline = monotonic_now() + 8.0;
+	double deadline = monotonic_now() + LOCK_SECURE_SECONDS;
 	while (monotonic_now() < deadline) {
 		char *a2[] = { "omarchy-shell", "lock", "status", NULL };
 		size_t len = 0;
-		out = NULL;
+		char *out = NULL;
 		if (run_as_user(u, a2, 5.0, &out, &len) == 0 && out &&
 		    json_has_secure_true(out, len)) {
 			free(out);
@@ -2404,6 +2511,7 @@ static bool lock_session(const struct user_info *u)
 		free(out);
 		sleep_ms(100);
 	}
+	log_msg("lock: the session lock was not confirmed in %.0f s", LOCK_SECURE_SECONDS);
 	return false;
 }
 
@@ -2430,7 +2538,7 @@ static void *session_worker_thread(void *arg)
 				char *ka[] = { "omarchy-keyboard", "hide", NULL };
 				run_as_user(&u, ka, 5.0, NULL, NULL);
 			}
-			bool locked = !has_user || lock_session(&u);
+			bool locked = !has_user || lock_session(&u, d->lock_shell_wait_seconds);
 			if (locked)
 				usb_new_devices(d->usb_devices_dir, false);
 			daemon_post_event(d, locked ? EV_LOCK_OK : EV_LOCK_FAILED);
@@ -3026,6 +3134,7 @@ static void scan_keys(struct daemon *d)
 				d->covers[d->cover_count].fd = fd;
 				snprintf(d->covers[d->cover_count].path, sizeof(d->covers[0].path), "%s", path);
 				d->covers[d->cover_count].dropped = false;
+				d->covers[d->cover_count].partial_len = 0;
 				d->cover_count++;
 				cover_set_initial(&d->cover, fd, closed);
 				log_msg("cover: %s (%s)", path, closed ? "closed" : "open");
@@ -3042,6 +3151,7 @@ static void scan_keys(struct daemon *d)
 			d->keys[d->key_count].fd = fd;
 			snprintf(d->keys[d->key_count].path, sizeof(d->keys[0].path), "%s", path);
 			d->keys[d->key_count].dropped = false;
+			d->keys[d->key_count].partial_len = 0;
 			d->key_count++;
 			log_msg("keys: %s", path);
 		}
@@ -3419,6 +3529,7 @@ static void daemon_run(struct daemon *d)
 		fcntl(kfd, F_SETFL, O_NONBLOCK);
 		d->keys[d->key_count].fd = kfd;
 		snprintf(d->keys[d->key_count].path, sizeof(d->keys[0].path), "fake");
+		d->keys[d->key_count].partial_len = 0;
 		d->key_count++;
 	}
 	const char *mfd_s = getenv("OMARCHY_POWERD_MONITOR_FD");
@@ -3528,8 +3639,9 @@ static void daemon_run(struct daemon *d)
 			short rev = pfds[key_start + i].revents;
 			if (!(rev & (POLLIN | POLLHUP | POLLERR)))
 				continue;
-			struct input_event evs[64];
-			ssize_t n = read(d->keys[i].fd, evs, sizeof(evs));
+			struct input_event evs[INPUT_EVENT_BATCH];
+			size_t count = 0;
+			ssize_t n = input_events_read(&d->keys[i], evs, INPUT_EVENT_BATCH, &count);
 			if (n <= 0) {
 				if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
 					continue;
@@ -3538,8 +3650,7 @@ static void daemon_run(struct daemon *d)
 				d->keys[i] = d->keys[--d->key_count];
 				continue;
 			}
-			int count = (int)(n / (ssize_t)sizeof(struct input_event));
-			for (int j = 0; j < count; j++) {
+			for (size_t j = 0; j < count; j++) {
 				if (evs[j].type == EV_SYN && evs[j].code == SYN_DROPPED) {
 					d->keys[i].dropped = true;
 					/* Cancel pending holds and chords: an edge may have been lost. */
@@ -3601,8 +3712,9 @@ static void daemon_run(struct daemon *d)
 			short rev = pfds[cover_start + i].revents;
 			if (!(rev & (POLLIN | POLLHUP | POLLERR)))
 				continue;
-			struct input_event evs[64];
-			ssize_t n = read(d->covers[i].fd, evs, sizeof(evs));
+			struct input_event evs[INPUT_EVENT_BATCH];
+			size_t count = 0;
+			ssize_t n = input_events_read(&d->covers[i], evs, INPUT_EVENT_BATCH, &count);
 			if (n <= 0) {
 				if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
 					continue;
@@ -3612,10 +3724,9 @@ static void daemon_run(struct daemon *d)
 				d->covers[i] = d->covers[--d->cover_count];
 				continue;
 			}
-			int count = (int)(n / (ssize_t)sizeof(struct input_event));
 			bool dropped = d->covers[i].dropped;
 			bool resync = dropped;
-			for (int j = 0; j < count; j++) {
+			for (size_t j = 0; j < count; j++) {
 				if (evs[j].type == EV_SYN && evs[j].code == SYN_DROPPED)
 					dropped = resync = true;
 				else if (evs[j].type == EV_SYN && evs[j].code == SYN_REPORT)
@@ -3637,7 +3748,7 @@ static void daemon_run(struct daemon *d)
 					}
 				}
 			} else {
-				for (int j = 0; j < count; j++) {
+				for (size_t j = 0; j < count; j++) {
 					if (evs[j].type == EV_SW && evs[j].code == SW_MACHINE_COVER &&
 					    (evs[j].value == 0 || evs[j].value == 1)) {
 						bool closed = (evs[j].value == 1);
@@ -3753,6 +3864,30 @@ static int test_print_input_mask(int fd, unsigned long request, ...)
 	return 0;
 }
 
+static int test_hex_digit(char c)
+{
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+static bool test_hex_bytes(const char *text, unsigned char *bytes, size_t capacity, size_t *length)
+{
+	size_t text_len = strlen(text);
+	if (text_len % 2 != 0 || text_len / 2 > capacity)
+		return false;
+	for (size_t i = 0; i < text_len / 2; i++) {
+		int high = test_hex_digit(text[i * 2]);
+		int low = test_hex_digit(text[i * 2 + 1]);
+		if (high < 0 || low < 0)
+			return false;
+		bytes[i] = (unsigned char)((high << 4) | low);
+	}
+	*length = text_len / 2;
+	return true;
+}
+
 static int run_test_mode(void)
 {
 	struct machine m;
@@ -3766,6 +3901,8 @@ static int run_test_mode(void)
 	static struct stream_table monitor_streams;
 	struct daemon d;
 	daemon_init(&d);
+	struct input_dev idev;
+	memset(&idev, 0, sizeof(idev));
 
 	char line[4096];
 	while (fgets(line, sizeof(line), stdin)) {
@@ -3773,7 +3910,25 @@ static int run_test_mode(void)
 		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
 			line[--len] = '\0';
 
-		if (strcmp(line, "m_reset") == 0) {
+		if (strcmp(line, "i_reset") == 0) {
+			memset(&idev, 0, sizeof(idev));
+			printf("OK\n");
+		} else if (strncmp(line, "i_feed ", 7) == 0) {
+			unsigned char bytes[INPUT_EVENT_BATCH * sizeof(struct input_event)];
+			struct input_event events[INPUT_EVENT_BATCH];
+			size_t length = 0, count = 0;
+			if (!test_hex_bytes(line + 7, bytes, sizeof(bytes), &length) ||
+			    !input_events_feed(&idev, bytes, length, events, INPUT_EVENT_BATCH, &count)) {
+				printf("ERR\n");
+			} else {
+				printf("I %zu %zu", count, idev.partial_len);
+				for (size_t i = 0; i < count; i++)
+					printf(" %u:%u:%d", events[i].type, events[i].code, events[i].value);
+				putchar('\n');
+			}
+		} else if (strcmp(line, "i_finish") == 0) {
+			printf("%s\n", input_events_finish(&idev) ? "OK" : "ERR");
+		} else if (strcmp(line, "m_reset") == 0) {
 			machine_init(&m);
 			printf("OK\n");
 		} else if (strncmp(line, "m_set ", 6) == 0) {

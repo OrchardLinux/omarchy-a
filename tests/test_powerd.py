@@ -39,6 +39,15 @@ def input_event(event_type, code, value, when=None):
     return INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), event_type, code, value)
 
 
+def key_capabilities(*codes):
+    """Encode Linux input capability words for the architecture under test."""
+    word_bits = struct.calcsize('@L') * 8
+    words = [0] * (max(codes) // word_bits + 1)
+    for code in codes:
+        words[code // word_bits] |= 1 << (code % word_bits)
+    return ' '.join(f'{word:x}' for word in reversed(words))
+
+
 @functools.lru_cache(maxsize=1)
 def libsystemd_flags():
     """The compiler flags for libsystemd (sd-bus), or None where it is missing.
@@ -451,9 +460,9 @@ class SmartCover(unittest.TestCase):
 
     def test_power_and_home_come_from_any_device_that_has_them(self):
         h = shared_harness()
-        self.assertEqual(h.ask('reports_keys 10000000000000 0'), 'VAL 1')
-        self.assertEqual(h.ask('reports_keys ffffffffff ffffffffffffffff ffffffffffffffff fffffffffffffffe'), 'VAL 1')
-        self.assertEqual(h.ask('reports_keys 100000000000 0 0'), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(116)), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(172)), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(114)), 'VAL 1')
         self.assertEqual(h.ask('reports_keys 30400 1f0000 0 0 0 0'), 'VAL 0')
         self.assertEqual(h.ask('reports_keys 1f0000 0 0 0 0'), 'VAL 0')
         self.assertEqual(h.ask('reports_keys'), 'VAL 0')
@@ -492,6 +501,51 @@ class SmartCover(unittest.TestCase):
         self.assertEqual(machine.handle('lock'), ['dark', 'lock', 'arm-settle'])
         self.assertEqual(machine.handle('wake'), ['cancel-settle', 'light', 'woke'])
         self.assertEqual(machine.state, ON)
+
+
+class InputEventRecords(unittest.TestCase):
+    @staticmethod
+    def event(code, value, seconds=10):
+        return INPUT_EVENT.pack(seconds, 123456, 1, code, value)
+
+    def test_every_partial_record_boundary_is_reassembled(self):
+        h = shared_harness()
+        payload = self.event(116, 1) + self.event(116, 0)
+        for split in range(1, INPUT_EVENT.size):
+            with self.subTest(split=split):
+                self.assertEqual(h.ask('i_reset'), 'OK')
+                self.assertEqual(h.ask('i_feed ' + payload[:split].hex()), f'I 0 {split}')
+                self.assertEqual(h.ask('i_feed ' + payload[split:].hex()),
+                                 'I 2 0 1:116:1 1:116:0')
+                self.assertEqual(h.ask('i_finish'), 'OK')
+
+    def test_one_read_can_finish_a_partial_record_and_carry_more_records(self):
+        h = shared_harness()
+        events = [self.event(116, 1), self.event(116, 0), self.event(172, 1), self.event(114, 1)]
+        payload = b''.join(events)
+        split = INPUT_EVENT.size // 2
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        self.assertEqual(h.ask('i_feed ' + payload[:split].hex()), f'I 0 {split}')
+        tail = payload[split:-split]
+        self.assertEqual(h.ask('i_feed ' + tail.hex()),
+                         f'I 3 {INPUT_EVENT.size - split} 1:116:1 1:116:0 1:172:1')
+        self.assertEqual(h.ask('i_feed ' + payload[-split:].hex()), 'I 1 0 1:114:1')
+
+    def test_eof_rejects_and_clears_a_truncated_record(self):
+        h = shared_harness()
+        payload = self.event(116, 1)
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        self.assertEqual(h.ask('i_feed ' + payload[:-1].hex()), f'I 0 {INPUT_EVENT.size - 1}')
+        self.assertEqual(h.ask('i_finish'), 'ERR')
+        self.assertEqual(h.ask('i_finish'), 'OK')
+
+    def test_malformed_hex_and_an_oversized_batch_are_refused(self):
+        h = shared_harness()
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        for value in ('0', 'zz'):
+            self.assertEqual(h.ask('i_feed ' + value), 'ERR')
+        oversized = self.event(116, 1) * 65
+        self.assertEqual(h.ask('i_feed ' + oversized.hex()), 'ERR')
 
 
 class Buttons(unittest.TestCase):
@@ -998,6 +1052,19 @@ class EventLoopFixture(unittest.TestCase):
 
 
 class EventLoop(EventLoopFixture):
+    def test_an_input_record_split_across_kernel_reads_is_reassembled(self):
+        when = time.monotonic()
+        up = when + 0.05
+        payload = (INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), 1, 116, 1) +
+                   INPUT_EVENT.pack(int(up), int(up % 1 * 1e6), 1, 116, 0))
+        split = INPUT_EVENT.size - 1
+
+        os.write(self.key_write, payload[:split])
+        self.assertEqual(self.ask('input'), 'lit')
+        os.write(self.key_write, payload[split:])
+
+        self.wait(lambda: self.brightness() == '0')
+
     def test_idle_dim_halves_the_range_and_any_input_restores_the_level(self):
         self.assertEqual(self.ask('dim'), 'ok')
         self.assertEqual(self.brightness(), '1500')

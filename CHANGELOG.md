@@ -16,6 +16,41 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
+  login. The A11's GPU goes to Mesa's own drivers instead of Zink, which hung
+  it, and the tablet stays on the software desktop until those drivers pass
+  the GPU check. At boot, the GPU check also waits for the GPU's device files
+  instead of failing when it runs before them.
+
+## [0.5.0] - 2026-12-09
+
+### Desktop
+
+- A keyboard put away while a Wi-Fi network signs in stays away: it no
+  longer comes back when the connection completes, nor after a weather
+  location is saved. It shows again when a text field is tapped.
+
+- The keyboard no longer pops up on its own from a swipe up from the bottom
+  edge in the overview, or as a pull down opens the home screen search; a
+  tap on the search field brings it up. Super+Space still opens the search
+  ready to type.
+
+- The control center's keyboard button no longer stutters the control
+  center going out as the keyboard comes or goes, and swiping between home
+  screen pages no longer stalls at the start of each swipe.
+
+- On the iPad, the home screen's Today cards are half width, two side by
+  side; phones keep them full width.
+
+- A tap beside or below the home screen search's results closes the search.
+
+- The overview goes on to the home screen when its last window is closed,
+  and 2 seconds after it opens with no windows.
+
+- On the iPad 2 and iPad mini 1, taps land where the finger is: touch is
+  mapped to the GPU's screen output, no longer to the boot framebuffer's when
+  the session sees both.
+
 - Tapping the screen wakes the display on devices with touchscreen wake
   support.
 
@@ -42,9 +77,26 @@ release is checked here and released on by hand.
 
 ### System
 
+- `omarchy-refresh-pacman`, `omarchy-apply-pacman` and `omarchy-reinstall-pkgs`
+  work instead of failing with a missing `pacman.sh`: they restore the
+  tablet's own package repositories for its channel (stable or edge), and
+  refresh then brings every package to its repository's version, while
+  reinstall also reinstalls Omarchy A and anything it needs that is missing.
+
+- Channels follow upstream Omarchy: edge takes every merged change of
+  Omarchy A, Omaweb, Camera and Activity as it lands, on 64-bit and 32-bit
+  tablets alike, and `omarchy-channel-current` says which channel a tablet is
+  on. Every tablet moves to the edge channel and orchard's dev kernel with its
+  next update, and new installs start there; `omarchy-channel-set stable` (or
+  Update > Channel > Stable) stays a choice, which the tablet keeps.
+
+- The newest build of main is a dev build, `dev-YYYYMMDD.HHMM`, and installs
+  with `curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/dev/install.sh | sh`
+  (it was `nightly`).
+
 - Tablets whose installer copied the kernel in as loose files get orchard's
-  kernel package with this update, so their kernel updates with the system
-  again (orchard's dev kernels, the installer's default).
+  dev kernel package with the move to edge, so their kernel updates with the
+  system again.
 
 - Suspend keeps working after a sleep that couldn't happen: on a board
   without suspend, or when it was refused or blocked, the power daemon no
@@ -207,7 +259,7 @@ release is checked here and released on by hand.
   and upstream Omarchy commands also work in SSH and console logins
   (17xande).
 
-- Menu: Update > Channel offers Stable and Nightly, Omarchy A's own channels,
+- Menu: Update > Channel offers Stable and Edge, Omarchy A's own channels,
   instead of upstream's that could not work here. Update > Password > Drive
   Encryption shows only where the drive is encrypted, and browsers that cannot
   install on the device are no longer offered (17xande).
