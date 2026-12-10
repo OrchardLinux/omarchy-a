@@ -24,6 +24,11 @@ release is checked here and released on by hand.
 - When the desktop session is ended or restarted (for example by greetd), its
   compositor now ends with it. Before, the old compositor kept the screen and
   the next session could not start, leaving the tablet without a desktop.
+- The iPhones' headphone card ("iPhone Headphones") is no longer forced to
+  32-bit audio, which its codecs cannot play (they take 16-bit only), nor
+  ranked above the loudspeaker. This lets the iPhone 6 and 6 Plus
+  headphones play once their kernel support lands. The iPad Pros' headphone
+  cards keep their 32-bit setting.
 
 ## [0.5.0] - 2026-12-09
 
