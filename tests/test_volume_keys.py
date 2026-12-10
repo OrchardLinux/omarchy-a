@@ -42,13 +42,25 @@ esac
             calls = log.read_text().splitlines() if log.exists() else []
             return result.returncode, calls
 
-    def test_one_shell_call_and_no_replay_after_a_lost_reply(self):
+    def test_one_shell_call_when_the_shell_answers(self):
         for action in ('raise', 'lower', 'mute-key', 'mute-on', 'mute-off'):
             key = 'mute-toggle' if action == 'mute-key' else action
-            for reply, status in (('ok', 0), ('omarchy-shell is not responding', 1)):
-                with self.subTest(action=action, reply=reply):
-                    self.assertEqual(self.run_keys(action, reply=reply, ipc_status=status),
-                                     (0, [f'shell volume key {key}']))
+            with self.subTest(action=action):
+                self.assertEqual(self.run_keys(action, reply='ok'), (0, [f'shell volume key {key}']))
+
+    def test_a_busy_shell_falls_back_to_wpctl_without_the_osd(self):
+        # On the slow boards the shell can be busy for minutes after boot; the keys must still work.
+        busy = {'reply': 'omarchy-shell is not responding', 'ipc_status': 1}
+        code, calls = self.run_keys('raise', **busy)
+        self.assertEqual((code, calls), (0, ['shell volume key raise', 'wpctl get-volume @DEFAULT_AUDIO_SINK@',
+                                             'wpctl set-volume @DEFAULT_AUDIO_SINK@ 50%']))
+        for action, value in (('mute-key', 'toggle'), ('mute-on', '1'), ('mute-off', '0')):
+            key = 'mute-toggle' if action == 'mute-key' else action
+            with self.subTest(action=action):
+                code, calls = self.run_keys(action, **busy)
+                self.assertEqual(code, 0)
+                self.assertEqual(calls[:2], [f'shell volume key {key}', f'wpctl set-mute @DEFAULT_AUDIO_SINK@ {value}'])
+                self.assertFalse(any('summon' in call for call in calls))
 
     def test_steps_land_on_multiples_of_5(self):
         for action, volume, expected in (('raise', '0.45', '50%'), ('raise', '0.12', '15%'),
