@@ -2,12 +2,12 @@
 # Minimal CLI routing for the labwc port. The version comes from the pinned
 # Quattro source, not a claim that the full Omarchy distribution is installed.
 set -euo pipefail
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 case "${1:-}" in
   version)
     (($# == 1)) || exit 2
-    root=${OMARCHY_PATH:-/usr/share/omarchy}
-    [[ -r $root/version ]] || { echo 'Pinned Omarchy version missing' >&2; exit 1; }
-    head -n1 "$root/version"
+    [[ -r $OMARCHY_PATH/version ]] || { echo 'Pinned Omarchy version missing' >&2; exit 1; }
+    head -n1 "$OMARCHY_PATH/version"
     ;;
   update|up)
     shift
@@ -24,6 +24,51 @@ case "${1:-}" in
     fi
     echo 'Only hook install is supported by this labwc port' >&2
     exit 2
+    ;;
+  theme)
+    case "${2:-}" in
+      list)
+        ls -1 "$OMARCHY_PATH/themes" | sort
+        ;;
+      current)
+        cat "$HOME/.local/state/omarchy/current/theme.name" 2>/dev/null || true
+        ;;
+      set)
+        shift 2
+        slug=$(printf '%s' "$*" | tr '[:upper:] ' '[:lower:]-')
+        exec omarchy-theme-set "$slug"
+        ;;
+      color)
+        shift 2
+        exec omarchy-theme-color-set "$@"
+        ;;
+      bg)
+        shift 2
+        if [[ ${1:-} == next ]]; then
+          exec omarchy-theme-bg-next
+        fi
+        echo 'Unsupported theme bg subcommand' >&2
+        exit 2
+        ;;
+      *)
+        echo 'Unsupported theme subcommand' >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  font)
+    shift
+    cmd="omarchy-font-${1:-}"
+    if command -v "$cmd" >/dev/null 2>&1; then
+      shift
+      exec "$cmd" "$@"
+    fi
+    echo 'Unsupported font subcommand' >&2
+    exit 2
+    ;;
+  shell)
+    shift
+    exec omarchy-shell "$@"
     ;;
   *)
     echo 'Unsupported Omarchy CLI command in this labwc port' >&2
