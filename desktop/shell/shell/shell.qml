@@ -122,6 +122,10 @@ ShellRoot {
     OnDemandLoader {
       id: weatherLoader
       requested: notificationCenterLoader.mapped
+      // Built between frames, not inside the first open: its forecast comes
+      // from the network after it is made anyway, so the centre's first
+      // frames need not wait for the panel.
+      asynchronous: true
       keepAlive: true
       sourceComponent: NotificationWeather { shell: notificationCenterLoader.rootShell }
     }
