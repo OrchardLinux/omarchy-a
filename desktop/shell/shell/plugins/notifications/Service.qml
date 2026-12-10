@@ -67,7 +67,21 @@ Item {
     saveQuiet()
   }
 
-  // Persisted: nothing on screen says the desktop is quiet, so a reload must not lift it.
+  // feedbackd is optional. Its quiet event profile allows haptics while
+  // leaving notification sounds to the sender and respecting silent mode.
+  property bool hasFeedbackClient: false
+  Process {
+    command: ["sh", "-c", "command -v fbcli >/dev/null"]
+    running: true
+    onExited: function(code) { service.hasFeedbackClient = code === 0 }
+  }
+  Process {
+    id: notificationFeedback
+    command: ["fbcli", "-A", "org.orchardlinux.Omarchy", "-E", "notification-new-generic", "-P", "quiet", "-w", "2"]
+    stdinEnabled: true
+  }
+
+  // A reload must preserve do-not-disturb.
   function saveQuiet() { saveSoon("quiet") }
 
   readonly property int gap: Style.space(6)
@@ -738,6 +752,10 @@ Item {
       }
       return
     }
+
+    var hints = notification.hints || {}
+    if (!known && !previous && hasFeedbackClient && !hints["suppress-sound"] && !notificationFeedback.running)
+      notificationFeedback.running = true
 
     storePut(row)
 
