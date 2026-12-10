@@ -76,6 +76,16 @@ class Contents(unittest.TestCase):
             self.assertIn(setting, unit)
         self.assertEqual([line for line in unit if line.startswith('Before=')], ['Before=shutdown.target'])
 
+    def test_first_boot_key_generation_resumes_after_an_interruption(self):
+        # The skip condition is a marker written after the last step, not a file
+        # the first step creates: a reboot halfway must not leave the keyring empty.
+        unit = (tree() / 'usr/lib/systemd/system/omarchy-pacman-init.service').read_text().splitlines()
+        marker = '/etc/pacman.d/gnupg/.omarchy-populated'
+        self.assertIn(f'ConditionPathExists=!{marker}', unit)
+        steps = [line for line in unit if line.startswith('ExecStart=')]
+        self.assertEqual(steps, ['ExecStart=/usr/bin/pacman-key --init', 'ExecStart=/usr/bin/pacman-key --populate',
+                                 f'ExecStart=/usr/bin/touch {marker}'])
+
     def test_the_package_is_the_payload_the_helpers_and_the_overlay(self):
         root = tree()
         self.assertEqual(os.readlink(root / 'usr/bin/omarchy-update'), '/usr/share/omarchy/bin/omarchy-update')
