@@ -52,6 +52,13 @@ else
   fi
 fi
 
+# Remove previously rendered template outputs so omarchy-theme-set-templates
+# re-renders them from the updated colors.toml instead of skipping existing files.
+for tpl in "$OMARCHY_PATH/default/themed"/*.tpl "$HOME/.config/omarchy/themed"/*.tpl; do
+  [[ -f $tpl ]] || continue
+  rm -f "$next/$(basename "$tpl" .tpl)"
+done
+
 omarchy-theme-set-templates
 for file in colors.toml shell.toml foot.ini; do
   [[ -s $next/$file ]] || { echo "Missing rendered $file" >&2; exit 1; }
