@@ -73,6 +73,9 @@ Item {
   property string pendingPassword: ""
   property string failureMessage: ""
   property int failedAttempts: 0
+  // One PIN attempt counts once: its PamContext can signal both onError and
+  // onCompleted for the same failure (as the fingerprint path notes).
+  property bool passwordAttemptOpen: false
   property string backgroundPath: ""
   property string videoPosterPath: ""
   // The wallpaper file's mtime and size. The lock caches its wallpaper by
@@ -504,6 +507,7 @@ Item {
     pendingPassword = password
     failureMessage = ""
     authenticatingPassword = true
+    passwordAttemptOpen = true
 
     if (!passwordPam.start()) {
       handlePasswordFailure()
@@ -519,7 +523,8 @@ Item {
   }
 
   function handlePasswordFailure() {
-    if (!lockRequested) return
+    if (!lockRequested || !passwordAttemptOpen) return
+    passwordAttemptOpen = false
 
     authenticatingPassword = false
     enteredPassword = ""
@@ -739,8 +744,10 @@ Item {
       root.pendingPassword = ""
 
       if (!root.lockRequested) return
-      if (result === PamResult.Success) root.finishUnlock()
-      else root.handlePasswordFailure()
+      if (result === PamResult.Success) {
+        root.passwordAttemptOpen = false
+        root.finishUnlock()
+      } else root.handlePasswordFailure()
     }
 
     onError: function(error) {
