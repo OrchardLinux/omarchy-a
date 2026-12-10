@@ -76,7 +76,26 @@ Item {
   }
 
   readonly property var dockIds: HomeModel.dockIds(root.config, root.dockColumns)
-  readonly property var dockEntries: entriesFor(root.dockIds)
+  function folderById(id) {
+    if (!id || id.indexOf("folder:") !== 0) return null
+    var target = id.slice(7).toLowerCase()
+    for (var i = 0; i < root.folderItems.length; i++)
+      if (root.folderItems[i].name.toLowerCase() === target) return root.folderItems[i]
+    return null
+  }
+
+  readonly property var dockEntries: {
+    var revision = DesktopEntries.applications.values.length
+    var out = []
+    for (var i = 0; i < root.dockIds.length; i++) {
+      var id = root.dockIds[i]
+      var folder = root.folderById(id)
+      if (folder) { out.push(folder); continue }
+      var entry = DesktopEntries.byId(id)
+      if (entry) out.push(entry)
+    }
+    return out
+  }
 
   // The dock as the app menu edits it: Keep in Dock adds an app at the end,
   // Remove from Dock takes it out (omarchy-home-dock writes home.dock).
@@ -114,16 +133,37 @@ Item {
     return out
   }
 
-  // Every app the launcher would show, by name, without the dock's.
+  // User-defined Home screen app folders (home.folders in shell.json).
+  readonly property var folderItems: {
+    var revision = DesktopEntries.applications.values.length
+    var defs = root.config && Array.isArray(root.config.folders) ? root.config.folders : []
+    var out = []
+    for (var i = 0; i < defs.length; i++) {
+      var def = defs[i]
+      if (!def || !def.name || !Array.isArray(def.apps)) continue
+      var entries = root.entriesFor(def.apps)
+      if (entries.length > 0)
+        out.push({ isFolder: true, id: "folder:" + String(def.name), name: String(def.name), entries: entries })
+    }
+    return out
+  }
+
+  // Every app the launcher would show, by name, without the dock's or folded ones.
   readonly property var looseEntries: {
     var revision = DesktopEntries.applications.values.length
     if (!root.appLibrary) return []
-    var inDock = ({})
-    for (var d = 0; d < root.dockEntries.length; d++) inDock[root.dockEntries[d].id] = true
+    var hidden = ({})
+    for (var d = 0; d < root.dockEntries.length; d++) hidden[root.dockEntries[d].id] = true
+    for (var f = 0; f < root.folderItems.length; f++) {
+      var fe = root.folderItems[f].entries
+      for (var j = 0; j < fe.length; j++) hidden[fe[j].id] = true
+    }
     var rows = root.appLibrary.sortedEntries("")
     var out = []
     for (var i = 0; i < rows.length; i++)
-      if (!inDock[rows[i].entry.id]) out.push(rows[i].entry)
+      if (!hidden[rows[i].entry.id]) out.push(rows[i].entry)
+    for (var k = 0; k < root.folderItems.length; k++)
+      if (!hidden[root.folderItems[k].id]) out.push(root.folderItems[k])
     return out
   }
 
@@ -309,6 +349,7 @@ Item {
     PanelWindow {
       id: home
       required property var modelData
+      property var openFolder: null
 
       readonly property int columns: root.columnsOn(modelData)
       readonly property bool phone: LauncherModel.isPhone(modelData.width, modelData.height)
@@ -504,14 +545,87 @@ Item {
             rowSpacing: root.rowSpacing
             Repeater {
               model: page.appPage >= 0 && page.appPage < home.appPages.length ? home.appPages[page.appPage] : []
-              delegate: AppIcon {
+              delegate: Item {
+                id: gridCell
                 required property var modelData
-                entry: modelData
+                readonly property bool isFolder: !!(modelData && modelData.isFolder)
                 width: home.cellWidth
                 height: home.cellHeight
-                iconSize: home.iconSize
-                menuHost: appMenu
-                showLabel: true
+
+                AppIcon {
+                  visible: !gridCell.isFolder
+                  anchors.fill: parent
+                  entry: gridCell.isFolder ? null : gridCell.modelData
+                  iconSize: home.iconSize
+                  menuHost: appMenu
+                  showLabel: true
+                }
+
+                Item {
+                  visible: gridCell.isFolder
+                  anchors.fill: parent
+
+                  Rectangle {
+                    id: folderBox
+                    anchors.top: parent.top
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: home.iconSize
+                    height: home.iconSize
+                    radius: Math.max(Style.cornerRadius, 14)
+                    color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.85)
+                    border.color: Commons.Color.popups.border
+                    border.width: 1.5
+
+                    Grid {
+                      anchors.centerIn: parent
+                      columns: 2
+                      spacing: 4
+                      readonly property int miniSize: Math.floor((folderBox.width - 18) / 2)
+                      Repeater {
+                        model: gridCell.isFolder ? gridCell.modelData.entries.slice(0, 4) : []
+                        delegate: Image {
+                          required property var modelData
+                          width: parent.miniSize
+                          height: parent.miniSize
+                          source: root.iconFor(modelData)
+                          sourceSize.width: parent.miniSize * 2
+                          sourceSize.height: parent.miniSize * 2
+                          fillMode: Image.PreserveAspectFit
+                          smooth: true
+                        }
+                      }
+                    }
+                  }
+
+                  Text {
+                    anchors.top: folderBox.bottom
+                    anchors.topMargin: Style.space(10)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width - 6
+                    text: gridCell.isFolder ? gridCell.modelData.name : ""
+                    textFormat: Text.PlainText
+                    color: root.lightTheme ? Commons.Color.foreground : "white"
+                    font.family: Style.font.menuFamily
+                    font.weight: Font.Medium
+                    font.pixelSize: Math.max(12, Style.font.body)
+                    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.effect: MultiEffect {
+                      shadowEnabled: true
+                      shadowColor: root.lightTheme ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.6)
+                      shadowVerticalOffset: 1
+                      shadowHorizontalOffset: 0
+                      shadowBlur: 0.25
+                    }
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                  }
+
+                  TapHandler {
+                    gesturePolicy: TapHandler.DragThreshold
+                    onTapped: home.openFolder = gridCell.modelData
+                  }
+                }
               }
             }
           }
@@ -609,31 +723,75 @@ Item {
           height: dock.height
           Repeater {
             model: root.dockEntries
-            delegate: AppIcon {
-              id: dockIcon
+            delegate: Item {
+              id: dockCell
               required property var modelData
-              readonly property string key: HomeModel.normalizeId(modelData.id)
+              readonly property bool isFolder: !!(modelData && modelData.isFolder)
+              readonly property string key: isFolder ? modelData.id : HomeModel.normalizeId(modelData.id)
               readonly property bool lifted: dock.dragId === key
-              entry: modelData
               width: dock.slotWidth
               height: dock.height
-              iconSize: home.iconSize
-              menuHost: appMenu
-              showLabel: false
-              reorderable: true
               z: lifted ? 1 : 0
               x: lifted ? dock.dragX : Math.max(0, dock.order.indexOf(key)) * dock.slotWidth
-              // A new icon (an app just added) appears in its place; only icons
-              // already there slide, as the others make room or close up.
               property bool placed: false
-              Component.onCompleted: Qt.callLater(function() { dockIcon.placed = true })
+              Component.onCompleted: Qt.callLater(function() { dockCell.placed = true })
               Behavior on x {
-                enabled: dockIcon.placed && !dockIcon.lifted
+                enabled: dockCell.placed && !dockCell.lifted
                 NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
               }
-              onDragStarted: function(fingerX) { dock.startDrag(dockIcon.key, fingerX) }
-              onDragMoved: function(fingerX) { dock.moveDrag(fingerX) }
-              onDragEnded: dock.endDrag()
+
+              AppIcon {
+                visible: !dockCell.isFolder
+                anchors.fill: parent
+                entry: dockCell.isFolder ? null : dockCell.modelData
+                iconSize: home.iconSize
+                menuHost: appMenu
+                showLabel: false
+                reorderable: true
+                onDragStarted: function(fingerX) { dock.startDrag(dockCell.key, fingerX) }
+                onDragMoved: function(fingerX) { dock.moveDrag(fingerX) }
+                onDragEnded: dock.endDrag()
+              }
+
+              Item {
+                visible: dockCell.isFolder
+                anchors.fill: parent
+
+                Rectangle {
+                  id: dockFolderBox
+                  anchors.centerIn: parent
+                  width: home.iconSize
+                  height: home.iconSize
+                  radius: Math.max(Style.cornerRadius, 14)
+                  color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.85)
+                  border.color: Commons.Color.popups.border
+                  border.width: 1.5
+
+                  Grid {
+                    anchors.centerIn: parent
+                    columns: 2
+                    spacing: 4
+                    readonly property int miniSize: Math.floor((dockFolderBox.width - 18) / 2)
+                    Repeater {
+                      model: dockCell.isFolder ? dockCell.modelData.entries.slice(0, 4) : []
+                      delegate: Image {
+                        required property var modelData
+                        width: parent.miniSize
+                        height: parent.miniSize
+                        source: root.iconFor(modelData)
+                        sourceSize.width: parent.miniSize * 2
+                        sourceSize.height: parent.miniSize * 2
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                      }
+                    }
+                  }
+                }
+
+                TapHandler {
+                  onTapped: home.openFolder = dockCell.modelData
+                }
+              }
             }
           }
         }
@@ -658,6 +816,104 @@ Item {
         Connections {
           target: root
           function onLooseEntriesChanged() { appMenu.prefetchAll() }
+        }
+      }
+      Rectangle {
+        id: folderOverlay
+        visible: home.openFolder !== null
+        anchors.fill: parent
+        z: 50
+        color: Qt.rgba(0, 0, 0, 0.45)
+
+        MouseArea {
+          anchors.fill: parent
+          onClicked: home.openFolder = null
+        }
+
+        Rectangle {
+          id: folderCard
+          readonly property int cols: home.phone ? 3 : 4
+          readonly property int pad: 20
+          readonly property int fCellW: Math.floor(home.iconSize + 36)
+          readonly property int fCellH: home.iconSize + Style.space(34)
+          anchors.centerIn: parent
+          width: Math.min(parent.width - 40, cols * fCellW + pad * 2)
+          height: Math.min(parent.height - 120, folderTitle.implicitHeight + folderGrid.implicitHeight + pad * 2 + 20)
+          radius: Math.max(Style.cornerRadius, 16)
+          color: Commons.Color.popups.background
+          border.color: Commons.Color.popups.border
+          border.width: 2
+
+          MouseArea { anchors.fill: parent }
+
+          Text {
+            id: folderTitle
+            anchors.top: parent.top
+            anchors.topMargin: folderCard.pad
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: home.openFolder ? home.openFolder.name : ""
+            textFormat: Text.PlainText
+            color: Commons.Color.foreground
+            font.family: Style.font.menuFamily
+            font.weight: Font.DemiBold
+            font.pixelSize: Math.max(16, Style.font.body + 4)
+          }
+
+          Grid {
+            id: folderGrid
+            anchors.top: folderTitle.bottom
+            anchors.topMargin: 16
+            anchors.horizontalCenter: parent.horizontalCenter
+            columns: folderCard.cols
+            rowSpacing: 14
+            Repeater {
+              model: home.openFolder ? home.openFolder.entries : []
+              delegate: Item {
+                id: fApp
+                required property var modelData
+                width: folderCard.fCellW
+                height: folderCard.fCellH
+
+                Image {
+                  id: fIcon
+                  anchors.top: parent.top
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: home.iconSize
+                  height: home.iconSize
+                  source: root.iconFor(fApp.modelData)
+                  sourceSize.width: home.iconSize * 2
+                  sourceSize.height: home.iconSize * 2
+                  fillMode: Image.PreserveAspectFit
+                  smooth: true
+                }
+
+                Text {
+                  anchors.top: fIcon.bottom
+                  anchors.topMargin: Style.space(8)
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: parent.width - 6
+                  text: root.appLibrary ? root.appLibrary.entryName(fApp.modelData) : String(fApp.modelData.name || "")
+                  textFormat: Text.PlainText
+                  color: Commons.Color.foreground
+                  font.family: Style.font.menuFamily
+                  font.weight: Font.Medium
+                  font.pixelSize: Math.max(12, Style.font.body)
+                  horizontalAlignment: Text.AlignHCenter
+                  elide: Text.ElideRight
+                  maximumLineCount: 1
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  onClicked: {
+                    var e = fApp.modelData
+                    root.launch(e)
+                    Qt.callLater(function() { home.openFolder = null })
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
