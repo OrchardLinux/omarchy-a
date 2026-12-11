@@ -850,7 +850,7 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 diff -ruN a/main.c b/main.c
 --- a/main.c	2026-12-06 23:35:20.554078883 +0200
 +++ b/main.c	2026-12-06 23:35:20.581526218 +0200
-@@ -1574,6 +1574,14 @@
+@@ -1586,6 +1586,14 @@
          zwp_input_method_v2_add_listener(input_method, &input_method_listener, NULL);
      }
  
