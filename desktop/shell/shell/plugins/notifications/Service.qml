@@ -67,13 +67,20 @@ Item {
     saveQuiet()
   }
 
-  // feedbackd is optional. Its quiet event profile allows haptics while
-  // leaving notification sounds to the sender and respecting silent mode.
-  property bool hasFeedbackClient: false
+  // feedbackd is optional, and called only where a vibration motor exists:
+  // an input device that udev marks for feedbackd as a vibrator
+  // (FEEDBACKD_TYPE=vibra). Elsewhere it is never started. Checked at start
+  // and, if none was there yet (its driver may come up later), once more at
+  // the first notification; the answer then holds for the session. Its
+  // quiet event profile allows haptics while leaving notification sounds to
+  // the sender and respecting silent mode.
+  property bool feedbackVibrator: false
+  property bool feedbackRechecked: false
   Process {
-    command: ["sh", "-c", "command -v fbcli >/dev/null"]
+    id: vibratorCheck
+    command: ["sh", "-c", "command -v fbcli >/dev/null || exit 1; for d in /sys/class/input/event*; do udevadm info -q property \"$d\" 2>/dev/null | grep -qx FEEDBACKD_TYPE=vibra && exit 0; done; exit 1"]
     running: true
-    onExited: function(code) { service.hasFeedbackClient = code === 0 }
+    onExited: function(code) { service.feedbackVibrator = code === 0 }
   }
   Process {
     id: notificationFeedback
@@ -81,7 +88,7 @@ Item {
     stdinEnabled: true
   }
 
-  // A reload must preserve do-not-disturb.
+  // Persisted: nothing on screen says the desktop is quiet, so a reload must not lift it.
   function saveQuiet() { saveSoon("quiet") }
 
   readonly property int gap: Style.space(6)
@@ -754,8 +761,15 @@ Item {
     }
 
     var hints = notification.hints || {}
-    if (!known && !previous && hasFeedbackClient && !hints["suppress-sound"] && !notificationFeedback.running)
-      notificationFeedback.running = true
+    if (!known && !previous && !hints["suppress-sound"]) {
+      if (feedbackVibrator) {
+        if (!notificationFeedback.running)
+          notificationFeedback.running = true
+      } else if (!feedbackRechecked && !vibratorCheck.running) {
+        feedbackRechecked = true
+        vibratorCheck.running = true
+      }
+    }
 
     storePut(row)
 

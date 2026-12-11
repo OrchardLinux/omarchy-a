@@ -1,35 +1,90 @@
+--- a/Makefile
++++ b/Makefile
+@@ -7,7 +7,7 @@ BIN=${NAME}-${LAYOUT}
+ SRC=.
+ MAN1 = ${NAME}.1
+ 
+-PKGS = wayland-client xkbcommon pangocairo
++PKGS = wayland-client xkbcommon pangocairo libsystemd
+ 
+ WVKBD_SOURCES += $(wildcard $(SRC)/*.c)
+ WVKBD_HEADERS += $(wildcard $(SRC)/*.h)
 --- a/main.c
 +++ b/main.c
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,6 @@
++#include <stdbool.h>
 +#include <systemd/sd-bus.h>
++#include <systemd/sd-device.h>
  #include "proto/virtual-keyboard-unstable-v1-client-protocol.h"
  #include "proto/wlr-layer-shell-unstable-v1-client-protocol.h"
  #include "proto/xdg-shell-client-protocol.h"
-@@ -312,6 +313,23 @@
+@@ -316,6 +319,65 @@ static void pending_begin(enum drag_source source, int32_t id, int x, int y, uin
      }
  }
  
++/*
++ * Key feedback goes through feedbackd, and only where a vibration motor
++ * exists: an input device that udev marks for feedbackd as a vibrator
++ * (FEEDBACKD_TYPE=vibra). Elsewhere no call is made, so feedbackd is never
++ * started for nothing. Checked when the keyboard starts and, if no motor
++ * was there yet (its driver may come up later in the session), once more
++ * at the first key press; the answer then holds for the session.
++ */
++enum { FEEDBACK_UNKNOWN, FEEDBACK_RECHECK, FEEDBACK_ON, FEEDBACK_OFF };
++static int feedback_state = FEEDBACK_UNKNOWN;
++static sd_bus *feedback_bus;
++
++static bool have_vibrator(void)
++{
++    sd_device_enumerator *e = NULL;
++    bool found = false;
++    if (sd_device_enumerator_new(&e) < 0)
++        return false;
++    if (sd_device_enumerator_add_match_subsystem(e, "input", 1) >= 0 &&
++        sd_device_enumerator_add_match_property(e, "FEEDBACKD_TYPE", "vibra") >= 0)
++        found = sd_device_enumerator_get_device_first(e) != NULL;
++    sd_device_enumerator_unref(e);
++    return found;
++}
++
++/* Look for a motor; with one, open the bus now so the first tap is quick. */
++static void feedback_setup(bool last)
++{
++    if (have_vibrator()) {
++        feedback_state = FEEDBACK_ON;
++        if (!feedback_bus && sd_bus_open_user(&feedback_bus) < 0)
++            feedback_bus = NULL;
++    } else {
++        feedback_state = last ? FEEDBACK_OFF : FEEDBACK_RECHECK;
++    }
++}
++
 +/* Let feedbackd apply the user's profile to a single accepted touch. */
 +static void touch_feedback(void)
 +{
-+    static sd_bus *bus;
 +    sd_bus_message *call = NULL;
-+    if (!bus && sd_bus_open_user(&bus) < 0)
++    if (feedback_state == FEEDBACK_RECHECK)
++        feedback_setup(true);
++    if (feedback_state != FEEDBACK_ON)
 +        return;
-+    if (sd_bus_message_new_method_call(bus, &call, "org.sigxcpu.Feedback",
++    if (!feedback_bus && sd_bus_open_user(&feedback_bus) < 0) {
++        feedback_bus = NULL;
++        return;
++    }
++    if (sd_bus_message_new_method_call(feedback_bus, &call, "org.sigxcpu.Feedback",
 +            "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback", "TriggerFeedback") >= 0 &&
 +        sd_bus_message_append(call, "ssa{sv}i", "org.orchardlinux.Wvkbd",
 +            "key-pressed", 1, "profile", "s", "quiet", -1) >= 0 &&
 +        sd_bus_message_set_expect_reply(call, 0) >= 0 &&
-+        (sd_bus_send(bus, call, NULL) < 0 || sd_bus_flush(bus) < 0))
-+        bus = sd_bus_flush_close_unref(bus);
++        (sd_bus_send(feedback_bus, call, NULL) < 0 || sd_bus_flush(feedback_bus) < 0))
++        feedback_bus = sd_bus_flush_close_unref(feedback_bus);
 +    sd_bus_message_unref(call);
 +}
 +
  static void pending_commit(void)
  {
      if (pending_source == DRAG_NONE) return;
-@@ -319,7 +337,10 @@
+@@ -323,7 +385,10 @@ static void pending_commit(void)
      pending_source = DRAG_NONE;
      kbd_unpress_key(&keyboard, pending_time);
      struct key *key = kbd_get_key(&keyboard, pending_x, pending_y);
@@ -41,14 +96,12 @@
      else if (keyboard.compose) {
          keyboard.compose = 0;
          kbd_switch_layout(&keyboard, keyboard.prevlayout, keyboard.last_abc_index);
---- a/Makefile
-+++ b/Makefile
-@@ -7,7 +7,7 @@
- SRC=.
- MAN1 = ${NAME}.1
+@@ -1628,6 +1693,8 @@ main(int argc, char **argv)
+         die("Failed to get signalfd: %d\n", errno);
+     }
  
--PKGS = wayland-client xkbcommon pangocairo
-+PKGS = wayland-client xkbcommon pangocairo libsystemd
- 
- WVKBD_SOURCES += $(wildcard $(SRC)/*.c)
- WVKBD_HEADERS += $(wildcard $(SRC)/*.h)
++    feedback_setup(false);
++
+     while (run_display) {
+         wl_display_flush(display);
+         poll(fds, 2, (animating || pending_source != DRAG_NONE) ? 16 : -1);
