@@ -153,18 +153,22 @@ Item {
     return realScreenCount() > 0
   }
 
+  // Asked of the compositor at once, on the next turn of the event loop:
+  // omarchy-powerd holds every input device and keeps the panel dark until
+  // the lock holds, so each moment here is a moment the tablet takes no input.
+  // (A fixed 500 ms wait came before every lock, with no reason recorded; a
+  // screen that is missing or in flux is waited for below, and a refusal is
+  // asked again.)
   function queueSessionLock() {
     pendingSessionLock = true
     sessionLockRefusals = 0
     pendingSessionLockTimer.interval = pendingSessionLockTimer.screenMs
-    if (!sessionLockStabilizeTimer.running) logEvent("lock-pending: screen-stabilizing")
-    sessionLockStabilizeTimer.restart()
     if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
+    Qt.callLater(root.requestSessionLock)
   }
 
   function requestSessionLock() {
     if (!lockRequested || sessionLock.locked || sessionLock.secure) return
-    if (sessionLockStabilizeTimer.running) return
 
     if (!hasRealScreen()) {
       if (!pendingSessionLock || lastEvent !== "lock-pending: no-real-screen") logEvent("lock-pending: no-real-screen")
@@ -372,7 +376,6 @@ Item {
 
     lockRequested = false
     pendingSessionLock = false
-    sessionLockStabilizeTimer.stop()
     pendingSessionLockTimer.stop()
     resetAuthenticationState()
     idleBlankTimer.stop()
@@ -620,7 +623,6 @@ Item {
       root.logEvent("secure=" + secure)
       if (secure) {
         root.pendingSessionLock = false
-        sessionLockStabilizeTimer.stop()
         pendingSessionLockTimer.stop()
         root.startFingerprint()
       }
@@ -631,14 +633,12 @@ Item {
 
       if (locked) {
         root.pendingSessionLock = false
-        sessionLockStabilizeTimer.stop()
         pendingSessionLockTimer.stop()
       }
 
       if (!locked && root.lockRequested) {
         root.lockRequested = false
         root.pendingSessionLock = false
-        sessionLockStabilizeTimer.stop()
         pendingSessionLockTimer.stop()
         root.resetAuthenticationState()
         root.runWake()
@@ -977,11 +977,19 @@ Item {
     }
   }
 
+  // omarchy-powerd's own idle timer would darken the first lock after the
+  // desktop's idle timeout; it is held off while the first lock lasts, which
+  // then blanks after its ten minutes (idleBlankTimer).
   Timer {
-    id: sessionLockStabilizeTimer
-    interval: 500
-    repeat: false
-    onTriggered: root.requestSessionLock()
+    interval: 60000
+    repeat: true
+    triggeredOnStart: true
+    running: root.firstLock && root.lockRequested
+    onTriggered: if (!firstLockHold.running) firstLockHold.running = true
+  }
+  Process {
+    id: firstLockHold
+    command: ["/usr/libexec/omarchy-powerctl", "active"]
   }
 
   Timer {

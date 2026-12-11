@@ -3,8 +3,8 @@
 Quickshell takes a session lock at once or not at all, and a refusal comes with
 no lockStateChanged: the shell kept the request with no lock and no lock
 screen while status said locked, and every later lock (powerd's) then failed
-waiting for "secure" with "Unable to lock". powerd also gave up at once when
-the shell could not be reached yet, during its first start after boot.
+waiting for "secure". powerd asks until the lock holds, with input blocked and
+the panel dark meanwhile (docs/power-and-lock.md).
 """
 from pathlib import Path
 import re
@@ -64,30 +64,38 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         self.assertIn('secure: sessionLock.secure', status)
 
 
-class PowerdWaitsForTheShell(unittest.TestCase):
+class PowerdAsksUntilTheLockHolds(unittest.TestCase):
+    """powerd blocks input and keeps the panel dark until the lock holds: it
+    asks the shell again and again, and never gives up into a lit desktop."""
+
     def setUp(self):
         self.text = POWERD.read_text()
         self.lock = body(self.text, 'static bool lock_session(')
 
-    def test_an_unreachable_shell_is_asked_again_until_the_budget_ends(self):
-        self.assertIn('for (;;)', self.lock)
-        loop = body(self.lock, 'for (;;)')
-        self.assertIn('if (rc == 0)', loop)
-        self.assertIn('shell_deadline', loop)
-        self.assertIn('sleep_ms(', loop)
-        # An answer from the shell other than "ok" stays final.
-        answered = body(loop, 'if (rc == 0)')
-        self.assertIn('return false', answered)
+    def test_an_unreachable_or_refusing_shell_is_asked_again_without_end(self):
+        loop = body(self.lock, 'while (!daemon_stopping(d))')
+        self.assertIn('lock_wait(d,', loop)
+        # No budget that ends in a failed lock, no "Unable to lock" notice.
+        self.assertNotIn('return false', loop)
+        self.assertNotIn('Unable to lock', self.text)
+        self.assertNotIn('EV_LOCK_FAILED', self.text)
 
-    def test_the_budget_is_long_enough_for_a_slow_first_start_and_settable(self):
-        wait = float(re.search(r'#define DEFAULT_LOCK_SHELL_WAIT_SECONDS ([\d.]+)', self.text).group(1))
-        self.assertGreaterEqual(wait, 30)
-        self.assertIn('env_double("OMARCHY_POWERD_LOCK_SHELL_WAIT_SECONDS", DEFAULT_LOCK_SHELL_WAIT_SECONDS)', self.text)
-        self.assertIn('lock_session(&u, d->lock_shell_wait_seconds)', self.text)
+    def test_a_press_asks_again_at_once(self):
+        self.assertIn('d->lock_kick = true', self.text)
+        wait = body(self.text, 'static void lock_wait(')
+        self.assertIn('while (!d->lock_kick && !d->stopping)', wait)
 
     def test_secure_is_still_what_confirms_the_lock(self):
-        self.assertIn('json_has_secure_true(out, len)', self.lock)
-        self.assertIn('LOCK_SECURE_SECONDS', self.lock)
+        secure = body(self.text, 'static bool lock_secure(')
+        self.assertIn('json_has_secure_true(out, len)', secure)
+        self.assertIn('LOCK_SECURE_SECONDS', secure)
+        self.assertIn('lock_secure(d, u)', self.lock)
+
+    def test_the_shell_asks_the_compositor_at_once(self):
+        service = SERVICE.read_text()
+        self.assertNotIn('sessionLockStabilizeTimer', service)
+        queue = body(service, 'function queueSessionLock(')
+        self.assertIn('Qt.callLater(root.requestSessionLock)', queue)
 
 
 if __name__ == '__main__':

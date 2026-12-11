@@ -41,6 +41,17 @@ release is checked here and released on by hand.
   ranked above the loudspeaker. This lets the iPhone 6 and 6 Plus
   headphones play once their kernel support lands. The iPad Pros' headphone
   cards keep their 32-bit setting.
+- Locking is instant and no longer depends on the desktop. The moment Power
+  is pressed, the Smart Cover closes or the idle time runs out, the screen
+  goes dark and no touch or key reaches any app, until the lock screen holds
+  (before, apps behind the dark screen still took input for about a second,
+  longer on a busy tablet). A press in that moment lights the lock screen as
+  soon as it is ready. If the desktop is frozen or still starting, the tablet
+  now stays dark and ignores input until it can show the lock screen; before,
+  it stayed unlocked behind the dark screen for about a minute and then lit up
+  unlocked with "Unable to lock". The idle lock works even while the desktop
+  is frozen, and the service behind the buttons is kept in memory and ahead of
+  everything else when the tablet is busy.
 
 ## [0.5.0] - 2026-12-09
 
