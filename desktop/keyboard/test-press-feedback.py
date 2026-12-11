@@ -37,6 +37,7 @@ PREFIX = r'''
 
 enum drag_source { DRAG_NONE, DRAG_POINTER, DRAG_TOUCH };
 enum { Press = 1 };
+enum { BTN_LEFT = 0x110, WL_POINTER_BUTTON_STATE_PRESSED = 1 };
 struct wl_touch { int unused; };
 struct wl_pointer { int unused; };
 struct wl_surface { int unused; };
@@ -46,6 +47,7 @@ struct kbd {
     int mods, compose, last_abc_index;
     void *prevlayout;
     struct key *last_press;
+    uint32_t last_popup_w; /* a bubble is up */
 };
 static struct kbd keyboard;
 static struct key test_key;
@@ -57,6 +59,21 @@ static int64_t pending_started;
 static bool pending_preview_visible;
 static bool layer_surface_configured = true, popup_xdg_surface_configured = true;
 static int pressed, released, draws, redraws, moved, dragged, finished;
+/* The bubble's one-shot timer: armed_ms is 0 while disarmed. */
+#define itimerspec test_itimerspec
+#define read test_read
+struct test_itimerspec { struct { long tv_sec, tv_nsec; } it_interval, it_value; };
+static int popup_linger_fd = 3, popup_clears;
+static bool popup_lingering, test_key_has_bubble = true;
+static long armed_ms;
+static int timerfd_settime(int fd, int flags, const struct itimerspec *value, void *old) {
+    (void)flags; (void)old; assert(fd == 3);
+    armed_ms = value->it_value.tv_sec * 1000 + value->it_value.tv_nsec / 1000000;
+    return 0;
+}
+static long test_read(int fd, void *buffer, unsigned long size) {
+    (void)buffer; (void)size; assert(fd == 3); return 8;
+}
 static uint32_t emitted_time;
 static int64_t monotonic_ms(void) { return 100; }
 static struct key *kbd_get_key(struct kbd *kb, int x, int y) {
@@ -66,15 +83,24 @@ static struct key *kbd_get_key(struct kbd *kb, int x, int y) {
 static void kbd_draw_key(struct kbd *kb, struct key *key, int type) {
     assert(key == &test_key && type == Press);
     assert(kb->show_popup); /* the key bubble shows from the first touch */
+    if (test_key_has_bubble) kb->last_popup_w = 1; /* keyboard.c: character keys only */
     draws++;
 }
-static void kbd_clear_last_popup(struct kbd *kb) { (void)kb; }
+static void kbd_clear_last_popup(struct kbd *kb) {
+    if (kb->last_popup_w) popup_clears++;
+    kb->last_popup_w = 0;
+}
 static void kbd_draw_layout(struct kbd *kb) { (void)kb; redraws++; }
 static void kbd_unpress_key(struct kbd *kb, uint32_t time) { (void)kb; (void)time; }
 static void kbd_press_key(struct kbd *kb, struct key *key, uint32_t time) {
     assert(key == &test_key); kb->last_press = key; pressed++; emitted_time = time;
 }
-static void kbd_release_key(struct kbd *kb, uint32_t time) { (void)time; kb->last_press = NULL; released++; }
+static void kbd_release_key_keep_popup(struct kbd *kb, uint32_t time) {
+    (void)time; kb->last_press = NULL; released++;
+}
+static void kbd_release_key(struct kbd *kb, uint32_t time) {
+    kbd_release_key_keep_popup(kb, time); kbd_clear_last_popup(kb);
+}
 static void kbd_switch_layout(struct kbd *kb, void *layout, int index) {
     (void)kb; (void)layout; (void)index;
 }
@@ -99,6 +125,11 @@ static void reset(void) {
     pending_source = drag_source = DRAG_NONE;
     pending_preview_visible = animating = false;
     pressed = released = draws = redraws = moved = dragged = finished = 0;
+    popup_linger_fd = 3;
+    popup_lingering = false;
+    test_key_has_bubble = true;
+    popup_clears = 0;
+    armed_ms = 0;
 }
 int main(void) {
     reset();
@@ -115,7 +146,7 @@ int main(void) {
 
     reset();
     pending_begin(DRAG_TOUCH, 7, 20, 20, 2000);
-    pending_motion(21, 35, 2020); /* downward swipe */
+    pending_motion(21, 60, 2020); /* downward swipe, past DRAG_START_DISTANCE */
     assert(dragged == 1 && pressed == 0 && redraws == 1);
     assert(!pending_preview_visible && keyboard.mods == 2);
 
@@ -177,6 +208,51 @@ int main(void) {
     wl_pointer_motion(NULL, NULL, 9500, 200 * 256, 22 * 256);
     assert(moved == 1);
 
+    /* The bubble stays up 150 ms after the finger lifts, on a one-shot timer. */
+    reset();
+    pending_begin(DRAG_TOUCH, 7, 20, 20, 10000);
+    wl_touch_up(NULL, NULL, 0, 10040, 7);
+    assert(pressed == 1 && released == 1 && keyboard.last_popup_w);
+    assert(popup_lingering && armed_ms == 150 && popup_clears == 0);
+    popup_linger_expired();
+    assert(!keyboard.last_popup_w && !popup_lingering && popup_clears == 1);
+    popup_linger_expired(); /* a late wake-up changes nothing */
+    assert(popup_clears == 1);
+
+    /* A new press replaces a lingering bubble at once; the old timer, should
+     * it still fire, leaves the new one alone. */
+    reset();
+    pending_begin(DRAG_TOUCH, 7, 20, 20, 11000);
+    wl_touch_up(NULL, NULL, 0, 11040, 7);
+    assert(popup_lingering);
+    test_key_has_bubble = false; /* say Shift: no bubble of its own */
+    pending_begin(DRAG_TOUCH, 8, 20, 20, 11080);
+    assert(!keyboard.last_popup_w && popup_clears == 1);
+    assert(!popup_lingering && armed_ms == 0);
+    test_key_has_bubble = true;
+    wl_touch_up(NULL, NULL, 0, 11120, 8);
+    assert(!popup_lingering && armed_ms == 0); /* no bubble, no timer */
+    pending_begin(DRAG_TOUCH, 9, 20, 20, 11200);
+    assert(keyboard.last_popup_w);
+    popup_linger_expired();
+    assert(keyboard.last_popup_w); /* still under the finger */
+
+    /* The mouse pointer's bubble lingers too. */
+    reset();
+    cur_press = true;
+    pending_begin(DRAG_POINTER, 0, 20, 20, 12000);
+    cur_press = false;
+    wl_pointer_button(NULL, NULL, 0, 12040, BTN_LEFT, 0);
+    assert(popup_lingering && armed_ms == 150 && keyboard.last_popup_w);
+
+    /* Without a timer the bubble goes when the finger lifts, as before. */
+    reset();
+    popup_linger_fd = -1;
+    pending_begin(DRAG_TOUCH, 7, 20, 20, 13000);
+    wl_touch_up(NULL, NULL, 0, 13040, 7);
+    assert(!popup_lingering && !keyboard.last_popup_w && popup_clears == 1);
+
+    puts("Key bubbles: linger 150 ms after release, replaced by a new press, one-shot timer only while up OK");
     puts("Held keys: stay held under a resting finger, let go when the finger leaves OK");
     puts("Press feedback: immediate draw, deferred input, tap/hold, swipe, cancel, pointer leave and latched modifiers OK");
 }
@@ -186,18 +262,26 @@ int main(void) {
 def main():
     source = Path(sys.argv[1]).read_text()
     functions = "\n\n".join(function(source, name) for name in
-                             ("pending_preview_clear", "pending_begin", "pending_commit", "held_motion",
+                             ("popup_linger_stop", "popup_linger_clear", "popup_linger_expired",
+                              "release_key_lingering",
+                              "pending_preview_clear", "pending_begin", "pending_commit", "held_motion",
                               "pending_motion", "wl_touch_up", "wl_touch_motion", "wl_touch_cancel",
-                              "wl_pointer_leave", "wl_pointer_motion"))
+                              "wl_pointer_leave", "wl_pointer_motion", "wl_pointer_button"))
     # Callback names also appear in forward declarations: select definitions.
     assert "void wl_touch_up(" in functions
+    # The gesture distances and the bubble's linger, as main.c sets them.
+    constants = re.findall(r"^#define (?:DRAG_START_DISTANCE|POPUP_LINGER_MS) .*$", source, re.M)
+    assert len(constants) == 2, constants
+    # A hide clears a lingering bubble at once and leaves no timer armed.
+    assert "popup_linger_clear();" in function(source, "request_hide")
+    assert "popup_linger_stop();" in function(source, "hide")
     compiler = shutil.which("cc")
     if not compiler:
         raise SystemExit("A host C compiler is required")
     with tempfile.TemporaryDirectory(prefix="wvkbd-feedback-") as tmp:
         root = Path(tmp)
         test = root / "test.c"
-        test.write_text(PREFIX + functions + TESTS)
+        test.write_text(PREFIX + "\n".join(constants) + "\n" + functions + TESTS)
         subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-parameter", str(test), "-o", str(root / "test")], check=True)
         subprocess.run([str(root / "test")], check=True)

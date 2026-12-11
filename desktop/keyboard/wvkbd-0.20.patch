@@ -74,7 +74,57 @@ diff -rU0 a/keyboard.c b/keyboard.c
 +++ b/keyboard.c
 @@ -7,0 +8 @@
 +#include "orchard-corner.h"
-@@ -713,0 +715,26 @@
+@@ -364,0 +366,2 @@
++/* Lets go of the key but leaves its bubble up: the caller clears it, after
++ * the bubble has lingered. */
+@@ -366 +369 @@
+-kbd_release_key(struct kbd *kb, uint32_t time)
++kbd_release_key_keep_popup(struct kbd *kb, uint32_t time)
+@@ -375,0 +379 @@
++}
+@@ -376,0 +381,4 @@
++void
++kbd_release_key(struct kbd *kb, uint32_t time)
++{
++    kbd_release_key_keep_popup(kb, time);
+@@ -618,0 +627,23 @@
++/* Only a key that types a visible character gets a bubble. Copy keys type
++ * their character. Code keys do on the evdev keys every keymap gives a
++ * character (digits, letters, punctuation, the keypad's digits and
++ * operators), unless they force Ctrl, Alt or Super. Space, Enter, Backspace,
++ * Tab, Esc, the arrows and the other function keys type none, nor do
++ * modifiers, Compose and the layout switches. */
++static bool
++kbd_key_types_character(const struct key *k)
++{
++    if (k->type == Copy)
++        return true;
++    if (k->type != Code || (k->code_mod & (Ctrl | Alt | Super)))
++        return false;
++    uint32_t c = k->code;
++    return (c >= KEY_1 && c <= KEY_EQUAL) ||
++           (c >= KEY_Q && c <= KEY_RIGHTBRACE) ||
++           (c >= KEY_A && c <= KEY_GRAVE) ||
++           (c >= KEY_BACKSLASH && c <= KEY_SLASH) ||
++           c == KEY_KPASTERISK || (c >= KEY_KP7 && c <= KEY_KPDOT) ||
++           c == KEY_102ND || c == KEY_KPSLASH || c == KEY_KPEQUAL ||
++           c == KEY_KPCOMMA;
++}
++
+@@ -668 +699,3 @@
+-    if (kb->show_popup && (type == Press || type == Unpress)) {
++    /* The bubble shows the key as it looks at rest, not highlighted. */
++    if (kb->show_popup && (type == Press || type == Unpress) &&
++        kbd_key_types_character(k) && label && *label) {
+@@ -679,5 +712,2 @@
+-                   KBD_KEY_BORDER,
+-                   kb->show_highlight ? scheme->high : scheme->fg,
+-                   scheme->rounding);
+-        drw_draw_text(kb->popup_surf,
+-                      kb->show_highlight ? scheme->text_press : scheme->text,
++                   KBD_KEY_BORDER, scheme->fg, scheme->rounding);
++        drw_draw_text(kb->popup_surf, scheme->text,
+@@ -713,0 +744,26 @@
 +uint32_t orchard_bottom_inset, orchard_side_inset;
 +uint32_t orchard_left_inset, orchard_right_inset;
 +
@@ -101,7 +151,7 @@ diff -rU0 a/keyboard.c b/keyboard.c
 +    }
 +}
 +
-@@ -731 +758,4 @@
+@@ -731 +787,4 @@
 -        kbd_init_layout(&layouts[i], kb->w, kb->h);
 +        /* Orchard: the keys keep their height above the strip. */
 +        uint32_t strip = orchard_bottom_inset < kb->h ? orchard_bottom_inset : 0;
@@ -110,7 +160,10 @@ diff -rU0 a/keyboard.c b/keyboard.c
 diff -rU0 a/keyboard.h b/keyboard.h
 --- a/keyboard.h
 +++ b/keyboard.h
-@@ -157,0 +158,8 @@
+@@ -142,0 +143 @@
++void kbd_release_key_keep_popup(struct kbd *kb, uint32_t time);
+@@ -156,0 +158,8 @@
++
 +/* Orchard: a panel with rounded corners. A strip under the last row and the
 + * last row's distance from the side edges, in logical pixels (orchard-corner.h);
 + * main.c sets them before kbd_resize. */
@@ -118,15 +171,15 @@ diff -rU0 a/keyboard.h b/keyboard.h
 +/* ...and the notch's, once the output is turned: every row keeps this far
 + * from that side edge. */
 +extern uint32_t orchard_left_inset, orchard_right_inset;
-+
 diff -rU0 a/main.c b/main.c
 --- a/main.c
 +++ b/main.c
-@@ -13,0 +14 @@
+@@ -13,0 +14,2 @@
++#include <sys/timerfd.h>
 +#include <time.h>
-@@ -20,0 +22 @@
+@@ -20,0 +23 @@
 +#include "orchard-corner.h"
-@@ -74,0 +77,19 @@
+@@ -74,0 +78,19 @@
 +/* Orchard: the panel's corner radius and sides in physical pixels, from
 + * omarchy-keyboard. */
 +static double corner_radius, corner_panel_long, corner_panel_short;
@@ -146,7 +199,7 @@ diff -rU0 a/main.c b/main.c
 + * when the keyboard is up) builds the layout again. redimension_keyboard clears it. */
 +static bool notch_relayout_pending;
 +static void orchard_request_relayout(void);
-@@ -77,0 +99,12 @@
+@@ -77,0 +100,12 @@
 +/* Report the actual layer-surface state to the tablet shell. No protocol or
 + * key behavior changes; absent WVKBD_STATE_FILE this is upstream behavior. */
 +static void report_visibility(bool visible)
@@ -159,7 +212,7 @@ diff -rU0 a/main.c b/main.c
 +    fclose(file);
 +}
 +
-@@ -113,0 +147,16 @@
+@@ -113,0 +148,16 @@
 +static void orchard_output_geometry(void *data, struct wl_output *output, int32_t x,
 +                                    int32_t y, int32_t physical_width,
 +                                    int32_t physical_height, int32_t subpixel,
@@ -176,7 +229,7 @@ diff -rU0 a/main.c b/main.c
 +    .scale = orchard_output_scale,
 +};
 +
-@@ -137,0 +187,197 @@
+@@ -137,0 +188,244 @@
 +static void request_hide(void);
 +
 +/* Drag the actual layer surface, preserving its exclusive zone until hide.
@@ -285,6 +338,51 @@ diff -rU0 a/main.c b/main.c
 +    drag_position(animation_from + (int)((animation_to - animation_from) * ease));
 +}
 +
++/* After the finger lifts, the key bubble stays up for POPUP_LINGER_MS. A
++ * one-shot timerfd clears it, armed only while a bubble lingers: no wake-ups
++ * at rest. A new press or a hide clears it at once. */
++#define POPUP_LINGER_MS 150
++static int popup_linger_fd = -1;
++static bool popup_lingering;
++
++static void popup_linger_stop(void)
++{
++    if (!popup_lingering) return;
++    popup_lingering = false;
++    struct itimerspec off = {0};
++    timerfd_settime(popup_linger_fd, 0, &off, NULL);
++}
++
++static void popup_linger_clear(void)
++{
++    if (!popup_lingering) return;
++    popup_linger_stop();
++    kbd_clear_last_popup(&keyboard);
++}
++
++static void popup_linger_expired(void)
++{
++    uint64_t expirations;
++    if (read(popup_linger_fd, &expirations, sizeof(expirations)) < 0) {
++        /* Nothing to drain: disarmed after it fired. */
++    }
++    if (!popup_lingering) return;
++    popup_lingering = false;
++    kbd_clear_last_popup(&keyboard);
++}
++
++/* Lets go of the key; its bubble, if it has one, lingers. */
++static void release_key_lingering(uint32_t time)
++{
++    popup_linger_stop();
++    kbd_release_key_keep_popup(&keyboard, time);
++    if (!keyboard.last_popup_w) return;
++    struct itimerspec at = {.it_value = {.tv_nsec = POPUP_LINGER_MS * 1000000L}};
++    popup_lingering = popup_linger_fd >= 0 &&
++                      timerfd_settime(popup_linger_fd, 0, &at, NULL) == 0;
++    if (!popup_lingering) kbd_clear_last_popup(&keyboard);
++}
++
 +static void pending_preview_clear(void)
 +{
 +    if (!pending_preview_visible) return;
@@ -301,6 +399,7 @@ diff -rU0 a/main.c b/main.c
 +    pending_y = y;
 +    pending_time = time;
 +    pending_started = monotonic_ms();
++    popup_linger_clear();
 +    /* Feedback is immediate; key/modifier events still wait for the gesture. */
 +    struct key *key = kbd_get_key(&keyboard, x, y);
 +    if (key) {
@@ -362,6 +461,7 @@ diff -rU0 a/main.c b/main.c
 +        return;
 +    }
 +    if (animating && animation_hide) return;
++    popup_linger_clear();
 +    pending_preview_clear();
 +    pending_source = DRAG_NONE;
 +    drag_source = DRAG_NONE;
@@ -374,17 +474,17 @@ diff -rU0 a/main.c b/main.c
 +    animating = animation_from != animation_to;
 +    if (!animating) hide();
 +}
-@@ -176,0 +423,4 @@
+@@ -176,0 +471,4 @@
 +    if (wl_output == notch_output && notch_output && !notch_on_output) {
 +        notch_on_output = true;
 +        orchard_request_relayout();
 +    }
-@@ -181,0 +432,4 @@
+@@ -181,0 +480,4 @@
 +    if (wl_output == notch_output && notch_on_output) {
 +        notch_on_output = false;
 +        orchard_request_relayout();
 +    }
-@@ -255,16 +509,3 @@
+@@ -255,16 +557,3 @@
 -    struct key *next_key;
 -    uint32_t touch_x, touch_y;
 -
@@ -404,7 +504,8 @@ diff -rU0 a/main.c b/main.c
 +    if (drag_source != DRAG_NONE || animating || pending_source != DRAG_NONE) return;
 +    if (surface == draw_surf.surf)
 +        pending_begin(DRAG_TOUCH, id, wl_fixed_to_int(x), wl_fixed_to_int(y), time);
-@@ -280,0 +522,9 @@
+@@ -281 +570,10 @@
+-    kbd_release_key(&keyboard, time);
 +    if (drag_source == DRAG_TOUCH) {
 +        if (id == drag_touch_id) drag_finish(false, time);
 +        return;
@@ -414,10 +515,11 @@ diff -rU0 a/main.c b/main.c
 +        if (id != pending_id) return;
 +        pending_commit();
 +    } else if (pending_source != DRAG_NONE) return;
-@@ -292 +542 @@
++    release_key_lingering(time);
+@@ -292 +590 @@
 -    uint32_t touch_x, touch_y;
 +    int touch_x, touch_y;
-@@ -297 +547,11 @@
+@@ -297 +595,11 @@
 -    kbd_motion_key(&keyboard, time, touch_x, touch_y);
 +    if (drag_source == DRAG_TOUCH) {
 +        if (id == drag_touch_id) drag_motion(touch_y, time);
@@ -430,22 +532,22 @@ diff -rU0 a/main.c b/main.c
 +    }
 +    if (pending_source != DRAG_NONE) return;
 +    held_motion(touch_x, touch_y, time);
-@@ -307,0 +568,6 @@
+@@ -307,0 +616,6 @@
 +    if (pending_source == DRAG_TOUCH) {
 +        pending_preview_clear();
 +        pending_source = DRAG_NONE;
 +    }
 +    if (drag_source == DRAG_TOUCH) drag_finish(true, drag_last_time);
 +    else if (layer_surface_configured) kbd_release_key(&keyboard, 0);
-@@ -326,0 +593,2 @@
+@@ -326,0 +641,2 @@
 +    cur_x = wl_fixed_to_int(surface_x);
 +    cur_y = wl_fixed_to_int(surface_y);
-@@ -333,0 +602,4 @@
+@@ -333,0 +650,4 @@
 +    if (pending_source == DRAG_POINTER) {
 +        pending_preview_clear();
 +        pending_source = DRAG_NONE;
 +    }
-@@ -347,2 +619,7 @@
+@@ -347,2 +667,7 @@
 -    if (cur_press) {
 -        kbd_motion_key(&keyboard, time, cur_x, cur_y);
 +    if (drag_source == DRAG_POINTER) {
@@ -455,21 +557,22 @@ diff -rU0 a/main.c b/main.c
 +    if (cur_press && drag_source == DRAG_NONE && !animating) {
 +        if (pending_source == DRAG_POINTER) pending_motion(cur_x, cur_y, time);
 +        else if (pending_source == DRAG_NONE) held_motion(cur_x, cur_y, time);
-@@ -360 +637 @@
+@@ -360 +685 @@
 -    struct key *next_key;
 +    if (button != BTN_LEFT) return;
-@@ -362 +639,5 @@
+@@ -362 +687,5 @@
 -
 +    if (drag_source == DRAG_POINTER) {
 +        if (!cur_press) drag_finish(false, time);
 +        return;
 +    }
 +    if (drag_source != DRAG_NONE || animating) return;
-@@ -364 +645,2 @@
+@@ -364 +693,2 @@
 -        kbd_unpress_key(&keyboard, time);
 +        if (pending_source == DRAG_NONE && cur_x >= 0 && cur_y >= 0)
 +            pending_begin(DRAG_POINTER, 0, cur_x, cur_y, time);
-@@ -367,11 +649,2 @@
+@@ -366,12 +696,3 @@
+-        kbd_release_key(&keyboard, time);
 -    }
 -
 -    if (cur_press && cur_x >= 0 && cur_y >= 0) {
@@ -481,9 +584,10 @@ diff -rU0 a/main.c b/main.c
 -            kbd_switch_layout(&keyboard, keyboard.prevlayout,
 -                              keyboard.last_abc_index);
 -        }
++        release_key_lingering(time);
 +        if (pending_source == DRAG_POINTER) pending_commit();
 +        else if (pending_source != DRAG_NONE) return;
-@@ -441,0 +715,7 @@
+@@ -441,0 +763,7 @@
 +    } else if (strcmp(interface, wl_output_interface.name) == 0) {
 +        /* The first output only: the one a panel's keyboard is shown on. */
 +        if (!notch_output) {
@@ -491,7 +595,7 @@ diff -rU0 a/main.c b/main.c
 +            notch_output = wl_registry_bind(registry, name, &wl_output_interface, 2);
 +            wl_output_add_listener(notch_output, &orchard_output_listener, NULL);
 +        }
-@@ -471,0 +752,14 @@
+@@ -471,0 +800,14 @@
 +    /* Orchard: the tracked output went away; a re-added one is bound again. */
 +    if (notch_output && name == notch_output_name) {
 +        if (wl_output_get_version(notch_output) >= 3)
@@ -506,10 +610,10 @@ diff -rU0 a/main.c b/main.c
 +            orchard_request_relayout();
 +        }
 +    }
-@@ -525 +819 @@
+@@ -525 +867 @@
 -    hide();
 +    request_hide();
-@@ -567,0 +862,41 @@
+@@ -567,0 +910,41 @@
 +    /* Orchard: the strips under the last row and beside the rows, at the output's scale. The
 +     * compositor's preferred fractional scale is used once it has been sent.
 +     * Before that (the first time the keyboard shows) the scale is estimated
@@ -551,21 +655,21 @@ diff -rU0 a/main.c b/main.c
 +    }
 +    height += orchard_bottom_inset;
 +
-@@ -587,2 +922,3 @@
+@@ -587,2 +970,3 @@
 -    // Not what we expected, or redimension, refresh and restart
 -    if (keyboard.w != w || keyboard.h != h) {
 +    // Not what we expected, or redimension, refresh and restart; or the
 +    // notch moved while there was no configured surface to rebuild
 +    if (keyboard.w != w || keyboard.h != h || notch_relayout_pending) {
-@@ -589,0 +926 @@
+@@ -589,0 +974 @@
 +        resize_show = !hidden && !(animating && animation_hide);
-@@ -596,0 +934,3 @@
+@@ -596,0 +982,3 @@
 +        /* Still acknowledge: an unanswered configure makes the compositor
 +         * consider this surface unsettled for as long as it lives. */
 +        zwlr_layer_surface_v1_ack_configure(surface, serial);
-@@ -607,0 +948 @@
+@@ -607,0 +996 @@
 +    report_visibility(true);
-@@ -641,0 +983,13 @@
+@@ -641,0 +1031,13 @@
 +    /* First buffer is mapped below the edge; animate every show path but
 +     * the rebuild after a resize, where the keyboard was already up. */
 +    if (resize_show) {
@@ -579,24 +683,25 @@ diff -rU0 a/main.c b/main.c
 +        animation_started = monotonic_ms();
 +        animating = true;
 +    }
-@@ -666,0 +1021,4 @@
+@@ -666,0 +1069,4 @@
 +    fprintf(stderr, "  --notch-depth [px]     - Panel's notch depth, physical pixels\n");
 +    fprintf(stderr, "  --corner-radius [px]   - Panel corner radius, physical pixels\n");
 +    fprintf(stderr, "  --corner-panel [px]    - Panel's long side, physical pixels\n");
 +    fprintf(stderr, "  --corner-panel-short [px] - Panel's short side, physical pixels\n");
-@@ -721,0 +1080,6 @@
+@@ -721,0 +1128,7 @@
 +    animating = false;
 +    drag_source = DRAG_NONE;
 +    pending_source = DRAG_NONE;
 +    pending_preview_visible = false;
++    popup_linger_stop();
 +    drag_offset = 0;
 +    cur_press = false;
-@@ -733,0 +1098,4 @@
+@@ -733,0 +1147,4 @@
 +    if (popup_draw_surf_viewport) {
 +        wp_viewport_destroy(popup_draw_surf_viewport);
 +        popup_draw_surf_viewport = NULL;
 +    }
-@@ -741,0 +1110,9 @@
+@@ -741,0 +1159,9 @@
 +    popup_xdg_surface_configured = false;
 +    /* The key bubble's frame callback belongs to the surface destroyed below:
 +     * left set, the next keyboard would never draw a bubble again (from #40). */
@@ -606,14 +711,14 @@ diff -rU0 a/main.c b/main.c
 +    }
 +    popup_draw_surf.attached = false;
 +    keyboard.last_popup_w = keyboard.last_popup_h = 0;
-@@ -758 +1135,3 @@
+@@ -758 +1184,3 @@
 -    draw_surf.attached = false;
 +    draw_surf.surf = NULL;
 +    drwsurf_release_buffers(&popup_draw_surf);
 +    drwsurf_release_buffers(&draw_surf);
-@@ -760,0 +1140 @@
+@@ -760,0 +1189 @@
 +    report_visibility(false);
-@@ -766,0 +1147,7 @@
+@@ -766,0 +1196,7 @@
 +        if (animating && animation_hide) {
 +            animation_from = drag_offset;
 +            animation_to = 0;
@@ -621,21 +726,21 @@ diff -rU0 a/main.c b/main.c
 +            animation_started = monotonic_ms();
 +            animating = animation_from != animation_to;
 +        }
-@@ -791,0 +1179,4 @@
+@@ -791,0 +1228,4 @@
 +    /* Set the offscreen position before the first buffer, avoiding a flash.
 +     * Compensate the negative margin to reserve one stable keyboard height. */
 +    drag_offset = height;
 +    zwlr_layer_surface_v1_set_margin(layer_surface, 0, 0, -(int)height, 0);
-@@ -793 +1184 @@
+@@ -793 +1233 @@
 -        zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, height);
 +        zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, height * 2);
-@@ -804 +1195 @@
+@@ -804 +1244 @@
 -    if (hidden)
 +    if (hidden || (animating && animation_hide))
-@@ -807 +1198 @@
+@@ -807 +1247 @@
 -        hide();
 +        request_hide();
-@@ -854,0 +1246,28 @@
+@@ -854,0 +1295,28 @@
 +/* Orchard: the notch moved (the output was turned, or the keyboard changed
 + * output). Build the keyboard again if it is up; otherwise the flag waits for
 + * the next configure, or for the next show, which lays out afresh. */
@@ -664,7 +769,7 @@ diff -rU0 a/main.c b/main.c
 +        orchard_request_relayout();
 +}
 +
-@@ -1022,0 +1442,21 @@
+@@ -1022,0 +1491,21 @@
 +        } else if (!strcmp(argv[i], "--notch-depth")) {
 +            if (i >= argc - 1) {
 +                usage(argv[0]);
@@ -686,13 +791,27 @@ diff -rU0 a/main.c b/main.c
 +            else
 +                corner_panel_short = value;
 +            i++;
-@@ -1185 +1625,4 @@
+@@ -1157 +1646 @@
+-    struct pollfd fds[2];
++    struct pollfd fds[3];
+@@ -1159,0 +1649 @@
++    int LINGER_FD = 2;
+@@ -1161,0 +1652,4 @@
++    fds[LINGER_FD].events = POLLIN;
++    /* Without it (poll skips -1), bubbles clear when the finger lifts. */
++    popup_linger_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
++    fds[LINGER_FD].fd = popup_linger_fd;
+@@ -1185 +1679,4 @@
 -        poll(fds, 2, -1);
-+        poll(fds, 2, (animating || pending_source != DRAG_NONE) ? 16 : -1);
++        poll(fds, 3, (animating || pending_source != DRAG_NONE) ? 16 : -1);
 +        animation_tick();
 +        if (pending_source != DRAG_NONE && monotonic_ms() - pending_started >= 300)
 +            pending_commit();
-@@ -1202 +1645 @@
+@@ -1195,0 +1693,3 @@
++        if (fds[LINGER_FD].revents & POLLIN)
++            popup_linger_expired();
++
+@@ -1202 +1702 @@
 -                hide();
 +                request_hide();
 diff -rU0 a/orchard-corner.h b/orchard-corner.h
