@@ -24,11 +24,6 @@ release is checked here and released on by hand.
 - Omaweb: when the keyboard opens or closes, the page no longer shows a
   stretched picture of itself while it resizes.
 
-- Keyboard: key bubbles show in the keys' normal colours instead of the
-  highlight colour, and only for keys that type a character: Enter,
-  Backspace, Shift, Ctrl, Tab, Space and the other function keys show none.
-  A bubble stays up briefly after the finger lifts.
-
 - iPhone XR, XS and XS Max: the Taptic Engine buzzes when a program asks for
   a vibration (feedbackd, or any program using Linux's standard vibrator
   interface). It is set up only where the motor exists, and does nothing and
@@ -45,8 +40,7 @@ release is checked here and released on by hand.
 
 - The on-screen keyboard no longer puts itself away when a key is pressed
   with more of the finger: putting it away takes a clear swipe down. Keys
-  show their bubble again while touched, also after the keyboard was put
-  away and reopened.
+  show no bubble when touched; the key itself lights up.
 
 - Omarchy A fits on smaller devices: each release says how much space it
   needs (the system as built plus 2 GiB for updates, about 6 GB today) and
