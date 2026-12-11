@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- With a keyboard, Command (Super) with X, C, V and A cuts, copies, pastes
+  and selects all, in the terminal too, as in upstream Omarchy.
+
 - Releases state their architecture, so a locally built 32-bit Omarchy A
   can be installed (with Orchard 0.4.10 or newer).
 
@@ -437,9 +440,6 @@ Built on orchard 0.3.24.
   as DNS provider or setting up Tailscale did nothing before. Tapping the
   password field brings the on-screen keyboard back after it was put away,
   tapping beside the window cancels, and the keyboard goes with the window.
-
-- With a keyboard, Command (Super) with X, C, V and A cuts, copies, pastes
-  and selects all, in the terminal too, as in upstream Omarchy.
 
 - After typing a Wi-Fi password in the control center and pressing Enter,
   the on-screen keyboard stays above the control center until it is put

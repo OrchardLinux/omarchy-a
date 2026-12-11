@@ -44,5 +44,6 @@ block=$(cat <<'XML'
     </keybind>
 XML
 )
-awk -v block="$block" '$0 == "  </keyboard>" && !done { print block; done = 1 } { print }' "$rc" > "$rc.new"
+# Through the environment: awk -v rejects a value with newlines in some awks.
+BLOCK=$block awk '$0 == "  </keyboard>" && !done { print ENVIRON["BLOCK"]; done = 1 } { print }' "$rc" > "$rc.new"
 mv -- "$rc.new" "$rc"
