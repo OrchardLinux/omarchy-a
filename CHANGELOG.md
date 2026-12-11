@@ -61,31 +61,60 @@ release is checked here and released on by hand.
   unlocked with "Unable to lock". The idle lock works even while the desktop
   is frozen, and the service behind the buttons is kept in memory and ahead of
   everything else when the tablet is busy.
-
-## [0.5.0] - 2026-12-09
-
-### Desktop
-
 - A keyboard put away while a Wi-Fi network signs in stays away: it no
   longer comes back when the connection completes, nor after a weather
   location is saved. It shows again when a text field is tapped.
-
 - The keyboard no longer pops up on its own from a swipe up from the bottom
   edge in the overview, or as a pull down opens the home screen search; a
   tap on the search field brings it up. Super+Space still opens the search
   ready to type.
-
 - The control center's keyboard button no longer stutters the control
   center going out as the keyboard comes or goes, and swiping between home
   screen pages no longer stalls at the start of each swipe.
-
 - On the iPad, the home screen's Today cards are half width, two side by
   side; phones keep them full width.
-
 - A tap beside or below the home screen search's results closes the search.
-
 - The overview goes on to the home screen when its last window is closed,
   and 2 seconds after it opens with no windows.
+- A wrong PIN on the lock screen counts as one failed attempt; before, each
+  wrong PIN counted twice (brkosebay).
+- The bar's Wi-Fi icon no longer flips back and forth when the signal hovers
+  at the edge between two strengths. Each flip redrew the bar and woke the
+  GPU (cDurham).
+- The control center and the notification center show their content from
+  their first frame, about twice as fast: on an iPad 5, 72 ms instead of
+  140 ms and 51 ms instead of 131 ms. Apps start a little sooner too: they
+  no longer wait for systemd to set up their scope (brkosebay).
+- Omaweb plays H.264 video on the hardware decoder on boards with Apple's
+  video decoder. There, sites that offer VP9 or AV1 send H.264 instead of
+  making the processor decode them (brkosebay).
+- On the 32-bit boards, web pages in Omaweb work again: their JavaScript
+  sees `setTimeout`, `fetch` and the rest of the window, which Arch Linux
+  ARM's WebKit build lost there. Video in Omaweb also runs smoother: on an
+  iPad 5 a 1080p YouTube video went from 40 to 60 frames a second
+  (brkosebay).
+- A fast swipe up from the bottom edge plays the overview with the finger,
+  as a slow one does: the window shrinks and the other windows come in.
+  Before, nothing showed until the finger lifted, and then the overview
+  jumped open. Flicking a window up to close it in the overview closes it
+  instead of bouncing back.
+- Camera uses less memory: it reads the cameras straight from the kernel
+  and no longer loads Qt Multimedia and FFmpeg, which took about 25-30 MiB
+  of the app's 78 MiB on an iPhone 6 (tcballard).
+
+### System
+
+- The first boot reaches the login sooner: the package keyring is set up
+  alongside it, at idle priority, instead of before it (brkosebay).
+- 32-bit boards with less than 1.5 GB of memory (iPhone 5, iPad 3 class):
+  the shell stays in memory when an app such as Firefox fills it, so its
+  panels open without first being read back from storage. On the boards
+  with the SGX543 GPU (A5, A5X, A6), GPU-drawn windows keep two buffers,
+  which saves memory (brkosebay).
+
+## [0.5.0] - 2026-12-09
+
+### Desktop
 
 - On the iPad 2 and iPad mini 1, taps land where the finger is: touch is
   mapped to the GPU's screen output, no longer to the boot framebuffer's when
@@ -227,9 +256,14 @@ release is checked here and released on by hand.
 
 - Omaweb, a very light browser for the low-spec devices, the boards where
   Firefox is too heavy to be usable: one page per window, ads and trackers
-  blocked, JavaScript on or off per site, videos only after a tap, search
-  through DuckDuckGo. It is on every board, among the apps beside Firefox
-  with Omarchy's browser icon, and Firefox stays the default browser.
+  blocked, videos only after a tap, search through DuckDuckGo. Its page
+  options button picks the phone or desktop version of each site (phone by
+  default), turns JavaScript on or off per site, and clears the data of one
+  site or of all of them. Sites stay logged in across launches. Videos play
+  full screen with an Exit full screen button, and a video that needs
+  missing codecs offers to install them. It is on every board, among the
+  apps beside Firefox with Omarchy's browser icon, and Firefox stays the
+  default browser.
   Omaweb grew out of brkosebay's prototype, Omarchy Web.
 
 - Camera, the camera app, is on every board: the live picture of the
@@ -258,9 +292,23 @@ release is checked here and released on by hand.
   sit idle give their memory back, and Home reaches the shell through a
   small native client instead of several commands (brkosebay).
 
-- Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
-  has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
-  It can be turned off in about:config (brkosebay).
+- Firefox draws pages and WebGL on the GPU and offers WebGPU on the GPU
+  desktop of the iPads and iPhones whose GPU has a Vulkan driver (A7 to A10,
+  A12): WebGPU sites and samples run there, and Aquarium with 500 fish runs
+  at 60 fps instead of 12 on an iPad 5. Each can be turned off in
+  about:config (brkosebay).
+
+- On 1 and 2 GB tablets and phones Firefox keeps less memory idle: one
+  spare content process instead of three, no preloaded new-tab page, and at
+  most two cached back/forward pages. It counts memory as low only when it
+  really is short (under 4% of RAM, at least 64 MiB); before, it did so
+  almost all the time on a 2 GB iPad. When memory is low it may unload a tab
+  left alone for one minute (brkosebay).
+
+- The shell starts with less work and memory on a stock install: no watcher
+  runs for third-party plugins when none are installed (about 2 MiB), no
+  failing Hyprland queries run at each start, and the image picker and the
+  screenshot flash load only when they are used (tcballard).
 
 - Menu entries that need gum or yay work as in upstream Omarchy, on every
   board, 32-bit ones included: gum and yay are installed everywhere. Install >
