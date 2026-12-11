@@ -173,6 +173,9 @@ fi
 # and is a second card for that one screen, so Labwc opens the GPU's card only.
 for card in /sys/class/drm/card*; do
   if [[ ${card##*/} =~ ^card[0-9]+$ && $(basename "$(readlink -f "$card/device/driver")") == apple-sgx ]]; then
+    # SGX presents through Mesa's native Wayland EGL path. Limit each window
+    # to its front and back buffers, including the idle shell surfaces.
+    export egl_wayland_max_buffers=2
     export WLR_DRM_DEVICES=/dev/dri/${card##*/}
   fi
 done
