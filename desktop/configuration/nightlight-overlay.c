@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -276,6 +277,8 @@ int main(int argc, char **argv)
 	act.sa_handler = on_signal;
 	sigaction(SIGINT, &act, NULL);
 	sigaction(SIGTERM, &act, NULL);
+	/* Exit cleanly if our parent (quickshell) dies or restarts. */
+	(void)prctl(PR_SET_PDEATHSIG, SIGTERM);
 
 	app.display = wl_display_connect(NULL);
 	if (!app.display) {
