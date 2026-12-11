@@ -507,6 +507,8 @@ jobs:
             printf '%s\n' "Points at the newest dev build, $NAME (latest.json): omarchy-a main with orchard's newest dev build." \
               '' "Install it: \`curl -fsSL $base/$pointer/install.sh | sh\`" > pointer-notes.md
             gh release delete "$pointer" --cleanup-tag --yes 2>/dev/null || true
+            # A tag left without its release would make the next line fail.
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$pointer" 2>/dev/null || true
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$pointer" -f sha="$GITHUB_SHA" >/dev/null
             gh release create "$pointer" pointer/* --prerelease --verify-tag --latest=false --title "$pointer → $NAME" \
               --notes-file pointer-notes.md
