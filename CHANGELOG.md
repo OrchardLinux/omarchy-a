@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The Papercraft and Arcade icon sets draw 94 more apps in the theme's
+  colours, from upstream Omarchy's newer icons (among them Steam, VS Code,
+  Zed, Zen, Ladybird, Sublime Text and AI apps).
+
 - A tap on a dimmed screen (just before it turns off) now only brings the
   brightness back; it no longer also presses whatever is under your finger.
 
