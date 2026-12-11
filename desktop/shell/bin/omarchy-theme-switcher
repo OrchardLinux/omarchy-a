@@ -11,7 +11,15 @@ if [[ $1 == "--print-rows" ]]; then
   shift
 fi
 
-USER_THEMES_PATH="$HOME/.config/omarchy/themes"
+# ~/.config is where a theme install writes and where Settings looks first.
+# $XDG_CONFIG_HOME is the same place unless it points somewhere else; scan it
+# second so a shared name keeps the ~/.config preview.
+home_themes="${HOME%/}/.config/omarchy/themes"
+user_theme_dirs=("$home_themes")
+if [[ -n ${XDG_CONFIG_HOME:-} ]]; then
+  xdg_themes="${XDG_CONFIG_HOME%/}/omarchy/themes"
+  [[ $xdg_themes == "$home_themes" ]] || user_theme_dirs+=("$xdg_themes")
+fi
 OMARCHY_THEMES_PATH="$OMARCHY_PATH/themes"
 CACHE_PATH="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy/theme-selector"
 preview_dir="$CACHE_PATH/previews"
@@ -54,7 +62,7 @@ add_theme_preview() {
 }
 
 fast_signature="v2"$'\n'
-for theme_dir in "$USER_THEMES_PATH" "$OMARCHY_THEMES_PATH"; do
+for theme_dir in "${user_theme_dirs[@]}" "$OMARCHY_THEMES_PATH"; do
   if [[ -d $theme_dir ]]; then
     fast_signature+="$theme_dir:$(stat -Lc '%Y' "$theme_dir")"$'\n'
 
@@ -66,7 +74,7 @@ done
 
 if [[ ! -f $fast_signature_file ]] || ! cmp -s "$fast_signature_file" <(printf '%s' "$fast_signature"); then
   theme_signature=""
-  for theme_dir in "$USER_THEMES_PATH" "$OMARCHY_THEMES_PATH"; do
+  for theme_dir in "${user_theme_dirs[@]}" "$OMARCHY_THEMES_PATH"; do
     if [[ -d $theme_dir ]]; then
       theme_signature+="$theme_dir:$(stat -Lc '%Y' "$theme_dir")"$'\n'
 
@@ -86,16 +94,18 @@ if [[ ! -f $fast_signature_file ]] || ! cmp -s "$fast_signature_file" <(printf '
   rm -rf "$preview_dir"
   mkdir -p "$preview_dir"
 
-  while IFS= read -r theme_path; do
-    theme_name=${theme_path##*/}
-    preview=$(find_preview "$theme_path")
+  for themes_path in "${user_theme_dirs[@]}"; do
+    while IFS= read -r theme_path; do
+      theme_name=${theme_path##*/}
+      preview=$(find_preview "$theme_path")
 
-    if [[ -z $preview ]]; then
-      preview=$(find_preview "$OMARCHY_THEMES_PATH/$theme_name")
-    fi
+      if [[ -z $preview ]]; then
+        preview=$(find_preview "$OMARCHY_THEMES_PATH/$theme_name")
+      fi
 
-    add_theme_preview "$theme_name" "$preview"
-  done < <(find -L "$USER_THEMES_PATH" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print 2>/dev/null | sort)
+      add_theme_preview "$theme_name" "$preview"
+    done < <(find -L "$themes_path" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print 2>/dev/null | sort)
+  done
 
   while IFS= read -r theme_path; do
     theme_name=${theme_path##*/}

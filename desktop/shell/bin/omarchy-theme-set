@@ -6,18 +6,55 @@ set -euo pipefail
 name=${1:-}
 [[ -n $name && $name != */* && $name != .* ]] || { echo 'Usage: omarchy-theme-set <theme-name>' >&2; exit 2; }
 root=${OMARCHY_PATH:?OMARCHY_PATH is required}
-source_theme="$root/themes/$name"
-[[ -f $source_theme/colors.toml && -d $source_theme/backgrounds ]] || { echo "Theme not found: $name" >&2; exit 1; }
+
+# A theme is the packaged one, a user's copy, or the user's files laid over the
+# packaged theme of the same name. Upstream copies the packaged theme first,
+# then the user's, so a directory that only replaces colors.toml keeps the
+# packaged backgrounds. Settings and the menu list ~/.config/omarchy/themes
+# first; $XDG_CONFIG_HOME counts as well when it points somewhere else, and
+# ~/.config wins where both have the same file.
+system_theme="$root/themes/$name"
+home_theme="${HOME%/}/.config/omarchy/themes/$name"
+overlay_dirs=()
+if [[ -n ${XDG_CONFIG_HOME:-} ]]; then
+  xdg_theme="${XDG_CONFIG_HOME%/}/omarchy/themes/$name"
+  [[ $xdg_theme == "$home_theme" ]] || overlay_dirs+=("$xdg_theme")
+fi
+overlay_dirs+=("$home_theme")
+
+have_colors=0
+have_backgrounds=0
+note_theme() {
+  [[ -d $1 ]] || return 0
+  if [[ -f $1/colors.toml ]]; then have_colors=1; fi
+  if [[ -d $1/backgrounds ]]; then have_backgrounds=1; fi
+}
+note_theme "$system_theme"
+for dir in "${overlay_dirs[@]}"; do
+  note_theme "$dir"
+done
+[[ $have_colors == 1 && $have_backgrounds == 1 ]] || { echo "Theme not found: $name" >&2; exit 1; }
 
 state="$HOME/.local/state/omarchy/current"
 next="$state/next-theme"
 labwc_theme="$HOME/.local/share/themes/Omarchy-Current/labwc"
 mkdir -p "$state" "$labwc_theme"
 [[ ! -e $next ]] || { echo 'A theme switch is already staged' >&2; exit 1; }
-cp -a "$source_theme" "$next"
+mkdir "$next"
 rendered="$state/.labwc-themerc.$$"
 cleanup() { rm -rf -- "$next"; rm -f -- "$rendered"; }
 trap cleanup EXIT
+
+# Copy contents, so a theme directory that is itself a symlink becomes a real
+# tree and neither source is written. Links inside the theme stay links.
+stage_theme() {
+  [[ -d $1 ]] || return 0
+  cp -a "$1/." "$next/"
+}
+stage_theme "$system_theme"
+for dir in "${overlay_dirs[@]}"; do
+  stage_theme "$dir"
+done
 
 omarchy-theme-set-templates
 for file in colors.toml shell.toml foot.ini; do [[ -s $next/$file ]] || { echo "Missing rendered $file" >&2; exit 1; }; done
@@ -33,8 +70,8 @@ if [[ -f $state/theme.name && $(<"$state/theme.name") == "$name" && -L $state/ba
   done
 fi
 
-# Replace only the generated current-theme directory; immutable sources in
-# OMARCHY_PATH/themes and the guest's prior config backup are never changed.
+# Replace only the generated current-theme directory. Packaged themes, the
+# user's theme directories, and the guest's prior config backup are never changed.
 previous="$state/.previous-theme"
 rm -rf -- "$previous"
 if [[ -d $state/theme ]]; then mv "$state/theme" "$previous"; fi
