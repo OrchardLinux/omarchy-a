@@ -32,6 +32,7 @@ INPUT_EVENT = struct.Struct('llHHi')
 EV_SYN, EV_KEY = 0, 1
 SYN_REPORT, SYN_DROPPED = 0, 3
 KEY_POWER, KEY_WAKEUP, KEY_HOMEPAGE = 116, 143, 172
+KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
 
 
 def input_event(event_type, code, value, when=None):
@@ -550,7 +551,7 @@ class InputEventRecords(unittest.TestCase):
 
 class Buttons(unittest.TestCase):
     def test_evdev_mask_keeps_only_the_watched_keys_and_drops_motion(self):
-        self.assertEqual(shared_harness().ask('input_masks'), 'MASK 1:114,116,143,172, 3: 4: 2:')
+        self.assertEqual(shared_harness().ask('input_masks'), 'MASK 1:113,114,115,116,143,172, 3: 4: 2:')
 
     def edge(self, name, down, when, lit=True):
         reply = shared_harness().ask(f'b_edge {name} {int(down)} {when} {int(lit)}')
@@ -621,6 +622,55 @@ class Buttons(unittest.TestCase):
         words = [0] * 4
         words[-1 - 114 // width] |= 1 << (114 % width)
         self.assertEqual(shared_harness().ask('reports_keys ' + ' '.join('%x' % w for w in words)), 'VAL 1')
+
+    def test_volume_keys_step_on_the_press_and_its_repeats(self):
+        h = shared_harness()
+        h.ask('b_reset')
+        self.assertEqual(h.ask('v_keys volume-up 1'), 'VAL 1')
+        self.assertEqual(h.ask('v_keys volume-up 2'), 'VAL 1')
+        self.assertEqual(h.ask('v_keys volume-up 0'), 'VAL 0')
+        self.assertEqual(h.ask('v_keys volume-down 1'), 'VAL -1')
+        self.assertEqual(h.ask('v_keys volume-down 2'), 'VAL -1')
+        self.assertEqual(h.ask('v_keys volume-down 0'), 'VAL 0')
+        self.assertEqual(h.ask('v_keys power 1'), 'VAL 0')
+
+    def test_volume_down_while_power_is_held_is_the_screenshot_not_a_step(self):
+        h = shared_harness()
+        h.ask('b_reset')
+        self.edge('power', True, 1.0, True)
+        self.assertEqual(h.ask('v_keys volume-down 1'), 'VAL 0')
+        self.edge('volume-down', True, 1.1, True)
+        self.assertEqual(h.ask('v_keys volume-down 2'), 'VAL 0')
+        # Volume Up is no chord here: it still steps.
+        self.assertEqual(h.ask('v_keys volume-up 1'), 'VAL 1')
+        self.edge('power', False, 1.3, True)
+        self.edge('volume-down', False, 1.4, True)
+        # Pressed first, Volume Down steps; Power after it takes the screenshot.
+        self.assertEqual(h.ask('v_keys volume-down 1'), 'VAL -1')
+
+    def test_volume_steps_land_on_multiples_of_five_within_the_range(self):
+        h = shared_harness()
+        for percent, steps, expected in ((45, 1, 50), (12, 1, 15), (12, -1, 10), (45, -1, 40), (98, 1, 100),
+                                         (3, -1, 0), (100, 3, 100), (0, -2, 0), (12, 3, 25), (12, -3, 0),
+                                         (150, -1, 100), (50, 0, 50)):
+            with self.subTest(percent=percent, steps=steps):
+                self.assertEqual(h.ask(f'v_step {percent} {steps}'), f'VAL {expected}')
+
+    def test_wpctls_volume_is_read_in_percent_with_its_mute(self):
+        h = shared_harness()
+        self.assertEqual(h.ask('v_parse Volume: 0.45'), 'VAL 45 0')
+        self.assertEqual(h.ask('v_parse Volume: 0.125 [MUTED]'), 'VAL 13 1')
+        self.assertEqual(h.ask('v_parse Volume: 1.00'), 'VAL 100 0')
+        for bad in ('nothing', 'Volume: x', 'Volume: -1'):
+            self.assertEqual(h.ask('v_parse ' + bad), 'ERR')
+
+    def test_the_side_switchs_mute_is_no_mute_key(self):
+        h = shared_harness()
+        for name, phys, switch in (('gpio-keys', 'gpio-keys/input0', 1), ('keys', 'gpio-keys/input0', 1),
+                                   ('Apple SMC power/lid events', '', 1), ('SMC input', 'macsmc-input (0)', 1),
+                                   ('USB Keyboard', 'usb-1/input0', 0), ('Magic Keyboard', '', 0)):
+            with self.subTest(name=name):
+                self.assertEqual(h.ask(f'v_switch {name}|{phys}'), f'VAL {switch}')
 
     def test_a_home_press_that_wakes_the_screen_opens_nothing(self):
         shared_harness().ask('b_reset')
@@ -1049,6 +1099,101 @@ class EventLoopFixture(unittest.TestCase):
             connection.connect(str(self.socket_path))
             connection.sendall(request.encode() + b'\n')
             return connection.recv(128).decode().strip()
+
+
+class VolumeKeys(EventLoopFixture):
+    """Volume and Mute keys: changed by the daemon itself, the OSD sent to the shell's socket."""
+
+    def setUp(self):
+        self._prepare()
+        self.level = self.work / 'level'
+        self.level.write_text('0.45\n')
+        self.wpctl_log = self.work / 'wpctl.log'
+        wpctl = self.work / 'bin/wpctl'
+        wpctl.write_text(f"""#!/bin/sh
+echo "$*" >> "{self.wpctl_log}"
+case $1 in
+  get-volume) if [ -e "{self.work}/muted" ]; then echo "Volume: $(cat "{self.level}") [MUTED]"; else echo "Volume: $(cat "{self.level}")"; fi ;;
+  set-volume) awk -v v="${{3%\\%}}" 'BEGIN {{ printf "%.2f\\n", v / 100 }}' > "{self.level}" ;;
+  set-mute) if [ "$3" = 1 ]; then touch "{self.work}/muted"; else rm -f "{self.work}/muted"; fi ;;
+esac
+""")
+        wpctl.chmod(0o755)
+        runtime = self.work / 'runtime/1000'
+        runtime.mkdir(parents=True)
+        self.shell = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(self.shell.close)
+        self.shell.bind(str(runtime / 'omarchy-shell-display-wayland-1.sock'))
+        self.shell.listen(4)
+        self.shell.settimeout(3)
+        self._start_daemon({'OMARCHY_POWERD_NO_SESSION': None, 'OMARCHY_POWERD_TEST_USER': 'tablet',
+                            'OMARCHY_POWERD_WPCTL': str(wpctl),
+                            'OMARCHY_POWERD_USER_RUNTIME': str(self.work / 'runtime')})
+
+    def key(self, code, value=None):
+        values = (1, 0) if value is None else (value,)
+        os.write(self.key_write, b''.join(input_event(EV_KEY, code, v) for v in values))
+
+    def calls(self):
+        return [line for line in (self.wpctl_log.read_text().splitlines() if self.wpctl_log.exists() else [])
+                if not line.startswith('get-volume')]
+
+    def osd(self):
+        connection, _ = self.shell.accept()
+        with connection:
+            connection.settimeout(3)
+            data = b''
+            while not data.endswith(b'\x1e'):
+                chunk = connection.recv(512)
+                if not chunk:
+                    break
+                data += chunk
+        fields = data.rstrip(b'\x1e').decode().split('\x1f')
+        self.assertEqual(fields[:3], ['shell', 'summon', 'omarchy.osd'])
+        return json.loads(fields[3])
+
+    def test_volume_up_and_down_change_the_volume_then_show_the_osd(self):
+        self.key(KEY_VOLUMEUP)
+        self.assertEqual(self.osd()['progressText'], '50%')
+        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 50%'])
+        self.key(KEY_VOLUMEDOWN)
+        payload = self.osd()
+        self.assertEqual((payload['value'], payload['icon'], payload['max']), ('45', 'volume-high', '100'))
+        self.assertEqual(self.calls()[-1], 'set-volume @DEFAULT_AUDIO_SINK@ 45%')
+        # A volume key is no machine event: the screen stays as it was.
+        self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_mute_toggles_and_the_osd_shows_it(self):
+        self.key(KEY_MUTE)
+        self.assertEqual(self.osd()['icon'], 'volume-muted')
+        self.key(KEY_MUTE)
+        self.assertEqual(self.osd()['icon'], 'volume-high')
+        self.assertEqual(self.calls(), ['set-mute @DEFAULT_AUDIO_SINK@ 1', 'set-mute @DEFAULT_AUDIO_SINK@ 0'])
+
+    def test_volume_down_with_power_held_takes_the_screenshot_and_keeps_the_volume(self):
+        self.key(KEY_POWER, 1)
+        self.key(KEY_VOLUMEDOWN, 1)
+        self.key(KEY_VOLUMEDOWN, 0)
+        self.key(KEY_POWER, 0)
+        self.key(KEY_VOLUMEUP)
+        self.assertEqual(self.osd()['value'], '50')
+        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 50%'])
+
+    def test_a_volume_key_works_on_a_dark_screen_and_lights_nothing(self):
+        self.press(KEY_POWER)
+        self.wait(lambda: self.state_tuple()['state'] != ON)
+        before = self.state_tuple()['state']
+        self.key(KEY_VOLUMEDOWN)
+        self.assertEqual(self.osd()['value'], '40')
+        self.assertEqual(self.state_tuple()['state'], before)
+        self.assertEqual(self.brightness(), '0')
+
+    def test_a_shell_that_never_answers_does_not_hold_up_the_next_press(self):
+        # Nobody accepts: the OSD requests wait in the backlog, the volume moves on.
+        for _ in range(3):
+            self.key(KEY_VOLUMEUP)
+            time.sleep(0.2)
+        self.wait(lambda: self.level.read_text().strip() == '0.60')
 
 
 class EventLoop(EventLoopFixture):
