@@ -39,6 +39,13 @@ class MemoryHygiene(unittest.TestCase):
         launcher = (ROOT / 'desktop/shell/bin/omarchy-launch-shell').read_text(encoding='utf-8')
         self.assertNotIn('OMARCHY_WALLPAPER_SCALE', launcher)
 
+    def test_shell_starts_with_a_small_scene_graph_atlas(self):
+        launcher = (ROOT / 'desktop/shell/bin/omarchy-launch-shell').read_text(encoding='utf-8')
+        start = launcher.index('quickshell -n')
+        for side in ('WIDTH', 'HEIGHT'):
+            export = 'export QSG_ATLAS_%s=${QSG_ATLAS_%s:-1024}' % (side, side)
+            self.assertLess(launcher.index(export), start, side)
+
 
 class WallpaperCopy(unittest.TestCase):
     """Commons/wallpaper-copy.sh, with libvips mocked: one cached copy per image and box."""

@@ -25,6 +25,19 @@ log="$XDG_RUNTIME_DIR/omarchy-shell.log"
 # allocator ignores the variable; a value set by the person wins.
 export MALLOC_CONF=${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0}
 
+# Qt Quick packs small images (icons) into one atlas texture per window, as
+# large as the window rounded up to powers of two: 2048x2048, 16 MB, for a
+# full-screen window on a 1536x2048 iPad, allocated whole with the first icon.
+# On a GPU desktop that is pinned RAM. With 1024x1024 (4 MB) the shell held
+# 136 MiB of GPU memory at the lock screen instead of 143-149 (iPad Air,
+# 2026-12-11). The cost: an image of 512 px or more on a side (before: 1024)
+# gets a texture of its own and is not batched with the others, and a window
+# of at most 512 px both ways gets 4 MB instead of 1 MB once it shows an icon.
+# The software desktop has no atlas. Qt Quick apps the shell starts inherit
+# the size; a value set by the person wins.
+export QSG_ATLAS_WIDTH=${QSG_ATLAS_WIDTH:-1024}
+export QSG_ATLAS_HEIGHT=${QSG_ATLAS_HEIGHT:-1024}
+
 # Unlike upstream's, the shell runs without the session's Qt platform theme: it
 # draws its own theme (Commons.Color/Style), and on the iPad 6 a Qt process with
 # qtengine takes 16 MB more (3 MB of it private) than with none. The apps it
