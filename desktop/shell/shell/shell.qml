@@ -142,6 +142,12 @@ ShellRoot {
     nightLightState.setText(next ? "1\n" : "")
   }
   function toggleNightLight() { shell.setNightLight(!shell.nightLightOn) }
+  ShellIpc {
+    target: "omarchy.nightlight"
+    function toggle(): void { shell.toggleNightLight() }
+    function on(): void { shell.setNightLight(true) }
+    function off(): void { shell.setNightLight(false) }
+  }
   readonly property CenterLoader notificationCenter: CenterLoader {
     id: notificationCenterLoader
     noteName: "omarchy-notification-center-open"
