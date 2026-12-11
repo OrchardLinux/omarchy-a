@@ -130,8 +130,13 @@ measured as 3.36 s); the key timestamps can. It:
 - runs the idle timer: no input on any input device for the user's timeout
   while lit (`idle.lock`, 5 min; 0 or Stay Awake: never) is `idle`, and ten
   seconds before it the panel dims to half its range (never brighter than it
-  is), which any input takes back. The devices are drained once a second, and
-  watched event by event during the dim and the idle grace. The shell tells
+  is), which any input takes back. During the dim the daemon holds every
+  input device except its own keys, so the tap that takes the dim back only
+  lights the screen and reaches no app; each device goes back to the session
+  once its touch ends (a device with a finger already resting on it stays
+  with the session). The devices are drained once a second, and watched event
+  by event during the dim, the idle grace and until those held devices are
+  let go. The shell tells
   it the timeout (`idle-config SECONDS`) and, while an idle inhibitor holds
   the screen up (a video, a game: only the compositor knows), says `active`
   every 30 s or less. A shell that stops sending changes nothing but that:

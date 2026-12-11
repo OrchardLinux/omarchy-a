@@ -24,6 +24,10 @@ export QT_QPA_PLATFORMTHEME=gtk3
 # it is then updated when the mouse moves, not when content moves under it.
 export QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL=-1
 export OMARCHY_TOUCH_MODE=1
+# Labwc starts on a device with no input device at boot (the Apple TV: no
+# touchscreen, no keyboard), instead of exiting until the session gives up; a
+# keyboard or mouse connected later is taken up as usual.
+export WLR_LIBINPUT_NO_DEVICES=1
 # Curb per-process memory overhead on low-RAM boards: cap glibc malloc arenas
 # so threaded daemons (qs, labwc, portals, wireplumber) do not retain stacks of
 # 2 MiB anonymous arena chunks.
