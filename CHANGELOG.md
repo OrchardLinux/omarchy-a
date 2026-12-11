@@ -14,6 +14,16 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Settings: the Wi-Fi and Bluetooth pages no longer freeze touch or fold
+  up while they scan, and their lists stretch past their ends and spring
+  back.
+
+- Home: a diagonal drag no longer opens search and turns the page at the
+  same time.
+
+- Omaweb: when the keyboard opens or closes, the page no longer shows a
+  stretched picture of itself while it resizes.
+
 - Keyboard: key bubbles show in the keys' normal colours instead of the
   highlight colour, and only for keys that type a character: Enter,
   Backspace, Shift, Ctrl, Tab, Space and the other function keys show none.
