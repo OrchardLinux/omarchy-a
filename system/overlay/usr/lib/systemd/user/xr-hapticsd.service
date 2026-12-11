@@ -1,13 +1,12 @@
 [Unit]
-Description=iPhone XR Taptic Engine force-feedback device
+Description=Taptic Engine force-feedback device
 After=pipewire.service wireplumber.service
 PartOf=pipewire.service wireplumber.service
 Wants=pipewire.service
-ConditionPathExists=/sys/firmware/devicetree/base/compatible
 
 [Service]
-ExecCondition=/usr/bin/grep -Fzxq apple,n841 /sys/firmware/devicetree/base/compatible
-ExecCondition=/bin/sh -c 'amixer -c Speakers info | grep -Fq cfg-haptic-pcm:4'
+# Only where a sound card carries the actuator (xr-haptics-present).
+ExecCondition=/usr/libexec/xr-haptics-present
 ExecStart=/usr/libexec/xr-hapticsd
 Restart=on-failure
 RestartSec=3

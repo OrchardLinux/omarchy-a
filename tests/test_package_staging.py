@@ -19,7 +19,8 @@ class PackageStagingTests(unittest.TestCase):
         link = units / 'wireplumber.service.wants/xr-hapticsd.service'
         self.assertEqual(link.resolve(strict=True), units / 'xr-hapticsd.service')
         self.assertEqual(mode(target / 'usr/libexec/xr-hapticsd'), 0o755)
-        self.assertTrue((target / 'usr/share/feedbackd/themes/apple,n841.json').is_file())
+        self.assertEqual(mode(target / 'usr/libexec/xr-haptics-present'), 0o755)
+        self.assertTrue((target / 'usr/share/feedbackd/themes/apple,t8020.json').is_file())
         self.assertTrue((target / 'usr/lib/udev/rules.d/71-xr-haptics.rules').is_file())
 
     def test_modes_whatever_the_umask(self):

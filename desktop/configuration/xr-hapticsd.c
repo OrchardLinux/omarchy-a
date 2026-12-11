@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * xr-hapticsd: a force-feedback input device for the iPhone XR's Taptic Engine.
+ * xr-hapticsd: a force-feedback input device for the A12 iPhones' Taptic Engine
+ * (iPhone XR, XS and XS Max: every board whose speaker card carries it).
  *
  * The Taptic Engine is an audio actuator: it vibrates with whatever its
- * amplifier plays. With OrchardLinux/linux#380 it has a dedicated channel on the
- * speaker card, which the UCM profile exposes as its own PipeWire sink,
- * "Haptics". This daemon creates a uinput device with EV_FF (FF_RUMBLE,
+ * amplifier plays. With OrchardLinux/linux#380 it has a channel of its own on
+ * the speaker card: where the card's TDM slots carry it, the kernel plays
+ * four channels (a pad, the two speakers, the actuator) and advertises that
+ * layout as the card component cfg-haptic-pcm:4. The UCM profile splits only
+ * the speakers off that PCM as a sink, so the actuator is never offered as a
+ * sound output; this daemon plays into the last channel of the card's
+ * internal four-channel node instead, found by that component. It creates a
+ * uinput device with EV_FF (FF_RUMBLE,
  * FF_PERIODIC, FF_CONSTANT, FF_GAIN), so feedbackd, fftest and anything else
  * that drives a Linux vibrator works, and renders the effects that clients
  * play as a sine at the actuator's resonance into that sink.
@@ -17,6 +23,10 @@
  * The stream starts with the first effect and stays open while effects keep
  * coming, so taps after the first start at once; it closes after an idle
  * time and PipeWire then suspends the sink and powers the amplifier down.
+ *
+ * Nothing runs at idle: the daemon sleeps in poll() on the uinput device and
+ * the PipeWire socket. The idle timer is one-shot, armed when the last effect
+ * ends and disarmed when the next one plays.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -35,24 +45,26 @@
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
-#include <spa/param/props.h>
+#include <spa/param/audio/raw-json.h>
+#include <spa/param/audio/raw-types.h>
 #include <spa/pod/builder.h>
 #include <spa/utils/result.h>
 
 #define RATE		48000
+#define HAPTIC_COMPONENT "cfg-haptic-pcm:4"	/* the kernel's padded layout */
+#define HAPTIC_CHANNELS	4			/* its channels; the last is the actuator */
 #define MAX_EFFECTS	16
 #define QUANTUM		256	/* frames per cycle when the graph doesn't say */
 
 static struct {
 	const char *name;
-	const char *target;	/* node.name of the haptics sink */
+	const char *target;	/* node.name to play into, NULL: find it */
 	double freq;		/* carrier, Hz */
 	double max_db;		/* level of a full-scale effect, dBFS */
 	double idle_s;		/* close the stream after this long without effects */
 	int verbose;
 } cfg = {
 	.name = "xr-taptic-engine",
-	.target = "alsa_output.platform-sound.HiFi__Haptics__sink",
 	.freq = 165,
 	.max_db = -10,
 	.idle_s = 5,
@@ -72,18 +84,25 @@ static struct {
 	struct pw_core *core;
 	struct pw_stream *stream;
 	struct spa_hook stream_listener;
+	struct spa_hook core_listener;
 	struct pw_registry *registry;
 	struct spa_hook registry_listener;
 	struct spa_source *uinput_src;
-	struct spa_source *timer;
+	struct spa_source *idle_timer;
+	bool idle_armed;
 	int ufd;
 	struct effect fx[MAX_EFFECTS];
 	double gain;		/* FF_GAIN, 0..1 */
 	uint64_t now;		/* samples rendered */
 	uint64_t last_active;	/* last sample with an effect playing */
 	double phase;
+	double tail_amp;	/* carrier amplitude when the last effect ended */
 	int channels;
-} st = { .gain = 1.0 };
+	/* the node that carries the actuator's channel */
+	uint32_t node_id;
+	char node_name[256];
+	uint32_t position;	/* the actuator's channel position on it */
+} st = { .gain = 1.0, .node_id = SPA_ID_INVALID };
 
 #define dbg(...) do { if (cfg.verbose) fprintf(stderr, __VA_ARGS__); } while (0)
 
@@ -173,50 +192,141 @@ static double mix_level(void)
 	return sum > 1 ? 1 : sum;
 }
 
-/* ---- the haptics sink's volume ----------------------------------------- */
+/* ---- finding the actuator's channel ---------------------------------- */
+
+static void stream_stop(void);
 
 /*
- * The vibration strength is ours (and feedbackd's max-haptic-strength): keep
- * the haptics sink at full volume, unmuted, whatever a mixer or a new
- * device's default volume did to it.
+ * The card's internal four-channel playback node: an Audio/Sink/Internal
+ * node (the UCM split's hardware node, which no mixer lists) of a card with
+ * the padded haptics layout. Its last channel position is the actuator's.
  */
-static void sink_full_volume(uint32_t id)
+static bool haptic_node(const struct spa_dict *props, uint32_t *position)
 {
-	uint8_t pod[256];
-	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
-	float vol[1] = { 1.0f };
-	struct pw_node *node;
-	const struct spa_pod *param;
+	const char *class = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
+	const char *comp = spa_dict_lookup(props, "alsa.components");
+	const char *pos = spa_dict_lookup(props, SPA_KEY_AUDIO_POSITION);
+	const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+	uint32_t ch[SPA_AUDIO_MAX_CHANNELS], n = 0;
 
-	node = pw_registry_bind(st.registry, id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0);
-	if (!node)
-		return;
-	param = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props,
-			SPA_PROP_channelVolumes, SPA_POD_Array(sizeof(float), SPA_TYPE_Float, 1, vol),
-			SPA_PROP_mute, SPA_POD_Bool(false));
-	pw_node_set_param(node, SPA_PARAM_Props, 0, param);
-	pw_proxy_destroy((struct pw_proxy *)node);
-	dbg("haptics sink %u: full volume\n", id);
+	if (cfg.target) {
+		/* --target: that node, its last channel */
+		if (!name || strcmp(name, cfg.target))
+			return false;
+	} else if (!class || strcmp(class, "Audio/Sink/Internal") ||
+		   !comp || !strstr(comp, HAPTIC_COMPONENT)) {
+		return false;
+	}
+	if (!pos || spa_audio_parse_position(pos, strlen(pos), ch, &n) < 0 || n == 0 ||
+	    (!cfg.target && n != HAPTIC_CHANNELS))
+		return false;
+	*position = ch[n - 1];
+	return true;
 }
+
+/*
+ * A registry global carries only a few of a node's properties: bind each new
+ * node once, read its full properties from the first info event, and let it
+ * go again, so later state changes of nodes don't wake us.
+ */
+struct probe {
+	struct spa_list link;
+	uint32_t id;
+	bool done;
+	struct pw_proxy *proxy;
+	struct spa_hook listener;
+};
+
+static struct spa_list probes = SPA_LIST_INIT(&probes);
+
+/* Not from inside the proxy's own event: the core's next "done" frees it. */
+static void probe_done(struct probe *pr)
+{
+	spa_hook_remove(&pr->listener);
+	pr->done = true;
+	pw_core_sync(st.core, PW_ID_CORE, 0);
+}
+
+static void on_core_done(void *data, uint32_t id, int seq)
+{
+	struct probe *pr, *t;
+
+	spa_list_for_each_safe(pr, t, &probes, link) {
+		if (!pr->done)
+			continue;
+		spa_list_remove(&pr->link);
+		pw_proxy_destroy(pr->proxy);
+		free(pr);
+	}
+}
+
+static const struct pw_core_events core_events = {
+	PW_VERSION_CORE_EVENTS,
+	.done = on_core_done,
+};
+
+static void on_node_info(void *data, const struct pw_node_info *info)
+{
+	struct probe *pr = data;
+	const char *name;
+	uint32_t position;
+
+	if (info->props && haptic_node(info->props, &position) &&
+	    (name = spa_dict_lookup(info->props, PW_KEY_NODE_NAME))) {
+		st.node_id = pr->id;
+		st.position = position;
+		snprintf(st.node_name, sizeof(st.node_name), "%s", name);
+		fprintf(stderr, "xr-hapticsd: playing into %s, channel %s\n", name,
+			spa_type_audio_channel_to_short_name(position));
+	}
+	probe_done(pr);
+}
+
+static const struct pw_node_events node_events = {
+	PW_VERSION_NODE_EVENTS,
+	.info = on_node_info,
+};
 
 static void on_global(void *data, uint32_t id, uint32_t permissions, const char *type,
 		      uint32_t version, const struct spa_dict *props)
 {
-	const char *name;
+	const char *class = props ? spa_dict_lookup(props, PW_KEY_MEDIA_CLASS) : NULL;
+	struct probe *pr;
 
-	if (strcmp(type, PW_TYPE_INTERFACE_Node) || !props)
+	/* Only sinks can carry the actuator: skip streams, sources and the rest. */
+	if (strcmp(type, PW_TYPE_INTERFACE_Node) || !class || strncmp(class, "Audio/Sink", 10))
 		return;
-	name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
-	if (name && !strcmp(name, cfg.target))
-		sink_full_volume(id);
+	pr = calloc(1, sizeof(*pr));
+	if (!pr)
+		return;
+	pr->id = id;
+	pr->proxy = pw_registry_bind(st.registry, id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0);
+	if (!pr->proxy) {
+		free(pr);
+		return;
+	}
+	pw_proxy_add_object_listener(pr->proxy, &pr->listener, &node_events, pr);
+	spa_list_append(&probes, &pr->link);
+}
+
+static void on_global_remove(void *data, uint32_t id)
+{
+	if (id != st.node_id)
+		return;
+	dbg("%s is gone\n", st.node_name);
+	st.node_id = SPA_ID_INVALID;
+	stream_stop();
 }
 
 static const struct pw_registry_events registry_events = {
 	PW_VERSION_REGISTRY_EVENTS,
 	.global = on_global,
+	.global_remove = on_global_remove,
 };
 
 /* ---- PipeWire stream -------------------------------------------------- */
+
+static void idle_arm(bool on);
 
 static void on_process(void *data)
 {
@@ -230,8 +340,11 @@ static void on_process(void *data)
 		return;
 	buf = b->buffer;
 	out = buf->datas[0].data;
-	if (!out)
+	if (!out) {
+		/* nothing to write into: hand the buffer back all the same */
+		pw_stream_queue_buffer(st.stream, b);
 		return;
+	}
 	stride = sizeof(float) * st.channels;
 	n = buf->datas[0].maxsize / stride;
 	/*
@@ -252,7 +365,8 @@ static void on_process(void *data)
 		 * effect levels change slowly, envelopes handle the edges. */
 		if (l > 0) {
 			st.last_active = st.now;
-			v = (float)(amp * l * sin(st.phase));
+			st.tail_amp = amp * l;
+			v = (float)(st.tail_amp * sin(st.phase));
 			st.phase += w;
 			if (st.phase > 2 * M_PI)
 				st.phase -= 2 * M_PI;
@@ -260,10 +374,11 @@ static void on_process(void *data)
 			/* End on a zero crossing: let the current half cycle finish. */
 			if (st.phase != 0 && st.now - st.last_active < RATE / cfg.freq) {
 				double prev = st.phase;
+
+				v = (float)(st.tail_amp * sin(st.phase));
 				st.phase += w;
 				if ((prev < M_PI && st.phase >= M_PI) || st.phase >= 2 * M_PI)
 					st.phase = 0;
-				v = 0;
 			} else {
 				st.phase = 0;
 				v = 0;
@@ -277,6 +392,10 @@ static void on_process(void *data)
 	buf->datas[0].chunk->stride = stride;
 	buf->datas[0].chunk->size = n * stride;
 	pw_stream_queue_buffer(st.stream, b);
+
+	/* The last effect has ended (with its tail): start the idle countdown. */
+	if (!any_playing() && st.phase == 0)
+		idle_arm(true);
 }
 
 static void on_state(void *data, enum pw_stream_state old, enum pw_stream_state state,
@@ -294,6 +413,7 @@ static const struct pw_stream_events stream_events = {
 
 static int stream_create(void)
 {
+	int res;
 	uint8_t pod[1024];
 	struct spa_pod_builder bld = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
 	const struct spa_pod *params[1];
@@ -314,10 +434,12 @@ static int stream_create(void)
 				   * stream-restore or the role change it */
 				  "state.restore-props", "false",
 				  NULL);
+	/* One channel, at the actuator's position, linked to that channel only. */
 	info.channels = 1;
-	info.position[0] = SPA_AUDIO_CHANNEL_MONO;
-	pw_properties_set(props, PW_KEY_TARGET_OBJECT, cfg.target);
-	/* only ever the haptics sink, never the speakers */
+	info.position[0] = st.position;
+	pw_properties_set(props, PW_KEY_TARGET_OBJECT, st.node_name);
+	pw_properties_set(props, "stream.dont-remix", "true");
+	/* only ever the actuator, never the speakers */
 	pw_properties_set(props, "node.dont-fallback", "true");
 	pw_properties_set(props, "node.dont-move", "true");
 	st.channels = info.channels;
@@ -327,13 +449,23 @@ static int stream_create(void)
 		return -errno;
 	pw_stream_add_listener(st.stream, &st.stream_listener, &stream_events, NULL);
 	params[0] = spa_format_audio_raw_build(&bld, SPA_PARAM_EnumFormat, &info);
-	return pw_stream_connect(st.stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
-				 PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS,
-				 params, 1);
+	res = pw_stream_connect(st.stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
+				PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS,
+				params, 1);
+	if (res < 0) {
+		/* drop it, so the next effect tries again */
+		pw_stream_destroy(st.stream);
+		st.stream = NULL;
+	}
+	return res;
 }
 
 static void stream_start(void)
 {
+	if (st.node_id == SPA_ID_INVALID) {
+		dbg("no node carries the actuator\n");
+		return;
+	}
 	if (!st.stream && stream_create() < 0) {
 		fprintf(stderr, "xr-hapticsd: can't create the stream\n");
 		return;
@@ -351,10 +483,26 @@ static void stream_stop(void)
 	dbg("stream closed\n");
 }
 
-static void on_timer(void *data, uint64_t expirations)
+/*
+ * One-shot: armed when the stream falls silent, disarmed when an effect
+ * plays, so an idle daemon has no timer running at all.
+ */
+static void idle_arm(bool on)
 {
-	if (st.stream && !any_playing() &&
-	    st.now - st.last_active > (uint64_t)(cfg.idle_s * RATE))
+	struct timespec t = { (time_t)cfg.idle_s,
+			      (long)((cfg.idle_s - (time_t)cfg.idle_s) * 1e9) };
+
+	if (on == st.idle_armed)
+		return;
+	st.idle_armed = on;
+	pw_loop_update_timer(pw_main_loop_get_loop(st.loop), st.idle_timer,
+			     on ? &t : NULL, NULL, false);
+}
+
+static void on_idle_timer(void *data, uint64_t expirations)
+{
+	st.idle_armed = false;
+	if (!any_playing())
 		stream_stop();
 }
 
@@ -417,15 +565,17 @@ static void ff_play(int id, int value)
 		 * Clients (feedbackd) stop an effect when its length has passed
 		 * on their clock, which can be before our stream has rendered
 		 * it all, or at all (while the stream connects): let a play of
-		 * finite length finish, stop endless ones now.
+		 * finite length finish, stop endless ones now, and drop a play
+		 * still waiting out its delay.
 		 */
-		if (f->repeat > 0 && f->e.replay.length)
+		if (f->repeat > 0 && f->e.replay.length && st.now >= f->start)
 			f->repeat = 1;
 		else
 			f->repeat = 0;
 		return;
 	}
 	f->repeat = value;
+	idle_arm(false);
 	stream_start();
 	/* The stream may already be running: start from the next sample. */
 	f->start = st.now + ms(f->e.replay.delay);
@@ -489,13 +639,14 @@ static void on_signal(void *data, int sig)
 static void usage(void)
 {
 	printf("usage: xr-hapticsd [options]\n"
-	       "  -t, --target NODE   haptics sink's node.name (default %s)\n"
+	       "  -t, --target NODE   play into the last channel of this node (default: the\n"
+	       "                      internal node of a card with " HAPTIC_COMPONENT ")\n"
 	       "  -f, --freq HZ       carrier frequency (default %.0f)\n"
 	       "  -l, --level DBFS    level of a full-scale effect (default %.0f, max -3)\n"
 	       "  -i, --idle S        close the stream after S idle seconds (default %.0f)\n"
 	       "  -n, --name NAME     input device name (default %s)\n"
 	       "  -v, --verbose\n",
-	       cfg.target, cfg.freq, cfg.max_db, cfg.idle_s, cfg.name);
+	       cfg.freq, cfg.max_db, cfg.idle_s, cfg.name);
 }
 
 int main(int argc, char **argv)
@@ -510,7 +661,6 @@ int main(int argc, char **argv)
 		{ "help", no_argument, NULL, 'h' },
 		{ 0 }
 	};
-	struct timespec ival = { .tv_sec = 1 };
 	int c;
 
 	while ((c = getopt_long(argc, argv, "t:f:l:i:n:vh", opts, NULL)) != -1) {
@@ -527,6 +677,8 @@ int main(int argc, char **argv)
 	}
 	if (cfg.max_db > -3)
 		cfg.max_db = -3;
+	if (cfg.idle_s <= 0)
+		cfg.idle_s = 0.001;
 	if (cfg.freq < 40 || cfg.freq > 500) {
 		fprintf(stderr, "xr-hapticsd: frequency out of range\n");
 		return 2;
@@ -540,6 +692,7 @@ int main(int argc, char **argv)
 		perror("xr-hapticsd: can't connect to PipeWire");
 		return 1;
 	}
+	pw_core_add_listener(st.core, &st.core_listener, &core_events, NULL);
 	st.registry = pw_core_get_registry(st.core, PW_VERSION_REGISTRY, 0);
 	pw_registry_add_listener(st.registry, &st.registry_listener, &registry_events, NULL);
 	st.ufd = uinput_create();
@@ -548,13 +701,11 @@ int main(int argc, char **argv)
 
 	struct pw_loop *l = pw_main_loop_get_loop(st.loop);
 	st.uinput_src = pw_loop_add_io(l, st.ufd, SPA_IO_IN, false, on_uinput, NULL);
-	st.timer = pw_loop_add_timer(l, on_timer, NULL);
-	pw_loop_update_timer(l, st.timer, &ival, &ival, false);
+	st.idle_timer = pw_loop_add_timer(l, on_idle_timer, NULL);
 	pw_loop_add_signal(l, SIGINT, on_signal, NULL);
 	pw_loop_add_signal(l, SIGTERM, on_signal, NULL);
 
-	fprintf(stderr, "xr-hapticsd: %s, %.0f Hz, %.0f dBFS, %s\n", cfg.name, cfg.freq,
-		cfg.max_db, cfg.target);
+	fprintf(stderr, "xr-hapticsd: %s, %.0f Hz, %.0f dBFS\n", cfg.name, cfg.freq, cfg.max_db);
 	pw_main_loop_run(st.loop);
 
 	stream_stop();

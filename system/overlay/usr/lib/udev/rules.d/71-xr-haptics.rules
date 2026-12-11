@@ -1,7 +1,12 @@
-# The XR's Taptic Engine uses the speaker card for playback. Load uinput
-# when the card appears and start the bridge for an already active session.
-SUBSYSTEM=="sound", KERNEL=="controlC*", DRIVERS=="t8020-speakers", PROGRAM=="/usr/bin/grep -Fzxq apple,n841 /sys/firmware/devicetree/base/compatible", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="xr-hapticsd.service", RUN{builtin}+="kmod load uinput"
+# Taptic Engine force feedback, on every board whose speaker card carries the
+# actuator. The kernel decides that from the card's TDM slots and then
+# advertises the padded haptics playback as the card component
+# cfg-haptic-pcm:4 (the XR, XS and XS Max today); nothing here names a board.
 
-# Only the active seat user on an XR needs to create this virtual FF device.
-SUBSYSTEM=="misc", KERNEL=="uinput", PROGRAM=="/usr/bin/grep -Fzxq apple,n841 /sys/firmware/devicetree/base/compatible", TAG+="uaccess"
+# Such a card: load uinput and start the bridge for an already active
+# session. Re-check uinput's access, in case uinput was there before the card.
+SUBSYSTEM=="sound", KERNEL=="controlC*", ACTION=="add", PROGRAM=="/usr/libexec/xr-haptics-present %n", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="xr-hapticsd.service", RUN{builtin}+="kmod load uinput", RUN+="/usr/bin/udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput"
+
+# Only there does the active seat user need to create the virtual FF device.
+SUBSYSTEM=="misc", KERNEL=="uinput", PROGRAM=="/usr/libexec/xr-haptics-present", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="xr-taptic-engine", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"
