@@ -97,6 +97,10 @@ window_started=$SECONDS
 while true; do
   (( terminating )) && exit 0
   prune_dead_instances
+  # Neither center is open in a shell that has not started. A note left by a
+  # crash makes Home and the bottom swipe treat that center as open. Overview
+  # stays: labwc may still be showing it (a new compositor clears it itself).
+  "$OMARCHY_PATH/bin/omarchy-center-note" clear
   startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
   # --no-detailed-logs: the detailed log took every debug message, the full
   # text of each QML file the shell loads among them, about 8 MB an hour on
