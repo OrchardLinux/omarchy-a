@@ -1615,6 +1615,9 @@ esac
     def blocked(self):
         return self.ask('test-state').split()[6] == '1'
 
+    def lift(self):
+        os.write(self.touch_write, input_event(EV_KEY, 330, 0) + input_event(EV_SYN, SYN_REPORT, 0))
+
 
 class InstantLock(InstantLockFixture):
 
@@ -1667,9 +1670,10 @@ class InstantLock(InstantLockFixture):
             time.sleep(0.3)
         self.assertEqual(self.state_tuple()['state'], ON)
         self.assertEqual(self.evdev(), [])
-        # No input: idle (dark), then after the grace the lock, which blocks
-        # input like any lock and lets go once it holds.
-        self.wait(lambda: 'grab fake-touch' in self.evdev(), seconds=6)
+        # No input: the dim (which holds the touchscreen), idle (dark), then
+        # after the grace the lock, which blocks input like any lock (the
+        # keys too) and lets go once it holds.
+        self.wait(lambda: 'grab fake' in self.evdev(), seconds=6)
         self.assertEqual(self.brightness(), '0')
         self.wait(lambda: 'release fake-touch' in self.evdev())
         self.assertIn('idle: no input', self.daemon_log.read_text())
@@ -1694,6 +1698,22 @@ class InstantLock(InstantLockFixture):
         self.assertEqual(self.ask('test-state').split()[9], '1')
         self.touch()
         self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_the_tap_that_takes_the_dim_back_reaches_no_app(self):
+        self.start()
+        self.assertEqual(self.ask('idle-config 11'), 'ok')
+        self.wait(lambda: self.brightness() == '1500', seconds=3)
+        # Dimmed: the touchscreen is held, the daemon's own keys are not.
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        self.touch()
+        self.wait(lambda: self.brightness() == '1563')
+        # Lit again, but the waking touch is still down: still held.
+        time.sleep(0.3)
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        # The finger lifts: the next touch goes to the session again.
+        self.lift()
+        self.wait(lambda: 'release fake-touch' in self.evdev())
         self.assertEqual(self.state_tuple()['state'], ON)
 
     def test_a_tap_during_the_idle_grace_lights_without_a_lock(self):
