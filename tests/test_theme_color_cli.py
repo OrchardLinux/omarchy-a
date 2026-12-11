@@ -47,6 +47,39 @@ class ThemeColorCliTest(unittest.TestCase):
             bad_hex = subprocess.run(['bash', str(COLOR_SET), 'accent', 'not-a-hex'], env=env, capture_output=True, text=True)
             self.assertEqual(bad_hex.returncode, 2)
 
+    def test_omarchy_theme_color_reads_and_color_set_routes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            active = root / 'home/.local/state/omarchy/current/theme'
+            active.mkdir(parents=True)
+            colors_toml = active / 'colors.toml'
+            original = 'background = "#1a1b26"\naccent = "#c2aaf4"\n'
+            colors_toml.write_text(original, encoding='utf-8')
+            env = {
+                **os.environ,
+                'OMARCHY_PATH': str(root),
+                'HOME': str(root / 'home'),
+                'PATH': f"{PROJECT / 'desktop/shell/bin'}:{os.environ.get('PATH', '')}",
+            }
+
+            read_accent = subprocess.run(
+                ['bash', str(OMARCHY), 'theme', 'color', 'accent'],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(read_accent.returncode, 0, read_accent.stderr)
+            self.assertEqual(read_accent.stdout.strip(), '#c2aaf4')
+            self.assertEqual(colors_toml.read_text(encoding='utf-8'), original)
+
+            routed_set = subprocess.run(
+                ['bash', str(OMARCHY), 'theme', 'color-set', 'bogus', '#ffffff'],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(routed_set.returncode, 2)
+
 
 if __name__ == '__main__':
     unittest.main()
