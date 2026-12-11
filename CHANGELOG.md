@@ -22,6 +22,12 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The desktop starts on a device with no touchscreen or keyboard connected
+  at boot, such as the Apple TV, instead of stopping at the logo; a keyboard
+  or mouse connected later works as usual.
+- `omarchy-capture-region` works on the tablet: plugins and commands that
+  ask it for a screen area get the whole screen, as screenshots do, instead
+  of an error.
 - On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
   login. The A11's GPU goes to Mesa's own drivers instead of Zink, which hung
   it, and the tablet stays on the software desktop until those drivers pass
