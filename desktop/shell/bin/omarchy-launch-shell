@@ -25,12 +25,15 @@ log="$XDG_RUNTIME_DIR/omarchy-shell.log"
 # allocator ignores the variable; a value set by the person wins.
 export MALLOC_CONF=${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0}
 
-# The shell and every app it starts keep the session's Qt platform theme
-# (qtengine), as upstream's: an app started from the home screen inherits the
-# shell's environment, so removing it here left every Qt app unthemed. Icons
-# looked up by name, in notifications and as the launcher's fallback, come from
-# the icon theme GNOME's settings name, Adwaita for every theme
-# (omarchy-theme-set-gnome).
+# Unlike upstream's, the shell runs without the session's Qt platform theme: it
+# draws its own theme (Commons.Color/Style), and on the iPad 6 a Qt process with
+# qtengine takes 16 MB more (3 MB of it private) than with none. The apps it
+# starts inherit its environment, so the session's value is kept for them and
+# uwsm-app puts it back. Icons looked up by name, in notifications and as the
+# launcher's fallback, come from the icon theme GNOME's settings name, Adwaita
+# for every theme (omarchy-theme-set-gnome).
+export OMARCHY_APP_QT_QPA_PLATFORMTHEME=${QT_QPA_PLATFORMTHEME:-}
+unset QT_QPA_PLATFORMTHEME
 if [[ -z ${QS_ICON_THEME:-} ]]; then
   QS_ICON_THEME=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
   export QS_ICON_THEME=${QS_ICON_THEME:-Adwaita}
