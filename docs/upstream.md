@@ -11,9 +11,11 @@ means moving both pins together.
 - **At build time, unchanged:** `themes/` (Tokyo Night is the tablet's first
   theme, where upstream starts in Jade Horse), `icons/` (the app icon sets) and
   `applications/foot.desktop`, taken from the pinned tarball by
-  `desktop/install-tree`. Our own drawings in `desktop/icons/` join upstream's sets
-  (Firefox, which they do not draw), and Omactivity takes upstream's Activity
-  drawing.
+  `desktop/install-tree`. `desktop/icons/` goes over upstream's sets:
+  upstream's newer drawings from quattro (dfd243718edf: Firefox and the apps
+  drawn since the pin, with the sets' previews; drop them when the pin moves
+  past it) and our own (Camera, Settings). Omactivity takes upstream's
+  Activity drawing.
 - **Copied into this repository:** `desktop/shell/` holds upstream's whole
   `shell/` tree and the parts of `bin/`, `default/` and `config/` the tablet
   uses, at the same paths as upstream. Most files are upstream's unchanged; the

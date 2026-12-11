@@ -104,10 +104,12 @@ cp -RP "$upstream/icons" "$omarchy/icons"
 # Upstream's glassy-bar toggle: labwc never reads it, but omarchy-bar puts it
 # where Hyprland would, and refuses the Glassy background without it.
 put "$upstream/default/hypr/toggles/bar-glassy.lua" "$omarchy/default/hypr/toggles/bar-glassy.lua"
-# Drawings for the tablet's own apps, in upstream's sets: Firefox, the
-# default browser, is upstream's own drawing from its quattro branch
-# (a5874a35ffd4), which our pinned version does not have yet; Camera
-# (org.orchardlinux.camera, the omacam package) is ours.
+# Drawings over upstream's sets. Upstream's newer drawings, from its quattro
+# branch (dfd243718edf) and not yet in our pinned version: Firefox (the
+# default browser) and the apps upstream drew since (Steam, VS Code, Zed, Zen,
+# Ladybird and more), with both sets' previews. Drop them when the pin moves
+# past that commit. Ours: Camera (org.orchardlinux.camera, the omacam package)
+# and Settings (org.omarchy.settings).
 cp -R "$here/icons/." "$omarchy/icons/"
 # Firefox stays the browser web links open in; Omaweb is there beside it.
 put "$config/mimeapps.list" "$root/etc/xdg/mimeapps.list"
