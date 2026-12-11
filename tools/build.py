@@ -13,7 +13,8 @@ repository's [orchard] (system/assemble-rootfs, system/orchard-packages.txt). Wi
 of that repository (ORCHARD_PACKAGES, which orchard build --packages or packages in
 orchard.local.toml sets, or --packages DIR), those whose recipe there is not the published one
 are built from it with its own container build (ci/build-package) and installed instead, and
-omarchy-a's recipe comes from it too. The one part of orchard the root
+omarchy-a's recipe comes from it too. ORCHARD_PACKAGE_SOURCE (mesa=DIR, which orchard build --mesa
+sets) reaches that build as it is: Mesa is then built from the tree DIR, and keyed by its state. The one part of orchard the root
 takes is its static tools (BusyBox and dropbear, for SSH and the USB network
 of every boot), finished as --inputs FILE, the document orchard's
 orchard.inputs writes: orchard build gets the parts orchard.toml declares and
@@ -89,7 +90,8 @@ def targets(orchard, requested, architecture=None):
 
 # What the packages checkout builds with besides a package's own recipe: its container build.
 PACKAGES_BUILD = ['ci/build-package', 'ci/container', 'ci/container-build', 'ci/containers.json',
-                  'ci/prepare-pacman', 'ci/tablet-repos', 'ci/rank-mirrors', 'ci/pacman-download']
+                  'ci/prepare-pacman', 'ci/tablet-repos', 'ci/rank-mirrors', 'ci/pacman-download',
+                  'ci/container-native-clang']
 
 
 def orchard_packages(architecture):
@@ -121,7 +123,9 @@ def local_packages(checkout, architecture):
     except subprocess.CalledProcessError as error:
         raise SystemExit(f'{checkout}: its tools/pkgrepo local failed (a checkout from before local builds? '
                          'update it to OrchardLinux/packages main)') from error
-    scripts = hashlib.sha256(b''.join(name.encode() + b'\0' + (checkout / name).read_bytes()
+    # A checkout from before one of them lacks it: it builds without.
+    scripts = hashlib.sha256(b''.join(name.encode() + b'\0' + ((checkout / name).read_bytes()
+                                      if (checkout / name).exists() else b'')
                                       for name in PACKAGES_BUILD)).hexdigest()
     built = {}
     for row in plan['packages']:
