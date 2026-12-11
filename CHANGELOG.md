@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Images build again: Omaweb's WebKit engine and its WebGPU library come
+  from the Orchard repository, which the image's package list now allows.
+
 ### Desktop
 
 - On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
