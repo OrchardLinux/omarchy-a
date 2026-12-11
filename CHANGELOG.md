@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Omarchy A fits on smaller devices: each release says how much space it
+  needs (the system as built plus 2 GiB for updates, about 6 GB today) and
+  recommends 16 GB, so the installer no longer asks for a fixed 10 GB.
+  Between the two it installs after asking.
+
 - A tap on a dimmed screen (just before it turns off) now only brings the
   brightness back; it no longer also presses whatever is under your finger.
 
