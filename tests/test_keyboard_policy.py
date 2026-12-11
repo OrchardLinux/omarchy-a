@@ -563,7 +563,7 @@ class ControllerIntegrationTests(unittest.TestCase):
             self.assertEqual(lines[0], str(runtime / 'omarchy-keyboard-visible'))
             args = lines[1:]
             self.assertEqual(args[:6], ['--hidden', '--no-popup', '-H', '270', '-L', '220'])
-            pairs = dict(zip(args[5::2], args[6::2]))
+            pairs = dict(zip(args[6::2], args[7::2]))
             self.assertEqual(pairs['--bg'], '112233')
             self.assertEqual(pairs['--fg'], '223344')
             self.assertEqual(pairs['--fg-sp'], '334455')
