@@ -48,6 +48,10 @@ colors_payload=$(base64 -w0 "$state/theme/colors.toml")
 shell_payload=$(base64 -w0 "$state/theme/shell.toml")
 omarchy-shell -q shell applyTheme "$colors_payload" "$shell_payload"
 omarchy-shell -q background set "$state/theme/backgrounds/$selected"
+# The previous theme goes now, as upstream's switch does: qtengine notices a
+# switch when the old qtengine.colors goes, so Qt apps follow it at once rather
+# than at the next switch.
+rm -rf -- "$previous"
 kill -HUP "$(pgrep -x labwc | head -n1)"
 omarchy-theme-set-foot || true
 # Upstream's icon set, drawn in the new colors after the switch so it never holds it up.
@@ -63,6 +67,9 @@ else
 fi
 # Apply upstream Omarchy's GTK light/dark and icon settings.
 omarchy-theme-set-gnome || echo 'Warning: could not update GTK theme settings' >&2
+# Upstream's Qt step: qtengine follows the theme's qtengine.colors on its own and
+# reloads running Qt apps; this only keeps its icon theme upstream's.
+omarchy-theme-set-qt || echo 'Warning: could not update Qt theme settings' >&2
 # Recreate only the keyboard process so its runtime colours follow this theme.
 [[ ! -x $root/bin/omarchy-keyboard ]] || "$root/bin/omarchy-keyboard" restart || true
 # Match upstream's post-commit theme hook without its Hyprland backend.

@@ -17,7 +17,8 @@ class PackageStagingTests(unittest.TestCase):
         target = tree()
         units = target / 'usr/lib/systemd/user'
         link = units / 'wireplumber.service.wants/xr-hapticsd.service'
-        self.assertEqual(link.resolve(strict=True), units / 'xr-hapticsd.service')
+        # Resolved on both sides: on macOS the temporary directory is reached through a link (/var -> /private/var).
+        self.assertEqual(link.resolve(strict=True), (units / 'xr-hapticsd.service').resolve(strict=True))
         self.assertEqual(mode(target / 'usr/libexec/xr-hapticsd'), 0o755)
         self.assertEqual(mode(target / 'usr/libexec/xr-haptics-present'), 0o755)
         self.assertTrue((target / 'usr/share/feedbackd/themes/apple,t8020.json').is_file())

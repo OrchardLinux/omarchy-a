@@ -23,14 +23,25 @@ if [[ ! -s "$state/theme.name" ]]; then
   /usr/libexec/omarchy-render-labwc-buttons "$state/theme/colors.toml" "$HOME/.local/share/themes/Omarchy-Current/labwc"
 fi
 [[ -s "$state/theme/colors.toml" && -s "$state/theme/shell.toml" && -e "$state/background" ]] || exit 1
-# Render the KDE palette for installations initialized before this template.
-if [[ ! -s "$state/theme/kdeglobals.colors" && ! -e "$state/next-theme" ]]; then
+# Render the KDE palette and qtengine's colors for installations initialized
+# before these templates.
+if [[ ( ! -s "$state/theme/kdeglobals.colors" || ! -s "$state/theme/qtengine.colors" ) && ! -e "$state/next-theme" ]]; then
   mkdir "$state/next-theme"
   cp "$state/theme/colors.toml" "$state/next-theme/colors.toml"
-  if omarchy-theme-set-templates && [[ -s "$state/next-theme/kdeglobals.colors" ]]; then
-    cp "$state/next-theme/kdeglobals.colors" "$state/theme/kdeglobals.colors"
+  if omarchy-theme-set-templates; then
+    for rendered in kdeglobals.colors qtengine.colors; do
+      if [[ ! -s "$state/theme/$rendered" && -s "$state/next-theme/$rendered" ]]; then
+        cp "$state/next-theme/$rendered" "$state/theme/$rendered"
+      fi
+    done
   fi
   rm -rf -- "$state/next-theme"
+fi
+# qtengine's config, for homes made before it: a config the user already wrote
+# is theirs, as in upstream's migration.
+qt_config="${XDG_CONFIG_HOME:-$HOME/.config}/qtengine/config.json"
+if [[ ! -e $qt_config && ! -L $qt_config && -s $OMARCHY_PATH/config/qtengine/config.json ]]; then
+  install -Dm644 "$OMARCHY_PATH/config/qtengine/config.json" "$qt_config"
 fi
 if [[ -s "$state/theme/kdeglobals.colors" ]]; then
   "$OMARCHY_PATH/bin/omarchy-theme-set-kde" || echo 'Warning: could not update KDE colors' >&2
@@ -41,6 +52,7 @@ if [[ ! -e "$state/icons.revision" ]]; then
 fi
 # Apply the same GTK light/dark and icon settings as upstream Omarchy.
 omarchy-theme-set-gnome || echo 'Warning: could not update GTK theme settings' >&2
+omarchy-theme-set-qt || echo 'Warning: could not update Qt theme settings' >&2
 # This only registers the user hook and queues local theme state; it does not
 # copy or reuse the VM's Firefox profile. Package installation is a separate step.
 # Firefox's theme is not the desktop's: a failed setup is said and tried again
