@@ -407,7 +407,7 @@ class Audit(unittest.TestCase):
                     audit.verify_package_setup(self.ENTRIES, hashes)
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
-        self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
+        self.assertEqual(set(audit.HELPERS), {'usr/libexec/xr-hapticsd', 'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
                                               'usr/libexec/omarchy-powerd',
                                               'usr/libexec/omarchy-bluetooth-pair',
                                               'usr/libexec/omarchy-mute-switch',
