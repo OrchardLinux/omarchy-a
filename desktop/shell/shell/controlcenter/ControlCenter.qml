@@ -255,10 +255,10 @@ Item {
   readonly property bool focusOn: !!notifications && notifications.doNotDisturb === true
   function toggleFocus() { if (notifications) notifications.setDoNotDisturb(!root.focusOn) }
 
-  // Night Light: click-through warm amber overlay, since simpledrm boards have
-  // no hardware DRM gamma LUT (zwlr_gamma_control_manager_v1 fails on simpledrm).
-  property bool nightOn: false
-  function toggleNight() { root.nightOn = !root.nightOn }
+  // Night Light: owned by the shell so state persists after Control Center
+  // closes, rendered via a 1x1 wp_viewporter overlay (~4 bytes SHM).
+  readonly property bool nightOn: !!shell && shell.nightLightOn === true
+  function toggleNight() { if (shell) shell.toggleNightLight() }
 
   readonly property var later: [
     { glyph: "󰓅", label: Commons.I18n.t("controlCenter.balanced") },
@@ -268,21 +268,6 @@ Item {
       on: root.nightOn, enabled: true, act: root.toggleNight },
     { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media") }
   ]
-
-  Variants {
-    model: root.nightOn ? Quickshell.screens : []
-    PanelWindow {
-      required property var modelData
-      screen: modelData
-      anchors { top: true; bottom: true; left: true; right: true }
-      color: Qt.rgba(1.0, 0.52, 0.10, 0.16)
-      exclusionMode: ExclusionMode.Ignore
-      WlrLayershell.namespace: "omarchy-nightlight"
-      WlrLayershell.layer: WlrLayer.Overlay
-      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-      mask: Region {}
-    }
-  }
 
   // Keyboard: the focused cell, by its name, or none until the keyboard is
   // used. By name, since a switch remakes the toggles (their list is

@@ -18,7 +18,7 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc
+all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-nightlight-overlay $(BUILD)/omarchy-shell-ipc
 
 $(BUILD)/omarchy-powerd: desktop/configuration/powerd.c
 	mkdir -p $(BUILD)
@@ -69,6 +69,18 @@ $(BUILD)/omarchy-render-labwc-theme: desktop/configuration/render-labwc-theme.c
 $(BUILD)/omarchy-render-labwc-buttons: desktop/configuration/render-labwc-buttons.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-nightlight-overlay: desktop/configuration/nightlight-overlay.c desktop/configuration/protocols/viewporter.xml desktop/configuration/protocols/wlr-layer-shell-unstable-v1.xml
+	mkdir -p $(BUILD)/nightlight-proto
+	wayland-scanner client-header desktop/configuration/protocols/viewporter.xml $(BUILD)/nightlight-proto/viewporter-client-protocol.h
+	wayland-scanner private-code desktop/configuration/protocols/viewporter.xml $(BUILD)/nightlight-proto/viewporter-protocol.c
+	wayland-scanner client-header desktop/configuration/protocols/wlr-layer-shell-unstable-v1.xml $(BUILD)/nightlight-proto/wlr-layer-shell-unstable-v1-client-protocol.h
+	wayland-scanner private-code desktop/configuration/protocols/wlr-layer-shell-unstable-v1.xml $(BUILD)/nightlight-proto/wlr-layer-shell-unstable-v1-protocol.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 -I$(BUILD)/nightlight-proto \
+		desktop/configuration/nightlight-overlay.c \
+		$(BUILD)/nightlight-proto/viewporter-protocol.c \
+		$(BUILD)/nightlight-proto/wlr-layer-shell-unstable-v1-protocol.c \
+		$$($(PKG_CONFIG) --cflags --libs wayland-client) $(LDFLAGS) -o $@
 
 $(BUILD)/omarchy-shell-ipc: desktop/ipc/client.c
 	mkdir -p $(BUILD)

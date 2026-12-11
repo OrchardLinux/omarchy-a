@@ -402,6 +402,7 @@ class Audit(unittest.TestCase):
                                               'usr/share/omarchy/bin/omarchy-launcher-recent-files',
                                               'usr/libexec/omarchy-render-labwc-theme',
                                               'usr/libexec/omarchy-render-labwc-buttons',
+                                              'usr/libexec/omarchy-nightlight-overlay',
                                               'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'})
         from release.architecture import check_elf
         check_elf(elf('aarch64'), 'aarch64')

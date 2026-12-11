@@ -30,6 +30,7 @@ HELPERS = {'usr/libexec/omarchy-shell-ipc': 'shell socket client',
            'usr/share/omarchy/bin/omarchy-launcher-recent-files': 'launcher recent files helper',
            'usr/libexec/omarchy-render-labwc-theme': 'labwc theme renderer',
            'usr/libexec/omarchy-render-labwc-buttons': 'labwc button renderer',
+           'usr/libexec/omarchy-nightlight-overlay': 'night light overlay helper',
            'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state': 'on-screen keyboard'}
 
 def private_firmware(orchard=None):

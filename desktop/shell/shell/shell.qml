@@ -115,6 +115,33 @@ ShellRoot {
     function close(): void { shell.controlCenter.close() }
     function page(module: string): void { shell.controlCenter.load().openPage(module) }
   }
+
+  // Persistent Night Light state owned by the shell (survives Control Center
+  // teardown and restarts). Spawns the tiny 1x1 wp_viewporter Wayland overlay
+  // only while enabled (0 KB at idle; ~4 bytes SHM while active).
+  property bool nightLightOn: false
+  FileView {
+    id: nightLightState
+    path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/nightlight"
+    blockAllReads: true
+    blockWrites: true
+    printErrors: false
+    Component.onCompleted: {
+      if (text().trim() === "1") shell.nightLightOn = true
+    }
+  }
+  Process {
+    id: nightLightOverlay
+    command: ["/usr/libexec/omarchy-nightlight-overlay"]
+    running: shell.nightLightOn
+  }
+  function setNightLight(on) {
+    var next = !!on
+    if (shell.nightLightOn === next) return
+    shell.nightLightOn = next
+    nightLightState.setText(next ? "1\n" : "")
+  }
+  function toggleNightLight() { shell.setNightLight(!shell.nightLightOn) }
   readonly property CenterLoader notificationCenter: CenterLoader {
     id: notificationCenterLoader
     noteName: "omarchy-notification-center-open"
