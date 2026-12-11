@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Releases state their architecture, so a locally built 32-bit Omarchy A
+  can be installed (with Orchard 0.4.10 or newer).
+
 - Images build again: Omaweb's WebKit engine and its WebGPU library come
   from the Orchard repository, which the image's package list now allows.
 

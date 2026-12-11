@@ -38,6 +38,10 @@ def write(output, version, root, orchard, *, architecture='aarch64'):
     validate(architecture)
     document = ('schema = 2\nkind = "orchard.install"\ndistro = "omarchy-a"\n'
                 'name = "Omarchy A"\nversion = ' + json.dumps(version) + '\n')
+    # The root's architecture, in the install schema's names: a 32-bit release
+    # lists its root under the index's main entry, and installers tell it from
+    # a 64-bit one by this field alone (without it a release counts as 64-bit).
+    document += 'architecture = ' + json.dumps('armv7' if architecture == 'armv7h' else 'aarch64') + '\n'
     document += table('orchard', orchard)
     # The tablet user gets the password and the lock-screen PIN at install. The
     # installer waits over this boot's SSH for the session's ready record: its
