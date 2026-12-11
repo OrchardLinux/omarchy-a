@@ -1,0 +1,36 @@
+#!/bin/sh
+# Keep the kernel's unbound work (the display's commit among it: on a
+# simple framebuffer the CPU converts and copies every frame) on the fastest
+# cores. Which cores those are comes from the capacity each one reports, so a
+# board with big and small cores gets it and one with equal cores is left as
+# it is. On an iPhone 8 Plus (A11) a scrolling frame's copy took 13.9 ms of
+# conversion on a small core and 3.8 ms on a big one; updates while scrolling
+# went from about 26 to 33 a second.
+set -eu
+sys=${SYS:-/sys}
+mask=$sys/devices/virtual/workqueue/cpumask
+[ -w "$mask" ] || exit 0
+for cpu in "$sys"/devices/system/cpu/cpu[0-9]*; do
+    [ -r "$cpu/cpu_capacity" ] || continue
+    [ "$(cat "$cpu/online" 2>/dev/null || echo 1)" = 1 ] || continue
+    printf '%s %s\n' "${cpu##*/cpu}" "$(cat "$cpu/cpu_capacity")"
+done | awk -v mask="$mask" '
+    { capacity[$1] = $2; if ($2 > top) top = $2; if ($1 > last) last = $1; n++ }
+    END {
+        if (!n) exit
+        fast = 0
+        for (cpu in capacity) if (capacity[cpu] == top) fast++
+        if (fast == n) exit
+        # Hex in 32-bit groups, most significant first, as the kernel parses it.
+        out = ""
+        for (group = int(last / 32); group >= 0; group--) {
+            word = 0
+            for (bit = 31; bit >= 0; bit--) {
+                word *= 2
+                cpu = group * 32 + bit
+                if ((cpu in capacity) && capacity[cpu] == top) word++
+            }
+            out = out (out == "" ? "" : ",") sprintf("%08x", word)
+        }
+        print out > mask
+    }'
