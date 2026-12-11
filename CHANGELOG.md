@@ -14,6 +14,16 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPhone XR, XS and XS Max: the Taptic Engine buzzes when a program asks for
+  a vibration (feedbackd, or any program using Linux's standard vibrator
+  interface). It is set up only where the motor exists, and does nothing and
+  wakes nothing while idle (andrew-terekhov).
+
+- Omaweb: sites that try to open their app (x.com, store links) no longer
+  break; the page stays where it is. A tapped mail, phone or app link opens
+  in the app the system has for it, and nothing happens if there is none
+  (Tom Ballard).
+
 - The Papercraft and Arcade icon sets draw 94 more apps in the theme's
   colours, from upstream Omarchy's newer icons (among them Steam, VS Code,
   Zed, Zen, Ladybird, Sublime Text and AI apps).
