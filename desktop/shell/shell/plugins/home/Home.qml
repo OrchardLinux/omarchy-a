@@ -364,9 +364,13 @@ Item {
       // finger down, and letting go far enough opens it; less, and they
       // spring back. Not on Today, where a pull scrolls its cards.
       property real pull: 0
+      // One gesture per drag: a diagonal drag opened search and also turned
+      // the page under it. The one that starts first has the finger: while
+      // the pages move, no pull; a pull holds the pages on their page.
       DragHandler {
         id: pullDown
         enabled: !(root.hasToday && pages.currentIndex === 0) && !appMenu.open && dock.dragId === ""
+                 && (active || (!pages.dragging && !pages.flicking))
         target: null
         xAxis.enabled: false
         // A small threshold, counted off the pull, so the column follows the
@@ -380,7 +384,10 @@ Item {
           search.follow(home.pull / full)
         }
         onActiveChanged: {
-          if (active) return
+          if (active) {
+            pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
+            return
+          }
           search.followEnd(home.pull > full * 0.4)
           home.pull = 0
         }
@@ -402,7 +409,7 @@ Item {
         // pages the dock stays on top, where it is tapped.
         z: home.todayAmount > 0 ? 1 : 0
         // A finger that opened an app's menu moves within the menu, not the pages.
-        interactive: !appMenu.open && dock.dragId === ""
+        interactive: !appMenu.open && dock.dragId === "" && !pullDown.active
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
         boundsBehavior: Flickable.StopAtBounds
