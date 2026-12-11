@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- A tap on a dimmed screen (just before it turns off) now only brings the
+  brightness back; it no longer also presses whatever is under your finger.
+
 - With a keyboard, Command (Super) with X, C, V and A cuts, copies, pastes
   and selects all, in the terminal too, as in upstream Omarchy.
 
