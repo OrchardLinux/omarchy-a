@@ -40,6 +40,10 @@ case "${1:-}" in
         ;;
       color)
         shift 2
+        exec omarchy-theme-color "$@"
+        ;;
+      color-set)
+        shift 2
         exec omarchy-theme-color-set "$@"
         ;;
       bg)
