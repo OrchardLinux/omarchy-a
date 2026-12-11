@@ -28,9 +28,9 @@ Include = /etc/pacman.d/mirrorlist
 Include = /etc/pacman.d/mirrorlist
 '''
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'wgpu-native', 'omacam', 'yay', 'mesa',
-                       'libva-v4l2-request', 'avd-fw', 'libqmi', 'qt6-declarative'],
+                       'libva-v4l2-request', 'avd-fw', 'libqmi', 'qt6-declarative', 'orchard-keyring'],
            'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'omacam', 'yay', 'mesa', 'libqmi', 'qt6-declarative', 'omacalc',
-                      'omarchy-speedtest', 'qtengine']}
+                      'omarchy-speedtest', 'qtengine', 'orchard-keyring']}
 
 
 def section(start, end):
@@ -59,8 +59,8 @@ class Repositories(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(re.findall(r'^\[([\w-]+)\]$', text, re.M),
                          ['options', 'orchard', 'omarchy', 'core', 'extra', 'alarm'])
-        self.assertIn('[orchard]\nSigLevel = Optional TrustAll\n'
-                      'Server = https://github.com/OrchardLinux/packages/releases/download/repo-$arch\n\n'
+        self.assertIn('[orchard]\nSigLevel = Required DatabaseOptional\n'
+                      'Server = https://github.com/OrchardLinux/packages/releases/download/orchard-$arch\n\n'
                       '[omarchy]\nServer = https://pkgs.omarchy.org/stable/$arch\n\n[core]\n', text)
         # Everything else is as it was.
         self.assertEqual(text.replace(text[text.index('[orchard]'):text.index('[core]')], ''), PACMAN_CONF)
@@ -90,8 +90,8 @@ class Repositories(unittest.TestCase):
                 names = re.findall(r'^\[([\w-]+)\]$', text, re.M)
                 self.assertEqual(names[:3], ['options', 'orchard', 'orchard-edge'])
                 # The section omarchy-channel-set writes and removes.
-                self.assertIn('[orchard-edge]\nSigLevel = Optional TrustAll\n'
-                              'Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch\n\n',
+                self.assertIn('[orchard-edge]\nSigLevel = Required DatabaseOptional\n'
+                              'Server = https://github.com/OrchardLinux/packages/releases/download/orchard-edge-$arch\n\n',
                               text)
                 self.assertNotIn('omarchy-a-nightly', text)
 
@@ -104,11 +104,18 @@ class Repositories(unittest.TestCase):
             self.assertEqual(self.configure('aarch64', source), (1, source))
         self.assertEqual(self.configure('aarch64', PACMAN_CONF.replace('[core]', '[main]'))[0], 1)
 
-    def test_unsigned_for_now_and_the_place_that_changes_is_marked(self):
+    def test_signed_with_the_key_of_orchard_keyring(self):
         text = ASSEMBLE.read_text()
-        self.assertIn("orchard_siglevel='Optional TrustAll'", text)
-        self.assertIn('# SIGNING:', text)
-        self.assertIn('SigLevel = Required DatabaseOptional', text)
+        self.assertIn("orchard_siglevel='Required DatabaseOptional'", text)
+        # The build trusts the key; the image gets it from orchard-keyring at the first boot.
+        self.assertIn('pacman-key --gpgdir "$gpgdir" --add "$project/system/orchard-packages.asc"', text)
+        key = re.search(r'^orchard_key=([0-9A-F]{40})$', text, re.M).group(1)
+        self.assertIn('pacman-key --gpgdir "$gpgdir" --lsign-key "$orchard_key"', text)
+        listed = subprocess.run(['gpg', '--batch', '--show-keys', '--with-colons', str(PROJECT / 'system/orchard-packages.asc')],
+                                capture_output=True, text=True) if shutil.which('gpg') else None
+        if listed and listed.returncode == 0:
+            self.assertIn(f'fpr:::::::::{key}:', listed.stdout)
+        self.assertIn('orchard-keyring\n', (PROJECT / 'system/orchard-packages.txt').read_text())
 
 
 @unittest.skipUnless(shutil.which('bash'), 'bash is required')
@@ -153,7 +160,7 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('aarch64')
         self.assertEqual(code, 0, error)
         # labwc is asked for once.
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request avd-fw libqmi qt6-declarative omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request avd-fw libqmi qt6-declarative orchard-keyring omarchy-a'
         self.assertEqual(calls[:3], [f'download -Sy --noconfirm {wanted}',
                                      f'-S --print --print-format %r/%n {wanted}', f'-S --noconfirm {wanted}'])
         self.assertEqual(calls[3], 'repositories')
@@ -168,7 +175,7 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
         wanted = ('base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit omacam yay mesa libqmi qt6-declarative omacalc '
-                  'omarchy-speedtest qtengine omarchy-a')
+                  'omarchy-speedtest qtengine orchard-keyring omarchy-a')
         self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
                                      f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
         self.assertIn('/r/usr/lib/libgbm.so.1 /r/usr/lib/orchard/gpu-probe', calls[5])

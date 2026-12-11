@@ -345,5 +345,107 @@ class Repository(unittest.TestCase):
         self.assertEqual((code, out), (0, EDGE_CONF))
 
 
+SIGNED = LIB / 'signed-repositories'
+KEY = '3487317EC3E52603C54B6743B2E8B9F67D52036B'
+
+
+def signed(text):
+    return (text.replace('SigLevel = Optional TrustAll\nServer = https://github.com/OrchardLinux/packages/releases/download/repo-',
+                         'SigLevel = Required DatabaseOptional\nServer = https://github.com/OrchardLinux/packages/releases/download/orchard-'))
+
+
+class SignedRepositories(unittest.TestCase):
+    """[orchard] and [orchard-edge] move to their signed copies once pacman trusts orchard-keyring's key."""
+
+    def edit(self, text):
+        with tempfile.TemporaryDirectory() as temporary:
+            conf = Path(temporary) / 'pacman.conf'
+            conf.write_text(text)
+            result = subprocess.run(['sh', str(SIGNED), str(conf)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+    def test_both_sections_and_nothing_else(self):
+        out = self.edit(EDGE_CONF + NIGHTLY)
+        self.assertEqual(out, signed(EDGE_CONF) + NIGHTLY)
+        self.assertIn('[orchard]\nSigLevel = Required DatabaseOptional\n'
+                      'Server = https://github.com/OrchardLinux/packages/releases/download/orchard-$arch\n', out)
+        self.assertIn('[orchard-edge]\nSigLevel = Required DatabaseOptional\n'
+                      'Server = https://github.com/OrchardLinux/packages/releases/download/orchard-edge-$arch\n', out)
+        # Moved already: the same again.
+        self.assertEqual(self.edit(out), out)
+
+    def test_the_edge_entry_follows_orchard(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            conf = Path(temporary) / 'pacman.conf'
+            for text, expected in ((CONF, EDGE_CONF), (signed(CONF), signed(EDGE_CONF))):
+                conf.write_text(text)
+                result = subprocess.run(['sh', str(REPOSITORY), 'edge', str(conf)], capture_output=True, text=True,
+                                        timeout=10)
+                self.assertEqual((result.returncode, result.stdout), (0, expected))
+
+    def hook(self, conf_text, trusted=True, keyring=True, argv=('post-upgrade', '0.5.0-2', '0.5.0-1')):
+        """package-install with gpg answering for pacman's keyring; the pacman.conf it leaves."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            conf = root / 'pacman.conf'
+            conf.write_text(conf_text)
+            conf.chmod(0o644)
+            keyrings = root / 'keyrings'
+            keyrings.mkdir()
+            if keyring:
+                (keyrings / 'orchard-trusted').write_text(f'{KEY}:4:\n')
+            bin = root / 'bin'
+            bin.mkdir()
+            validity = 'f' if trusted else '-'
+            (bin / 'gpg').write_text('#!/bin/sh\n'
+                                     f'[ "$2" = "{root}/gnupg" ] || exit 2\n'
+                                     f'for a; do [ "$a" = {KEY} ] && echo "pub:{validity}:255:22:B2E8B9F67D52036B:1:::-:::scSC::::::23::0:"; done\n')
+            (bin / 'gpg').chmod(0o755)
+            script = (INSTALL.read_text()
+                      .replace('/run/systemd/system', str(root / 'no-systemd'))
+                      .replace('/var/lib/omarchy-greeter-theme', str(root / 'greeter-theme'))
+                      .replace('/usr/local', str(root / 'local'))
+                      .replace('/arch-ipad-ui-manifest.json', str(root / 'manifest.json'))
+                      .replace('/etc/pacman.conf', str(conf))
+                      .replace('/etc/pacman.d/gnupg', str(root / 'gnupg'))
+                      .replace('/usr/share/pacman/keyrings', str(keyrings))
+                      .replace('/var/lib/omarchy-a', str(root / 'state'))
+                      .replace('/usr/lib/omarchy-a/signed-repositories', str(SIGNED))
+                      .replace('/usr/lib/omarchy-a/channel-repository', str(REPOSITORY)))
+            (root / 'package-install').write_text(script)
+            result = subprocess.run(['bash', str(root / 'package-install'), *argv], capture_output=True, text=True,
+                                    timeout=30, env={**os.environ, 'PATH': f'{bin}:{os.environ["PATH"]}'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(oct(conf.stat().st_mode & 0o777), oct(0o644))
+            return conf.read_text(), result
+
+    def test_an_update_with_the_key_trusted_moves_the_tablet(self):
+        for argv in (('post-upgrade', '0.5.0-2', '0.5.0-1'), ('post-install', '0.5.0-2')):
+            with self.subTest(argv=argv):
+                text, result = self.hook(EDGE_CONF, argv=argv)
+                self.assertEqual(text, signed(EDGE_CONF))
+                self.assertIn('signed now', result.stdout)
+
+    def test_without_the_trusted_key_the_tablet_stays_unsigned(self):
+        # Never a pacman.conf asking for signatures pacman cannot check: the next update tries again.
+        for trusted, keyring in ((False, True), (True, False)):
+            with self.subTest(trusted=trusted, keyring=keyring):
+                text, result = self.hook(EDGE_CONF, trusted=trusted, keyring=keyring)
+                self.assertEqual(text, EDGE_CONF)
+                self.assertIn('stays unsigned', result.stderr)
+
+    def test_a_moved_or_custom_file_is_left_alone(self):
+        for text in (signed(EDGE_CONF), '[options]\n'):
+            with self.subTest(text=text):
+                self.assertEqual(self.hook(text)[0], text)
+
+    def test_the_nightly_move_after_it_lists_the_signed_edge(self):
+        self.assertEqual(self.hook(NIGHTLY_CONF)[0], signed(EDGE_CONF))
+
+    def test_the_package_installs_it(self):
+        self.assertIn('usr/lib/omarchy-a/signed-repositories|', (PROJECT / 'desktop/install-tree').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

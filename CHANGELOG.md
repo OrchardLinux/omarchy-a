@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Packages from the Orchard repositories are checked against their
+  signatures now. The update that brings this version installs the
+  repositories' key (`orchard-keyring`) and moves `[orchard]` and
+  `[orchard-edge]` in `/etc/pacman.conf` to their signed copies; nothing to
+  do by hand. A tablet that skipped updates moves on the update it runs
+  next.
+
 - Swiping in from the left screen edge goes back, from the right edge
   forward, in browsers and other apps (packages#88).
 

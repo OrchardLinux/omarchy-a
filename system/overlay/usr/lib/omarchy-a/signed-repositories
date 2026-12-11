@@ -1,0 +1,23 @@
+#!/bin/sh
+# pacman.conf with Orchard's repositories on their signed copies: prints FILE
+# with [orchard] and [orchard-edge] taken from OrchardLinux/packages' signed
+# releases (orchard-$arch, orchard-edge-$arch) in place of the unsigned ones
+# (repo-$arch, repo-edge-$arch), with `SigLevel = Required DatabaseOptional`.
+# package-install runs it once pacman trusts the key of orchard-keyring, which
+# signs them; the unsigned releases stay published for tablets that have not
+# moved yet. Everything else stays as it is; a file already moved comes out
+# the same. A section runs to the next one.
+#
+#   signed-repositories FILE
+set -eu
+
+[ $# -eq 1 ] || { echo 'Usage: signed-repositories FILE' >&2; exit 2; }
+
+exec awk '
+  /^\[/ { ours = ($0 == "[orchard]" || $0 == "[orchard-edge]") }
+  ours && /^[[:space:]]*SigLevel[[:space:]]*=/ { print "SigLevel = Required DatabaseOptional"; next }
+  ours && /^[[:space:]]*Server[[:space:]]*=.*\/OrchardLinux\/packages\/releases\/download\/repo-/ {
+    sub(/\/releases\/download\/repo-edge-/, "/releases/download/orchard-edge-")
+    sub(/\/releases\/download\/repo-/, "/releases/download/orchard-")
+  }
+  { print }' "$1"
