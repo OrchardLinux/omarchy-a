@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Keyboard: key bubbles show in the keys' normal colours instead of the
+  highlight colour, and only for keys that type a character: Enter,
+  Backspace, Shift, Ctrl, Tab, Space and the other function keys show none.
+  A bubble stays up briefly after the finger lifts.
+
 - iPhone XR, XS and XS Max: the Taptic Engine buzzes when a program asks for
   a vibration (feedbackd, or any program using Linux's standard vibrator
   interface). It is set up only where the motor exists, and does nothing and
