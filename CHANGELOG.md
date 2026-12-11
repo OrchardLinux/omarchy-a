@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The Papercraft and Arcade icon sets draw 94 more apps in the theme's
+  colours, from upstream Omarchy's newer icons (among them Steam, VS Code,
+  Zed, Zen, Ladybird, Sublime Text and AI apps).
+
 - The on-screen keyboard no longer puts itself away when a key is pressed
   with more of the finger: putting it away takes a clear swipe down. Keys
   show their bubble again while touched, also after the keyboard was put
