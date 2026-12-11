@@ -21,6 +21,8 @@ Item {
 
   property bool lockRequested: false
   property bool pendingSessionLock: false
+  // Session lock attempts Quickshell refused in a row (requestSessionLock).
+  property int sessionLockRefusals: 0
   property bool authenticatingPassword: false
   property bool fingerprintAuthenticating: false
   property bool passwordPamConfigured: false
@@ -71,6 +73,9 @@ Item {
   property string pendingPassword: ""
   property string failureMessage: ""
   property int failedAttempts: 0
+  // One PIN attempt counts once: its PamContext can signal both onError and
+  // onCompleted for the same failure (as the fingerprint path notes).
+  property bool passwordAttemptOpen: false
   property string backgroundPath: ""
   property string videoPosterPath: ""
   // The wallpaper file's mtime and size. The lock caches its wallpaper by
@@ -148,27 +153,70 @@ Item {
     return realScreenCount() > 0
   }
 
+  // Asked of the compositor at once, on the next turn of the event loop:
+  // omarchy-powerd holds every input device and keeps the panel dark until
+  // the lock holds, so each moment here is a moment the tablet takes no input.
+  // (A fixed 500 ms wait came before every lock, with no reason recorded; a
+  // screen that is missing or in flux is waited for below, and a refusal is
+  // asked again.)
   function queueSessionLock() {
     pendingSessionLock = true
-    if (!sessionLockStabilizeTimer.running) logEvent("lock-pending: screen-stabilizing")
-    sessionLockStabilizeTimer.restart()
+    sessionLockRefusals = 0
+    pendingSessionLockTimer.interval = pendingSessionLockTimer.screenMs
     if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
+    Qt.callLater(root.requestSessionLock)
   }
 
   function requestSessionLock() {
     if (!lockRequested || sessionLock.locked || sessionLock.secure) return
-    if (sessionLockStabilizeTimer.running) return
 
     if (!hasRealScreen()) {
       if (!pendingSessionLock || lastEvent !== "lock-pending: no-real-screen") logEvent("lock-pending: no-real-screen")
       pendingSessionLock = true
+      pendingSessionLockTimer.interval = pendingSessionLockTimer.screenMs
       if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
       return
     }
 
-    pendingSessionLock = false
-    pendingSessionLockTimer.stop()
     sessionLock.locked = true
+    // Quickshell takes the lock at once or not at all. When it cannot (no
+    // ext-session-lock global yet, no lock surface, another lock of this
+    // process still held) it logs why and gives up without lockStateChanged,
+    // so nothing else would ever ask again: the request stayed with no lock
+    // and no lock screen while status said locked, and every later lock
+    // (powerd's included) took it for one in progress and failed waiting for
+    // "secure". Read the answer back and keep asking until it holds.
+    if (sessionLock.locked) {
+      pendingSessionLock = false
+      pendingSessionLockTimer.stop()
+      sessionLockRefusals = 0
+      return
+    }
+    sessionLockRefusals += 1
+    // Quickshell logs each refusal itself; keep this log to the first ones.
+    if (sessionLockRefusals <= 3 || sessionLockRefusals % 30 === 0) logEvent("lock-pending: refused attempt=" + sessionLockRefusals)
+    pendingSessionLock = true
+    pendingSessionLockTimer.interval = pendingSessionLockTimer.refusedMs
+    if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
+  }
+
+  // A lock asked for again while the earlier request has no session lock yet:
+  // try now instead of taking the earlier request for done.
+  function retrySessionLock() {
+    if (!lockRequested || sessionLock.locked || sessionLock.secure) return
+    pendingSessionLock = true
+    if (!pendingSessionLockTimer.running) pendingSessionLockTimer.start()
+    requestSessionLock()
+  }
+
+  // What the lock really is: "unlocked"; "requested" (no session lock yet, the
+  // desktop can still be seen); "locking" (asked of the compositor, not yet
+  // confirmed); "secure" (the compositor hides the session).
+  function lockState() {
+    if (sessionLock.secure) return "secure"
+    if (sessionLock.locked) return "locking"
+    if (lockRequested) return "requested"
+    return "unlocked"
   }
 
   // ext-session-lock outlives its client, and a restart carries no lock over, so
@@ -328,7 +376,6 @@ Item {
 
     lockRequested = false
     pendingSessionLock = false
-    sessionLockStabilizeTimer.stop()
     pendingSessionLockTimer.stop()
     resetAuthenticationState()
     idleBlankTimer.stop()
@@ -463,6 +510,7 @@ Item {
     pendingPassword = password
     failureMessage = ""
     authenticatingPassword = true
+    passwordAttemptOpen = true
 
     if (!passwordPam.start()) {
       handlePasswordFailure()
@@ -478,7 +526,8 @@ Item {
   }
 
   function handlePasswordFailure() {
-    if (!lockRequested) return
+    if (!lockRequested || !passwordAttemptOpen) return
+    passwordAttemptOpen = false
 
     authenticatingPassword = false
     enteredPassword = ""
@@ -574,7 +623,6 @@ Item {
       root.logEvent("secure=" + secure)
       if (secure) {
         root.pendingSessionLock = false
-        sessionLockStabilizeTimer.stop()
         pendingSessionLockTimer.stop()
         root.startFingerprint()
       }
@@ -585,14 +633,12 @@ Item {
 
       if (locked) {
         root.pendingSessionLock = false
-        sessionLockStabilizeTimer.stop()
         pendingSessionLockTimer.stop()
       }
 
       if (!locked && root.lockRequested) {
         root.lockRequested = false
         root.pendingSessionLock = false
-        sessionLockStabilizeTimer.stop()
         pendingSessionLockTimer.stop()
         root.resetAuthenticationState()
         root.runWake()
@@ -698,8 +744,10 @@ Item {
       root.pendingPassword = ""
 
       if (!root.lockRequested) return
-      if (result === PamResult.Success) root.finishUnlock()
-      else root.handlePasswordFailure()
+      if (result === PamResult.Success) {
+        root.passwordAttemptOpen = false
+        root.finishUnlock()
+      } else root.handlePasswordFailure()
     }
 
     onError: function(error) {
@@ -929,16 +977,28 @@ Item {
     }
   }
 
+  // omarchy-powerd's own idle timer would darken the first lock after the
+  // desktop's idle timeout; it is held off while the first lock lasts, which
+  // then blanks after its ten minutes (idleBlankTimer).
   Timer {
-    id: sessionLockStabilizeTimer
-    interval: 500
-    repeat: false
-    onTriggered: root.requestSessionLock()
+    interval: 60000
+    repeat: true
+    triggeredOnStart: true
+    running: root.firstLock && root.lockRequested
+    onTriggered: if (!firstLockHold.running) firstLockHold.running = true
+  }
+  Process {
+    id: firstLockHold
+    command: ["/usr/libexec/omarchy-powerctl", "active"]
   }
 
   Timer {
     id: pendingSessionLockTimer
-    interval: 100
+    // Waiting for a screen: soon. After a refused lock: once a second, as
+    // Quickshell logs a warning for each refusal.
+    readonly property int screenMs: 100
+    readonly property int refusedMs: 1000
+    interval: screenMs
     repeat: true
     onTriggered: root.requestSessionLock()
   }
@@ -1084,6 +1144,9 @@ Item {
       // omarchy-system-sleep-lock asks for the lock before every suspend.
       if (root.currentlyLocked()) root.noteSleepRequested()
       if (!root.currentlyLocked() && !root.beginLock()) return "failed"
+      // An earlier request still without its session lock is tried again
+      // now; the caller waits for "secure" in status.
+      root.retrySessionLock()
       return "ok"
     }
 
@@ -1100,8 +1163,12 @@ Item {
     }
 
     function status(): string {
+      // "locked" counts a request too (Home and the idle screensaver hold off
+      // for it); only "secure" says the desktop cannot be seen.
       return JSON.stringify({
         locked: root.currentlyLocked(),
+        state: root.lockState(),
+        refusals: root.sessionLockRefusals,
         requested: root.lockRequested,
         pending: root.pendingSessionLock,
         sessionLocked: sessionLock.locked,

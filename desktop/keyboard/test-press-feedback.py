@@ -65,9 +65,10 @@ static struct key *kbd_get_key(struct kbd *kb, int x, int y) {
 }
 static void kbd_draw_key(struct kbd *kb, struct key *key, int type) {
     assert(key == &test_key && type == Press);
-    assert(!kb->show_popup); /* preview must not bring back magnifier popups */
+    assert(kb->show_popup); /* the key bubble shows from the first touch */
     draws++;
 }
+static void kbd_clear_last_popup(struct kbd *kb) { (void)kb; }
 static void kbd_draw_layout(struct kbd *kb) { (void)kb; redraws++; }
 static void kbd_unpress_key(struct kbd *kb, uint32_t time) { (void)kb; (void)time; }
 static void kbd_press_key(struct kbd *kb, struct key *key, uint32_t time) {

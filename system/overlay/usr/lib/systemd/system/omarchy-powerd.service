@@ -6,6 +6,18 @@ After=systemd-logind.service
 ExecStart=/usr/libexec/omarchy-powerd
 Restart=always
 RestartSec=1
+# The lock and every button go through this daemon, so it is the last thing
+# the kernel's OOM killer would pick: never.
+OOMScoreAdjust=-1000
+# Ahead of the session under load (a busy shell, a heavy page, a build), so a
+# press is read and acted on at once. A nice value rather than a realtime
+# policy: the daemon forks helpers and runs worker threads, and a realtime one
+# that spun would starve everything else, while a nice value only lets it go
+# first. What it starts runs at the normal priority again.
+Nice=-10
+# The daemon locks its memory as it uses it (mlockall, about 1.5 MB): no press
+# waits for it to be paged back in from swap or disk.
+LimitMEMLOCK=infinity
 
 [Install]
 WantedBy=multi-user.target

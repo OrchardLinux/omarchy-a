@@ -124,7 +124,7 @@ class MenuToggleTests(unittest.TestCase):
         self.assertIn('export XDG_CONFIG_DIRS="$HOME/.local/state/omarchy/xdg-config:', session)
         # Labwc is the last thing the login starts, again after each logout.
         loop = session[session.index('\nwhile :; do\n'):]
-        self.assertIn('  /usr/bin/labwc -m || true\n', loop)
+        self.assertIn('  /usr/bin/labwc -m </dev/null &\n', loop)
         self.assertEqual(session.rstrip().splitlines()[-1], 'done')
         toggle = (BIN / 'omarchy-labwc-window-rules').read_text()
         self.assertIn('$HOME/.local/state/omarchy/xdg-config/labwc/rc.xml', toggle)

@@ -1,0 +1,29 @@
+{
+  "name" : "apple,t8020",
+  "parent-name" : "default",
+  "profiles" : [
+    {
+      "name" : "quiet",
+      "feedbacks" : [
+        { "event-name" : "key-pressed",      "type" : "VibraRumble",  "magnitude" : 0.8, "duration" : 18 },
+        { "event-name" : "key-released",     "type" : "VibraRumble",  "magnitude" : 0.0, "duration" : 1 },
+        { "event-name" : "button-pressed",   "type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 20 },
+        { "event-name" : "button-released",  "type" : "VibraRumble",  "magnitude" : 0.0, "duration" : 1 },
+        { "event-name" : "window-close",     "type" : "VibraRumble",  "magnitude" : 0.6, "duration" : 20 },
+        { "event-name" : "bell-terminal",    "type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 80 },
+        { "event-name" : "timeout-completed","type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 120 },
+        { "event-name" : "message-new-instant",  "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 150 },
+        { "event-name" : "message-sent-instant", "type" : "VibraRumble", "magnitude" : 0.6, "duration" : 40 },
+        { "event-name" : "message-new-sms",  "type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 250, "count" : 2, "pause" : 150 },
+        { "event-name" : "message-new-email","type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 120, "count" : 2, "pause" : 120 },
+        { "event-name" : "notification-new-generic", "type" : "VibraPattern",
+          "magnitudes" : [ 1.0, 0.0, 1.0 ], "durations" : [ 60, 120, 60 ] },
+        { "event-name" : "message-new-cellbroadcast", "type" : "VibraPattern",
+          "magnitudes" : [ 1.0, 0.0 ], "durations" : [ 400, 200 ] },
+        { "event-name" : "phone-incoming-call", "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 700, "count" : 40, "pause" : 600 },
+        { "event-name" : "alarm-clock-elapsed", "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 500, "count" : 60, "pause" : 500 },
+        { "event-name" : "theme-demo",       "type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 300 }
+      ]
+    }
+  ]
+}

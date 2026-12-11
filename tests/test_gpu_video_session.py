@@ -19,21 +19,27 @@ def detection():
     """The hardware block of the session, reading a fake /sys, running a fake probe and printing what it exported."""
     text = SESSION.read_text()
     block = text[text.index(START):text.index(END)]
-    assert PROBE in block and 'tick < 100' in block
+    assert PROBE in block and 'tick < 100' in block and '[[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]]' in block
     return block.replace('/sys/', '"$FAKE"/sys/').replace(PROBE, '"$FAKE"/gpu-probe').replace(
-        '-e $gpu_icd', '-n ${ICD:-}').replace('tick < 100', 'tick < ${TICKS:-100}')
+        '-e $gpu_icd', '-n ${ICD:-}').replace('tick < 100', 'tick < ${TICKS:-100}').replace(
+        # udev's access to the device files: there unless a test names it late ($NODES_LATE ticks)
+        '[[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]]', '{ (( dri_tick >= ${NODES_LATE:-0} )) && : > "$FAKE/dev-dri"; }')
 
 
 class Session(unittest.TestCase):
-    def run_session(self, devices, icd=True, probe=PASS, ticks=None):
-        """devices: {sysfs class path: (device path, driver name)}; probe: the probe's shell text, None for no probe."""
+    def run_session(self, devices, icd=True, probe=PASS, ticks=None, nodes_late=None, **overrides):
+        """devices: {sysfs class path: (device path, driver name[, devicetree compatible])}; probe: the probe's
+        shell text, None for no probe; nodes_late: 0.1 s ticks before udev's device files appear."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for name, (device, driver) in devices.items():
+            for name, (device, driver, *compatible) in devices.items():
                 node = root / 'sys/class' / name
                 node.mkdir(parents=True)
                 target = root / 'sys/devices' / device
                 (target / 'driver-dir' / driver).mkdir(parents=True, exist_ok=True)
+                if compatible:
+                    (target / 'of_node').mkdir(exist_ok=True)
+                    (target / 'of_node/compatible').write_bytes(b''.join(c.encode() + b'\0' for c in compatible))
                 if not (target / 'driver').exists():
                     (target / 'driver').symlink_to(target / 'driver-dir' / driver)
                 (node / 'device').symlink_to(target)
@@ -44,9 +50,10 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|QSG_RHI_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|GST_|QSG_RHI_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
-                   **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {})}
+                   **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {}),
+                   **({'NODES_LATE': str(nodes_late)} if nodes_late else {}), **overrides}
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
                                     timeout=30)
             read = lambda name: (root / name).read_text() if (root / name).exists() else None
@@ -132,6 +139,33 @@ class Session(unittest.TestCase):
             self.assertNotIn(name, env)
         self.assertRegex(self.journal, r'^GPU desktop after \d+\.\d s: GPU-PROBE PASS renderer=Apple A12')
 
+    def test_a11_desktop_draws_on_mesas_own_driver(self):
+        # The iPhone 8, 8 Plus and X: a powervr device, but Mesa's asahi and Honeykrisp drive it, not Zink.
+        a11 = {'drm/renderD128': ('soc/gpu', 'powervr', 'apple,t8015-gpu'), 'drm/card1': ('soc/gpu', 'powervr'),
+               'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}
+        env = self.run_session(a11, probe='echo "GPU-PROBE PASS renderer=Apple A11 (G10P 10)"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card0'])
+        probe_env = dict(line.split('=', 1) for line in self.probe_env.splitlines() if '=' in line)
+        self.assertEqual((env['WLR_RENDERER'], env['WLR_DRM_DEVICES']), ('gles2', '/dev/dri/card0'))
+        for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
+                     'LIBGL_ALWAYS_SOFTWARE'):
+            self.assertNotIn(name, env)
+            self.assertNotIn(name, probe_env)
+        # The A10 and older (another compatible, or none) keep Zink on powervr's Vulkan.
+        a10 = {**a11, 'drm/renderD128': ('soc/gpu', 'powervr', 'apple,t8010-gpu')}
+        self.assertEqual(self.run_session(a10)['MESA_LOADER_DRIVER_OVERRIDE'], 'zink')
+        # A failing probe (the A11's read-back still black) keeps the software desktop, with the reason.
+        env = self.run_session(a11, probe='echo "GPU-PROBE FAIL: drew green, read back 0,0,0" >&2\nexit 1')
+        self.assertEqual(env, self.SOFTWARE)
+        self.assertEqual(self.journal, 'software desktop: GPU-PROBE FAIL: drew green, read back 0,0,0\n')
+
+    def test_probe_waits_for_udevs_device_files(self):
+        # /dev/dri's files exist before udev lets the user open them: the probe runs once it can.
+        probe = 'test -e "$FAKE/dev-dri" || { echo "GPU-PROBE FAIL: render >= 0 && kms >= 0" >&2; exit 1; }\n' + PASS
+        self.run_session(self.GPU, probe=probe, nodes_late=5)
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card1'])
+        self.assertRegex(self.journal, r'^GPU desktop after')
+
     SGX = {'drm/card0': ('soc/framebuffer', 'simple-framebuffer'),
            'drm/card1': ('soc/gpu', 'apple-sgx'), 'drm/renderD128': ('soc/gpu', 'apple-sgx'),
            'drm/card1-Unknown-1': ('soc/gpu/drm/card1', 'none')}
@@ -206,6 +240,7 @@ class Session(unittest.TestCase):
     def test_decoder_without_gpu_keeps_firefox_sandboxed(self):
         # A software desktop: VA-API applications get the decoder, Firefox (software-drawn) keeps its sandbox.
         env = self.run_session(self.DECODER)
+        self.assertIn('v4l2slh264dec:MAX', env['GST_PLUGIN_FEATURE_RANK'])
         self.assertEqual(env['LIBVA_DRIVER_NAME'], 'v4l2_request')
         self.assertEqual(env['WLR_RENDERER'], 'pixman')
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
@@ -217,6 +252,13 @@ class Session(unittest.TestCase):
     def test_decoder_on_the_gpu_desktop(self):
         env = self.run_session({**self.GPU, **self.DECODER})
         self.assertEqual((env['LIBVA_DRIVER_NAME'], env['MOZ_DISABLE_RDD_SANDBOX']), ('v4l2_request', '1'))
+
+        self.assertEqual(env['GST_PLUGIN_FEATURE_RANK'],
+                         'v4l2slh264dec:MAX,vp9dec:NONE,avdec_vp9:NONE,dav1ddec:NONE,av1dec:NONE')
+        self.assertEqual(self.run_session(self.DECODER, OMARCHY_ALLOW_SW_VP9_AV1='1')['GST_PLUGIN_FEATURE_RANK'],
+                         'v4l2slh264dec:MAX')
+        for rank in ('', 'v4l2slh264dec:NONE'):
+            self.assertEqual(self.run_session(self.DECODER, GST_PLUGIN_FEATURE_RANK=rank)['GST_PLUGIN_FEATURE_RANK'], rank)
 
     def test_firefox_defaults_follow_the_session(self):
         config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()

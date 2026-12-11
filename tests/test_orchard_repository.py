@@ -27,9 +27,10 @@ Include = /etc/pacman.d/mirrorlist
 [alarm]
 Include = /etc/pacman.d/mirrorlist
 '''
-ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'omacam', 'yay', 'mesa',
+ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'wgpu-native', 'omacam', 'yay', 'mesa',
                        'libva-v4l2-request', 'libqmi'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'omacam', 'yay', 'mesa', 'libqmi', 'omacalc']}
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'omacam', 'yay', 'mesa', 'libqmi', 'omacalc',
+                      'omarchy-speedtest']}
 
 
 def section(start, end):
@@ -152,7 +153,7 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('aarch64')
         self.assertEqual(code, 0, error)
         # labwc is asked for once.
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb omacam yay mesa libva-v4l2-request libqmi omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request libqmi omarchy-a'
         self.assertEqual(calls[:3], [f'download -Sy --noconfirm {wanted}',
                                      f'-S --print --print-format %r/%n {wanted}', f'-S --noconfirm {wanted}'])
         self.assertEqual(calls[3], 'repositories')
@@ -166,7 +167,8 @@ class Installation(unittest.TestCase):
     def test_armv7_takes_files_omacalc_and_mesa_from_ours(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb omacam yay mesa libqmi omacalc omarchy-a'
+        wanted = ('base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit omacam yay mesa libqmi omacalc '
+                  'omarchy-speedtest omarchy-a')
         self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
                                      f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
         self.assertIn('/r/usr/lib/libgbm.so.1 /r/usr/lib/orchard/gpu-probe', calls[5])

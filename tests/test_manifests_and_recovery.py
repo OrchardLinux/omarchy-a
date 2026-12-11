@@ -1,5 +1,6 @@
 """The release manifest names the root alone; no kernel execution or physical devices."""
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,10 +8,15 @@ import unittest
 from release import manifests
 
 
+# A root map as orchard.image.root_image writes it: 3.75 GB restored in a 4.9 GB file system.
+ROOT_MAP = {'format': 1, 'block_size': 4096, 'blocks': 1_196_286, 'restored_bytes': 3_746_783_232, 'ranges': []}
+
+
 def release_files(output):
     """A fake release directory: the root image, its map and its logo."""
-    for name in ('root.blocks.zst', 'root.map.json', 'logo.bin'):
+    for name in ('root.blocks.zst', 'logo.bin'):
         (output / name).write_bytes(name.encode())
+    (output / 'root.map.json').write_text(json.dumps(ROOT_MAP))
     return {**manifests.receipt(output / 'root.blocks.zst'), 'compression': 'zstd', 'format': 'blocks',
             'expanded_bytes': 100, 'members': 3, 'map': manifests.receipt(output / 'root.map.json')}
 
@@ -33,7 +39,9 @@ class Publication(unittest.TestCase):
             self.assertEqual(doc['root'], root)
             self.assertEqual(doc['logo'], manifests.receipt(output / 'logo.bin'))
             self.assertEqual(doc['orchard'], ORCHARD)
-            self.assertEqual(doc['install'], {'default_root': '/omarchy', 'base': 'pacman', 'ready': '/run/omarchy-session/ready.json', 'account': {
+            # 3.75 GB restored + 2 GiB for updates = 5.89 GB, rounded up to 6 GB.
+            self.assertEqual(doc['install'], {'default_root': '/omarchy', 'base': 'pacman', 'ready': '/run/omarchy-session/ready.json',
+                'minimum_bytes': 6_000_000_000, 'recommended_bytes': 16_000_000_000, 'account': {
                 'user': 'tablet', 'password': True, 'pin': True, 'passwordless_sudo': False}})
             # The installer takes these from the chosen Orchard.
             for absent in ('platforms', 'install_tools', 'board_data', 'pongo', 'm1n1', 'cascadia', 'boot_method'):
@@ -44,6 +52,19 @@ class Publication(unittest.TestCase):
                 manifests.write(output, 'test-1', root, ORCHARD)
             path.write_text(path.read_text() + '# modified\n')
             self.assertNotEqual(index['release']['sha256'], manifests.receipt(path)['sha256'])
+
+    def test_the_space_it_needs_follows_the_root_it_was_built_from(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'root.map.json'
+            for restored, blocks, minimum in ((3_746_783_232, 1_196_286, 6_000_000_000),
+                                              (2_000_000_000, 500_000, 4_500_000_000),
+                                              # Never less than the file system the image holds.
+                                              (1_000_000_000, 2_000_000, 8_500_000_000)):
+                path.write_text(json.dumps({**ROOT_MAP, 'restored_bytes': restored, 'blocks': blocks}))
+                self.assertEqual(manifests.space(path), {'minimum_bytes': minimum, 'recommended_bytes': 16_000_000_000})
+            # A root that needs more than the recommendation raises it.
+            path.write_text(json.dumps({**ROOT_MAP, 'restored_bytes': 15_000_000_000}))
+            self.assertEqual(manifests.space(path), {'minimum_bytes': 17_500_000_000, 'recommended_bytes': 17_500_000_000})
 
     def test_another_distro_is_not_accepted_by_omarchy_auditor_adapter(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -8,7 +8,8 @@
 # The compiles are the on-screen keyboard (wvkbd with this repository's
 # patches) and its controller, the startup cursor helper (wtype), the
 # mute-switch and power-control helpers, the rotation and auto-brightness
-# daemons, the shell's socket client (omarchy-shell-ipc), the Bluetooth
+# daemons, the shell's socket client (omarchy-shell-ipc), the app scope helper
+# (omarchy-uwsm-app, against libsystemd), the Bluetooth
 # pairing helper and the power daemon
 # (omarchy-bluetooth-pair and omarchy-powerd, against libsystemd's sd-bus:
 # the recipe's makedepends); desktop/install-tree puts every file in place.
@@ -18,7 +19,11 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-automount $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc
+all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-automount $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
+
+$(BUILD)/xr-hapticsd: desktop/configuration/xr-hapticsd.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $$($(PKG_CONFIG) --cflags --libs libpipewire-0.3) -lm $(LDFLAGS) -o $@
 
 $(BUILD)/omarchy-automount: desktop/configuration/automount.c
 	mkdir -p $(BUILD)
@@ -77,6 +82,10 @@ $(BUILD)/omarchy-render-labwc-buttons: desktop/configuration/render-labwc-button
 $(BUILD)/omarchy-shell-ipc: desktop/ipc/client.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) -o $@
+
+$(BUILD)/uwsm-app-fast: desktop/shell/src/uwsm-app-fast.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $$($(PKG_CONFIG) --cflags --libs libsystemd) $(LDFLAGS) -o $@
 
 $(BUILD)/wvkbd-mobintl:
 	@test -d "$(WVKBD)" || { echo 'Set WVKBD to the wvkbd v0.20 source' >&2; exit 1; }

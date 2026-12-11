@@ -18,6 +18,20 @@ it reports), not on a board name.
 hardware is absent, or there is evidence that it breaks that board.
 **"Untested" is never a reason.**
 
+## Evidence in every pull request
+
+From 2026-12-11, a pull request without this evidence is closed without review:
+
+- **Visible changes (UI, motion, wording):** screenshots of every changed screen,
+  before and after, on a real device or the simulator; a short video where
+  something moves (animations, gestures, transitions). New UI needs a design
+  first (open an issue before building it).
+- **Resource use:** memory (RSS/PSS of the processes you touch, at idle and
+  in use), and CPU or wake-ups where the change affects them, before and
+  after, on the board you tested. Changes may lower memory or keep it the
+  same; an increase needs a strong reason and must be bounded (say when the
+  memory is taken and freed).
+
 ## Performance and memory changes
 
 Changes that make the desktop faster or leaner are welcome when they meet this

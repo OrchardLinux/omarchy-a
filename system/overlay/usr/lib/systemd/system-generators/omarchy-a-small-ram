@@ -1,0 +1,50 @@
+#!/bin/sh
+# Omarchy A on the boards with less than 1.5 GiB of RAM (the 1 GB ones: the
+# A5 and A6 phones and tablets, the iPhone 5s, 6 and 6 Plus, the iPad Air and
+# the iPad mini 2 and 3): keep the shell in RAM and let the apps pay for
+# memory pressure instead.
+#
+# The login session's scope holds Labwc, Quickshell and the session helpers;
+# apps run in their own scopes under the user manager (uwsm-app). With
+# MemoryLow on the session scope and its parent slices, reclaim takes the
+# apps' and the system services' cold pages first. On the iPhone 5 the shell's
+# pages had been pushed out to zram at an idle desktop, and opening the app
+# drawer took 456 major faults (444 of them swap-ins) to bring them back.
+# The session scope's whole charge at idle was 194 MiB, page cache included.
+# On the iPhone 6 (64-bit) under a 450 MiB app, the shell's swap-out fell
+# by 87 % and its major faults by half.
+#
+# With the multi-gen LRU in the kernel, min_ttl_ms keeps the pages used in the
+# last second: when even those would go, the OOM killer ends an app rather
+# than letting the session thrash.
+#
+# A generator, so the check runs before any unit loads and other boards get
+# nothing: systemd runs it at boot and on daemon-reload with the output
+# directory as $1.
+set -eu
+out=${1:?usage: omarchy-a-small-ram NORMAL_DIR}
+mem=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+[ "${mem:-0}" -gt 0 ] && [ "$mem" -lt 1536 ] || exit 0
+
+conf=50-omarchy-a-small-ram.conf
+for unit in user.slice:Slice user-.slice:Slice session-.scope:Scope; do
+	name=${unit%%:*}
+	mkdir -p "$out/$name.d"
+	printf '# omarchy-a-small-ram (%s MiB of RAM)\n[%s]\nMemoryLow=192M\n' \
+		"$mem" "${unit#*:}" > "$out/$name.d/$conf"
+done
+
+mkdir -p "$out/sysinit.target.wants"
+cat > "$out/omarchy-a-lru-min-ttl.service" << 'UNIT'
+# omarchy-a-small-ram: keep the last second's working set (multi-gen LRU)
+[Unit]
+Description=Keep the last second's working set in RAM
+DefaultDependencies=no
+Before=sysinit.target
+ConditionPathExists=/sys/kernel/mm/lru_gen/min_ttl_ms
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms'
+UNIT
+ln -sf ../omarchy-a-lru-min-ttl.service "$out/sysinit.target.wants/omarchy-a-lru-min-ttl.service"
