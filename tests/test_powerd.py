@@ -1670,9 +1670,10 @@ class InstantLock(InstantLockFixture):
             time.sleep(0.3)
         self.assertEqual(self.state_tuple()['state'], ON)
         self.assertEqual(self.evdev(), [])
-        # No input: idle (dark), then after the grace the lock, which blocks
-        # input like any lock and lets go once it holds.
-        self.wait(lambda: 'grab fake-touch' in self.evdev(), seconds=6)
+        # No input: the dim (which holds the touchscreen), idle (dark), then
+        # after the grace the lock, which blocks input like any lock (the
+        # keys too) and lets go once it holds.
+        self.wait(lambda: 'grab fake' in self.evdev(), seconds=6)
         self.assertEqual(self.brightness(), '0')
         self.wait(lambda: 'release fake-touch' in self.evdev())
         self.assertIn('idle: no input', self.daemon_log.read_text())
