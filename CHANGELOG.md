@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- With a keyboard, Command (Super) with X, C, V and A cuts, copies, pastes
+  and selects all, in the terminal too, as in upstream Omarchy.
+
 - Releases state their architecture, so a locally built 32-bit Omarchy A
   can be installed (with Orchard 0.4.10 or newer).
 
