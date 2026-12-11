@@ -1567,7 +1567,6 @@ static void run_keyboard(void)
 	int argc = 0;
 	args[argc++] = g_binary;
 	args[argc++] = "--hidden";
-	args[argc++] = "--no-popup";
 	args[argc++] = "-H";
 	args[argc++] = "270";
 	args[argc++] = "-L";

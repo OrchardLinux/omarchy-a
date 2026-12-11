@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The on-screen keyboard no longer puts itself away when a key is pressed
+  with more of the finger: putting it away takes a clear swipe down. Keys
+  show their bubble again while touched, also after the keyboard was put
+  away and reopened.
+
 - Omarchy A fits on smaller devices: each release says how much space it
   needs (the system as built plus 2 GiB for updates, about 6 GB today) and
   recommends 16 GB, so the installer no longer asks for a fixed 10 GB.
