@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Wayland
+import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
 import qs.Commons
@@ -255,11 +256,35 @@ Item {
   readonly property bool focusOn: !!notifications && notifications.doNotDisturb === true
   function toggleFocus() { if (notifications) notifications.setDoNotDisturb(!root.focusOn) }
 
-  // Media is live via omarchy.media (Quickshell.Services.Mpris + PipeWire).
+  // Media is live while the Control Center is open: use omarchy.media if the
+  // user enabled that plugin, otherwise query Mpris.players only while mapped
+  // so no media service stays resident at idle.
   readonly property var mediaService: shell ? shell.firstPartyServiceFor("omarchy.media") : null
-  readonly property bool mediaAvailable: !!(mediaService && mediaService.activePlayer)
-  readonly property bool mediaPlaying: !!(mediaService && mediaService.activePlayer && mediaService.activePlayer.isPlaying)
-  function toggleMedia() { if (mediaService) mediaService.runAction("playPause", true) }
+  readonly property var mprisPlayers: !mediaService && root.mapped && Mpris.players ? Mpris.players.values : []
+  readonly property var mediaPlayer: {
+    if (mediaService) return mediaService.activePlayer || null
+    var list = mprisPlayers
+    if (!list || list.length === 0) return null
+    var fallback = null
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i]
+      if (!p) continue
+      if (!(p.canTogglePlaying || p.canPlay || p.canPause || p.canControl)) continue
+      if (p.isPlaying) return p
+      if (!fallback) fallback = p
+    }
+    return fallback
+  }
+  readonly property bool mediaAvailable: !!mediaPlayer
+  readonly property bool mediaPlaying: !!(mediaPlayer && mediaPlayer.isPlaying)
+  function toggleMedia() {
+    if (mediaService) { mediaService.runAction("playPause", true); return }
+    var p = mediaPlayer
+    if (!p) return
+    if (p.isPlaying && p.canPause) p.pause()
+    else if (!p.isPlaying && p.canPlay) p.play()
+    else if (p.canTogglePlaying) p.togglePlaying()
+  }
 
   readonly property var later: [
     { glyph: "󰓅", label: Commons.I18n.t("controlCenter.balanced") },
