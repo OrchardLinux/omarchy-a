@@ -60,7 +60,9 @@ class MuteSwitchBinary(unittest.TestCase):
         self.assertIn('sizeof(unsigned long) * 8', text)
         self.assertIn('EVIOCGKEY', text)
         self.assertIn('MAX_RETRY_MS', text)
-        self.assertIn('KEYS_SCAN_MS', text)
+        # Keyboards' Mute keys are omarchy-powerd's now.
+        self.assertNotIn('KEYS_SCAN_MS', text)
+        self.assertNotIn('toggle_mute', text)
         self.assertIn('IDLE_WAIT_MS', text)
 
     def test_scanner_recognizes_smc_and_gpio_switches(self):
@@ -127,8 +129,6 @@ class Session(unittest.TestCase):
         self.assertIn('/usr/libexec/omarchy-mute-switch > "$XDG_RUNTIME_DIR/omarchy-mute-switch.log" 2>&1 &',
                       autostart)
         rc = (PROJECT / 'desktop/shell/labwc-rc.xml').read_text(encoding='utf-8')
-        block = rc[rc.index('<keybind key="XF86AudioMute" allowWhenLocked="yes">'):]
-        self.assertIn('command="omarchy-volume mute-key"', block[:block.index('</keybind>')])
         self.assertNotIn('mute-toggle', rc)
 
 
@@ -148,9 +148,13 @@ class Migration(unittest.TestCase):
             return rc.read_text(encoding='utf-8') if rc.exists() else None
 
     def test_the_shipped_binding_becomes_mute_key(self):
-        shipped = (PROJECT / 'desktop/shell/labwc-rc.xml').read_text(encoding='utf-8')
-        old = shipped.replace('omarchy-volume mute-key', 'omarchy-volume mute-toggle')
-        self.assertNotEqual(old, shipped)
+        # As labwc-rc.xml shipped it then (now the key is omarchy-powerd's,
+        # and migration 1796963962 takes the binding away again).
+        old = ('<keyboard>\n'
+               '    <keybind key="XF86AudioMute" allowWhenLocked="yes">\n'
+               '      <action name="Execute" command="omarchy-volume mute-toggle" />\n'
+               '    </keybind>\n'
+               '</keyboard>\n')
         migrated = self.migrate(old)
         self.assertIn('<action name="Execute" command="omarchy-volume mute-key" />', migrated)
         self.assertNotIn('mute-toggle', migrated)

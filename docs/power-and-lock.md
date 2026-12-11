@@ -61,15 +61,30 @@ resume (`apple_z2`, ~3.4 s in round 5) has to be fixed in the driver. Kernel log
 times inside resume cannot measure this (printk showed 133 ms for what ktime
 measured as 3.36 s); the key timestamps can. It:
 
-- reads the `gpio-keys` input device itself (Power, Home, Volume Down), with kernel
+- reads the `gpio-keys` input device itself (Power, Home, the volume keys), with kernel
   timestamps on `CLOCK_MONOTONIC`. labwc binds neither Power nor Home (Home
   only so that the focused app does not get it). Home let go after a press
   alone on a lit screen starts `omarchy-home-button` in the session at once:
   the action comes from the button, so no keyboard state, held modifier or
   compositor binding can swallow it. A press that woke a dark screen (also in
   the grace before the lock) or was half of Home + Power starts nothing, and
-  the script leaves a locked session alone. Volume stays with labwc, `allowWhenLocked`, and never
-  touches the panel or the state;
+  the script leaves a locked session alone;
+- reads the volume and Mute keys of every input device that has them (gpio-keys,
+  the Apple SMC's, a USB or Bluetooth keyboard, also one that connects later)
+  and changes the volume itself, at once, in every state, locked or not: Volume
+  Up and Down step the default output by 5 % (on multiples of 5, at most
+  100 %), also on a held key's repeats; Mute toggles its mute. Volume Down
+  pressed while Power is held is the screenshot instead. A volume key never
+  touches the panel or the state. The keys are counted in the key loop and
+  applied by a worker thread of their own, through `wpctl` as the session's
+  user (the active user comes from logind's `/run/systemd` files, no process):
+  presses during a change add up and go out together, and neither PipeWire nor
+  the lock jobs hold up the other. Then it asks the shell for its volume OSD,
+  with one request on the shell's socket that never waits: a busy, hung or
+  starting shell shows no OSD but cannot delay the change. labwc binds the
+  keys to nothing (`/usr/bin/true`, `allowWhenLocked`), so the focused app and
+  the lock screen do not get them. The side ring/silent switch, also
+  `KEY_MUTE`, is `omarchy-mute-switch`'s (`docs/tablet-sensors.md`);
 - reads every input device that reports `SW_MACHINE_COVER` (the iPad
   Smart Cover; the kernel names two hall sensors, each its own device). The
   cover is closed while any sensor says so: closing it is a `lock`, opening

@@ -75,12 +75,15 @@ esac
                 code, calls = self.run_keys('mute-key', switch=flag)
                 self.assertEqual(calls[0], 'wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle')
 
-    def test_the_volume_keys_are_bound_to_volume(self):
+    def test_labwc_only_swallows_the_keys_omarchy_powerd_acts_on(self):
+        # omarchy-powerd changes the volume on the press (test_powerd.py); a
+        # labwc binding that ran omarchy-volume too would act twice. Bound to
+        # nothing, the focused app and the lock screen do not get them either.
         rc = (PROJECT / 'desktop/shell/labwc-rc.xml').read_text()
-        for key, action in (('XF86AudioRaiseVolume', 'raise'), ('XF86AudioLowerVolume', 'lower'),
-                            ('XF86AudioMute', 'mute-key')):
+        self.assertNotIn('omarchy-volume', rc)
+        for key in ('XF86AudioRaiseVolume', 'XF86AudioLowerVolume', 'XF86AudioMute'):
             block = rc[rc.index(f'<keybind key="{key}" allowWhenLocked="yes">'):]
-            self.assertIn(f'omarchy-volume {action}', block[:block.index('</keybind>')])
+            self.assertIn('<action name="Execute" command="/usr/bin/true" />', block[:block.index('</keybind>')])
 
     def test_a_new_output_starts_at_fifty_percent(self):
         conf = (PROJECT / 'system/overlay/etc/wireplumber/wireplumber.conf.d/60-omarchy-a-volume.conf').read_text()
@@ -90,6 +93,53 @@ esac
         config = (PROJECT / 'desktop/shell/config/omarchy/shell.json').read_text()
         self.assertIn('"omarchy.audio"', config)
         self.assertNotIn('"omarchy.osd"', config)  # not in disabledPlugins
+
+
+MIGRATION = PROJECT / 'desktop/shell/migrations/1796963962.sh'
+OLD_BINDINGS = ('    <keybind key="XF86AudioRaiseVolume" allowWhenLocked="yes">\n'
+                '      <action name="Execute" command="omarchy-volume raise" />\n'
+                '    </keybind>\n'
+                '    <keybind key="XF86AudioLowerVolume" allowWhenLocked="yes">\n'
+                '      <action name="Execute" command="omarchy-volume lower" />\n'
+                '    </keybind>\n'
+                '    <keybind key="XF86AudioMute" allowWhenLocked="yes">\n'
+                '      <action name="Execute" command="omarchy-volume {mute}" />\n'
+                '    </keybind>\n')
+
+
+class Migration(unittest.TestCase):
+    def migrate(self, text):
+        with tempfile.TemporaryDirectory() as home:
+            rc = Path(home) / '.config/labwc/rc.xml'
+            if text is not None:
+                rc.parent.mkdir(parents=True)
+                rc.write_text(text, encoding='utf-8')
+            result = subprocess.run(['bash', '-euo', 'pipefail', str(MIGRATION)], capture_output=True, text=True,
+                                    env={'PATH': os.environ['PATH'], 'HOME': home}, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return rc.read_text(encoding='utf-8') if rc.exists() else None
+
+    def test_the_shipped_bindings_stop_running_omarchy_volume(self):
+        swallowed = '<action name="Execute" command="/usr/bin/true" />'
+        for mute in ('mute-key', 'mute-toggle'):
+            with self.subTest(mute=mute):
+                old = '<keyboard>\n' + OLD_BINDINGS.format(mute=mute) + '</keyboard>\n'
+                migrated = self.migrate(old)
+                self.assertNotIn('omarchy-volume', migrated)
+                self.assertEqual(migrated.count(swallowed), 3)
+                self.assertEqual(self.migrate(migrated), migrated)
+
+    def test_a_users_own_bindings_are_left_alone(self):
+        own = ('<keyboard>\n'
+               '    <keybind key="W-v">\n'
+               '      <action name="Execute" command="omarchy-volume raise" />\n'
+               '    </keybind>\n'
+               '    <keybind key="XF86AudioMute" allowWhenLocked="yes">\n'
+               '      <action name="Execute" command="pactl set-sink-mute @DEFAULT_SINK@ toggle" />\n'
+               '    </keybind>\n'
+               '</keyboard>\n')
+        self.assertEqual(self.migrate(own), own)
+        self.assertIsNone(self.migrate(None))
 
 
 if __name__ == '__main__':

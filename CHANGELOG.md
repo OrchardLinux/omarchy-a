@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Images build again: Omaweb's WebKit engine and its WebGPU library come
+  from the Orchard repository, which the image's package list now allows.
+
 ### Desktop
 
 - On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
@@ -24,6 +27,12 @@ release is checked here and released on by hand.
 - When the desktop session is ended or restarted (for example by greetd), its
   compositor now ends with it. Before, the old compositor kept the screen and
   the next session could not start, leaving the tablet without a desktop.
+- The volume and Mute keys now change the sound the moment they are pressed,
+  even while the desktop is busy, frozen or still starting. This works on
+  every device: the side buttons, the Apple SMC's buttons on newer iPhones,
+  and a USB or Bluetooth keyboard. The volume overlay follows when the desktop
+  can draw it. Volume Down pressed while Power is held now only takes the
+  screenshot and leaves the volume as it was.
 - The iPhones' headphone card ("iPhone Headphones") is no longer forced to
   32-bit audio, which its codecs cannot play (they take 16-bit only), nor
   ranked above the loudspeaker. This lets the iPhone 6 and 6 Plus
