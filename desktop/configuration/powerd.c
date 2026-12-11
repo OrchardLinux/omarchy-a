@@ -95,6 +95,16 @@
 #define DEFAULT_BRIGHTNESS    "/var/lib/omarchy-powerd/brightness"
 #define DEFAULT_USB_DEVICES   "/sys/bus/usb/devices"
 #define DEFAULT_POWER_SUPPLIES "/sys/class/power_supply"
+#define DEFAULT_WPCTL         "/usr/bin/wpctl"
+#define DEFAULT_USER_RUNTIME  "/run/user"
+#define DEFAULT_LOGIND_RUN    "/run/systemd"
+/* One wpctl call: PipeWire answers in milliseconds; a hung one costs this
+ * much of the volume worker's time, never the key loop's. */
+#define VOLUME_CMD_SECONDS    2.0
+/* Presses that arrive while one is being applied add up, to this many steps. */
+#define VOLUME_MAX_STEPS      20
+/* The shell's OSD connection is kept this long, so the shell can answer. */
+#define VOLUME_NOTIFY_SECONDS 2.0
 
 static volatile sig_atomic_t g_sigterm = 0;
 static volatile sig_atomic_t g_sigint = 0;
@@ -738,7 +748,8 @@ static bool reports_cover(const char *cap_sw)
 	return ((bits >> SW_MACHINE_COVER) & 1ULL) != 0;
 }
 
-static const int watched_keys[] = { KEY_POWER, KEY_HOMEPAGE, KEY_VOLUMEDOWN, KEY_WAKEUP };
+static const int watched_keys[] = { KEY_POWER, KEY_HOMEPAGE, KEY_VOLUMEDOWN, KEY_WAKEUP,
+				     KEY_VOLUMEUP, KEY_MUTE };
 #define BITS_PER_WORD (sizeof(unsigned long) * 8)
 
 static bool reports_keys(const char *cap_key)
@@ -959,6 +970,69 @@ static enum button_result buttons_hold(struct buttons *b, double now)
 		return BTN_NONE;
 	b->long_fired = true;
 	return BTN_POWER_LONG;
+}
+
+/* Volume and Mute: the daemon changes the volume itself, on the press, so a
+ * busy or hung shell (or compositor) can never delay it; the shell only draws
+ * the OSD afterwards. A volume key is no machine event: it lights nothing and
+ * leaves every timer alone.
+ *
+ * Steps a volume key edge asks for, read before the edge reaches
+ * buttons_edge: Volume Up and Down step on the press and on the kernel's
+ * repeats; Volume Down pressed while Power is held is the screenshot chord
+ * instead, and its repeats then change nothing either. */
+static int volume_key_steps(const struct buttons *b, int key_code, int value)
+{
+	if (value != 1 && value != 2)
+		return 0;
+	if (key_code == KEY_VOLUMEUP)
+		return 1;
+	if (key_code != KEY_VOLUMEDOWN)
+		return 0;
+	if (value == 1 ? b->has_held : b->has_combo)
+		return 0;
+	return -1;
+}
+
+/* The side ring/silent switch reports KEY_MUTE, held down on silent: from
+ * gpio-keys, or on A11 and newer iPhones from the Apple SMC's input device.
+ * omarchy-mute-switch follows it, so its KEY_MUTE is no Mute key press here.
+ * The same test as omarchy-mute-switch's (mute-switch.c). */
+static bool mute_is_switch(const char *name, const char *phys)
+{
+	return strcmp(name, "gpio-keys") == 0 || strncmp(phys, "gpio-keys/", 10) == 0 ||
+	       strcmp(name, "Apple SMC power/lid events") == 0 ||
+	       strncmp(phys, "macsmc-input", 12) == 0;
+}
+
+/* Steps land on multiples of 5 %: 12 % goes up to 15 % and down to 10 %. */
+static int volume_step(int percent, int steps)
+{
+	for (; steps != 0; steps += steps > 0 ? -1 : 1) {
+		percent = steps > 0 ? percent / 5 * 5 + 5 : (percent + 4) / 5 * 5 - 5;
+		if (percent > 100)
+			percent = 100;
+		if (percent < 0)
+			percent = 0;
+	}
+	return percent;
+}
+
+/* wpctl get-volume: "Volume: 0.45" or "Volume: 0.45 [MUTED]". */
+static bool parse_wpctl_volume(const char *text, int *percent, bool *muted)
+{
+	const char *p = strstr(text, "Volume:");
+	if (!p)
+		return false;
+	p += 7;
+	char *end = NULL;
+	double v = strtod(p, &end);
+	if (end == p || !isfinite(v) || v < 0.0)
+		return false;
+	double scaled = v * 100.0 + 0.5;
+	*percent = scaled > 1000.0 ? 1000 : (int)scaled;
+	*muted = strstr(end, "[MUTED]") != NULL;
+	return true;
 }
 
 /* Minimal JSON helpers for pw-dump (`streams_running`), lock status, and test monitor */
@@ -1285,8 +1359,18 @@ static bool json_has_secure_true(const char *s, size_t len)
  * Subprocess execution helpers
  * -------------------------------------------------------------------------- */
 
-static int run_cmd(char *const argv[], char *const envp[], const char *cwd,
-		   double timeout_s, char **out_buf, size_t *out_len)
+struct user_info {
+	char name[128];
+	char home[PATH_MAX];
+	uid_t uid;
+	gid_t gid;
+};
+
+/* AS: run as that user (only when this process is root; a test runs as
+ * itself). Only system calls between fork and exec: no lookups. */
+static int run_cmd_ids(char *const argv[], char *const envp[], const char *cwd,
+		       double timeout_s, char **out_buf, size_t *out_len,
+		       const struct user_info *as)
 {
 	int pipefd[2] = { -1, -1 };
 	if (out_buf && pipe(pipefd) < 0)
@@ -1314,6 +1398,11 @@ static int run_cmd(char *const argv[], char *const envp[], const char *cwd,
 			dup2(pipefd[1], STDOUT_FILENO);
 			if (pipefd[1] > STDERR_FILENO)
 				close(pipefd[1]);
+		}
+		if (as && geteuid() == 0) {
+			gid_t gid = as->gid;
+			if (setgroups(1, &gid) != 0 || setgid(as->gid) != 0 || setuid(as->uid) != 0)
+				_exit(126);
 		}
 		if (envp) {
 			extern char **environ;
@@ -1410,12 +1499,11 @@ static int run_cmd(char *const argv[], char *const envp[], const char *cwd,
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-struct user_info {
-	char name[128];
-	char home[PATH_MAX];
-	uid_t uid;
-	gid_t gid;
-};
+static int run_cmd(char *const argv[], char *const envp[], const char *cwd,
+		   double timeout_s, char **out_buf, size_t *out_len)
+{
+	return run_cmd_ids(argv, envp, cwd, timeout_s, out_buf, out_len, NULL);
+}
 
 static bool get_session_user(struct user_info *u)
 {
@@ -1595,6 +1683,7 @@ struct input_dev {
 	int fd;
 	char path[128];
 	bool dropped;
+	bool mute_switch; /* its KEY_MUTE is the side switch (mute_is_switch) */
 	unsigned char partial[sizeof(struct input_event)];
 	size_t partial_len;
 };
@@ -1688,6 +1777,9 @@ struct daemon {
 	double fade_seconds;
 	double idle_grace_seconds;
 	double lock_shell_wait_seconds;
+	const char *wpctl;
+	const char *user_runtime;
+	const char *logind_run;
 	bool no_dbus;
 	bool no_chown;
 
@@ -1749,6 +1841,10 @@ struct daemon {
 	pthread_mutex_t lock;
 	pthread_cond_t dark_cv;
 	pthread_cond_t job_cv;
+	/* Volume presses waiting for the volume worker: net steps, Mute presses. */
+	pthread_cond_t volume_cv;
+	int vol_steps;
+	int vol_toggles;
 	/* Wakes the playback worker when the screen lights or the daemon stops. */
 	int playback_wake_read;
 	int playback_wake_write;
@@ -1800,6 +1896,9 @@ static void daemon_init(struct daemon *d)
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
 	d->idle_grace_seconds = env_double("OMARCHY_POWERD_IDLE_GRACE_SECONDS", DEFAULT_IDLE_GRACE_SECONDS);
 	d->lock_shell_wait_seconds = env_double("OMARCHY_POWERD_LOCK_SHELL_WAIT_SECONDS", DEFAULT_LOCK_SHELL_WAIT_SECONDS);
+	d->wpctl = env_str("OMARCHY_POWERD_WPCTL", DEFAULT_WPCTL);
+	d->user_runtime = env_str("OMARCHY_POWERD_USER_RUNTIME", DEFAULT_USER_RUNTIME);
+	d->logind_run = env_str("OMARCHY_POWERD_LOGIND_RUN", DEFAULT_LOGIND_RUN);
 	d->no_dbus = getenv("OMARCHY_POWERD_NO_DBUS") != NULL;
 	d->no_chown = getenv("OMARCHY_POWERD_NO_CHOWN") != NULL;
 
@@ -1815,6 +1914,7 @@ static void daemon_init(struct daemon *d)
 	pthread_mutex_init(&d->lock, NULL);
 	pthread_cond_init(&d->dark_cv, NULL);
 	pthread_cond_init(&d->job_cv, NULL);
+	pthread_cond_init(&d->volume_cv, NULL);
 
 	int pfd[2];
 	if (pipe(pfd) == 0) {
@@ -2555,6 +2655,239 @@ static void *session_worker_thread(void *arg)
 	}
 }
 
+/* --------------------------------------------------------------------------
+ * Volume and Mute keys
+ *
+ * The volume worker applies presses as they come, in its own thread: the key
+ * loop only counts them, so neither PipeWire nor the shell can hold up a key
+ * or the lock, and a lock job never holds up a volume press. Presses that
+ * arrive while one is applied add up and go out together.
+ *
+ * The change goes through wpctl, as the session's user: WirePlumber's own
+ * client, which knows the default sink and sets the volume where it belongs
+ * (the card's route or the node). Speaking PipeWire from here instead would
+ * keep libpipewire, a connection and WirePlumber's mixer rules in this
+ * daemon for good, for two short processes per press.
+ * -------------------------------------------------------------------------- */
+
+/* KEY=value from a logind state file (/run/systemd/seats/seat0, sessions/ID). */
+static bool read_key_value(const char *path, const char *key, char *out, size_t cap)
+{
+	char buf[4096];
+	if (!read_text_file(path, buf, sizeof(buf)))
+		return false;
+	size_t klen = strlen(key);
+	for (char *line = buf; line && *line; ) {
+		char *nl = strchr(line, '\n');
+		if (nl)
+			*nl = '\0';
+		if (strncmp(line, key, klen) == 0 && line[klen] == '=') {
+			snprintf(out, cap, "%s", line + klen + 1);
+			return true;
+		}
+		line = nl ? nl + 1 : NULL;
+	}
+	return false;
+}
+
+/* The active session's user from logind's state files: no process per press.
+ * Without those files, loginctl as for the lock. */
+static bool active_session_user(const struct daemon *d, struct user_info *u)
+{
+	if (getenv("OMARCHY_POWERD_NO_SESSION"))
+		return false;
+	if (getenv("OMARCHY_POWERD_TEST_USER"))
+		return get_session_user(u);
+	char seat[PATH_MAX], session[64];
+	snprintf(seat, sizeof(seat), "%s/seats/seat0", d->logind_run);
+	if (!read_key_value(seat, "ACTIVE", session, sizeof(session)) || !session[0])
+		return access(seat, F_OK) == 0 ? false : get_session_user(u);
+	if (strchr(session, '/'))
+		return false;
+	char path[PATH_MAX], cls[32], name[128];
+	snprintf(path, sizeof(path), "%s/sessions/%s", d->logind_run, session);
+	if (!read_key_value(path, "CLASS", cls, sizeof(cls)) || strcmp(cls, "user") != 0 ||
+	    !read_key_value(path, "USER", name, sizeof(name)) || !name[0])
+		return false;
+	struct passwd pw, *found = NULL;
+	char pwbuf[4096];
+	if (getpwnam_r(name, &pw, pwbuf, sizeof(pwbuf), &found) != 0 || !found)
+		return false;
+	snprintf(u->name, sizeof(u->name), "%s", pw.pw_name);
+	snprintf(u->home, sizeof(u->home), "%s", pw.pw_dir);
+	u->uid = pw.pw_uid;
+	u->gid = pw.pw_gid;
+	return true;
+}
+
+static int run_wpctl(const struct daemon *d, const struct user_info *u, char *const argv[], char **out)
+{
+	char e_home[PATH_MAX + 8], e_user[160], e_rt[PATH_MAX + 32];
+	snprintf(e_home, sizeof(e_home), "HOME=%s", u->home);
+	snprintf(e_user, sizeof(e_user), "USER=%s", u->name);
+	snprintf(e_rt, sizeof(e_rt), "XDG_RUNTIME_DIR=%s/%lu", d->user_runtime, (unsigned long)u->uid);
+	char *envp[] = { e_home, e_user, e_rt, "PATH=/usr/local/bin:/usr/bin", NULL };
+	return run_cmd_ids(argv, envp, "/", VOLUME_CMD_SECONDS, out, NULL, u);
+}
+
+/* Ask the shell to show its volume OSD, as omarchy-volume does: one request
+ * on the shell's own socket (shell.qml's SocketServer), sent without
+ * waiting. A shell that is busy, hung or not there changes nothing: the
+ * connect and the send never block, and the volume is already set. The
+ * connection stays open until the next OSD or VOLUME_NOTIFY_SECONDS, so the
+ * shell can answer as it does every client. */
+static void notify_osd(const struct daemon *d, const struct user_info *u, int percent,
+		       bool muted, int *fd_io)
+{
+	if (*fd_io >= 0) {
+		close(*fd_io);
+		*fd_io = -1;
+	}
+	char pattern[PATH_MAX];
+	snprintf(pattern, sizeof(pattern), "%s/%lu/omarchy-shell-display-wayland-*.sock",
+		 d->user_runtime, (unsigned long)u->uid);
+	glob_t g;
+	if (glob(pattern, 0, NULL, &g) != 0)
+		return;
+	/* The newest display's shell, as omarchy-shell picks the newest display. */
+	const char *best = NULL;
+	time_t best_time = 0;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		struct stat st;
+		if (stat(g.gl_pathv[i], &st) == 0 && S_ISSOCK(st.st_mode) &&
+		    (!best || st.st_mtime >= best_time)) {
+			best = g.gl_pathv[i];
+			best_time = st.st_mtime;
+		}
+	}
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	if (!best || strlen(best) >= sizeof(addr.sun_path)) {
+		globfree(&g);
+		return;
+	}
+	memcpy(addr.sun_path, best, strlen(best) + 1);
+	globfree(&g);
+
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return;
+	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		close(fd);
+		return;
+	}
+	char req[256];
+	int n = snprintf(req, sizeof(req),
+			 "shell" "\x1f" "summon" "\x1f" "omarchy.osd" "\x1f"
+			 "{\"icon\":\"%s\",\"message\":\"\",\"value\":\"%d\","
+			 "\"progressText\":\"%d%%\",\"max\":\"100\",\"duration\":\"\"}" "\x1e",
+			 (muted || percent == 0) ? "volume-muted" : "volume-high", percent, percent);
+	if (n <= 0 || n >= (int)sizeof(req) ||
+	    send(fd, req, (size_t)n, MSG_DONTWAIT | MSG_NOSIGNAL) != n) {
+		close(fd);
+		return;
+	}
+	*fd_io = fd;
+}
+
+static void apply_volume(const struct daemon *d, int steps, int toggles, int *notify_fd)
+{
+	struct user_info u;
+	if (!active_session_user(d, &u)) {
+		log_msg("volume: no session");
+		return;
+	}
+	char *get[] = { (char *)d->wpctl, "get-volume", "@DEFAULT_AUDIO_SINK@", NULL };
+	char *out = NULL;
+	int percent = 0;
+	bool muted = false;
+	int rc = run_wpctl(d, &u, get, &out);
+	bool ok = rc == 0 && out && parse_wpctl_volume(out, &percent, &muted);
+	free(out);
+	if (!ok) {
+		log_msg("volume: wpctl get-volume failed (%d)", rc);
+		return;
+	}
+	if (steps != 0) {
+		int target = volume_step(percent, steps);
+		char arg[16];
+		snprintf(arg, sizeof(arg), "%d%%", target);
+		char *set[] = { (char *)d->wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", arg, NULL };
+		if ((rc = run_wpctl(d, &u, set, NULL)) != 0) {
+			log_msg("volume: wpctl set-volume failed (%d)", rc);
+			return;
+		}
+		percent = target;
+	}
+	if (toggles & 1) {
+		char *mute[] = { (char *)d->wpctl, "set-mute", "@DEFAULT_AUDIO_SINK@", muted ? "0" : "1", NULL };
+		if ((rc = run_wpctl(d, &u, mute, NULL)) != 0) {
+			log_msg("volume: wpctl set-mute failed (%d)", rc);
+			return;
+		}
+		muted = !muted;
+	}
+	if (percent > 100)
+		percent = 100;
+	log_msg("volume: %d%%%s", percent, muted ? " muted" : "");
+	notify_osd(d, &u, percent, muted, notify_fd);
+}
+
+static void *volume_worker_thread(void *arg)
+{
+	struct daemon *d = arg;
+	int notify_fd = -1;
+	pthread_mutex_lock(&d->lock);
+	for (;;) {
+		while (d->vol_steps == 0 && d->vol_toggles == 0 && !d->stopping) {
+			if (notify_fd < 0) {
+				pthread_cond_wait(&d->volume_cv, &d->lock);
+				continue;
+			}
+			struct timespec until;
+			clock_gettime(CLOCK_REALTIME, &until);
+			until.tv_sec += (time_t)VOLUME_NOTIFY_SECONDS;
+			if (pthread_cond_timedwait(&d->volume_cv, &d->lock, &until) == ETIMEDOUT &&
+			    d->vol_steps == 0 && d->vol_toggles == 0) {
+				close(notify_fd);
+				notify_fd = -1;
+			}
+		}
+		if (d->stopping)
+			break;
+		int steps = d->vol_steps, toggles = d->vol_toggles;
+		d->vol_steps = 0;
+		d->vol_toggles = 0;
+		pthread_mutex_unlock(&d->lock);
+		apply_volume(d, steps, toggles, &notify_fd);
+		pthread_mutex_lock(&d->lock);
+	}
+	pthread_mutex_unlock(&d->lock);
+	if (notify_fd >= 0)
+		close(notify_fd);
+	return NULL;
+}
+
+/* From the key loop: count the press for the worker and go on at once. */
+static void volume_key(struct daemon *d, const struct input_dev *dev, int key_code, int value)
+{
+	int steps = 0, toggles = 0;
+	if (key_code == KEY_MUTE)
+		toggles = (value == 1 && !dev->mute_switch) ? 1 : 0;
+	else
+		steps = volume_key_steps(&d->buttons, key_code, value);
+	if (steps == 0 && toggles == 0)
+		return;
+	pthread_mutex_lock(&d->lock);
+	d->vol_steps += steps;
+	if (d->vol_steps > VOLUME_MAX_STEPS)
+		d->vol_steps = VOLUME_MAX_STEPS;
+	if (d->vol_steps < -VOLUME_MAX_STEPS)
+		d->vol_steps = -VOLUME_MAX_STEPS;
+	d->vol_toggles += toggles;
+	pthread_cond_signal(&d->volume_cv);
+	pthread_mutex_unlock(&d->lock);
+}
+
 /* `pw-dump --monitor` as the session's user, for as long as the screen is
  * dark: PipeWire tells us when a stream starts or stops, instead of a new
  * pw-dump process (and two loginctl) every second. */
@@ -3148,6 +3481,14 @@ static void scan_keys(struct daemon *d)
 				continue;
 			}
 			mask_key_input(fd, ioctl);
+			char name_path[PATH_MAX], phys_path[PATH_MAX], name[256] = "", phys[256] = "";
+			snprintf(name_path, sizeof(name_path), "/sys/class/input/%s/device/name", de->d_name);
+			snprintf(phys_path, sizeof(phys_path), "/sys/class/input/%s/device/phys", de->d_name);
+			if (!read_text_file(name_path, name, sizeof(name)))
+				name[0] = '\0';
+			if (!read_text_file(phys_path, phys, sizeof(phys)))
+				phys[0] = '\0';
+			d->keys[d->key_count].mute_switch = mute_is_switch(trim_ws(name), trim_ws(phys));
 			d->keys[d->key_count].fd = fd;
 			snprintf(d->keys[d->key_count].path, sizeof(d->keys[0].path), "%s", path);
 			d->keys[d->key_count].dropped = false;
@@ -3233,6 +3574,11 @@ static void read_uevents(struct daemon *d)
 		ssize_t n = recv(d->uevents_fd, buf, sizeof(buf), 0);
 		if (n <= 0)
 			break;
+		/* A keyboard that connects (Bluetooth, USB): its volume keys work
+		 * at once, not at the next periodic scan. */
+		if (n > 4 && strncmp(buf, "add@", 4) == 0 && memchr(buf, '\0', (size_t)n) &&
+		    strstr(buf, "/input/") && strstr(buf, "/event"))
+			d->next_scan = 0.0;
 		char name[64];
 		bool online = false;
 		if (parse_supply_uevent(buf, (size_t)n, name, sizeof(name), &online)) {
@@ -3548,9 +3894,18 @@ static void daemon_run(struct daemon *d)
 	take_inhibitor(d);
 	start_uevents(d);
 
-	pthread_t sess_tid, play_tid;
+	pthread_t sess_tid, play_tid, vol_tid;
 	pthread_create(&sess_tid, NULL, session_worker_thread, d);
 	pthread_detach(sess_tid);
+	/* A small stack: it holds a few paths and wpctl's one-line answer. */
+	pthread_attr_t vol_attr;
+	pthread_attr_init(&vol_attr);
+	pthread_attr_setstacksize(&vol_attr, PTHREAD_STACK_MIN > 256 * 1024 ? PTHREAD_STACK_MIN : 256 * 1024);
+	if (pthread_create(&vol_tid, &vol_attr, volume_worker_thread, d) == 0)
+		pthread_detach(vol_tid);
+	else
+		log_msg("cannot start the volume worker");
+	pthread_attr_destroy(&vol_attr);
 	pthread_create(&play_tid, NULL, playback_worker_thread, d);
 	pthread_detach(play_tid);
 
@@ -3660,6 +4015,16 @@ static void daemon_run(struct daemon *d)
 					if (evs[j].type == EV_SYN && evs[j].code == SYN_REPORT)
 						d->keys[i].dropped = false;
 					continue;
+				}
+				/* Volume and Mute, before buttons_edge sees the edge:
+				 * Volume Down pressed while Power is held is the
+				 * screenshot chord, not a step. */
+				if (evs[j].type == EV_KEY &&
+				    (evs[j].code == KEY_VOLUMEUP || evs[j].code == KEY_VOLUMEDOWN ||
+				     evs[j].code == KEY_MUTE)) {
+					volume_key(d, &d->keys[i], evs[j].code, evs[j].value);
+					if (evs[j].code != KEY_VOLUMEDOWN)
+						continue;
 				}
 				if (evs[j].type != EV_KEY || (evs[j].value != 0 && evs[j].value != 1))
 					continue;
@@ -3824,6 +4189,7 @@ static void daemon_run(struct daemon *d)
 	d->stopping = true;
 	pthread_cond_broadcast(&d->dark_cv);
 	pthread_cond_broadcast(&d->job_cv);
+	pthread_cond_broadcast(&d->volume_cv);
 	/* The worker is detached: end its pw-dump here, not after we are gone. */
 	if (d->playback_pid > 0)
 		kill(d->playback_pid, SIGTERM);
@@ -4007,6 +4373,40 @@ static int run_test_mode(void)
 			printf("VAL %d\n", reports_keys(line + 13) ? 1 : 0);
 		} else if (strcmp(line, "reports_keys") == 0) {
 			printf("VAL 0\n");
+		} else if (strncmp(line, "v_keys ", 7) == 0) {
+			char name[32];
+			int value = 0;
+			if (sscanf(line + 7, "%31s %d", name, &value) == 2) {
+				int code = strcmp(name, "volume-up") == 0 ? KEY_VOLUMEUP
+					: strcmp(name, "volume-down") == 0 ? KEY_VOLUMEDOWN
+					: strcmp(name, "power") == 0 ? KEY_POWER : KEY_HOMEPAGE;
+				printf("VAL %d\n", volume_key_steps(&btns, code, value));
+			} else {
+				printf("ERR\n");
+			}
+		} else if (strncmp(line, "v_step ", 7) == 0) {
+			int percent = 0, steps = 0;
+			if (sscanf(line + 7, "%d %d", &percent, &steps) == 2)
+				printf("VAL %d\n", volume_step(percent, steps));
+			else
+				printf("ERR\n");
+		} else if (strncmp(line, "v_parse ", 8) == 0) {
+			int percent = 0;
+			bool muted = false;
+			if (parse_wpctl_volume(line + 8, &percent, &muted))
+				printf("VAL %d %d\n", percent, muted ? 1 : 0);
+			else
+				printf("ERR\n");
+		} else if (strncmp(line, "v_switch ", 9) == 0) {
+			/* NAME|PHYS */
+			char *buf = line + 9;
+			char *bar = strchr(buf, '|');
+			const char *phys = "";
+			if (bar) {
+				*bar = '\0';
+				phys = bar + 1;
+			}
+			printf("VAL %d\n", mute_is_switch(buf, phys) ? 1 : 0);
 		} else if (strcmp(line, "input_masks") == 0) {
 			printf("MASK");
 			mask_key_input(42, test_print_input_mask);

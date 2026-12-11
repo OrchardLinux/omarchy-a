@@ -75,12 +75,24 @@ var ACTIONS = {
   ShowMenu: "shortcuts.menu"
 }
 
+// Keys omarchy-powerd acts on itself, which labwc only swallows: still listed,
+// by what the daemon does with them.
+var DAEMON_KEYS = {
+  XF86AudioRaiseVolume: "shortcuts.volumeUp",
+  XF86AudioLowerVolume: "shortcuts.volumeDown",
+  XF86AudioMute: "shortcuts.mute"
+}
+
 function describe(binding) {
   var first = binding.actions[0]
   if (!first) return null
   if (first.name === "Execute") {
     var command = first.command
-    if (/^\s*(\/usr\/bin\/)?true\s*$/.test(command)) return null
+    if (/^\s*(\/usr\/bin\/)?true\s*$/.test(command)) {
+      if (!DAEMON_KEYS[binding.key]) return null
+      for (var k = 0; k < COMMANDS.length; k++)
+        if (COMMANDS[k][2] === DAEMON_KEYS[binding.key]) return { group: COMMANDS[k][1], label: COMMANDS[k][2], rank: k }
+    }
     for (var i = 0; i < COMMANDS.length; i++) {
       // A window command (display scale) after the window actions.
       if (COMMANDS[i][0].test(command)) return { group: COMMANDS[i][1], label: COMMANDS[i][2], rank: COMMANDS[i][1] === "windows" ? 300 + i : i }
