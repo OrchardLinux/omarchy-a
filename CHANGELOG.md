@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The on-screen keyboard no longer puts itself away when a key is pressed
+  with more of the finger: putting it away takes a clear swipe down. Keys
+  show their bubble again while touched, also after the keyboard was put
+  away and reopened.
+
 - Releases state their architecture, so a locally built 32-bit Omarchy A
   can be installed (with Orchard 0.4.10 or newer).
 
