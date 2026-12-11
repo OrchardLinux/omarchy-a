@@ -1791,6 +1791,10 @@ struct input_dev {
 	bool dropped;
 	bool grabbed;     /* held with EVIOCGRAB: its events reach nobody else */
 	bool mute_switch; /* its KEY_MUTE is the side switch (mute_is_switch) */
+	/* Held since the idle dim, so the tap that takes the dim back only
+	 * lights the screen: let go once lit and nothing on it is pressed. */
+	bool dim_held;
+	unsigned char pressed[(KEY_CNT + 7) / 8]; /* while dim_held */
 	unsigned char partial[sizeof(struct input_event)];
 	size_t partial_len;
 };
@@ -3677,6 +3681,9 @@ static void block_input(struct daemon *d)
 {
 	d->input_blocked = true;
 	int held = 0;
+	/* The lock holds them now, and lets them go when it holds. */
+	for (int i = 0; i < d->input_count; i++)
+		d->inputs[i].dim_held = false;
 	for (int i = 0; i < d->key_count; i++)
 		held += grab_input(d, &d->keys[i], true);
 	for (int i = 0; i < d->input_count; i++)
@@ -3701,6 +3708,79 @@ static void unblock_input(struct daemon *d)
 	log_msg("input unblocked: the session lock holds");
 }
 
+/* A held device's keys and buttons (BTN_TOUCH for a touchscreen) as they go
+ * down and up, so it is let go only between touches: the compositor then
+ * never sees half of one. */
+static void note_pressed(struct input_dev *dev, const unsigned char *raw, size_t n)
+{
+	for (size_t off = 0; off + sizeof(struct input_event) <= n; off += sizeof(struct input_event)) {
+		struct input_event ev;
+		memcpy(&ev, raw + off, sizeof(ev));
+		if (ev.type != EV_KEY || ev.code >= KEY_CNT)
+			continue;
+		unsigned char bit = (unsigned char)(1u << (ev.code % 8));
+		if (ev.value == 0)
+			dev->pressed[ev.code / 8] &= (unsigned char)~bit;
+		else
+			dev->pressed[ev.code / 8] |= bit;
+	}
+}
+
+static bool any_pressed(const unsigned char *bits, size_t size)
+{
+	for (size_t i = 0; i < size; i++)
+		if (bits[i])
+			return true;
+	return false;
+}
+
+/* The idle dim holds every input device the daemon does not read for its
+ * own keys (those act at once, dimmed or not), so the first touch only takes
+ * the dim back and reaches no app. A device with something already pressed
+ * (a resting finger) stays with the session: holding it would cut its touch
+ * in half. */
+static void dim_hold_inputs(struct daemon *d)
+{
+	if (d->input_blocked)
+		return;
+	for (int i = 0; i < d->input_count; i++) {
+		struct input_dev *dev = &d->inputs[i];
+		if (dev->grabbed || path_in(d->keys, d->key_count, dev->path))
+			continue;
+		memset(dev->pressed, 0, sizeof(dev->pressed));
+		if (!d->fake_evdev_log &&
+		    (ioctl(dev->fd, EVIOCGKEY(sizeof(dev->pressed)), dev->pressed) < 0 ||
+		     any_pressed(dev->pressed, sizeof(dev->pressed))))
+			continue;
+		if (grab_input(d, dev, true))
+			dev->dim_held = true;
+	}
+}
+
+static bool dim_holding(const struct daemon *d)
+{
+	for (int i = 0; i < d->input_count; i++)
+		if (d->inputs[i].dim_held)
+			return true;
+	return false;
+}
+
+/* Lit and no longer dimmed: each held device goes back to the session as
+ * soon as nothing on it is pressed, i.e. once the waking touch has ended. */
+static void dim_release_inputs(struct daemon *d)
+{
+	if (d->has_dim || d->machine.state != ST_ON)
+		return;
+	for (int i = 0; i < d->input_count; i++) {
+		struct input_dev *dev = &d->inputs[i];
+		if (!dev->dim_held || any_pressed(dev->pressed, sizeof(dev->pressed)))
+			continue;
+		dev->dim_held = false;
+		if (!d->input_blocked)
+			grab_input(d, dev, false);
+	}
+}
+
 /* Reads (and drops) what waits on the input devices: true if anything did,
  * which is activity. A device that is gone is let go. */
 static bool drain_inputs(struct daemon *d)
@@ -3712,6 +3792,8 @@ static bool drain_inputs(struct daemon *d)
 			ssize_t n = read(d->inputs[i].fd, raw, sizeof(raw));
 			if (n > 0) {
 				any = true;
+				if (d->inputs[i].dim_held)
+					note_pressed(&d->inputs[i], raw, (size_t)n);
 				if ((size_t)n < sizeof(raw))
 					break;
 				continue;
@@ -3721,6 +3803,8 @@ static bool drain_inputs(struct daemon *d)
 			if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
 				break;
 			log_msg("input lost: %s", d->inputs[i].path);
+			if (d->inputs[i].dim_held && !d->input_blocked)
+				grab_input(d, &d->inputs[i], false);
 			close(d->inputs[i].fd);
 			d->inputs[i] = d->inputs[--d->input_count];
 			break;
@@ -3918,6 +4002,7 @@ static void undim(struct daemon *d)
 			bl_write_lit(panel, d->dim_saved);
 	}
 	d->has_dim = false;
+	dim_release_inputs(d);
 }
 
 /* Half the range while lit, never brighter than it is: the warning before
@@ -3936,6 +4021,7 @@ static void dim(struct daemon *d)
 				d->dim_saved = current;
 				d->dim_level = level;
 				bl_write_int(panel, level);
+				dim_hold_inputs(d);
 			}
 		}
 	}
@@ -3965,6 +4051,7 @@ static void idle_tick(struct daemon *d, double now, bool ready)
 		if (any && (d->machine.state == ST_ON || d->machine.state == ST_GRACE))
 			note_activity(d, now, true);
 	}
+	dim_release_inputs(d);
 	if (d->machine.state != ST_ON || d->idle_seconds <= 0.0)
 		return;
 	if (now >= d->last_activity + d->idle_seconds) {
@@ -4365,10 +4452,11 @@ static void daemon_run(struct daemon *d)
 			pfds[nfds].events = POLLIN;
 			nfds++;
 		}
-		/* The grace and the dim end on the first input: watched then. */
+		/* The grace and the dim end on the first input, and a device held
+		 * since the dim goes back when its touch ends: watched then. */
 		int input_start = nfds;
 		int input_watched = 0;
-		if (d->machine.state == ST_GRACE || d->has_dim) {
+		if (d->machine.state == ST_GRACE || d->has_dim || dim_holding(d)) {
 			for (int i = 0; i < d->input_count; i++) {
 				pfds[nfds].fd = d->inputs[i].fd;
 				pfds[nfds].events = POLLIN;
