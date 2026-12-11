@@ -28,6 +28,7 @@ printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
 
 # Removable USB storage mounts for the user through udisks on demand (no
 # programs run from it; omarchy-powerd keeps new USB devices off while the
-# screen is locked). Listening on kernel uevents keeps udisksd unloaded until
-# a USB block device actually appears (~51 MiB PSS saved over Python udiskie).
+# screen is locked). Listening on processed udev events keeps udisksd unloaded
+# until a USB block device actually appears (~46 MiB saved at idle over Python
+# udiskie: 46.4 MiB PSS -> 0.13 MiB).
 /usr/libexec/omarchy-automount --parent-pid "${LABWC_PID:-0}" > "$XDG_RUNTIME_DIR/omarchy-media.log" 2>&1 &
