@@ -57,6 +57,10 @@ if "$root/bin/omarchy-theme-set-kde"; then
   # Notify already-running KDE applications that their palette changed.
   if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v dbus-send >/dev/null; then
     dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 || true
+    # Qt's own KDE platform theme reloads these colors only on the settings portal's change signal for KDE's color
+    # scheme, from any sender. Qt applications that use it (such as Ladybird) then follow the switch while running.
+    dbus-send --session --type=signal /org/freedesktop/portal/desktop org.freedesktop.portal.Settings.SettingChanged \
+      string:org.kde.kdeglobals.General string:ColorScheme variant:string:Omarchy || true
   fi
 else
   echo 'Warning: could not update KDE colors' >&2
