@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Commons
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -53,7 +54,7 @@ Item {
     root.stateLoaded = true
   }
 
-  Component.onCompleted: refresh()
+  AfterStartup { onTriggered: root.refresh() }
   Component.onDestruction: root.setCaptureOverride(false, true)
 
   // gliff-server captures the screen through ext-image-copy-capture, so a

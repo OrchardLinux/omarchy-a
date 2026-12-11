@@ -1,0 +1,9 @@
+# Firefox opens web links and pages everywhere on the tablet. Omaweb, the very
+# light browser, also takes them (its desktop entry says so), so the default is
+# named here instead of being left to the order desktop entries are found in.
+# A person's own choice in ~/.config/mimeapps.list comes first.
+[Default Applications]
+x-scheme-handler/http=firefox.desktop
+x-scheme-handler/https=firefox.desktop
+text/html=firefox.desktop
+application/xhtml+xml=firefox.desktop

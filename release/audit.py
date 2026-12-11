@@ -15,8 +15,21 @@ from release.manifests import read_release
 
 from .public_root import sha
 
-# The two compiled helpers of the omarchy-a package, of the root's architecture.
-HELPERS = {'usr/libexec/omarchy-wtype': 'startup cursor helper',
+# The compiled helpers of the omarchy-a package, of the root's architecture.
+HELPERS = {'usr/libexec/omarchy-shell-ipc': 'shell socket client',
+           'usr/libexec/omarchy-wtype': 'startup cursor helper',
+           'usr/libexec/omarchy-powerd': 'power, lock and sleep daemon',
+           'usr/libexec/omarchy-bluetooth-pair': 'Bluetooth pairing helper',
+           'usr/libexec/omarchy-mute-switch': 'mute switch helper',
+           'usr/libexec/omarchy-powerctl': 'power control client',
+           'usr/share/omarchy/bin/omarchy-keyboard': 'on-screen keyboard controller',
+           'usr/libexec/arch-ipad-rotate-output': 'screen rotation daemon',
+           'usr/libexec/arch-ipad-auto-brightness': 'ambient-light auto-brightness daemon',
+           'usr/libexec/omarchy-desktop-ready': 'desktop readiness helper',
+           'usr/share/omarchy/bin/omarchy-rotation-lock': 'rotation lock helper',
+           'usr/share/omarchy/bin/omarchy-launcher-recent-files': 'launcher recent files helper',
+           'usr/libexec/omarchy-render-labwc-theme': 'labwc theme renderer',
+           'usr/libexec/omarchy-render-labwc-buttons': 'labwc button renderer',
            'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state': 'on-screen keyboard'}
 
 def private_firmware(orchard=None):
@@ -34,41 +47,9 @@ def asset(manifest, item, role):
     return path
 
 
-def audit_layer(path, platform, row, private):
-    """orchard's platform layer: root-owned files under usr/ that say which platform and kernel they are."""
-    hashes, expanded = {}, 0
-    with tarfile.open(path, 'r:gz') as archive:
-        for member in archive:
-            name = member.name
-            if (not member.isfile() or not name.startswith('usr/') or '..' in PurePosixPath(name).parts or
-                    name in hashes or member.uid or member.gid):
-                raise ValueError(f'Unexpected {platform} layer member: {name}')
-            if name.removeprefix('usr/') in private:
-                raise ValueError('Private firmware found in platform layer')
-            data = archive.extractfile(member).read()
-            hashes[name] = hashlib.sha256(data).hexdigest()
-            expanded += len(data)
-            if name == 'usr/lib/orchard/platform.json':
-                description = json.loads(data)
-            if name == 'usr/lib/orchard/platform.SHA256SUMS':
-                sums = data.decode()
-    if (len(hashes), expanded) != (row['members'], row['expanded_bytes']):
-        raise ValueError(f'The {platform} layer differs from its receipt')
-    if (description['platform'], description['kernel_release']) != (platform, row['kernel_release']):
-        raise ValueError(f'The {platform} layer describes another platform or kernel')
-    release = description['kernel_release']
-    if f'usr/lib/modules/{release}/vmlinuz' not in hashes:
-        raise ValueError(f'The {platform} layer has no kernel')
-    for line in sums.splitlines():
-        expected, name = line.split('  ', 1)
-        if hashes.get(name.lstrip('/')) != expected:
-            raise ValueError(f'The {platform} layer differs from its SHA256SUMS: {name}')
-    return {'hashes': hashes, 'boards': description['boards'], 'kernel_release': release}
-
-
 def audit(manifest, orchard=None):
     record = read_release(manifest)
-    if record.get('schema') != 2 or record.get('protocol') != 1:
+    if record.get('schema') != 2:
         raise ValueError('Incompatible release manifest')
     private = private_firmware(orchard)
     # The checks read the tree the image was made from; orchard.image.root_image made it, and checks it.
@@ -76,23 +57,13 @@ def audit(manifest, orchard=None):
     architecture = validate(root_receipt.get('architecture', 'aarch64'))
     root_path = asset(manifest, {'file': 'rootfs.tar.zst', **{key: value for key, value in root_receipt.items()
                                                               if key in ('bytes', 'sha256')}}, 'root')
-    if architecture == 'aarch64' and not ({'pongo', 'm1n1'} <= record['loaders'].keys() and record['logo']):
-        raise ValueError('An arm64 release boots with orchard\'s Pongo and m1n1, and has a logo')
-    if architecture == 'armv7h' and (record['boot_method'] != 'recovery-autogo' or record['logo'] or
-                                     not all(name.startswith('cascadia ') for name in record['loaders'])):
-        raise ValueError('A 32-bit release boots with each board\'s Cascadia loader, and has no logo')
+    # The release is the root alone (and on arm64 its logo): the installer takes everything
+    # else from the chosen Orchard.
+    if (architecture == 'aarch64') != bool(record['logo']):
+        raise ValueError('An arm64 release has a logo, a 32-bit one none')
     for role, item in (('root image', record['root']), ('root map', record['root']['map']),
-                       *((('logo', record['logo']),) if record['logo'] else ()),
-                       *record['loaders'].items(), ('install tools', record['install_tools'])):
+                       *((('logo', record['logo']),) if record['logo'] else ())):
         asset(manifest, item, role)
-    platforms, layers = {}, {}
-    for name, files in sorted(record['platforms'].items()):
-        layer = audit_layer(asset(manifest, files['layer'], name + ' layer'), name, files['layer'], private)
-        if sorted(layer['boards']) != sorted(files['boards']):
-            raise ValueError(f'The manifest and the {name} layer list different boards')
-        platforms[name] = {'boards': sorted(layer['boards']), 'kernel_release': layer['kernel_release'],
-                           'layer_files': len(layer['hashes'])}
-        layers[name] = layer['hashes']
     hashes, links, modes, owners, groups, sizes = {}, {}, {}, {}, {}, {}
     names, ancestors, directories = set(), set(), set()
     desktop, desktop_package = None, None
@@ -147,11 +118,6 @@ def audit(manifest, orchard=None):
     if not desktop:
         raise ValueError('The root has no omarchy-a package')
     verify_package(desktop, hashes, links, modes, owners, directories)
-    for name, layer in layers.items():
-        # The installer refuses to write a layer file the root already has.
-        clash = sorted((names - directories) & layer.keys())
-        if clash:
-            raise ValueError(f'The root has files of the {name} layer: ' + ', '.join(clash[:5]))
     verify_tablet_sudo(hashes, modes, owners, groups)
     verify_reachable(hashes, links)
     if 'usr/share/orchard/splash' not in hashes:
@@ -174,7 +140,6 @@ def audit(manifest, orchard=None):
         check_elf(headers[name], architecture, label)
     if 'usr/share/licenses/omarchy-wtype/LICENSE' not in hashes:
         raise ValueError('Missing startup cursor helper license')
-    verify_bluetooth(hashes, modes, owners, groups)
     if 'usr/share/omarchy/shell/bluetooth-pairing/shell.qml' not in desktop:
         raise ValueError('Pairing UI is absent from the omarchy-a package')
     verify_package_setup(desktop, hashes)
@@ -189,7 +154,7 @@ def audit(manifest, orchard=None):
         raise ValueError('Invalid root/session contract')
     return {'passed': True, 'hardware_validated': False, 'release': record['release'], 'architecture': architecture,
             'members': len(names), 'desktop_package': desktop_package, 'desktop_files_verified': len(desktop),
-            'root_sha256': record['root']['sha256'], 'platforms': platforms,
+            'root_sha256': record['root']['sha256'],
             'privileged_entries_verified': len(privileges)}
 
 
@@ -227,18 +192,6 @@ def verify_package_setup(entries, hashes):
     marked = {name.removeprefix(markers) for name in entries if name.startswith(markers)} - {''}
     if migrations != marked:
         raise ValueError('/etc/skel does not mark exactly the package\'s migrations as done')
-
-
-def verify_bluetooth(hashes, modes, owners, groups):
-    """The Bluetooth helper's D-Bus library, root's and readable by all."""
-    library = [name for name in hashes if name.startswith('usr/lib/omarchy-bluetooth/dbus_next/')]
-    for name in ('usr/lib/omarchy-bluetooth/dbus_next/__init__.py',
-                 'usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE'):
-        if name not in hashes:
-            raise ValueError('Missing Bluetooth dependency file: ' + name)
-    for name in library + ['usr/share/licenses/omarchy-bluetooth-dbus-next/LICENSE']:
-        if (modes.get(name), owners.get(name), groups.get(name)) != (0o644, 0, 0):
-            raise ValueError('Bluetooth dependency metadata differs: ' + name)
 
 
 def verify_reachable(hashes, links):

@@ -24,9 +24,8 @@ Panel {
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
 
-  // Open-Meteo's API answers curl's default User-Agent with 403 Forbidden,
-  // which leaves the forecast fetch failing and the bar widget hidden.
-  // Identify the caller the way the API asks and the same query answers 200.
+  // Open-Meteo asks API clients to identify themselves. A generic user agent
+  // can receive a 403 and leave the weather card empty.
   readonly property string openMeteoUserAgent: "omarchy-shell (+https://github.com/omacom/omarchy)"
 
   function open() {
@@ -73,7 +72,7 @@ Panel {
   property var detectedLocationState: ({ name: "", latitude: null, longitude: null })
   property bool detectingLocation: false
   readonly property bool autoLocation: Model.isAutoLocation(configuredLocationState)
-  onAutoLocationChanged: if (autoLocation) detectLocation()
+  onAutoLocationChanged: if (autoLocation && (Startup.ready || opened)) detectLocation()
 
   // The query is the wttr.in path segment (coordinates when known, else the
   // encoded name); empty means wttr.in's own IP auto-detect, used only when
@@ -88,9 +87,9 @@ Panel {
     if (savingLocation) savingLocationQueryStarted = true
     forecastRetries = 0
     dailyForecastRetries = 0
-    forecastProc.running = false
-    dailyForecastProc.running = false
-    Qt.callLater(refresh)
+    forecastProc.cancel()
+    dailyForecastProc.cancel()
+    if (Startup.ready || opened) Qt.callLater(refresh)
   }
 
   property FileView locationFile: FileView {
@@ -108,7 +107,7 @@ Panel {
   // state doesn't change locationQuery and so triggers no refetch.
   Timer {
     interval: 1500
-    running: true
+    running: Startup.ready
     onTriggered: locationFile.reload()
   }
 
@@ -165,7 +164,7 @@ Panel {
     // rather than have wttr.in look this machine up. Its answer, or its
     // failure, refreshes again.
     if (detectingLocation && locationQuery === "") return
-    if (!forecastProc.running) forecastProc.running = true
+    if (!forecastProc.running) forecastProc.get("https://wttr.in/" + root.locationQuery + "?format=j1")
     // With coordinates this fetches open-meteo right away — no need to wait
     // for the slow wttr response. Without them it's a no-op until wttr
     // reports the area.
@@ -175,7 +174,7 @@ Panel {
   function detectLocation() {
     if (locationProc.running) return
     detectingLocation = true
-    locationProc.running = true
+    locationProc.get("https://geo.omarchy.org/")
   }
 
   function refreshDailyForecast(sourceReport) {
@@ -198,8 +197,7 @@ Panel {
       + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
       + "&forecast_days=4"
       + "&timezone=auto"
-    dailyForecastProc.command = ["curl", "-fsS", "--max-time", "5", "-A", root.openMeteoUserAgent, url]
-    dailyForecastProc.running = true
+    dailyForecastProc.get(url)
   }
 
   // ---- Location editing. Clicking the location label swaps it for a search
@@ -283,7 +281,7 @@ Panel {
     locationSaveProc.running = true
   }
 
-  // Debounced geocoding. Only one curl runs at a time; if the query moved on
+  // Debounced geocoding. Only one request runs at a time; if the query moved on
   // while a fetch was in flight, the latest query is fetched right after.
   function requestGeocode() {
     var locationField = root.locationInput()
@@ -298,9 +296,7 @@ Panel {
 
   function startGeocode() {
     geocodeActiveQuery = geocodePendingQuery
-    geocodeProc.command = ["curl", "-fsS", "--max-time", "5", "-A", root.openMeteoUserAgent,
-      "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(geocodeActiveQuery) + "&count=5&language=en&format=json"]
-    geocodeProc.running = true
+    geocodeProc.get("https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(geocodeActiveQuery) + "&count=5&language=en&format=json")
   }
 
   function buildForecastDays() {
@@ -331,9 +327,10 @@ Panel {
     return Model.formatTemp(value, useImperial, Commons.I18n.formatNumber)
   }
 
-  function dayName(dateString) {
+  function dayName(dateString, shortName) {
     var locale = Qt.locale(Commons.I18n.formatLocale)
-    return Model.dayName(dateString, function(date) { return locale.standaloneDayName(date.getDay(), Locale.LongFormat) })
+    var format = shortName ? Locale.ShortFormat : Locale.LongFormat
+    return Model.dayName(dateString, function(date) { return locale.standaloneDayName(date.getDay(), format) })
   }
 
   // Bare degree value (no unit letter), used in the forecast row.
@@ -355,34 +352,31 @@ Panel {
     return Model.iconForCode(code, night)
   }
 
-  Process {
+  WeatherRequest {
     id: forecastProc
-    command: ["curl", "-fsS", "--max-time", "10", "https://wttr.in/" + root.locationQuery + "?format=j1"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var raw = String(text || "").trim()
-        if (!raw) {
-          root.scheduleForecastRetry()
-          return
-        }
-        try {
-          var parsed = JSON.parse(raw)
-          root.report = parsed
-          if (!root.hasConfiguredCoordinates)
-            root.label = Model.provisionalCurrentIcon(parsed.current_condition && parsed.current_condition[0], root.label)
-          root.forecastRetries = 0
-          if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "wttr"))
-            root.finishSavingLocation()
-          // Known coordinates already drove the fast open-meteo fetch from
-          // refresh(); only a name, or wttr's own IP lookup, needs the area
-          // wttr reported.
-          if (!root.hasCoordinates)
-            root.refreshDailyForecast(parsed)
-        } catch (e) {
-          // Keep last-good report visible, but try again shortly.
-          root.scheduleForecastRetry()
-        }
+    timeoutMs: 10000
+    onFinished: function(text) {
+      var raw = String(text || "").trim()
+      if (!raw) {
+        root.scheduleForecastRetry()
+        return
+      }
+      try {
+        var parsed = JSON.parse(raw)
+        root.report = parsed
+        if (!root.hasConfiguredCoordinates)
+          root.label = Model.provisionalCurrentIcon(parsed.current_condition && parsed.current_condition[0], root.label)
+        root.forecastRetries = 0
+        if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "wttr"))
+          root.finishSavingLocation()
+        // Known coordinates already drove the fast open-meteo fetch from
+        // refresh(); only a name, or wttr's own IP lookup, needs the area
+        // wttr reported.
+        if (!root.hasCoordinates)
+          root.refreshDailyForecast(parsed)
+      } catch (e) {
+        // Keep last-good report visible, but try again shortly.
+        root.scheduleForecastRetry()
       }
     }
   }
@@ -398,7 +392,7 @@ Panel {
   Timer {
     id: forecastRetryTimer
     interval: 2500
-    onTriggered: if (!forecastProc.running) forecastProc.running = true
+    onTriggered: if (!forecastProc.running) forecastProc.get("https://wttr.in/" + root.locationQuery + "?format=j1")
   }
 
   // With configured coordinates this fetch is the only thing that updates the
@@ -416,41 +410,39 @@ Panel {
     onTriggered: root.refreshDailyForecast(null)
   }
 
-  Process {
+  WeatherRequest {
     id: dailyForecastProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var raw = String(text || "").trim()
-        if (!raw) {
-          root.scheduleDailyForecastRetry()
-          return
-        }
-        try {
-          var parsed = JSON.parse(raw)
-          var parsedCurrent = Model.openMeteoCurrentCondition(parsed)
-          root.dailyForecastReport = parsed
-          root.label = Model.currentIcon(parsedCurrent, root.label)
-          root.dailyForecastRetries = 0
-          if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "open-meteo"))
-            root.finishSavingLocation()
-        } catch (e) {
-          // Keep last-good daily forecast visible, but try again shortly.
-          root.scheduleDailyForecastRetry()
-        }
+    timeoutMs: 5000
+    userAgent: root.openMeteoUserAgent
+    onFinished: function(text) {
+      var raw = String(text || "").trim()
+      if (!raw) {
+        root.scheduleDailyForecastRetry()
+        return
+      }
+      try {
+        var parsed = JSON.parse(raw)
+        var parsedCurrent = Model.openMeteoCurrentCondition(parsed)
+        root.dailyForecastReport = parsed
+        root.label = Model.currentIcon(parsedCurrent, root.label)
+        root.dailyForecastRetries = 0
+        if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "open-meteo"))
+          root.finishSavingLocation()
+      } catch (e) {
+        // Keep last-good daily forecast visible, but try again shortly.
+        root.scheduleDailyForecastRetry()
       }
     }
   }
 
-  Process {
+  WeatherRequest {
     id: geocodeProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.locationSuggestions = root.editingLocation ? Model.parseGeocodingResults(text) : []
-        root.suggestionIndex = 0
-        if (root.geocodePendingQuery !== root.geocodeActiveQuery) Qt.callLater(root.startGeocode)
-      }
+    timeoutMs: 5000
+    userAgent: root.openMeteoUserAgent
+    onFinished: function(text) {
+      root.locationSuggestions = root.editingLocation ? Model.parseGeocodingResults(text) : []
+      root.suggestionIndex = 0
+      if (root.geocodePendingQuery !== root.geocodeActiveQuery) Qt.callLater(root.startGeocode)
     }
   }
 
@@ -472,8 +464,8 @@ Panel {
         root.savingLocationQueryStarted = true
         root.forecastRetries = 0
         root.dailyForecastRetries = 0
-        forecastProc.running = false
-        dailyForecastProc.running = false
+        forecastProc.cancel()
+        dailyForecastProc.cancel()
         Qt.callLater(root.refresh)
       }
     }
@@ -481,23 +473,20 @@ Panel {
 
   // Omarchy's own lookup: city and coordinates from Cloudflare's view of
   // this network, in weather.json's shape.
-  Process {
+  WeatherRequest {
     id: locationProc
-    command: ["curl", "-fsS", "--max-time", "4", "https://geo.omarchy.org/"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.detectingLocation = false
-        var detected = Model.parseLocationFile(text)
-        var query = Model.wttrLocationQuery(detected.name, detected.latitude, detected.longitude)
-        // A new place changes locationQuery, which refreshes. An unchanged
-        // one was already fetched; a failure keeps the last place, or with
-        // none falls back to wttr.in's own lookup.
-        if (query !== "" && query !== root.locationQuery)
-          root.detectedLocationState = detected
-        else if (root.locationQuery === "")
-          root.refresh()
-      }
+    timeoutMs: 4000
+    onFinished: function(text) {
+      root.detectingLocation = false
+      var detected = Model.parseLocationFile(text)
+      var query = Model.wttrLocationQuery(detected.name, detected.latitude, detected.longitude)
+      // A new place changes locationQuery, which refreshes. An unchanged
+      // one was already fetched; a failure keeps the last place, or with
+      // none falls back to wttr.in's own lookup.
+      if (query !== "" && query !== root.locationQuery)
+        root.detectedLocationState = detected
+      else if (root.locationQuery === "")
+        root.refresh()
     }
   }
 
@@ -506,12 +495,12 @@ Panel {
   // scheduled refresh. Restarting the timer fetches at once (triggeredOnStart)
   // and counts the next scheduled refresh from there.
   readonly property bool online: Networking.connectivity === NetworkConnectivity.Full
-  onOnlineChanged: if (online) refreshTimer.restart()
+  onOnlineChanged: if (online && Startup.ready) refreshTimer.restart()
 
   Timer {
     id: refreshTimer
     interval: root.refreshMinutes * 60 * 1000
-    running: true
+    running: Startup.ready
     repeat: true
     triggeredOnStart: true
     onTriggered: {
@@ -521,7 +510,8 @@ Panel {
   }
 
   ShellIpc {
-    target: root.ipcTarget
+    // Hosted (the home screen's Today), the target stays the bar's panel's.
+    target: root.hosted ? "" : root.ipcTarget
 
     function open(): void { root.openFromHotkey() }
     function close(): void { root.close() }
@@ -531,12 +521,153 @@ Panel {
     function edit(): void { root.openFromHotkey(); root.startEditingLocation() }
   }
 
-  KeyboardPanel {
+  // A card for a host that shows the panel as a page (the home screen's
+  // Today on a phone): the reading and the next days, sized for a narrow
+  // width. The popup's content stays as it is.
+  readonly property Component pageContent: Component {
+    Column {
+      id: card
+      readonly property color dim: Qt.darker(root.bar.foreground, 1.4)
+      spacing: Style.space(10)
+      topPadding: Style.space(4)
+      bottomPadding: Style.space(6)
+
+      Item {
+        width: card.width
+        height: Math.max(now.height, place.height)
+
+        Row {
+          id: now
+          x: Style.space(10)
+          spacing: Style.space(12)
+          LayoutMirroring.enabled: false
+
+          Text {
+            textFormat: Text.PlainText
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!root.current && text !== ""
+            text: root.label
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: 36
+          }
+          Text {
+            textFormat: Text.PlainText
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.current ? root.reportTempNum + "°" : "—"
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: 40
+            font.bold: true
+          }
+        }
+
+        Column {
+          id: place
+          anchors.right: parent.right
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.max(0, card.width - now.width - Style.space(36))
+          spacing: Style.space(4)
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            text: root.reportLocation
+            visible: text !== ""
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.title
+            font.bold: true
+          }
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            text: root.current
+              ? Commons.I18n.t("weather.feels") + " " + root.reportFeels + "  ·  " + root.reportHumidity
+              : Commons.I18n.t("weather.fetching")
+            color: card.dim
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
+      }
+
+      Rectangle {
+        visible: root.forecastDays.length > 0
+        x: Style.space(10)
+        width: card.width - 2 * x
+        height: 1
+        color: root.bar.foreground
+        opacity: 0.12
+      }
+
+      // The next days, side by side in equal columns.
+      Row {
+        visible: root.forecastDays.length > 0
+        width: card.width
+
+        Repeater {
+          model: root.forecastDays
+
+          Column {
+            required property var modelData
+            width: card.width / Math.max(1, root.forecastDays.length)
+            spacing: Style.space(4)
+
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.dayName(modelData.date, true).toUpperCase()
+              color: card.dim
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              font.letterSpacing: 1
+            }
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.dayIcon(modelData)
+              color: root.bar.foreground
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.display
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: Style.space(6)
+              Text {
+                textFormat: Text.PlainText
+                text: root.bareTempForDay(modelData, "max")
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: root.bareTempForDay(modelData, "min")
+                color: Qt.darker(root.bar.foreground, 1.5)
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  LazyKeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
     owner: root.barIdentity
     bar: root.bar
-    open: root.opened
+    open: root.popupOpen
     // Anchor under the widget rather than the middle of the bar, so the
     // popup follows wherever the widget is placed.
     centerOnBar: false
@@ -667,7 +798,10 @@ Panel {
             TextField {
               id: locationField
               width: Style.space(190)
-              enabled: !root.savingLocation
+              // Off once editing ends too: a disabled field keeps its focus
+              // and takes it back when enabled, which would bring the
+              // keyboard back as the save finishes.
+              enabled: root.editingLocation && !root.savingLocation
               placeholderText: Commons.I18n.t("weather.searchCity")
               foreground: root.bar.foreground
               font.family: root.bar.fontFamily

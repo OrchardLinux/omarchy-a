@@ -10,6 +10,7 @@ Item {
   property int version: 0
   // Unversioned images cache by path. A caller whose version changes with every
   // new file, as the lock's does, may cache too: the version is in the URL.
+  property bool asynchronous: true
   property bool cached: version === 0
   // A caller that knows the size its screen needs, in physical pixels, sets
   // constrainDecode and decodeSize. The image then waits for that size rather
@@ -38,12 +39,13 @@ Item {
     Image {
       readonly property bool ready: status === Image.Ready
       readonly property bool failed: status === Image.Error
-      source: !root.constrainDecode || root.decodeSize.width > 0 ? root.imageUrl : ""
+      source: sourceSize.width > 0 && sourceSize.height > 0 ? root.imageUrl : ""
       fillMode: Image.PreserveAspectCrop
-      asynchronous: true
+      asynchronous: root.asynchronous
+      retainWhileLoading: root.asynchronous
       cache: root.cached
-      sourceSize.width: root.constrainDecode ? root.decodeSize.width : (root.version > 0 ? width : 0)
-      sourceSize.height: root.constrainDecode ? root.decodeSize.height : (root.version > 0 ? height : 0)
+      sourceSize.width: root.constrainDecode ? root.decodeSize.width : Math.ceil(width * Screen.devicePixelRatio)
+      sourceSize.height: root.constrainDecode ? root.decodeSize.height : Math.ceil(height * Screen.devicePixelRatio)
     }
   }
 }

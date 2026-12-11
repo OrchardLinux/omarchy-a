@@ -1,0 +1,71 @@
+"""systemd-oomd closes an app when memory runs out, never the login session."""
+from pathlib import Path
+import re
+import subprocess
+import unittest
+
+PROJECT = Path(__file__).resolve().parents[1]
+OVERLAY = PROJECT / 'system/overlay/usr/lib/systemd/system'
+ASSEMBLE = PROJECT / 'system/assemble-rootfs'
+INSTALL = PROJECT / 'system/overlay/usr/lib/omarchy-a/package-install'
+SLICE = OVERLAY / '-.slice.d/10-omarchy-a-oomd.conf'
+USER = OVERLAY / 'user@.service.d/10-omarchy-a-oomd.conf'
+SESSION = OVERLAY / 'session-.scope.d/10-omarchy-a-oomd.conf'
+
+
+class Oomd(unittest.TestCase):
+    def test_the_root_slice_is_killed_when_swap_fills(self):
+        text = SLICE.read_text()
+        self.assertIn('[Slice]', text)
+        self.assertIn('ManagedOOMSwap=kill', text)
+
+    def test_a_user_session_is_killed_at_sixty_percent_pressure(self):
+        text = USER.read_text()
+        self.assertIn('[Service]', text)
+        self.assertIn('ManagedOOMMemoryPressure=kill', text)
+        self.assertIn('ManagedOOMMemoryPressureLimit=60%', text)
+
+    def test_the_login_session_is_passed_over_for_an_app(self):
+        # labwc, the shell and the keyboard run in greetd's session scope;
+        # the swap rule must close an app before it takes the desktop down.
+        text = SESSION.read_text()
+        self.assertIn('[Scope]', text)
+        self.assertIn('ManagedOOMPreference=avoid', text)
+
+    def test_systemds_own_unit_conditions_cover_kernels_without_psi(self):
+        self.assertFalse((OVERLAY / 'systemd-oomd.service.d').exists())
+
+    def test_a_new_image_enables_oomd(self):
+        lines = [line for line in ASSEMBLE.read_text().splitlines()
+                 if 'systemctl --root' in line and ' enable ' in line]
+        self.assertTrue(any('systemd-oomd.service' in line for line in lines))
+        # systemd-oomd is systemd's, not a unit this overlay ships, so
+        # assemble-rootfs may enable it (see test_powerd).
+        self.assertFalse((OVERLAY / 'systemd-oomd.service').exists())
+
+    def test_an_upgrade_enables_oomd_when_psi_is_there(self):
+        script = INSTALL.read_text()
+        self.assertIn('systemctl enable --now systemd-oomd.service', script)
+        self.assertIn('/proc/pressure/memory', script)
+
+    def test_only_an_upgrade_from_before_it_enables_oomd(self):
+        # An owner who turned it off keeps it off: the 0.4.10.rN nightlies
+        # enabled it already, so an upgrade from one does not again.
+        script = INSTALL.read_text()
+        function = re.search(r'(?ms)^oomd_never_enabled\(\) \{.*?^\}', script).group(0)
+        self.assertIn('if oomd_never_enabled "$old"; then\n    enable_oomd', script)
+        # pacman's vercmp, for the versions here: numeric fields compared.
+        vercmp = ('vercmp() { python3 -c \'import sys\n'
+                  'k = lambda v: [int(x) for x in v.split(".")[:3]]\n'
+                  'a, b = k(sys.argv[1]), k(sys.argv[2])\n'
+                  'print((a > b) - (a < b))\' "$1" "$2"; }')
+        for old, due in (('0.4.9', True), ('0.4.10', True), ('0.4.10.r3.g2aa53fb', False),
+                         ('0.4.10.r258.g7b86ed4', False), ('0.4.11', False), ('0.4.11.r2.gabc', False),
+                         ('', False)):
+            with self.subTest(old=old):
+                result = subprocess.run(['bash', '-c', f'{vercmp}\n{function}\noomd_never_enabled "$1"', '-', old])
+                self.assertEqual(result.returncode == 0, due)
+
+
+if __name__ == '__main__':
+    unittest.main()

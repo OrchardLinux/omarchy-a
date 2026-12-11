@@ -45,18 +45,20 @@
     <keybind key="A-W-h">
       <action name="HideCursor" />
     </keybind>
-    <!-- Physical gpio-keys: volume, in 5% steps with the shell's OSD.
-         Brightness is in the Control Center. The side mute switch is
-         omarchy-mute-switch's, and so are keyboards' Mute keys on such a
-         device: mute-key toggles only without one. -->
+    <!-- Volume and Mute keys are omarchy-powerd's: it reads them itself and
+         changes the volume at once, whatever the shell or this compositor is
+         doing, then asks the shell for its OSD (docs/power-and-lock.md).
+         Here they are only kept from the focused app and, locked, from the
+         lock screen, where a key would light the screen. The side mute
+         switch is omarchy-mute-switch's. Brightness is in the Control Center. -->
     <keybind key="XF86AudioRaiseVolume" allowWhenLocked="yes">
-      <action name="Execute" command="omarchy-volume raise" />
+      <action name="Execute" command="/usr/bin/true" />
     </keybind>
     <keybind key="XF86AudioLowerVolume" allowWhenLocked="yes">
-      <action name="Execute" command="omarchy-volume lower" />
+      <action name="Execute" command="/usr/bin/true" />
     </keybind>
     <keybind key="XF86AudioMute" allowWhenLocked="yes">
-      <action name="Execute" command="omarchy-volume mute-key" />
+      <action name="Execute" command="/usr/bin/true" />
     </keybind>
     <!-- Power is omarchy-powerd's: it reads the key itself (docs/power-and-lock.md). -->
     <!-- Modifier-only release bindings preserve ordinary Cmd/Super chords. -->
@@ -82,7 +84,7 @@
       <action name="Execute" command="uwsm-app -- foot" />
     </keybind>
     <keybind key="W-S-b">
-      <action name="Execute" command="uwsm-app -- firefox" />
+      <action name="Execute" command="omarchy-launch-browser" />
     </keybind>
     <!-- Activity: upstream opens btop here, which has no touch path. -->
     <keybind key="W-S-t">
@@ -114,7 +116,7 @@
       <action name="Execute" command="omarchy-shell shell toggle omarchy.power" />
     </keybind>
     <keybind key="W-space">
-      <action name="Execute" command="omarchy-shell omarchy.dock apps" />
+      <action name="Execute" command="omarchy-shell omarchy.dock search" />
     </keybind>
     <keybind key="W-A-space">
       <action name="Execute" command="omarchy-shell shell toggle omarchy.menu &apos;{&quot;menu&quot;:&quot;root&quot;}&apos;" />
@@ -224,17 +226,14 @@
   <!-- The bottom-edge swipe: over the notification center or the control
        center their own drag, which follows the finger (labwc/0009 takes a
        list); elsewhere it opens the overview with the finger (labwc/0013),
-       and swiped on past half the screen the launcher instead, fading in
-       with the finger as the overview goes back (bottomSwipeFarSocket,
-       shell.qml). A device without a Home button has no other way to
-       either, so it works over the on-screen keyboard too (its taps are
-       left alone). omarchy-bottom-swipe is for when the overview cannot
-       open. The keyboard opens on its own for a text field. -->
+       and swiped on, the windows shrink on and go: the home screen
+       (labwc/0014; the Home button runs the same). A device without a Home
+       button has no other way to either, so it works over the on-screen
+       keyboard too (its taps are left alone). omarchy-bottom-swipe is for when the overview cannot
+       open: it never opens the keyboard, which opens on its own for a text field. -->
   <touch mouseEmulation="no"
     bottomSwipeCommand="omarchy-bottom-swipe"
     bottomSwipeOverview="yes"
-    bottomSwipeFarCommand="omarchy-shell omarchy.dock openApps"
-    bottomSwipeFarSocket="omarchy-launcher-follow.sock"
     bottomSwipeIgnoreNamespace="omarchy-notification-center,omarchy-control-center,omarchy-dock-apps" />
   <snapping>
     <!-- Keep titlebar double-click maximize; top-edge dragging tiles upward. -->

@@ -1,0 +1,15 @@
+# Restart the device when its root on Apple's raw NAND stops answering reads
+# (/usr/libexec/omarchy-nand-rootcheck). Started by 60-omarchy-apple-nand.rules
+# when an applesftl disk appears, so only boards with that storage run it.
+[Unit]
+Description=Check the NAND root still answers reads
+After=local-fs.target
+FailureAction=reboot-force
+
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/usr/libexec/omarchy-nand-rootcheck
+WatchdogSec=60s
+TimeoutStopSec=10s
+OOMScoreAdjust=-900

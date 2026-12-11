@@ -1,21 +1,86 @@
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
+import atexit
+import functools
+import json
+import os
 from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
-SCRIPT = PROJECT / 'desktop/shell/bin/omarchy-keyboard'
+SOURCE = PROJECT / 'desktop/configuration/keyboard.c'
 
 TAP = 'release 80 2'
 DRAG = 'release 600 140'
 LONG_PRESS = 'release 900 3'
 
 
-def load():
-    loader = SourceFileLoader('omarchy_keyboard', str(SCRIPT))
-    module = module_from_spec(spec_from_loader('omarchy_keyboard', loader))
-    loader.exec_module(module)
-    return module
+@functools.lru_cache(maxsize=1)
+def compiled_binary():
+    tmp = Path(tempfile.mkdtemp(prefix='omarchy-keyboard-test-'))
+    atexit.register(shutil.rmtree, tmp, True)
+    binary = tmp / 'omarchy-keyboard'
+    cc = os.environ.get('CC', 'cc')
+    subprocess.run(
+        [cc, '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE), '-o', str(binary)],
+        check=True,
+    )
+    return binary
+
+
+FAKE_WVKBD = r'''
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/signalfd.h>
+#include <unistd.h>
+
+int main(void)
+{
+	const char *state = getenv("WVKBD_STATE_FILE");
+	sigset_t set;
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigaddset(&set, SIGUSR2);
+	sigaddset(&set, SIGTERM);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	int fd = signalfd(-1, &set, 0);
+	struct signalfd_siginfo info;
+	while (read(fd, &info, sizeof(info)) == sizeof(info)) {
+		if (info.ssi_signo == SIGTERM)
+			return 0;
+		FILE *f = fopen(state, "w");
+		if (f) {
+			fprintf(f, "%d\n", info.ssi_signo == SIGUSR2);
+			fclose(f);
+		}
+	}
+	return 1;
+}
+'''
+
+
+@functools.lru_cache(maxsize=1)
+def fake_wvkbd():
+    """A stand-in for wvkbd: SIGUSR2 shows it, SIGUSR1 hides it, SIGTERM ends it."""
+    tmp = Path(tempfile.mkdtemp(prefix='omarchy-keyboard-wvkbd-'))
+    atexit.register(shutil.rmtree, tmp, True)
+    source = tmp / 'wvkbd.c'
+    source.write_text(FAKE_WVKBD)
+    binary = tmp / 'wvkbd'
+    subprocess.run([os.environ.get('CC', 'cc'), str(source), '-o', str(binary)], check=True)
+    return binary
+
+
+def setUpModule():
+    # keyboard.c uses Linux socket flags (SOCK_NONBLOCK, SOCK_CLOEXEC) that
+    # macOS lacks, so the binary is tested on Linux only.
+    if not sys.platform.startswith('linux'):
+        raise unittest.SkipTest('keyboard.c needs Linux headers')
 
 
 class Clock:
@@ -26,23 +91,87 @@ class Clock:
         return self.t
 
 
+class CPolicy:
+    def __init__(self, test):
+        self._test = test
+        self._proc = subprocess.Popen(
+            [str(compiled_binary()), '--test-policy'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+
+    def _send(self, line):
+        self._proc.stdin.write(line + '\n')
+        self._proc.stdin.flush()
+        out = []
+        while True:
+            reply = self._proc.stdout.readline()
+            if not reply:
+                raise AssertionError('omarchy-keyboard --test-policy exited unexpectedly')
+            reply = reply.rstrip('\n')
+            if reply == 'OK':
+                return out
+            if reply == 'CALL show':
+                self._test.shown = True
+                self._test.calls.append('show')
+            elif reply == 'CALL hide':
+                self._test.shown = False
+                self._test.calls.append('hide')
+            else:
+                out.append(reply)
+
+    def _sync(self):
+        self._send(f'clock {self._test.clock.t:.9f}')
+        self._send(f'visible {1 if self._test.shown else 0}')
+
+    def fact(self, line):
+        self._sync()
+        self._send('fact ' + line if line else 'fact')
+
+    def person(self, action):
+        self._sync()
+        self._send('person ' + action)
+
+    def tick(self):
+        self._sync()
+        self._send('tick')
+
+    @property
+    def hardware(self):
+        lines = self._send('state')
+        for line in lines:
+            if line.startswith('STATE '):
+                for part in line.split()[1:]:
+                    if part.startswith('hardware='):
+                        return part.split('=', 1)[1] == '1'
+        raise AssertionError(f'Missing STATE line: {lines!r}')
+
+    def close(self):
+        if self._proc.stdin:
+            self._proc.stdin.close()
+        if self._proc.stdout:
+            self._proc.stdout.close()
+        self._proc.wait(timeout=5)
+
+
 class KeyboardPolicyTests(unittest.TestCase):
-    """When the on-screen keyboard opens and closes on its own (omarchy-keyboard listen)."""
+    """When the on-screen keyboard opens and closes on its own (omarchy-keyboard listen).
+
+    Two states: enabled (off after a physical key; on again by the tile or a tap
+    on a field that already has focus) and visible (shown whenever a field takes
+    focus or asks for it while enabled; hidden with that field, a physical key,
+    or the tile). No app opens or closes it.
+    """
 
     def setUp(self):
         self.clock = Clock()
         self.shown = False
         self.calls = []
+        self.policy = CPolicy(self)
 
-        def show():
-            self.shown = True
-            self.calls.append('show')
-
-        def hide():
-            self.shown = False
-            self.calls.append('hide')
-
-        self.policy = load().Policy(show, hide, lambda: self.shown, now=self.clock)
+    def tearDown(self):
+        self.policy.close()
 
     def facts(self, *lines):
         for line in lines:
@@ -52,22 +181,96 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.clock.t += seconds
         self.policy.tick()
 
-    # Programs moving focus
+    # Fields taking focus by themselves, while enabled
 
-    def test_an_app_focusing_its_field_on_start_does_not_open_it(self):
+    def test_an_app_focusing_its_field_on_start_opens_it(self):
         self.facts('field on 2', 'show')           # omactivity's search, Qt asking by itself
-        self.wait(1)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show'])
 
-    def test_a_version_1_app_focusing_a_field_by_itself_does_not_open_it(self):
+    def test_a_version_1_app_focusing_a_field_by_itself_opens_it(self):
         self.facts('field on 1')                   # Firefox's address bar on start
+        self.assertEqual(self.calls, ['show'])
+
+    def test_a_surface_focusing_its_search_after_a_drag_opens_it(self):
+        self.facts('press', DRAG, 'field on 2')    # the home screen's search, pulled down
+        self.assertEqual(self.calls, ['show'])
+
+    def test_a_field_taking_focus_while_disabled_does_not_open_it(self):
+        self.facts('keyboards 1', 'key', 'field on 2', 'show')
         self.wait(1)
         self.assertEqual(self.calls, [])
 
-    def test_a_panel_focusing_its_search_after_a_tap_elsewhere_does_not(self):
-        self.facts('press', TAP, 'field on 2')     # the Apps row; the drawer focuses its search, asking nothing
+    # The home screen
+
+    def test_going_home_puts_away_a_keyboard_a_field_opened(self):
+        self.facts('field on 2', 'show')
+        self.facts('home')                         # labwc: the windows went home
+        self.assertEqual(self.calls, ['show', 'hide'])
+
+    def test_going_home_puts_away_a_keyboard_the_person_opened(self):
+        self.shown = True                          # the tile brought it up, in foot (no field)
+        self.policy.person('show')
+        self.facts('home')
+        self.assertEqual(self.calls, ['hide'])
+
+    def test_after_going_home_the_next_field_opens_it_again(self):
+        self.facts('field on 2', 'show', 'home', 'field off')
+        self.facts('field on 2')
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    # The overview: the keyboard is in its window's card
+
+    def test_the_overview_keeps_the_keyboard_while_its_window_loses_focus(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'hide')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_back_into_the_window_from_the_overview_keeps_it(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'overview 0', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_one_put_away_stays_away_when_the_overview_brings_its_window_back(self):
+        self.facts('field on 2', 'press', 'show')
+        self.policy.person('hide')                 # swiped away; the field keeps focus
+        self.shown = False
+        self.facts('overview 1', 'field off', 'overview 0', 'field on 2', 'show')
+        self.wait(1)
+        self.assertEqual(self.calls.count('show'), 1)
+
+    def test_a_tap_on_the_field_after_the_overview_opens_it_again(self):
+        self.facts('field on 2', 'press', 'show')
+        self.policy.person('hide')
+        self.shown = False
+        self.facts('overview 1', 'field off', 'overview 0', 'field on 2')
+        self.wait(1)
+        self.facts('press', 'show')                # a tap on the focused field
+        self.assertEqual(self.calls.count('show'), 2)
+
+    def test_moving_a_window_does_not_open_it(self):
+        self.facts('frame', 'field on 2', 'show')  # its title bar, then its field with the focus
         self.wait(1)
         self.assertEqual(self.calls, [])
+
+    def test_a_tap_on_the_field_after_moving_opens_it(self):
+        self.facts('frame', 'field on 2')
+        self.wait(1)
+        self.facts('press', 'show')
+        self.assertEqual(self.calls, ['show'])
+
+    def test_it_comes_back_with_the_window_it_went_with(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'home', 'overview 0')
+        self.facts('restore')                      # labwc: that window in front again
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    def test_it_does_not_come_back_while_disabled(self):
+        self.facts('keyboards 1', 'key', 'restore')
+        self.assertEqual(self.calls, [])
+
+    def test_another_window_from_the_overview_puts_it_away(self):
+        self.facts('field on 2', 'show', 'overview 1', 'field off', 'overview 0')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show', 'hide'])
 
     # The control center over an app
 
@@ -104,11 +307,11 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.facts('press', TAP, 'show', 'field on 2')  # Folio: the path label becomes a field
         self.assertEqual(self.calls, ['show'])
 
-    def test_a_request_long_after_a_tap_is_not(self):
+    def test_a_request_long_after_a_tap_opens_it_too(self):
         self.facts('press', TAP)
         self.wait(1)
         self.facts('show', 'field on 2')          # an app asking by itself later
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show'])
 
     def test_a_tap_in_a_version_1_field_opens_it(self):
         self.facts('field on 1', 'press', TAP)      # a terminal, or a field that kept focus
@@ -133,24 +336,15 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.facts('press', TAP)
         self.assertEqual(self.calls, ['show'])
 
-    def test_a_tap_that_moves_focus_off_a_version_1_field_does_not(self):
+    def test_a_tap_that_moves_focus_off_a_field_puts_it_away(self):
         self.facts('field on 1', 'press', 'field off', TAP)
         self.wait(1)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show', 'hide'])
 
-    def test_selecting_text_by_dragging_does_not_open_it(self):
-        self.facts('field on 1', 'press', DRAG)
+    def test_dragging_or_a_long_press_in_a_put_away_field_does_not_bring_it_back(self):
+        self.facts('keyboards 1', 'field on 1', 'key', 'press', DRAG, 'press', LONG_PRESS)
         self.wait(1)
-        self.assertEqual(self.calls, [])
-
-    def test_a_long_press_does_not_open_it(self):
-        self.facts('field on 1', 'press', LONG_PRESS)
-        self.wait(1)
-        self.assertEqual(self.calls, [])
-
-    def test_a_drag_does_not_let_a_late_field_open_it(self):
-        self.facts('press', DRAG, 'field on 1', 'show')
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show', 'hide'])
 
     # Closing
 
@@ -162,6 +356,12 @@ class KeyboardPolicyTests(unittest.TestCase):
 
     def test_moving_to_the_next_field_keeps_it_open(self):
         self.facts('field on 2', 'press', 'show', 'field off', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+
+    def test_the_previous_fields_late_hide_leaves_the_next_field_its_keyboard(self):
+        self.facts('field on 1')                   # the lock screen's field
+        self.facts('field off', 'field on 2', 'hide')  # unlocked as the search comes on
         self.wait(1)
         self.assertEqual(self.calls, ['show'])
 
@@ -204,10 +404,9 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide', 'show', 'hide'])
 
-    def test_a_field_focused_after_the_finger_lifts_does_not_open_it(self):
+    def test_a_field_focused_after_the_finger_lifts_opens_it(self):
         self.facts('press', TAP, 'field on 2')     # a click handler focusing a field
-        self.wait(1)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, ['show'])
 
     def test_hide_then_show_at_once_does_not_blink_an_open_keyboard(self):
         self.facts('field on 2', 'press', 'show')
@@ -216,32 +415,53 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.assertEqual(self.calls, ['show'])  # still up, not shown twice
 
     def test_one_the_person_opened_stays_when_the_field_goes(self):
-        self.facts('field on 2')
+        self.shown = True                          # the tile brought it up
         self.policy.person('show')
-        self.facts('field off')
+        self.facts('field on 2', 'field off')
         self.wait(1)
         self.facts('hide')
         self.assertEqual(self.calls, [])
 
-    def test_one_the_person_put_away_stays_away_until_the_next_tap(self):
+    def test_one_put_away_by_its_own_key_comes_back_with_the_next_field(self):
         self.facts('field on 2', 'press', 'show')
         self.policy.person('hide')
-        self.shown = False  # the swipe put it away
+        self.shown = False                         # its hide key put it away; still enabled
         self.wait(1)
-        self.facts('show', 'field off', 'field on 2')
+        self.facts('field off', 'field on 2')
+        self.assertEqual(self.calls, ['show', 'show'])
+
+    def test_the_tile_turning_it_off_keeps_fields_from_opening_it(self):
+        self.facts('field on 2')
+        self.policy.person('disable')              # the tile, while it is up
+        self.shown = False
+        self.facts('field off', 'field on 2', 'show')
         self.wait(1)
         self.assertEqual(self.calls, ['show'])
-        self.facts('press', 'show')
+        self.assertTrue(self.policy.hardware)
+        self.facts('press', TAP, 'show')           # a tap on the focused field turns it on
         self.assertEqual(self.calls, ['show', 'show'])
 
     # A physical keyboard
 
-    def test_typing_on_a_physical_keyboard_closes_it_and_taps_stop_opening_it(self):
+    def test_typing_on_a_physical_keyboard_closes_it_and_focusing_a_field_does_not_open_it(self):
         self.facts('keyboards 1', 'field on 2', 'press', 'show', 'key')
         self.assertEqual(self.calls, ['show', 'hide'])
-        self.facts('press', 'show', 'field on 1', 'press', TAP)
+        self.facts('field off', 'press', TAP, 'field on 1', 'show')   # a tap that moves focus to a field
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide'])
+        self.assertTrue(self.policy.hardware)
+
+    def test_a_tap_on_the_focused_field_after_physical_typing_opens_it(self):
+        self.facts('keyboards 1', 'field on 2', 'press', 'show', 'key')
+        self.facts('press', TAP, 'show')                              # the field already had focus
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+        self.assertFalse(self.policy.hardware)
+
+    def test_a_tap_elsewhere_while_a_field_has_focus_does_not_open_it(self):
+        self.facts('keyboards 1', 'field on 1', 'key', 'press', TAP)   # Cancel, beside the field
+        self.wait(1)
+        self.assertEqual(self.calls, ['show', 'hide'])
+        self.assertTrue(self.policy.hardware)
 
     def test_a_connected_keyboard_alone_changes_nothing(self):
         self.facts('keyboards 1', 'field on 2', 'press', 'show')
@@ -251,12 +471,12 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.facts('keyboards 1', 'field on 2', 'key')
         self.policy.person('show')
         self.facts('press', 'show')
-        self.assertEqual(self.calls, ['show'])
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
         self.assertFalse(self.policy.hardware)
 
     def test_no_physical_keyboard_left_ends_physical_typing(self):
         self.facts('keyboards 1', 'field on 2', 'key', 'keyboards 0', 'press', 'show')
-        self.assertEqual(self.calls, ['show'])
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
 
     def test_keys_without_a_physical_keyboard_change_nothing(self):
         self.facts('keyboards 0', 'field on 2', 'press', 'show', 'key')
@@ -271,15 +491,16 @@ class PhoneLayoutTests(unittest.TestCase):
     """A phone-width screen starts the keyboard with the phone layers."""
 
     def phone(self, width, height, scale):
-        module = load()
-        import json
-        import subprocess
         output = [{'name': 'DSI-1', 'enabled': True, 'scale': scale,
                    'modes': [{'width': width, 'height': height, 'current': True}]}]
-        from unittest import mock
-        result = subprocess.CompletedProcess([], 0, stdout=json.dumps(output))
-        with mock.patch.object(module.subprocess, 'run', return_value=result):
-            return module.phone()
+        result = subprocess.run(
+            [str(compiled_binary()), '--test-phone'],
+            input=json.dumps(output),
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        return result.returncode == 0
 
     def test_phone_width_screens_are_phones(self):
         self.assertTrue(self.phone(640, 1136, 2))    # iPod touch 6
@@ -292,7 +513,232 @@ class PhoneLayoutTests(unittest.TestCase):
         layout = (PROJECT / 'desktop/keyboard/wvkbd-0.20-layout.patch').read_text()
         for name in ('phone', 'phonenum', 'phonesym'):
             self.assertIn('"latin", "%s"' % name, layout)
-        self.assertIn('"-l", "phone,phonenum,phonesym"', SCRIPT.read_text())
+        source = SOURCE.read_text()
+        self.assertIn('"-l"', source)
+        self.assertIn('"phone,phonenum,phonesym"', source)
+
+
+class ControllerIntegrationTests(unittest.TestCase):
+    """End-to-end checks for colors.toml parsing, wvkbd exec, and listen IPC."""
+
+    def test_run_parses_colors_and_execs_wvkbd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / 'home'
+            runtime = tmp_path / 'runtime'
+            omarchy = tmp_path / 'omarchy'
+            runtime.mkdir()
+            theme_dir = home / '.local/state/omarchy/current/theme'
+            theme_dir.mkdir(parents=True)
+            (theme_dir / 'colors.toml').write_text(
+                'background = "#112233"\n'
+                'lighter_background = "#223344"\n'
+                'selection = "#334455"\n'
+                'accent = "#445566"\n'
+                'foreground = "#aabbcc"\n'
+            )
+            fake_wvkbd = omarchy / 'trials/wvkbd-mobintl-v0.20-font18-special15-state'
+            fake_wvkbd.parent.mkdir(parents=True)
+            out_file = tmp_path / 'args.txt'
+            fake_wvkbd.write_text(
+                '#!/bin/sh\n'
+                f'printf "%s\\n" "$WVKBD_STATE_FILE" "$@" > "{out_file}"\n'
+            )
+            fake_wvkbd.chmod(0o755)
+            env = {
+                'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                'HOME': str(home),
+                'XDG_RUNTIME_DIR': str(runtime),
+                'OMARCHY_PATH': str(omarchy),
+            }
+            result = subprocess.run(
+                [str(compiled_binary()), 'run'],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = out_file.read_text().splitlines()
+            self.assertEqual(lines[0], str(runtime / 'omarchy-keyboard-visible'))
+            args = lines[1:]
+            self.assertEqual(args[:6], ['--hidden', '--no-popup', '-H', '270', '-L', '220'])
+            pairs = dict(zip(args[6::2], args[7::2]))
+            self.assertEqual(pairs['--bg'], '112233')
+            self.assertEqual(pairs['--fg'], '223344')
+            self.assertEqual(pairs['--fg-sp'], '334455')
+            self.assertEqual(pairs['--press'], '445566')
+            self.assertEqual(pairs['--press-sp'], '445566')
+            self.assertEqual(pairs['--text'], 'aabbcc')
+            self.assertEqual(pairs['--text-sp'], 'aabbcc')  # fallback to foreground
+            self.assertEqual((runtime / 'omarchy-keyboard-visible').read_text().strip(), '0')
+            self.assertTrue((runtime / 'omarchy-keyboard.pid').read_text().strip().isdigit())
+
+    def test_listen_handles_ipc_and_exits_on_stdin_eof(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            env = {
+                'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                'XDG_RUNTIME_DIR': str(runtime),
+                'OMARCHY_PATH': str(runtime),
+            }
+            proc = subprocess.Popen(
+                [str(compiled_binary()), 'listen'],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+            )
+            try:
+                sock_path = runtime / 'omarchy-keyboard.sock'
+                for _ in range(50):
+                    if sock_path.exists():
+                        break
+                    time.sleep(0.02)
+                self.assertTrue(sock_path.exists())
+                for cmd in ('quiet', 'hold', 'release'):
+                    res = subprocess.run([str(compiled_binary()), cmd], env=env, timeout=5)
+                    self.assertEqual(res.returncode, 0)
+                proc.stdin.write(b'press\nrelease 80 2\n')
+                proc.stdin.flush()
+                proc.stdin.close()
+                self.assertEqual(proc.wait(timeout=5), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream and not stream.closed:
+                        stream.close()
+
+
+def exe(pid):
+    try:
+        return os.readlink(f'/proc/{pid}/exe')
+    except OSError:
+        return None
+
+
+class ReplacedKeyboardTests(unittest.TestCase):
+    """An update replaces wvkbd's binary under the keyboard that runs it."""
+
+    def setUp(self):
+        tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix='omarchy-keyboard-replaced-')))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.runtime = tmp / 'runtime'
+        self.runtime.mkdir()
+        theme = tmp / 'home/.local/state/omarchy/current/theme'
+        theme.mkdir(parents=True)
+        (theme / 'colors.toml').write_text(
+            'background = "#112233"\n'
+            'lighter_background = "#223344"\n'
+            'selection = "#334455"\n'
+            'accent = "#445566"\n'
+            'foreground = "#aabbcc"\n'
+        )
+        self.wvkbd = tmp / 'omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'
+        self.wvkbd.parent.mkdir(parents=True)
+        shutil.copy(fake_wvkbd(), self.wvkbd)
+        self.env = {
+            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+            'HOME': str(tmp / 'home'),
+            'XDG_RUNTIME_DIR': str(self.runtime),
+            'OMARCHY_PATH': str(tmp / 'omarchy'),
+        }
+        self.addCleanup(self.stop_keyboards)
+
+    def stop_keyboards(self):
+        for pid in self.keyboards():
+            os.kill(pid, signal.SIGKILL)
+
+    def keyboards(self):
+        names = (str(self.wvkbd), f'{self.wvkbd} (deleted)')
+        return sorted(int(entry.name) for entry in Path('/proc').iterdir()
+                      if entry.name.isdigit() and exe(entry.name) in names)
+
+    def keyboard(self, action):
+        result = subprocess.run(
+            [str(compiled_binary()), action],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def pid(self):
+        try:
+            return int((self.runtime / 'omarchy-keyboard.pid').read_text())
+        except ValueError:
+            return None
+
+    def shown(self):
+        return (self.runtime / 'omarchy-keyboard-visible').read_text().strip() == '1'
+
+    def wait_until(self, check, message):
+        for _ in range(100):
+            if check():
+                return
+            time.sleep(0.05)
+        self.fail(message)
+
+    def start(self):
+        self.keyboard('show')
+        self.wait_until(self.shown, 'the keyboard did not open')
+        return self.pid()
+
+    def replace_wvkbd(self):
+        new = self.wvkbd.with_name(self.wvkbd.name + '.new')
+        shutil.copy(fake_wvkbd(), new)
+        os.replace(new, self.wvkbd)
+
+    def test_hide_show_and_toggle_reach_it(self):
+        pid = self.start()
+        self.replace_wvkbd()
+        self.assertEqual(exe(pid), f'{self.wvkbd} (deleted)')
+
+        self.keyboard('hide')
+        self.wait_until(lambda: not self.shown(), 'hide did not reach the keyboard')
+        self.keyboard('show')
+        self.wait_until(self.shown, 'show did not reach the keyboard')
+        self.keyboard('toggle')
+        self.wait_until(lambda: not self.shown(), 'toggle did not reach the keyboard')
+        self.assertEqual(self.keyboards(), [pid])
+
+    def test_hide_reaches_it_once_its_binary_is_gone(self):
+        pid = self.start()
+        self.wvkbd.unlink()
+
+        self.keyboard('hide')
+        self.wait_until(lambda: not self.shown(), 'hide did not reach the keyboard')
+        self.assertEqual(self.keyboards(), [pid])
+
+    def test_restart_replaces_it_with_the_new_binary(self):
+        old = self.start()
+        self.replace_wvkbd()
+
+        self.keyboard('restart')
+        self.wait_until(lambda: self.pid() != old and exe(self.pid()) == str(self.wvkbd),
+                        'restart did not start the new keyboard')
+        self.assertEqual(self.keyboards(), [self.pid()])
+
+    def test_a_process_running_another_deleted_file_is_not_it(self):
+        other = self.wvkbd.with_name(self.wvkbd.name + '-old')
+        shutil.copy(fake_wvkbd(), other)
+        other_state = self.runtime / 'other-visible'
+        proc = subprocess.Popen([str(other)], env={**self.env, 'WVKBD_STATE_FILE': str(other_state)})
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        other.unlink()
+        (self.runtime / 'omarchy-keyboard.pid').write_text(f'{proc.pid}\n')
+
+        self.keyboard('hide')
+        self.keyboard('restart')
+        self.wait_until(lambda: self.pid() != proc.pid and exe(self.pid()) == str(self.wvkbd),
+                        'restart did not start a keyboard')
+        self.assertIsNone(proc.poll())
+        self.assertFalse(other_state.exists())
 
 
 if __name__ == '__main__':

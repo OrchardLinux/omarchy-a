@@ -1,0 +1,8 @@
+#!/bin/bash
+
+# omarchy:summary=Power held: the power menu (lock, log out, restart, power off)
+# omarchy:hidden=true
+
+# omarchy-powerd runs this when Power has been held on a lit screen: the few
+# things a phone offers there (the home screen's PowerMenu.qml).
+exec omarchy-shell omarchy.home powerMenu

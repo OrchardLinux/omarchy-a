@@ -3,12 +3,16 @@
 `python -m release.package --output DIR --architecture armv7h` makes the
 ARMv7 `omarchy-a` package of the checkout (the keyboard and cursor helper
 compiled for ARMv7) in the ARMv7 builder. The image installs it, and `wlroots0.20`, `labwc`,
-`omafox`, `omactivity`, `folio-touch` (Files) and `omacalc` from the ARMv7 channel of the
+`omafox`, `omactivity`, `folio-touch` (Files), `omacalc`, `omarchy-speedtest` (the Network Speed Test's
+client) and `mesa` from the ARMv7 channel of the
 [Orchard package repository](https://github.com/OrchardLinux/packages)
 (`repo-armv7h`), listed before Arch Linux ARM's repositories. Upstream Omarchy
 publishes no ARMv7 packages, so an ARMv7 image has no `[omarchy]` repository
-and Omacalc is the Orchard repository's build of upstream's pinned source.
-Mesa is Arch Linux ARM's there.
+and Omacalc and the speed test client are the Orchard repository's builds of
+upstream's pinned sources.
+Mesa is the Orchard repository's too: OrchardLinux's fork with the SGX543's
+OpenGL ES 2 driver (the A5 and A6) and software OpenGL, in the place of Arch
+Linux ARM's.
 
 A provisioned native ARMv7 Arch Linux ARM environment can run the recipes with
 `ORCHARD_BUILD_NATIVE=1` and `ORCHARD_BUILD_ENV_ID` set to its reproducible image
@@ -39,7 +43,11 @@ records its image ID and installed package versions. Component cache keys
 include the target architecture and the selected compiler image ID.
 
 `tools/build.py` uses `localhost/omarchy-a-arch-builder:armv7h`, what this
-recipe makes, unless `--builder-image` names another.
+recipe makes, as its pinned compiler base. Before a release component runs,
+it refreshes `localhost/omarchy-a-desktop-builder:armv7h` from that base with
+the checkout's current `desktop/install-toolchain`. A package-time tool added
+to the checkout therefore reaches an existing host compiler without a manual
+rebuild. `--builder-image` still names a separately provisioned compiler.
 
 Each release contains one userspace ISA. Selecting `apple-armv7` chooses
 `armv7h`; mixing it with AArch64 platforms is rejected before components

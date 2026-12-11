@@ -17,8 +17,7 @@
 //                                     switch: on while the second is shown
 //   { page: "<native page>", label: "<i18n key>", icon: "<glyph>" }
 //                                     a Settings page with no menu entry
-// and may add `value: "<command>"`, whose first line is the row's current
-// value where the entry itself does not say it.
+// Values beside these rows come from the Settings host.
 //
 // A section is { id, label, icon or iconEntry, groups: [{ label, rows }] },
 // or a menu's children as they are (`menu`, Learn); `startsGroup` puts a
@@ -57,7 +56,7 @@ var SECTIONS = [
         { entry: "setup.language" },
         // The time zone and automatic time, in place of the menu's Timezone
         // and Time (which only restarts time sync).
-        { page: "datetime", label: "settings.dateTime", icon: "󰥔", value: "timedatectl show -p Timezone --value" }
+        { page: "datetime", label: "settings.dateTime", icon: "󰥔" }
       ] },
       { label: "", rows: [
         { entry: "setup.config" },
@@ -75,18 +74,14 @@ var SECTIONS = [
     iconEntry: "appearance",
     groups: [
       { label: "", card: true, rows: [
-        { entry: "appearance.theme", page: "theme", value: "omarchy-theme-current" }
+        { entry: "appearance.theme", page: "theme" }
       ] },
       { label: "settings.style", rows: [
-        { entry: "appearance.background", page: "background",
-          value: "f=$(readlink -f ~/.local/state/omarchy/current/background 2>/dev/null) && f=${f##*/} && f=${f%.*} && f=${f#[0-9]-} && f=${f#[0-9][0-9]-} && echo \"${f//-/ }\"" },
-        { entry: "appearance.font", value: "omarchy-font-current" },
-        { entry: "appearance.icons", page: "icons", value: "omarchy-icons-current" },
+        { entry: "appearance.background", page: "background" },
+        { entry: "appearance.font" },
+        { entry: "appearance.icons", page: "icons" },
         { entry: "appearance.unlock" },
         { toggle: ["appearance.animations-on", "appearance.animations-off"], label: "settings.animations" }
-      ] },
-      { label: "settings.launcher", rows: [
-        { toggle: ["trigger.toggle.launcher-frosted", "trigger.toggle.launcher-opaque"], label: "settings.frostedLauncher" }
       ] },
       { label: "settings.bar", rows: [
         { toggle: ["appearance.top-bar.show", "appearance.top-bar.hide"], label: "settings.showBar" },
@@ -272,6 +267,8 @@ var ELSEWHERE = [
   "trigger.toggle.idle-lock-on", "trigger.toggle.idle-lock-off",
   "system.lock", "system.suspend", "system.hibernate", "system.logout", "system.reboot",
   "system.shutdown", "system.screensaver",
+  // System's way back to the whole menu (Power held opens System).
+  "system.menu",
   // The bar stays at the top: a finger pulls the control and notification
   // centers down from it, and a phone's bar is laid out for it.
   "appearance.top-bar.position",
@@ -279,12 +276,4 @@ var ELSEWHERE = [
   "update.timezone", "update.time"
 ]
 
-// Upstream commands that mention Hyprland but were checked to work under
-// labwc: Settings does not dim their rows (SettingsModel.stateScript).
-var LABWC_CHECKED = [
-  // Bar style, clock format, battery %: the shell's config, through
-  // omarchy-shell-config; it reloads Hyprland only for a glassy bar's blur.
-  "omarchy-bar"
-]
-
-if (typeof module !== "undefined") module.exports = { SECTIONS: SECTIONS, ELSEWHERE: ELSEWHERE, LABWC_CHECKED: LABWC_CHECKED }
+if (typeof module !== "undefined") module.exports = { SECTIONS: SECTIONS, ELSEWHERE: ELSEWHERE }

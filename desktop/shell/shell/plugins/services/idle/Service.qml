@@ -16,17 +16,23 @@ Item {
   readonly property string stayAwakeStatePath: stayAwakeStateDir + "/stay-awake"
   readonly property int defaultScreensaverSeconds: 150
   readonly property int defaultLockSeconds: 300
+  readonly property int defaultIdleRefreshSeconds: 5
   readonly property var idleConfig: shell && shell.shellConfig && shell.shellConfig.idle
     ? shell.shellConfig.idle : (shell && shell.idleConfig ? shell.idleConfig : ({}))
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(idleConfig.screensaver, defaultScreensaverSeconds)
   readonly property int lockTimeoutSeconds: secondsFromConfig(idleConfig.lock, defaultLockSeconds)
+  readonly property int idleRefreshTimeoutSeconds: secondsFromConfig(idleConfig.refreshRate, defaultIdleRefreshSeconds)
   readonly property bool screensaverEnabled: screensaverTimeoutSeconds > 0
   readonly property bool lockEnabled: lockTimeoutSeconds > 0
-  readonly property bool idleTimersEnabled: screensaverEnabled || lockEnabled
-  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, lockTimeoutSeconds)
+  // The idle lock (and the dim before it) is omarchy-powerd's own timer, so a
+  // busy or hung shell cannot keep the tablet unlocked. This service only
+  // tells it the user's timeout (0: never, Stay Awake) and holds it off while
+  // an idle inhibitor (a video) lasts: see powerdIdleSeconds below.
+  readonly property bool idleTimersEnabled: screensaverEnabled
+  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, 0)
   readonly property int screensaverDelaySeconds: IdleModel.delayAfterFirstIdle(screensaverTimeoutSeconds, firstIdleTimeoutSeconds)
-  readonly property int lockDelaySeconds: IdleModel.delayAfterFirstIdle(lockTimeoutSeconds, firstIdleTimeoutSeconds)
   readonly property bool idleEnabled: stayAwakeStateLoaded && !stayAwake
+  readonly property bool idleRefreshEnabled: idleEnabled && idleRefreshSupported && idleRefreshTimeoutSeconds > 0
 
   // A retimed IdleMonitor can reuse its notification's address and never rebind isIdle; pulsing it off sends the pointer through null.
   // While idle that pulse would read as the user coming back, so retiming waits until they have.
@@ -41,7 +47,19 @@ Item {
     }
   }
 
+  function retimeRefreshIdleMonitor() {
+    var timeout = Math.max(1, root.idleRefreshTimeoutSeconds)
+    if (refreshIdleMonitor.isIdle || refreshIdleMonitor.timeout === timeout) return
+
+    refreshIdleMonitor.timeout = timeout
+    if (root.idleRefreshEnabled) {
+      root.logEvent("refresh-monitor-rearm", "timeout=" + timeout)
+      refreshIdleMonitorRearmTimer.restart()
+    }
+  }
+
   onFirstIdleTimeoutSecondsChanged: retimeIdleMonitor()
+  onIdleRefreshTimeoutSecondsChanged: retimeRefreshIdleMonitor()
 
   property bool stayAwake: false
   property bool stayAwakeStateLoaded: false
@@ -49,6 +67,21 @@ Item {
   property bool pendingStayAwakePersist: false
   property bool idledThisCycle: false
   property bool screensaverStartedThisCycle: false
+  property bool idleRefreshSupported: false
+  property bool refreshProbeConfirmed: false
+  property bool refreshLowered: false
+  property bool refreshLowerFailedThisIdle: false
+  property string refreshOutput: ""
+  property string refreshSavedMode: ""
+  property string refreshIdleMode: ""
+  property string refreshApplyingTarget: ""
+  property string refreshProbePurpose: ""
+  property bool refreshProbeExited: false
+  property bool refreshProbeStreamDone: false
+  property int refreshProbeExitCode: -1
+  property string refreshProbeText: ""
+  property int refreshProbeRetries: 0
+  property int refreshRestoreRetries: 0
   property string lastEvent: "starting"
   property string lastEventAt: ""
 
@@ -84,28 +117,18 @@ Item {
     runProcess(screensaverProcess, "screensaver", "[[ $(omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]] || omarchy-launch-screensaver")
   }
 
-  function lockSystem(reason) {
-    logEvent("lock-system", reason || "requested")
-    screensaverTimer.stop()
-    lockTimer.stop()
-    screensaverLaunchGraceTimer.stop()
-    root.idledThisCycle = false
-    root.screensaverStartedThisCycle = false
-    runProcess(lockProcess, "lock", Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? "/usr/libexec/omarchy-powerctl idle" : "omarchy-system-lock")
-  }
-
   function startIdleCycle() {
     if (root.idledThisCycle) {
       logEvent("idle-cycle-already-running")
       return
     }
 
-    logEvent("idle-cycle-start", "screensaver=" + root.screensaverTimeoutSeconds + " lock=" + root.lockTimeoutSeconds)
+    logEvent("idle-cycle-start", "screensaver=" + root.screensaverTimeoutSeconds)
     root.idledThisCycle = true
     root.screensaverStartedThisCycle = false
 
     // Set this cycle's deadlines once: a bound interval would restart a pending
-    // timer from the moment shell.json changes, locking early or late.
+    // timer from the moment shell.json changes, launching early or late.
     if (root.screensaverEnabled) {
       if (root.screensaverDelaySeconds === 0) launchScreensaver()
       else {
@@ -113,20 +136,11 @@ Item {
         screensaverTimer.restart()
       }
     }
-
-    if (root.lockEnabled) {
-      if (root.lockDelaySeconds === 0) lockSystem("lock-timeout-immediate")
-      else {
-        lockTimer.interval = root.lockDelaySeconds * 1000
-        lockTimer.restart()
-      }
-    }
   }
 
   function cancelIdleCycle(reason) {
     logEvent("idle-cycle-cancel", reason || "requested")
     screensaverTimer.stop()
-    lockTimer.stop()
     screensaverLaunchGraceTimer.stop()
 
     if (root.idledThisCycle) runProcess(wakeProcess, "wake", "omarchy-system-wake")
@@ -136,10 +150,8 @@ Item {
   }
 
   function handleActiveSignal() {
-    // Only powerd's idle-grace state accepts this wake; a locked dark screen
-    // still ignores incidental activity after the grace window has expired.
-    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1")
-      runProcess(wakeProcess, "idle-grace-input", "/usr/libexec/omarchy-powerctl input")
+    // omarchy-powerd reads the input devices itself: a touch in its idle grace
+    // wakes the panel without the shell.
     if (!root.idledThisCycle) return
 
     // Starting the screensaver can make the compositor report activity, so the
@@ -173,6 +185,185 @@ Item {
     else handleActiveSignal()
   }
 
+  function startRefreshProbe(purpose) {
+    if (refreshProbeProcess.running) return false
+    root.refreshProbePurpose = purpose
+    root.refreshProbeExited = false
+    root.refreshProbeStreamDone = false
+    root.refreshProbeExitCode = -1
+    root.refreshProbeText = ""
+    refreshProbeProcess.running = true
+    return true
+  }
+
+  function maybeFinishRefreshProbe() {
+    if (!root.refreshProbeExited || !root.refreshProbeStreamDone) return
+    var code = root.refreshProbeExitCode
+    var raw = root.refreshProbeText
+    root.refreshProbeExited = false
+    root.refreshProbeStreamDone = false
+    root.handleRefreshProbeExited(code, raw)
+  }
+
+  function scheduleRefreshProbeRetry() {
+    if (root.refreshProbeRetries >= 3) return
+    root.refreshProbeRetries++
+    refreshProbeRetryTimer.restart()
+  }
+
+  function scheduleRefreshRestoreRetry() {
+    if (root.refreshRestoreRetries >= 3) return
+    root.refreshRestoreRetries++
+    refreshRestoreRetryTimer.restart()
+  }
+
+  function reconcileRefreshRate() {
+    if (refreshProbeProcess.running || refreshApplyProcess.running) return
+
+    var wantLowered = root.idleRefreshEnabled && refreshIdleMonitor.isIdle
+    if (wantLowered && !root.refreshLowered && !root.refreshLowerFailedThisIdle) {
+      refreshRestoreRetryTimer.stop()
+      startRefreshProbe("lower")
+    } else if (!wantLowered && root.refreshLowered) {
+      if (!root.refreshOutput || !root.refreshSavedMode || !root.refreshIdleMode) {
+        root.refreshLowered = false
+        root.refreshSavedMode = ""
+        root.refreshIdleMode = ""
+        return
+      }
+      startRefreshProbe("verify-restore")
+    }
+  }
+
+  function handleRefreshProbeExited(exitCode, raw) {
+    var purpose = root.refreshProbePurpose
+    root.refreshProbePurpose = ""
+
+    if (purpose === "detect") {
+      if (exitCode !== 0) {
+        scheduleRefreshProbeRetry()
+        return
+      }
+      var detected = IdleModel.selectIdleRefreshPlan(raw)
+      if (!detected.valid || !detected.hasEnabledInternal) {
+        // Output list is empty or panel not enabled yet: do not permanently disable.
+        scheduleRefreshProbeRetry()
+        return
+      }
+      root.refreshProbeRetries = 0
+      root.refreshProbeConfirmed = true
+      root.idleRefreshSupported = detected.supported
+      Qt.callLater(root.reconcileRefreshRate)
+      return
+    }
+
+    if (purpose === "lower") {
+      if (!(root.idleRefreshEnabled && refreshIdleMonitor.isIdle) || root.refreshLowered || root.refreshLowerFailedThisIdle) {
+        Qt.callLater(root.reconcileRefreshRate)
+        return
+      }
+      if (exitCode !== 0) {
+        root.refreshLowerFailedThisIdle = true
+        return
+      }
+      var plan = IdleModel.selectIdleRefreshPlan(raw)
+      if (!plan.valid || !plan.hasEnabledInternal) {
+        root.refreshLowerFailedThisIdle = true
+        return
+      }
+      root.idleRefreshSupported = plan.supported
+      if (!plan.idleMode || !plan.output) return
+
+      root.refreshOutput = plan.output
+      root.refreshSavedMode = plan.activeMode
+      root.refreshIdleMode = plan.idleMode
+      root.refreshApplyingTarget = "lower"
+      refreshApplyProcess.command = ["wlr-randr", "--output", plan.output, "--mode", plan.idleMode]
+      refreshApplyProcess.running = true
+      return
+    }
+
+    if (purpose === "verify-restore") {
+      if (root.idleRefreshEnabled && refreshIdleMonitor.isIdle) return
+      if (exitCode !== 0) {
+        scheduleRefreshRestoreRetry()
+        return
+      }
+      var check = IdleModel.shouldRestoreIdleRefresh(raw, root.refreshOutput, root.refreshIdleMode)
+      if (!check.valid || !check.outputPresent) {
+        // Panel is temporarily absent or disabled: retain saved mode until it returns.
+        scheduleRefreshRestoreRetry()
+        return
+      }
+      if (!check.restore) {
+        // Output is enabled and another actor changed its mode: preserve their choice.
+        logEvent("refresh-preserved", root.refreshOutput + " current=" + (check.currentMode || "none"))
+        root.refreshLowered = false
+        root.refreshSavedMode = ""
+        root.refreshIdleMode = ""
+        root.refreshRestoreRetries = 0
+        refreshRestoreRetryTimer.stop()
+        Qt.callLater(root.reconcileRefreshRate)
+        return
+      }
+      root.refreshApplyingTarget = "restore"
+      refreshApplyProcess.command = ["wlr-randr", "--output", root.refreshOutput, "--mode", root.refreshSavedMode]
+      refreshApplyProcess.running = true
+    }
+  }
+
+  function handleRefreshApplyExited(exitCode) {
+    var target = root.refreshApplyingTarget
+    root.refreshApplyingTarget = ""
+    if (target === "lower") {
+      if (exitCode === 0) {
+        root.refreshLowered = true
+        root.refreshLowerFailedThisIdle = false
+        root.refreshRestoreRetries = 0
+        refreshRestoreRetryTimer.stop()
+        logEvent("refresh-idle", root.refreshOutput + " " + root.refreshSavedMode + " -> " + root.refreshIdleMode)
+        Qt.callLater(root.reconcileRefreshRate)
+      } else {
+        // Do not tight-loop on a rejected mode; wait for a new idle cycle or output change.
+        logEvent("refresh-idle-failed", root.refreshOutput + " -> " + root.refreshIdleMode + " exitCode=" + exitCode)
+        root.refreshLowerFailedThisIdle = true
+        root.refreshSavedMode = ""
+        root.refreshIdleMode = ""
+      }
+      return
+    }
+
+    if (target === "restore") {
+      if (exitCode === 0) {
+        var restoredMode = root.refreshSavedMode
+        var restoredOutput = root.refreshOutput
+        root.refreshLowered = false
+        root.refreshSavedMode = ""
+        root.refreshIdleMode = ""
+        root.refreshRestoreRetries = 0
+        refreshRestoreRetryTimer.stop()
+        logEvent("refresh-active", restoredOutput + " -> " + restoredMode)
+        Qt.callLater(root.reconcileRefreshRate)
+      } else {
+        // Retain saved mode so a retry or subsequent activity can still restore it.
+        logEvent("refresh-restore-failed", root.refreshOutput + " -> " + root.refreshSavedMode + " exitCode=" + exitCode)
+        scheduleRefreshRestoreRetry()
+      }
+    }
+  }
+
+  onIdleRefreshEnabledChanged: {
+    if (idleRefreshEnabled) retimeRefreshIdleMonitor()
+    reconcileRefreshRate()
+  }
+
+  onIdleEnabledChanged: {
+    if (idleEnabled && !refreshProbeConfirmed && !refreshProbeProcess.running) {
+      root.refreshProbeRetries = 0
+      startRefreshProbe("detect")
+    }
+  }
+
   function statusJson() {
     return JSON.stringify({
       enabled: root.idleEnabled,
@@ -185,17 +376,25 @@ Item {
       screensaver: root.screensaverTimeoutSeconds,
       lock: root.lockTimeoutSeconds,
       screensaverDelay: root.screensaverDelaySeconds,
-      lockDelay: root.lockDelaySeconds,
+      powerdIdle: root.powerdIdleSeconds,
+      powerdHeld: root.powerdHeld,
       timers: {
         idleMonitorRearm: idleMonitorRearmTimer.running,
         screensaver: screensaverTimer.running,
-        lock: lockTimer.running,
         screensaverLaunchGrace: screensaverLaunchGraceTimer.running
       },
       processes: {
         screensaver: screensaverProcess.running,
-        lock: lockProcess.running,
         wake: wakeProcess.running
+      },
+      refreshRate: {
+        supported: root.idleRefreshSupported,
+        enabled: root.idleRefreshEnabled,
+        lowered: root.refreshLowered,
+        timeout: root.idleRefreshTimeoutSeconds,
+        output: root.refreshOutput,
+        savedMode: root.refreshSavedMode,
+        idleMode: root.refreshIdleMode
       },
       lastEvent: root.lastEvent,
       lastEventAt: root.lastEventAt
@@ -268,29 +467,123 @@ Item {
     onTriggered: if (root.screensaverEnabled) root.launchScreensaver()
   }
 
-  // Dim ten seconds before the lock, as a warning a touch cancels (iPadOS
-  // does the same). The power daemon serializes dim/ALS/off; any input
-  // restores the brightness from before the dim.
+  // omarchy-powerd's idle timer: the user's timeout, 0 for never (Stay
+  // Awake, or idle.lock 0). It counts input on the devices itself and dims
+  // ten seconds before; an idle inhibitor (a video, a game) is something only
+  // the compositor knows, so while one holds this monitor up the shell says
+  // `active` every holdSeconds. Should the shell hang or go, the pings stop
+  // and the timer runs out as usual: the idle lock never waits for it.
+  readonly property int powerdIdleSeconds: root.stayAwake || !root.lockEnabled ? 0 : root.lockTimeoutSeconds
+  readonly property int holdSeconds: Math.max(5, Math.min(30, Math.floor(root.lockTimeoutSeconds / 2)))
+  readonly property bool powerdHeld: holdMonitor.enabled && !holdMonitor.isIdle
+  onPowerdIdleSecondsChanged: if (root.stayAwakeStateLoaded) root.tellPowerd()
+
+  property bool powerdTellPending: false
+  function tellPowerd() {
+    if (powerdProcess.running) {
+      root.powerdTellPending = true
+      return
+    }
+    root.powerdTellPending = false
+    powerdProcess.command = ["/usr/libexec/omarchy-powerctl",
+      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]
+    powerdProcess.running = true
+  }
+
   IdleMonitor {
-    id: dimMonitor
-    timeout: Math.max(1, root.lockTimeoutSeconds - 10)
-    enabled: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" && root.idleEnabled && root.lockEnabled
+    id: holdMonitor
+    timeout: root.holdSeconds
+    respectInhibitors: true
+    enabled: root.powerdIdleSeconds > 0
+  }
+
+  // Also repeats the timeout, for a daemon restarted since (an update).
+  Timer {
+    interval: root.holdSeconds * 1000
+    repeat: true
+    triggeredOnStart: true
+    running: root.stayAwakeStateLoaded
+    onTriggered: root.tellPowerd()
+  }
+  Process {
+    id: powerdProcess
+    onExited: if (root.powerdTellPending) Qt.callLater(root.tellPowerd)
+  }
+
+  // On displays that advertise lower refresh rates (>= 24 Hz) at their active
+  // resolution, step down after brief inactivity and restore on the first
+  // input. Respects Wayland idle inhibitors (video playback, games) and Stay
+  // Awake, and stays disabled on single-mode panels.
+  IdleMonitor {
+    id: refreshIdleMonitor
+    enabled: root.idleRefreshEnabled && !refreshIdleMonitorRearmTimer.running
+    respectInhibitors: true
     onIsIdleChanged: {
-      dimProcess.command = ["/usr/libexec/omarchy-powerctl", isIdle ? "dim" : "undim"]
-      dimProcess.running = true
+      if (!isIdle) {
+        root.refreshLowerFailedThisIdle = false
+        root.refreshRestoreRetries = 0
+        root.retimeRefreshIdleMonitor()
+      }
+      root.reconcileRefreshRate()
     }
   }
-  Process { id: dimProcess }
+
+  Connections {
+    target: Quickshell
+    ignoreUnknownSignals: true
+    function onScreensChanged() {
+      root.refreshLowerFailedThisIdle = false
+      root.refreshRestoreRetries = 0
+      if (!root.refreshLowered) {
+        root.refreshProbeConfirmed = false
+        root.refreshProbeRetries = 0
+        root.startRefreshProbe("detect")
+      }
+      root.reconcileRefreshRate()
+    }
+  }
 
   Timer {
-    id: lockTimer
+    id: refreshIdleMonitorRearmTimer
+    interval: 150
     repeat: false
-    onTriggered: {
-      if (!root.idleEnabled || !root.idledThisCycle || !root.lockEnabled) return
-      // A deadline inside the launch grace must not lock a user who is already back.
-      if (root.screensaverStartedThisCycle && screensaverLaunchGraceTimer.running && !idleMonitor.isIdle) root.userReturned()
-      else root.lockSystem("lock-timeout")
+  }
+
+  Timer {
+    id: refreshProbeRetryTimer
+    interval: 3000
+    repeat: false
+    onTriggered: if (!root.refreshProbeConfirmed) root.startRefreshProbe("detect")
+  }
+
+  Timer {
+    id: refreshRestoreRetryTimer
+    interval: 2000
+    repeat: false
+    onTriggered: root.reconcileRefreshRate()
+  }
+
+  Process {
+    id: refreshProbeProcess
+    command: ["wlr-randr", "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.refreshProbeText = text
+        root.refreshProbeStreamDone = true
+        root.maybeFinishRefreshProbe()
+      }
     }
+    onExited: function(exitCode) {
+      root.refreshProbeExitCode = exitCode
+      root.refreshProbeExited = true
+      root.maybeFinishRefreshProbe()
+    }
+  }
+
+  Process {
+    id: refreshApplyProcess
+    onExited: function(exitCode) { root.handleRefreshApplyExited(exitCode) }
   }
 
   Timer {
@@ -312,10 +605,6 @@ Item {
   Process {
     id: screensaverStopProcess
     command: ["pkill", "-f", "[/]usr/lib/omarchy-screensaver/omarchy-screensaver"]
-  }
-  Process {
-    id: lockProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "lock exitCode=" + exitCode + " status=" + exitStatus) }
   }
   Process {
     id: wakeProcess
@@ -356,7 +645,51 @@ Item {
   Component.onCompleted: {
     logEvent("service-ready")
     retimeIdleMonitor()
+    retimeRefreshIdleMonitor()
     refreshStayAwakeState()
+    startRefreshProbe("detect")
+  }
+
+  Component.onDestruction: {
+    var mayBeLowered = root.refreshLowered || root.refreshApplyingTarget === "lower"
+    if (mayBeLowered && root.refreshOutput && root.refreshSavedMode && root.refreshIdleMode) {
+      // Re-verify the output's mode before every attempt so manual mode changes
+      // are preserved, and retry transient restore failures within a bound.
+      var script =
+        "import json, subprocess, sys, time\n" +
+        "out, idle, saved, inflight = sys.argv[1:5]\n" +
+        "tries = 6\n" +
+        "for i in range(tries):\n" +
+        "  try:\n" +
+        "    data = json.loads(subprocess.check_output(['wlr-randr', '--json'], text=True, timeout=3))\n" +
+        "  except Exception:\n" +
+        "    if i + 1 < tries: time.sleep(0.1)\n" +
+        "    continue\n" +
+        "  cur = None\n" +
+        "  for o in data:\n" +
+        "    if o.get('name') == out and o.get('enabled'):\n" +
+        "      for m in o.get('modes') or []:\n" +
+        "        if m.get('current'):\n" +
+        "          hz = ('%.3f' % float(m['refresh'])).rstrip('0').rstrip('.')\n" +
+        "          cur = '%sx%s@%sHz' % (m['width'], m['height'], hz)\n" +
+        "          break\n" +
+        "  if cur == idle:\n" +
+        "    try:\n" +
+        "      res = subprocess.run(['wlr-randr', '--output', out, '--mode', saved], timeout=3)\n" +
+        "      if res.returncode == 0:\n" +
+        "        break\n" +
+        "    except Exception:\n" +
+        "      pass\n" +
+        "  elif cur is not None and inflight != '1':\n" +
+        "    break\n" +
+        "  if i + 1 < tries:\n" +
+        "    time.sleep(0.1)\n"
+      Quickshell.execDetached([
+        "python3", "-c", script,
+        root.refreshOutput, root.refreshIdleMode, root.refreshSavedMode,
+        root.refreshApplyingTarget !== "" ? "1" : "0"
+      ])
+    }
   }
 
   ShellIpc {

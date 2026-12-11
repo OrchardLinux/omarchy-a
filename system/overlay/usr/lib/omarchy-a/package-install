@@ -15,7 +15,9 @@ set -euo pipefail
 # orchard-usb-network are not here: restarting them would cut the SSH or USB
 # link an update may be running over, and what keeps running in them is
 # dropbear and busybox, not code of this package. The others are oneshots.
-SERVICES=(omarchy-powerd.service)
+# omarchy-nand-rootcheck runs only where the root is on Apple's raw NAND;
+# try-restart leaves it alone everywhere else.
+SERVICES=(omarchy-powerd.service omarchy-nand-rootcheck.service)
 
 # Only on a running system: in a chroot or an image build there is no PID 1 of
 # its own to ask, and the services start fresh at the first boot anyway.
@@ -27,6 +29,27 @@ restart_services() {
   # transaction never waits on it.
   systemctl --no-block try-restart "${SERVICES[@]}" ||
     echo "omarchy-a: restart ${SERVICES[*]} by hand, or restart the tablet" >&2
+}
+
+# Tablets already installed never went through assemble-rootfs's enable, and
+# Arch does not enable systemd-oomd by default. Only once: on an install, or
+# on the upgrade from a version before it (0.4.11), so a tablet whose owner
+# turned it off keeps it off. Skip the ARMv7 kernel, which has no PSI; there
+# systemd's own unit conditions keep the service idle anyway.
+enable_oomd() {
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  [[ -e /proc/pressure/memory ]] || return 0
+  systemctl enable --now systemd-oomd.service ||
+    echo "omarchy-a: enable systemd-oomd by hand, or restart the tablet" >&2
+}
+
+# Whether the version upgraded from never enabled systemd-oomd: a release
+# before 0.4.11. The 0.4.10.rN nightlies did already: each is built on the
+# change that enables it (the first commit after the v0.4.10 tag), so on an
+# upgrade from one the owner's choice since then stands.
+oomd_never_enabled() {
+  [[ -n $1 && $1 != 0.4.10.r* ]] && (( $(vercmp "$1" 0.4.11) < 0 ))
 }
 
 post_install() {
@@ -52,17 +75,62 @@ post_install() {
   rmdir /usr/local/share/applications 2>/dev/null || true
   # The image's copy of the services may be running.
   restart_services
+  enable_oomd
+  move_to_edge
+}
+
+# Every tablet moves to the edge channel ([orchard-edge], the -dev twins from
+# main, as upstream Omarchy names it) and orchard's dev kernel once, unless its
+# owner chose stable (omarchy-channel-set stable leaves channel-stable.chosen).
+# A scriptlet cannot run pacman (the transaction holds its lock), so
+# omarchy-channel-edge.service runs omarchy-channel-set edge after this
+# transaction. The service is enabled, so it runs again at boot until the move
+# has worked once (edge-move.done). A tablet on the retired nightly channel
+# ([omarchy-a-nightly]) gets its repository replaced here first.
+move_to_edge() {
+  local conf=/etc/pacman.conf state=/var/lib/omarchy-a new
+  [[ -f $conf ]] || return 0
+  if grep -qx '\[omarchy-a-nightly\]' "$conf"; then
+    new=$(mktemp)
+    if /usr/lib/omarchy-a/channel-repository edge "$conf" >"$new"; then
+      # cat keeps the file's owner and mode.
+      cat "$new" >"$conf"
+      echo "omarchy-a: the nightly channel is now edge: $conf lists [orchard-edge]"
+    else
+      echo "omarchy-a: run omarchy-channel-set edge by hand to leave the retired nightly channel" >&2
+    fi
+    rm -f "$new"
+  fi
+  # The stamp of the earlier move (nightly tablets and dev images): where
+  # pacman.conf no longer lists [orchard-edge], the owner went back to stable
+  # after it, and that choice stands; a tablet still on edge moves again, for
+  # the dev kernel.
+  if [[ -e $state/channel-edge.done ]]; then
+    grep -qx '\[orchard-edge\]' "$conf" || : >"$state/channel-stable.chosen"
+    rm -f "$state/channel-edge.done"
+  fi
+  [[ ! -e $state/edge-move.done && ! -e $state/channel-stable.chosen ]] || return 0
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  systemctl daemon-reload || true
+  { systemctl enable omarchy-channel-edge.service && systemctl --no-block start omarchy-channel-edge.service; } ||
+    echo "omarchy-a: run omarchy-channel-set edge by hand" >&2
 }
 
 post_upgrade() {
+  local old=${1:-}
   # The login screen is gone (the session starts locked): its copies of the
   # theme, which the tablet user published for it, have no reader any more.
   rm -rf -- /var/lib/omarchy-greeter-theme
   restart_services
+  if oomd_never_enabled "$old"; then
+    enable_oomd
+  fi
+  move_to_edge
 }
 
 case "${1:-}" in
   post-install) post_install ;;
-  post-upgrade) post_upgrade ;;
+  post-upgrade) post_upgrade "${3:-}" ;;
   *) echo "Usage: package-install post-install|post-upgrade" >&2; exit 2 ;;
 esac

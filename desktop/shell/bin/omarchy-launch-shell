@@ -1,0 +1,132 @@
+#!/bin/bash
+
+# omarchy:summary=Launch the Omarchy shell and start it again if it dies
+# omarchy:hidden=true
+
+# omarchy-a's own version for the Labwc tablet session; upstream's asks
+# Hyprland (hyprctl) whether the compositor is still there, so under Labwc it
+# never started a shell again. Labwc's session start runs this; so does
+# omarchy-restart-shell.
+#
+# Quickshell leaves through _exit() when its Wayland connection fails, with no
+# signal and no relaunch of its own, and a crash leaves the tablet with no bar,
+# lock screen or Home gesture. Supervise those deaths. A clean exit (status 0)
+# is a deliberate stop: omarchy-restart-shell starts its own replacement. A
+# signal here means the session is going.
+
+: "${OMARCHY_PATH:=/usr/share/omarchy}"
+: "${XDG_RUNTIME_DIR:=/run/user/$UID}"
+log="$XDG_RUNTIME_DIR/omarchy-shell.log"
+
+# Quickshell allocates through jemalloc, whose defaults (an arena per CPU, a
+# cache per thread, freed pages kept for seconds) suit busy servers. The shell
+# is mostly idle on 1-2 GB tablets: one arena, no thread caches and freed
+# pages returned at once cost it 22-33 MB less (iPad 5, 2026-12-02). Another
+# allocator ignores the variable; a value set by the person wins.
+export MALLOC_CONF=${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0}
+
+# The shell draws its own theme (Commons.Color/Style), so it starts without
+# the GTK3 Qt platform theme: no GTK3, GLib, Cairo or Pango in the process and
+# no portal settings queries, about 20 MiB less (iPhone 6). Apps keep it: they
+# take QT_QPA_PLATFORMTHEME from the user manager. Without that theme Qt no
+# longer learns the icon theme from GTK's settings, so the shell is told it
+# (QS_ICON_THEME): the one GNOME's settings name, Adwaita for every theme
+# (omarchy-theme-set-gnome). Icons looked up by name, in notifications and as
+# the launcher's fallback, keep coming from it.
+unset QT_QPA_PLATFORMTHEME
+if [[ -z ${QS_ICON_THEME:-} ]]; then
+  QS_ICON_THEME=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
+  export QS_ICON_THEME=${QS_ICON_THEME:-Adwaita}
+fi
+
+# The compositor is still there while its Wayland socket accepts connections.
+compositor_alive() {
+  local socket="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-wayland-0}"
+  [[ -S $socket ]] || return 1
+  if [[ -n ${LABWC_PID:-} ]]; then kill -0 "$LABWC_PID" 2>/dev/null || return 1; fi
+  return 0
+}
+
+# Every Quickshell instance keeps its runtime directory, with its detailed
+# log, in $XDG_RUNTIME_DIR/quickshell/by-id, and nothing removes it when the
+# instance ends: each restart left 4-5 MB in a tmpfs of 10% of RAM, which
+# filled up on 1 GB phones (omarchy-a#159). Before a shell starts, remove the
+# directories no live process links to (by-pid/PID). One younger than a minute
+# may belong to an instance that is still starting, and stays.
+prune_dead_instances() {
+  local base="$XDG_RUNTIME_DIR/quickshell" link pid dir live=" "
+  [[ -d $base/by-id ]] || return 0
+  for link in "$base"/by-pid/*; do
+    [[ -L $link ]] || continue
+    pid=${link##*/}
+    if kill -0 "$pid" 2>/dev/null; then
+      live+="$(readlink -f "$link") "
+    else
+      rm -f -- "$link"
+    fi
+  done
+  while IFS= read -r -d '' dir; do
+    [[ $live == *" $(readlink -f "$dir") "* ]] || rm -rf -- "$dir"
+  done < <(find "$base/by-id" -mindepth 1 -maxdepth 1 -type d -mmin +1 -print0 2>/dev/null)
+  return 0
+}
+
+terminating=0
+restarting=0
+shell_pid=""
+stop() {
+  terminating=1
+  [[ -n $shell_pid ]] && kill -TERM "$shell_pid" 2>/dev/null
+  return 0
+}
+# omarchy-restart-shell sends USR1: stop the shell and start a new one here, so
+# the new shell stays in the graphical session (logind/polkit treat it as the
+# active local session: fingerprint unlock and pkexec keep working). A shell
+# started from an SSH login would not be.
+restart() {
+  restarting=1
+  [[ -n $shell_pid ]] && kill -TERM "$shell_pid" 2>/dev/null
+  return 0
+}
+trap stop HUP INT TERM
+trap restart USR1
+printf '%s\n' "$$" > "$XDG_RUNTIME_DIR/omarchy-launch-shell.pid"
+
+attempts=0
+window_started=$SECONDS
+while true; do
+  (( terminating )) && exit 0
+  prune_dead_instances
+  startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
+  # --no-detailed-logs: the detailed log took every debug message, the full
+  # text of each QML file the shell loads among them, about 8 MB an hour on
+  # an idle home screen (omarchy-a#159). Warnings and errors are still kept.
+  OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 \
+    quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
+  shell_pid=$!
+  # bash runs the trap only once wait returns; wait again while the shell lives.
+  while true; do
+    wait "$shell_pid"
+    status=$?
+    kill -0 "$shell_pid" 2>/dev/null || break
+  done
+  shell_pid=""
+
+  (( terminating )) && exit 0
+  if (( restarting )); then
+    restarting=0
+    continue
+  fi
+  (( status == 0 )) && exit 0
+  compositor_alive || exit 0
+
+  # At most five relaunches in two minutes: a shell that cannot start must not
+  # spin the CPU. The session keeps running; omarchy-restart-shell tries again.
+  if (( SECONDS - window_started > 120 )); then
+    attempts=0
+    window_started=$SECONDS
+  fi
+  (( ++attempts <= 5 )) || { logger -t omarchy-shell "the shell died $attempts times in two minutes; not starting it again"; exit 1; }
+  logger -t omarchy-shell "the shell ended with status $status; starting it again"
+  sleep 1
+done

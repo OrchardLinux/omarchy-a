@@ -27,9 +27,10 @@ Include = /etc/pacman.d/mirrorlist
 [alarm]
 Include = /etc/pacman.d/mirrorlist
 '''
-ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'mesa', 'libva-v4l2-request',
-                       'libqmi'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'libqmi', 'omacalc']}
+ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'wgpu-native', 'omacam', 'yay', 'mesa',
+                       'libva-v4l2-request', 'libqmi'],
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'omacam', 'yay', 'mesa', 'libqmi', 'omacalc',
+                      'omarchy-speedtest']}
 
 
 def section(start, end):
@@ -77,23 +78,25 @@ class Repositories(unittest.TestCase):
             conf.write_text(PACMAN_CONF)
             script = (section('orchard_siglevel=', 'build_pacman=$(mktemp -d)')
                       + section('repositories "$root/etc/pacman.conf"', '# Every dependency'))
-            result = bash(script, root=root, release=release, architecture=architecture)
+            result = bash(script, root=root, release=release, architecture=architecture, project=str(PROJECT))
             self.assertEqual(result.returncode, 0, result.stderr)
             return conf.read_text()
 
-    def test_a_nightly_image_takes_updates_from_the_nightly_channel(self):
-        for release in ('nightly-20261128-b65edc8ee0b1', 'preview-46147313746'):
-            text = self.image(release)
-            self.assertEqual(re.findall(r'^\[([\w-]+)\]$', text, re.M),
-                             ['options', 'omarchy-a-nightly', 'orchard', 'omarchy', 'core', 'extra', 'alarm'])
-            # The section omarchy-channel writes and removes.
-            self.assertIn('[omarchy-a-nightly]\nSigLevel = Optional TrustAll\n'
-                          'Server = https://github.com/OrchardLinux/omarchy-a/releases/download/pacman-nightly\n\n'
-                          '[orchard]\n', text)
+    def test_every_image_is_on_the_edge_channel(self):
+        # Release images too: edge is every tablet's default.
+        for release in ('dev-20261128.0312', 'preview-46147313746', '0.3.9'):
+            for architecture in ('aarch64', 'armv7h'):
+                text = self.image(release, architecture)
+                names = re.findall(r'^\[([\w-]+)\]$', text, re.M)
+                self.assertEqual(names[:3], ['options', 'orchard', 'orchard-edge'])
+                # The section omarchy-channel-set writes and removes.
+                self.assertIn('[orchard-edge]\nSigLevel = Optional TrustAll\n'
+                              'Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch\n\n',
+                              text)
+                self.assertNotIn('omarchy-a-nightly', text)
 
-    def test_a_release_image_and_a_32_bit_one_stay_on_releases(self):
-        self.assertNotIn('omarchy-a-nightly', self.image('0.3.9'))
-        self.assertNotIn('omarchy-a-nightly', self.image('nightly-20261128-b65edc8ee0b1', 'armv7h'))
+    def test_every_image_enables_the_move_to_edge(self):
+        self.assertRegex(ASSEMBLE.read_text(), r'systemctl --root="\$root" enable [^\n]*\\\n\s*omarchy-channel-edge\.service\n')
 
     def test_a_file_that_already_lists_one_is_refused(self):
         for name in ('orchard', 'omarchy'):
@@ -120,6 +123,10 @@ class Installation(unittest.TestCase):
         block = section('for name in "${orchard_packages[@]}"; do\n  [[ " ${requested[*]} "', 'useradd --root')
         block = block.replace('"$project/system/pacman-download"', 'pacman download').replace(
             'repositories "$root/etc/pacman.conf" "$root/etc/pacman.conf"', 'echo repositories >> "$LOG"')
+        # The edge channel's pacman.conf edit: Repositories.image covers it.
+        start = block.index('"$project/system/overlay/usr/lib/omarchy-a/channel-repository" edge')
+        end = 'rm "$root/etc/pacman.conf.new"\n'
+        block = block[:start] + block[block.index(end, start) + len(end):]
         packages = section('mapfile -t orchard_packages', '# Install signed packages into a clean target')
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'calls'
@@ -127,12 +134,18 @@ class Installation(unittest.TestCase):
                       '  *" --print "*) printf "core/base\\n$OURS/omarchy-a\\n"; for name in $PLANNED; do\n'
                       '    if [[ " $BUILT " == *" $name "* ]]; then echo "$OURS/$name"; else echo "orchard/$name"; fi; done;;\n'
                       '  *" -Qoq "*) echo "$OWNER"; echo "$OWNER";;\n'
+                      '  *" --hookdir "*) for hook in 21-systemd-tmpfiles 25-systemd-catalog; do\n'
+                      '    [[ $(readlink "$hooks/$hook.hook") == /dev/null ]] || return 1; done;;\n'
                       '  *" -Dk "*) [[ -n $CONSISTENT ]];; esac; }\n'
-                      'config=c root=/r gpgdir=g desktop=/d requested=(base labwc) local_names=($BUILT)\n'
+                      'systemd-tmpfiles() { [[ $1 == "--root=$root" ]]; }\n'
+                      'journalctl() { [[ $* == "--root=$root --update-catalog" ]] &&\n'
+                      '  mkdir -p "$root/var/lib/systemd/catalog" && echo catalog > "$root/var/lib/systemd/catalog/database"; }\n'
+                      'config=c gpgdir=g desktop=/d requested=(base labwc) local_names=($BUILT)\n'
                       + packages + block)
             result = bash(script, LOG=str(log), architecture=architecture, release="1.2.3", PLANNED=' '.join(planned), OWNER=owner,
-                          CONSISTENT='1' if consistent else '', OURS=ours, BUILT=' '.join(built), project=str(PROJECT))
-            calls = [re.sub(r'^(download )?(--(config|root|gpgdir) \S+ )+', r'\1', line)
+                          CONSISTENT='1' if consistent else '', OURS=ours, BUILT=' '.join(built), project=str(PROJECT),
+                          root=tmp + '/r', build_pacman=tmp)
+            calls = [re.sub(r'^(download )?(--(config|root|gpgdir|hookdir) \S+ )+', r'\1', line.replace(tmp, ''))
                      for line in log.read_text().splitlines()]
             return result.returncode, calls, result.stderr
 
@@ -140,7 +153,7 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('aarch64')
         self.assertEqual(code, 0, error)
         # labwc is asked for once.
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch mesa libva-v4l2-request libqmi omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request libqmi omarchy-a'
         self.assertEqual(calls[:3], [f'download -Sy --noconfirm {wanted}',
                                      f'-S --print --print-format %r/%n {wanted}', f'-S --noconfirm {wanted}'])
         self.assertEqual(calls[3], 'repositories')
@@ -151,12 +164,15 @@ class Installation(unittest.TestCase):
         self.assertFalse([call for call in calls if re.search(r'(^| )-(R|U)', call)])
         self.assertNotIn('-U', ASSEMBLE.read_text())
 
-    def test_armv7_takes_files_and_omacalc_from_ours_and_keeps_archs_mesa(self):
+    def test_armv7_takes_files_omacalc_and_mesa_from_ours(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch libqmi omacalc omarchy-a'
-        self.assertEqual(calls, [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
-                                 f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
+        wanted = ('base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit omacam yay mesa libqmi omacalc '
+                  'omarchy-speedtest omarchy-a')
+        self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
+                                     f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
+        self.assertIn('/r/usr/lib/libgbm.so.1 /r/usr/lib/orchard/gpu-probe', calls[5])
+        self.assertNotIn('libvulkan_powervr_mesa.so', calls[5])
 
     def test_a_package_of_ours_taken_elsewhere_stops_before_anything_installs(self):
         for planned in ([name for name in ORCHARD['aarch64'] if name != 'mesa'],  # mesa would be Arch's
@@ -204,7 +220,7 @@ class Installation(unittest.TestCase):
         self.assertLess(text.index('repositories /etc/pacman.conf "$config"'), text.index('[omarchy-a-build]'))
         self.assertIn('repositories "$root/etc/pacman.conf" "$root/etc/pacman.conf"', text)
         # The tablet user's home is made from /etc/skel after the package filled it, never copied.
-        self.assertLess(text.index('pacman --config "$config" --root "$root" --gpgdir "$gpgdir" -S --noconfirm'),
+        self.assertLess(text.index(' -S --noconfirm "${requested[@]}"'),
                         text.index('useradd --root'))
         self.assertNotIn('payload', text)
 

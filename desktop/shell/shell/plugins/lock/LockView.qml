@@ -5,12 +5,14 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "../status" as Status
+import "../bar/BarModel.js" as BarModel
 
 Item {
   id: root
 
   property string backgroundPath: ""
   property string videoPosterPath: ""
+  property var nativeWallpaperSize: null
   property int backgroundVersion: 0
   property bool fingerprintConfigured: false
   property bool fingerprintUnavailable: false
@@ -24,6 +26,9 @@ Item {
   property bool stayAwake: false
   property bool focusMode: false
   property bool syncingPasswordText: false
+  // The screen this view is drawn on, so the status row can keep clear of
+  // its rounded corners and camera notch (the bar's, from the same panel data).
+  property var panelScreen: null
 
   readonly property bool touchPin: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
   readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
@@ -107,7 +112,34 @@ Item {
   signal wakeRequested()
 
   function forcePasswordFocus() {
-    passwordInput.forceActiveFocus()
+    if (root.touchPin) pinKeys.forceActiveFocus()
+    else passwordInput.forceActiveFocus()
+  }
+
+  // The touch lock screen's keys: digits from a physical keyboard go to the
+  // PIN as the keypad's do. Not a text field, so the on-screen keyboard is
+  // not asked for (the keypad is the lock screen's own).
+  Item {
+    id: pinKeys
+    visible: root.touchPin
+    Keys.onPressed: function(event) {
+      if (!event.isAutoRepeat) root.wakeRequested()
+      if (event.isAutoRepeat && root.dropsAutoRepeat(event.key)) {
+        event.accepted = true
+        return
+      }
+      if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
+        root.passwordTextEdited("")
+      } else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
+        root.editPin(root.passwordText.slice(0, -1))
+      } else if (event.text.length === 1 && event.text >= "0" && event.text <= "9") {
+        if (root.failureMessage.length > 0) root.clearFailureRequested()
+        root.editPin(root.passwordText + event.text)
+      } else {
+        return
+      }
+      event.accepted = true
+    }
   }
 
   function clearPassword() {
@@ -145,7 +177,8 @@ Item {
   // The field loses focus while a password is checked (it is disabled then),
   // and forcing focus onto it would not stick until the check ends.
   function restorePasswordFocus() {
-    if (inputEnabled && passwordInput.enabled && !passwordInput.activeFocus) forcePasswordFocus()
+    var target = root.touchPin ? pinKeys : passwordInput
+    if (inputEnabled && passwordInput.enabled && !target.activeFocus) forcePasswordFocus()
   }
 
   onPasswordTextChanged: syncPasswordText()
@@ -180,7 +213,9 @@ Item {
       id: wallpaper
       objectName: "lockWallpaper"
       anchors.fill: parent
-      path: root.loadBackground ? (root.video ? root.videoPosterPath : root.backgroundPath) : ""
+      // The screen-sized copy (Wallpaper.display); one that fails gives way to the original.
+      path: root.loadBackground ? Wallpaper.display(root.video ? root.videoPosterPath : root.backgroundPath) : ""
+      onFailedChanged: if (failed) Wallpaper.dropCopy(path)
       version: root.backgroundVersion
       // Decode only once sized, at the lock's own size: an unsized first
       // request decoded the file at its native resolution, then again once
@@ -188,7 +223,9 @@ Item {
       // lock, so the first frame has the wallpaper.
       cached: true
       constrainDecode: true
-      decodeSize: Qt.size(width, height)
+      asynchronous: false
+      decodeSize: Wallpaper.decodeSize(root.nativeWallpaperSize, Math.ceil(width * Screen.devicePixelRatio),
+                                       Math.ceil(height * Screen.devicePixelRatio))
     }
 
     // One even scrim over the whole wallpaper: the theme's lock.scrim (its
@@ -203,13 +240,27 @@ Item {
       color: darkTheme ? Qt.rgba(scrim.r * 0.42, scrim.g * 0.42, scrim.b * 0.42, scrim.a) : scrim
     }
 
+    // The status band is 24 points; the row is centred in it.
+    readonly property real statusBand: Style.space(24)
+    readonly property var panelMode: PanelGeometry.modeFor(root.panelScreen)
+    readonly property real cornerInset: root.panelScreen ? BarModel.cornerInset(PanelGeometry.displayCutouts,
+      root.panelScreen.name, root.panelScreen.width, root.panelScreen.height, root.panelScreen.devicePixelRatio,
+      panelMode, statusBand, statusCluster.height, false) : 0
+    readonly property real statusInset: Math.max(Style.space(root.phone ? 12 : 16), Math.ceil(cornerInset) + Style.space(2))
+    // Beside a camera notch the row stays in the right ear.
+    readonly property var notchEars: root.panelScreen ? BarModel.notchEars(PanelGeometry.displayCutouts, "top",
+      root.panelScreen.name, root.panelScreen.width, root.panelScreen.height, root.panelScreen.devicePixelRatio,
+      panelMode, statusInset) : null
+
     // The status bar's right-hand cluster only: no logo (the launcher is not
     // reachable while locked) and no clock (the big one shows the time).
     Status.StatusCluster {
+      id: statusCluster
       // Centred in the status bar's 24-point band.
       y: Math.round((Style.space(24) - height) / 2)
       anchors.right: parent.right
-      anchors.rightMargin: Style.space(root.phone ? 12 : 16)
+      anchors.rightMargin: parent.statusInset
+      maxWidth: parent.notchEars ? parent.notchEars.right.width : 0
       stayAwake: root.stayAwake
       focusMode: root.focusMode
       color: Commons.Color.lock.text
@@ -319,7 +370,8 @@ Item {
               anchors.leftMargin: inputField.borderLeft + 18 + root.fingerprintReserve
               verticalAlignment: TextInput.AlignVCenter
               horizontalAlignment: TextInput.AlignHCenter
-              activeFocusOnPress: true
+              // On a touch screen the keypad types, and pinKeys has the focus.
+              activeFocusOnPress: !root.touchPin
               clip: true
               enabled: root.inputEnabled && !root.authenticatingPassword
               readOnly: root.authenticatingPassword

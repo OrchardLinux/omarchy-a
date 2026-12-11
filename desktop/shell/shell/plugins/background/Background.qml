@@ -40,7 +40,6 @@ Item {
   property var sizeQueue: []
   property bool finishingTransition: false
   property int backgroundVersion: 0
-  property int reloadVersion: 0
   property int revealStartedVersion: -1
   property int pendingThemeVersion: -1
   property string pendingColorsRaw: ""
@@ -98,7 +97,7 @@ Item {
   }
 
   function setBackground(path, instant) {
-    if (instant) reloadVersion += 1
+    if (instant) Wallpaper.revision++
     transitionBackground("", path, path, instant, instant)
   }
 
@@ -136,6 +135,7 @@ Item {
       incomingBackground = ""
       preparedBackground = ""
       displayedBackground = finalPath
+      pruneNativeSizes()
       revealProgress = 1
       return
     }
@@ -220,6 +220,7 @@ Item {
   function prepareBackground(path) {
     path = String(path || "").trim()
     // Only a still that is not already on screen is worth decoding ahead.
+    if (Quickshell.env("QT_QUICK_BACKEND") === "software") return
     if (!path || isVideo(path) || path === lastTransitionPath || path === displayedBackground) return
     requestNativeSize(path)
     preparedBackground = path
@@ -285,6 +286,7 @@ Item {
       // An unreadable header records 0x0, which decodes at screen size.
       known[path] = { width: width > 0 ? width : 0, height: height > 0 ? height : 0 }
       root.nativeSizes = known
+      root.pruneNativeSizes()
       root.sizeQueue = root.sizeQueue.filter(function(queued) { return queued !== sizeProbe.path })
       root.probeNextSize()
     }
@@ -391,7 +393,12 @@ Item {
     }
   }
 
-  Component.onCompleted: refreshBackground()
+  Component.onCompleted: {
+    if (Quickshell.env("OMARCHY_START_LOCKED") !== "1") refreshBackground()
+  }
+  AfterStartup {
+    onTriggered: if (Quickshell.env("OMARCHY_START_LOCKED") === "1" && !root.currentBackground) root.refreshBackground()
+  }
 
   Variants {
     id: backgrounds
@@ -467,9 +474,7 @@ Item {
         var native = root.nativeSizes[path]
         // ImageMagick metadata is optional: missing/late probes must never
         // prevent Qt's own decoder from drawing a wallpaper.
-        if (native === undefined) return Qt.size(decodeWidth, decodeHeight)
-        if (native.width > 0 && (native.width < decodeWidth || native.height < decodeHeight)) return Qt.size(native.width, native.height)
-        return Qt.size(decodeWidth, decodeHeight)
+        return Wallpaper.decodeSize(native, decodeWidth, decodeHeight)
       }
 
       function maybeStartReveal() {
@@ -490,12 +495,18 @@ Item {
       BackgroundMedia {
         id: base
         anchors.fill: parent
-        path: root.displayedBackground
-        version: root.reloadVersion
+        // The screen-sized copy (Wallpaper.display); a copy that fails gives
+        // way to the original before the background is resolved again.
+        path: Wallpaper.display(root.displayedBackground)
+        version: Wallpaper.revision
         cached: true
         constrainDecode: true
         decodeSize: panel.decodeSize(root.displayedBackground)
-        onFailedChanged: if (failed) root.recoverBackground(path)
+        onFailedChanged: {
+          if (!failed) return
+          if (path !== root.displayedBackground) Wallpaper.dropCopy(path)
+          else root.recoverBackground(path)
+        }
         onReadyChanged: panel.readyFrames = 0
       }
 
@@ -503,7 +514,8 @@ Item {
         id: oldFrame
         anchors.fill: parent
         readonly property size decode: panel.decodeSize(root.oldBackground)
-        source: decode.width > 0 ? root.imageUrl(root.oldBackground) : ""
+        readonly property string file: Wallpaper.display(root.oldBackground)
+        source: decode.width > 0 && file ? root.imageUrl(file) : ""
         sourceSize.width: decode.width
         sourceSize.height: decode.height
         fillMode: Image.PreserveAspectCrop
@@ -537,7 +549,8 @@ Item {
           // image, so a transition to it can reveal at once.
           readonly property string framePath: root.incomingBackground || root.preparedBackground
           readonly property size decode: panel.decodeSize(framePath)
-          source: decode.width > 0 ? root.imageUrl(framePath) : ""
+          readonly property string file: Wallpaper.display(framePath)
+          source: decode.width > 0 && file ? root.imageUrl(file) : ""
           sourceSize.width: decode.width
           sourceSize.height: decode.height
           fillMode: Image.PreserveAspectCrop
@@ -553,7 +566,10 @@ Item {
         id: revealMask
         anchors.fill: parent
         visible: false
-        layer.enabled: true
+        // Only allocate the offscreen mask FBO while a wallpaper transition is
+        // actually running; keeping layer.enabled unconditionally pins an extra
+        // full-screen GPU texture at idle.
+        layer.enabled: root.incomingBackground !== ""
 
         readonly property real slant: -0.18
         readonly property real centerTop: width / 2 - slant * height / 2
@@ -593,7 +609,7 @@ Item {
   // under it while a video plays. A clear layer above the video and below
   // every window keeps the desktop's double-clicks working meanwhile.
   Variants {
-    model: Quickshell.screens
+    model: root.suspended ? Quickshell.screens : []
 
     PanelWindow {
       required property var modelData

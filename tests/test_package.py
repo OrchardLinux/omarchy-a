@@ -68,11 +68,30 @@ def vercmp(a, b):
 
 @unittest.skipUnless(shutil.which('bash'), 'bash runs desktop/install-tree')
 class Contents(unittest.TestCase):
+    def test_first_boot_key_generation_can_finish_after_graphical_login_starts(self):
+        unit = (tree() / 'usr/lib/systemd/system/omarchy-pacman-init.service').read_text().splitlines()
+        for setting in ('WantedBy=multi-user.target', 'DefaultDependencies=no',
+                        'After=local-fs.target sysinit.target time-set.target',
+                        'Conflicts=shutdown.target', 'Nice=19', 'IOSchedulingClass=idle', 'CPUSchedulingPolicy=idle'):
+            self.assertIn(setting, unit)
+        self.assertEqual([line for line in unit if line.startswith('Before=')], ['Before=shutdown.target'])
+
+    def test_first_boot_key_generation_resumes_after_an_interruption(self):
+        # The skip condition is a marker written after the last step, not a file
+        # the first step creates: a reboot halfway must not leave the keyring empty.
+        unit = (tree() / 'usr/lib/systemd/system/omarchy-pacman-init.service').read_text().splitlines()
+        marker = '/etc/pacman.d/gnupg/.omarchy-populated'
+        self.assertIn(f'ConditionPathExists=!{marker}', unit)
+        steps = [line for line in unit if line.startswith('ExecStart=')]
+        self.assertEqual(steps, ['ExecStart=/usr/bin/pacman-key --init', 'ExecStart=/usr/bin/pacman-key --populate',
+                                 f'ExecStart=/usr/bin/touch {marker}'])
+
     def test_the_package_is_the_payload_the_helpers_and_the_overlay(self):
         root = tree()
         self.assertEqual(os.readlink(root / 'usr/bin/omarchy-update'), '/usr/share/omarchy/bin/omarchy-update')
         self.assertEqual(mode(root / 'usr/libexec/omarchy-wtype'), 0o755)
-        self.assertTrue((root / 'usr/lib/omarchy-bluetooth/dbus_next/__init__.py').is_file())
+        self.assertEqual(mode(root / 'usr/libexec/omarchy-bluetooth-pair'), 0o755)
+        self.assertFalse((root / 'usr/lib/omarchy-bluetooth').exists())
         self.assertEqual(mode(root / 'etc/sudoers.d/90-tablet'), 0o440)
         self.assertEqual(mode(root / 'usr/libexec/omarchy-powerd'), 0o755)
         self.assertEqual(mode(root / 'usr/share/libalpm/scripts/omarchy-a-etc-overrides'), 0o755)
@@ -95,6 +114,19 @@ class Contents(unittest.TestCase):
                          sorted(p.name for p in (PROJECT / 'desktop/shell/migrations').glob('*.sh')))
         self.assertEqual(mode(root / 'etc/skel/.local'), 0o700)
         self.assertEqual(mode(root / 'etc/skel'), 0o755)
+
+    def test_skel_has_the_agent_skills_linked(self):
+        # The migration that links them is marked done for a new user, so the
+        # skel carries omarchy-agent-skills-link's links itself.
+        root = tree()
+        skills = sorted(p.name for p in (root / 'usr/share/omarchy/default/agents/skills').iterdir() if p.is_dir())
+        self.assertIn('omarchy-a-app', skills)
+        for harness in ('.agents/skills', '.claude/skills', '.codex/skills'):
+            for name in skills:
+                with self.subTest(harness=harness, skill=name):
+                    link = root / 'etc/skel' / harness / name
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(os.readlink(link), f'/usr/share/omarchy/default/agents/skills/{name}')
 
     def test_nothing_in_the_build_path_is_our_python(self):
         # The recipe runs make: the Makefile and install-tree are shell, and call no Python of ours.
@@ -120,7 +152,7 @@ class Version(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.described('0123abc')
 
-    def test_pacman_takes_a_nightly_over_its_release_and_the_next_release_over_it(self):
+    def test_pacman_takes_a_build_of_main_over_its_release_and_the_next_release_over_it(self):
         # Oldest first, as pacman orders them (with their pkgrel, as the repositories list them).
         ordered = ['0.3.7-1', '0.3.8-1', '0.3.8.r1.g0000000-1', '0.3.8.r9.gfff0000-1', '0.3.8.r12.gabc1234-1',
                    '0.3.8.r100.g0000000-1', '0.3.9-1', '0.3.9.r1.gabc1234-1', '0.3.10-1']
@@ -252,8 +284,8 @@ class Install(unittest.TestCase):
             self.assertFalse((local / 'libexec').exists())
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
-    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False):
-        """The hook with systemctl and systemd-detect-virt replaced; what systemctl was asked."""
+    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True):
+        """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
         bin_dir = root / 'bin'
@@ -263,12 +295,23 @@ class Install(unittest.TestCase):
         (bin_dir / 'systemctl').write_text(
             f'#!/bin/sh\necho "$*" >> "{calls}"\nexit {1 if systemctl_fails else 0}\n')
         (bin_dir / 'systemd-detect-virt').write_text(f'#!/bin/sh\nexit {0 if chroot else 1}\n')
-        for tool in ('systemctl', 'systemd-detect-virt'):
+        # pacman's vercmp, for the versions these tests use.
+        (bin_dir / 'vercmp').write_text(
+            '#!/bin/sh\n[ "$1" = "$2" ] && { echo 0; exit; }\n'
+            'first=$(printf \'%s\\n%s\\n\' "$1" "$2" | sort -V | head -n 1)\n'
+            '[ "$first" = "$1" ] && echo -1 || echo 1\n')
+        for tool in ('systemctl', 'systemd-detect-virt', 'vercmp'):
             (bin_dir / tool).chmod(0o755)
+        psi_path = root / 'psi-memory'
+        if psi:
+            psi_path.write_text('some avg10=0.00\n')
+        else:
+            psi_path.unlink(missing_ok=True)
         script = INSTALL.read_text().replace('/run/systemd/system', str(run)).replace(
             '/var/lib/omarchy-greeter-theme', str(root / 'greeter-theme')).replace(
             '/usr/local', str(root / 'local')).replace(
-            '/arch-ipad-ui-manifest.json', str(root / 'manifest.json'))
+            '/arch-ipad-ui-manifest.json', str(root / 'manifest.json')).replace(
+            '/proc/pressure/memory', str(psi_path))
         path = root / 'package-install'
         path.write_text(script)
         result = subprocess.run(['bash', str(path), *argv], capture_output=True, text=True, check=True,
@@ -278,18 +321,29 @@ class Install(unittest.TestCase):
     def test_an_update_restarts_the_running_power_daemon_only_on_a_running_system(self):
         # A logout restarts the session, not its system services: an old
         # omarchy-powerd's lock requests fail against the new shell (#101).
-        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service']
-        for argv in (('post-install', '1-1'), ('post-upgrade', '2-1', '1-1')):
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-nand-rootcheck.service']
+        oomd = restart + ['enable --now systemd-oomd.service']
+        for argv in (('post-install', '1-1'), ('post-upgrade', '0.4.11-1', '0.4.10-1')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'local/bin').mkdir(parents=True)
-                self.assertEqual(self.run_hook(root, *argv)[0], restart)
+                self.assertEqual(self.run_hook(root, *argv)[0], oomd)
+                self.assertEqual(self.run_hook(root, *argv, psi=False)[0], restart)
                 self.assertEqual(self.run_hook(root, *argv, booted=False)[0], [])
                 self.assertEqual(self.run_hook(root, *argv, chroot=True)[0], [])
                 # A failed restart never fails the package's install.
                 calls, result = self.run_hook(root, *argv, systemctl_fails=True)
-                self.assertEqual(calls, restart)
+                self.assertEqual(calls, oomd)
                 self.assertIn('omarchy-powerd.service', result.stderr)
+
+    def test_oomd_is_enabled_once_not_on_every_upgrade(self):
+        # An owner who turned systemd-oomd off keeps it off across later upgrades.
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-nand-rootcheck.service']
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1')[0], restart)
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.11-2', '0.4.11-1')[0], restart)
 
     def test_the_restarted_services_are_the_long_running_ones_the_package_ships(self):
         units = PROJECT / 'system/overlay/usr/lib/systemd/system'
@@ -353,7 +407,19 @@ class Audit(unittest.TestCase):
                     audit.verify_package_setup(self.ENTRIES, hashes)
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
-        self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-wtype',
+        self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
+                                              'usr/libexec/omarchy-powerd',
+                                              'usr/libexec/omarchy-bluetooth-pair',
+                                              'usr/libexec/omarchy-mute-switch',
+                                              'usr/libexec/omarchy-powerctl',
+                                              'usr/share/omarchy/bin/omarchy-keyboard',
+                                              'usr/libexec/arch-ipad-rotate-output',
+                                              'usr/libexec/arch-ipad-auto-brightness',
+                                              'usr/libexec/omarchy-desktop-ready',
+                                              'usr/share/omarchy/bin/omarchy-rotation-lock',
+                                              'usr/share/omarchy/bin/omarchy-launcher-recent-files',
+                                              'usr/libexec/omarchy-render-labwc-theme',
+                                              'usr/libexec/omarchy-render-labwc-buttons',
                                               'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'})
         from release.architecture import check_elf
         check_elf(elf('aarch64'), 'aarch64')

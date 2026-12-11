@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install orchard (main for tests, the published release for builds) and its verified component bundles.
+# Install orchard (main for tests, a published build for builds) and its verified static tools.
 set -euo pipefail
 # Downloads under 10 KiB/s for 60 s count as failed, and --retry starts them again,
 # after any error: GitHub's download servers now and then answer with an odd
@@ -16,36 +16,36 @@ retry() {
   done
   "$@"
 }
-: "${HARDWARE_TAG:?Set HARDWARE_TAG to the immutable orchard release with the components}"
-# A release (vMAJOR.MINOR.PATCH), a nightly (nightly-YYYYMMDD-COMMIT), or
-# nightly: the newest one, resolved once here so that orchard's tools and its
-# components come from the same nightly for the whole build.
-if [[ "$HARDWARE_TAG" == nightly ]]; then
+: "${HARDWARE_TAG:?Set HARDWARE_TAG to the orchard build whose producers and static tools the root takes}"
+# A release (vMAJOR.MINOR.PATCH), a dev build (dev-YYYYMMDD.HHMM), or dev:
+# the newest one, resolved once here so that orchard's tools and its
+# components come from the same build for the whole build.
+if [[ "$HARDWARE_TAG" == dev ]]; then
   # Retried whole: a reply cut short reads as no JSON.
-  newest_nightly() {
-    fetch -sS https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
+  newest_dev() {
+    fetch -sS https://github.com/OrchardLinux/orchard/releases/download/dev/latest.json |
       python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'
   }
-  HARDWARE_TAG=$(retry newest_nightly)
-  echo "nightly is $HARDWARE_TAG"
+  HARDWARE_TAG=$(retry newest_dev)
+  echo "dev is $HARDWARE_TAG"
 fi
-[[ "$HARDWARE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$HARDWARE_TAG" =~ ^nightly-[0-9]{8}-[0-9a-f]{12}$ ]] || {
-  echo 'The component release tag must be vMAJOR.MINOR.PATCH, nightly-YYYYMMDD-COMMIT or nightly' >&2; exit 2;
+[[ "$HARDWARE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$HARDWARE_TAG" =~ ^dev-[0-9]{8}\.[0-9]{4}$ ]] || {
+  echo 'The component release tag must be vMAJOR.MINOR.PATCH, dev-YYYYMMDD.HHMM or dev' >&2; exit 2;
 }
-# A build uses the orchard release it names whole, as that release published
-# it: its tools (loader, platform layer, defaults, recovery) are the release's
-# orchard-source.tar.gz and its compiled components the bundles beside it.
-# Nothing of orchard is checked out or compiled. Two cases clone instead: the
-# tests, which follow orchard main (ORCHARD_REF=main), and a build from an
-# orchard run whose release is not published yet (HARDWARE_ARTIFACT_DIR), at
-# that release's tag.
+# A build uses the orchard build it names as published: its producers (root
+# image, install script) are its orchard-source.tar.gz, and the root's static
+# BusyBox and dropbear come from its tool-components.tar.gz. Nothing of
+# orchard is checked out or compiled, and none of its kernels or loaders is
+# fetched: the release is the root alone, and the installer takes those from
+# the Orchard build the user chose. The tests clone orchard main instead
+# (ORCHARD_REF=main).
 base="https://github.com/OrchardLinux/orchard/releases/download/$HARDWARE_TAG"
 mkdir -p out/downloads
 if [[ -f .orchard/pyproject.toml ]]; then
   echo "orchard: the snapshot already in .orchard"
-elif [[ -n "${ORCHARD_REF:-}" || -n "${HARDWARE_ARTIFACT_DIR:-}" ]]; then
+elif [[ -n "${ORCHARD_REF:-}" ]]; then
   # git removes what a failed clone left, so a try starts clean.
-  retry git clone --quiet --depth 1 --branch "${ORCHARD_REF:-$HARDWARE_TAG}" https://github.com/OrchardLinux/orchard.git .orchard
+  retry git clone --quiet --depth 1 --branch "$ORCHARD_REF" https://github.com/OrchardLinux/orchard.git .orchard
   echo "orchard $(git -C .orchard rev-parse HEAD)"
 else
   fetch "$base/SHA256SUMS" -o out/downloads/SHA256SUMS
@@ -59,26 +59,15 @@ else
   echo "orchard $HARDWARE_TAG ($(cat .orchard/.source-commit))"
 fi
 python3 -m venv .venv
-# validate: the JSON schemas, which release CI checks every manifest against.
+# validate: jsonschema, for the tests that check documents against orchard's schemas.
 retry .venv/bin/python -m pip install -e './.orchard[validate]'
 .venv/bin/python -m pip check
 if [[ "${1:-}" == --tools-only ]]; then exit 0; fi
 [[ $# == 0 ]] || { echo 'Usage: ci/dependencies [--tools-only]' >&2; exit 2; }
-# One component bundle per platform: its kernel, modules and DTBs, and the shared tools.
-platforms=$(.venv/bin/python -c 'from orchard.image.platform import platforms; print(*platforms())')
-if [[ -n "${HARDWARE_ARTIFACT_DIR:-}" ]]; then
-  cp "$HARDWARE_ARTIFACT_DIR/SHA256SUMS" out/downloads/
-else
-  fetch "$base/SHA256SUMS" -o out/downloads/SHA256SUMS
-fi
-for platform in $platforms; do
-  bundle="$platform-components.tar.gz"
-  if [[ -n "${HARDWARE_ARTIFACT_DIR:-}" ]]; then
-    cp "$HARDWARE_ARTIFACT_DIR/$bundle" out/downloads/
-  else
-    fetch "$base/$bundle" -o "out/downloads/$bundle"
-  fi
-  (cd out/downloads && grep -E " (\./)?$bundle\$" SHA256SUMS | sha256sum --check --strict)
-  mkdir -p "out/platforms/$platform"
-  tar -xzf "out/downloads/$bundle" -C "out/platforms/$platform"
-done
+# orchard's static tools: components/boot (arm64) and components/boot-arm (ARMv7).
+bundle=tool-components.tar.gz
+[[ -f out/downloads/SHA256SUMS ]] || fetch "$base/SHA256SUMS" -o out/downloads/SHA256SUMS
+fetch "$base/$bundle" -o "out/downloads/$bundle"
+(cd out/downloads && grep -E " (\./)?$bundle\$" SHA256SUMS | sha256sum --check --strict)
+mkdir -p out/orchard-tools
+tar -xzf "out/downloads/$bundle" -C out/orchard-tools

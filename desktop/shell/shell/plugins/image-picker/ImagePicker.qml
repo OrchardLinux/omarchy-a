@@ -35,8 +35,7 @@ Item {
   property string doneFile: ""
   property string filterText: ""
   property var doneFilesToRelease: []
-  // Themes open from rows the shell already holds, so the picker shows without
-  // waiting on omarchy-theme-switcher; each open refreshes them behind it.
+  // Keep the rows after the first theme request. Later opens refresh them behind the picker.
   property string themeRows: ""
   property bool themeMode: false
   property bool themeOpenPending: false
@@ -61,19 +60,21 @@ Item {
   // Orchard: on a phone-wide screen the selected card takes what is left
   // after 16-point margins and a slim slice of each neighbour, so it shows
   // whole and the carousel still reads as one.
-  readonly property bool narrow: panel.width > 0 && panel.width < 600
+  readonly property int windowWidth: panel ? panel.width : 0
+  readonly property int windowHeight: panel ? panel.height : 0
+  readonly property bool narrow: windowWidth > 0 && windowWidth < 600
   readonly property int narrowMargin: 16
   property int expandedWidth: narrow
-    ? Math.max(160, panel.width - 2 * narrowMargin - 2 * (sliceWidth + sliceSpacing))
-    : Math.min(768, Math.max(320, Math.floor((panel.width - 32) * 0.60)))
-  property int expandedHeight: Math.min(475, Math.round(expandedWidth * 475 / 768), Math.max(200, panel.height - 64 - bottomChromeHeight))
+    ? Math.max(160, windowWidth - 2 * narrowMargin - 2 * (sliceWidth + sliceSpacing))
+    : Math.min(768, Math.max(320, Math.floor((windowWidth - 32) * 0.60)))
+  property int expandedHeight: Math.min(475, Math.round(expandedWidth * 475 / 768), Math.max(200, windowHeight - 64 - bottomChromeHeight))
   property int sliceWidth: narrow ? 44 : Math.min(108, Math.max(72, Math.round(expandedWidth * 108 / 768)))
   property int sliceHeight: Math.min(432, Math.round(expandedHeight * 432 / 475))
   property int sliceSpacing: -Math.round(sliceWidth * 0.28)
   property int skewOffset: 28
   property int bottomChromeHeight: showLabels ? (filterable ? 104 : 74) : (filterable ? 60 : 30)
   // Render only what fits on this display, plus one prefetch slice per side.
-  readonly property int previewRadius: Math.max(1, Math.min(16, Math.ceil((panel.width - expandedWidth) / (2 * (sliceWidth + sliceSpacing))) + 1))
+  readonly property int previewRadius: Math.max(1, Math.min(16, Math.ceil((windowWidth - expandedWidth) / (2 * (sliceWidth + sliceSpacing))) + 1))
   onPreviewRadiusChanged: updateVisibleItems()
 
   onOpenedChanged: if (!opened) { layoutSettled = false; renderedFrames = 0; deleteConfirmOpen = false; pendingDeleteTheme = ""; deleteSelectionPath = ""; awaitingDeleteRefresh = false }
@@ -90,7 +91,7 @@ Item {
   }
 
   function focusPicker() {
-    if (root.opened && root.imagesLoaded && root.layoutSettled)
+    if (carousel && root.opened && root.imagesLoaded && root.layoutSettled)
       carousel.forceActiveFocus()
   }
 
@@ -105,7 +106,7 @@ Item {
   // complete frame instead of flashing its images in as each asynchronous
   // decode and layer upload finishes.
   function allPreviewsSettled() {
-    if (!opened || !imagesLoaded || layoutSettled || imageArray.length === 0 || imageCards.count === 0) return false
+    if (!opened || !imagesLoaded || layoutSettled || imageArray.length === 0 || !imageCards || imageCards.count === 0) return false
     for (var i = 0; i < imageCards.count; i++) {
       var item = imageCards.itemAt(i)
       if (!item || !item.previewSettled) return false
@@ -367,6 +368,7 @@ Item {
   }
 
   function enableNeighborsWhenReady() {
+    if (!imageCards) return
     for (var i = 0; i < imageCards.count; i++) {
       var item = imageCards.itemAt(i)
       if (item && item.selected && item.previewReady) neighborImagesEnabled = true
@@ -389,7 +391,7 @@ Item {
     if (themeRows) {
       openThemeRows()
     } else {
-      // First open before the startup refresh has landed.
+      // A cold picker opens as soon as the theme listing arrives.
       themeOpenPending = true
     }
     refreshThemeRows()
@@ -530,12 +532,6 @@ Item {
     }
   }
 
-  Component.onCompleted: {
-    refreshThemeRows()
-    refreshExtraThemes()
-    refreshStockThemes()
-  }
-
   function startImageScan(serial, dirs) {
     if (loadImagesProc.running) {
       loadImagesProc.queuedSerial = serial
@@ -645,9 +641,17 @@ Item {
     onExited: root.releaseNextDoneFile()
   }
 
-  OverlayWindow {
+  readonly property var panel: windowLoader.item
+  readonly property var carousel: panel ? panel.carousel : null
+  readonly property var imageCards: panel ? panel.imageCards : null
+  readonly property var deleteConfirm: panel ? panel.deleteConfirm : null
+  OnDemandLoader { id: windowLoader; requested: root.opened; sourceComponent: root.windowComponent }
+  property Component windowComponent: OverlayWindow {
     id: panel
-    shown: root.opened
+    property alias carousel: carousel
+    property alias imageCards: imageCards
+    property alias deleteConfirm: deleteConfirm
+    shown: !!windowLoader.item && root.opened
     shownKeyboardFocus: root.imagesLoaded ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     WlrLayershell.namespace: "omarchy-image-selector"
 
@@ -699,6 +703,29 @@ Item {
           readonly property real itemStep: root.sliceWidth + root.sliceSpacing
           readonly property real previewX: (width - root.expandedWidth) / 2
           readonly property bool mirrored: LayoutMirroring.enabled
+
+          // Keep the grab on the carousel as its card delegates change. A
+          // horizontal drag browses; taking the grab cancels the card's click
+          // so releasing a swipe never applies a theme or background.
+          DragHandler {
+            id: browseDrag
+            target: null
+            enabled: root.layoutSettled && !root.deleteConfirmOpen
+            yAxis.enabled: false
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Mouse
+            grabPermissions: PointerHandler.CanTakeOverFromItems | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            property real consumedX: 0
+            readonly property real stepSize: Math.max(48, Math.min(120, root.expandedWidth / 3))
+            onActiveChanged: if (active) consumedX = translation.x
+            onTranslationChanged: {
+              if (!active) return
+              var steps = Math.trunc((translation.x - consumedX) / stepSize)
+              if (steps === 0) return
+              consumedX += steps * stepSize
+              var direction = (steps < 0 ? 1 : -1) * (carousel.mirrored ? -1 : 1)
+              for (var i = 0; i < Math.abs(steps); ++i) root.selectAdjacent(direction)
+            }
+          }
 
           Keys.priority: Keys.BeforeItem
           Keys.onPressed: function(event) {

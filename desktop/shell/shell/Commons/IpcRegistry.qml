@@ -13,6 +13,12 @@ Singleton {
   id: root
 
   property var handlers: []
+  // Each handler's declared functions, computed once. A Map, not a WeakMap:
+  // Qt 6.12's WeakMap.set does not mark its value during an incremental
+  // garbage collection, so an array cached while one runs can be freed while
+  // still in the map, and the next call reads a dead value (a crash or a
+  // silent failed reply). Entries leave with their handler (unregister).
+  readonly property var methods: new Map()
 
   // A bare handler's own functions (signals and hooks such as targetChanged),
   // which qs ipc never exposes and neither may the socket.
@@ -47,6 +53,7 @@ Singleton {
   function unregister(handler) {
     var index = handlers.indexOf(handler)
     if (index !== -1) handlers.splice(index, 1)
+    methods.delete(handler)
     touch()
   }
 
@@ -77,9 +84,12 @@ Singleton {
   // The functions a handler declares: what it enumerates beyond a bare
   // handler, less property change signals.
   function declaredFunctions(handler) {
-    return functionNames(handler).filter(function(name) {
+    if (methods.has(handler)) return methods.get(handler)
+    var names = functionNames(handler).filter(function(name) {
       return builtins.indexOf(name) === -1 && !/Changed$/.test(name)
     })
+    methods.set(handler, names)
+    return names
   }
 
   function call(target, method, args) {

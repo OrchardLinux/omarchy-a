@@ -24,29 +24,45 @@ export QT_QPA_PLATFORMTHEME=gtk3
 # it is then updated when the mouse moves, not when content moves under it.
 export QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL=-1
 export OMARCHY_TOUCH_MODE=1
+# Curb per-process memory overhead on low-RAM boards: cap glibc malloc arenas
+# so threaded daemons (qs, labwc, portals, wireplumber) do not retain stacks of
+# 2 MiB anonymous arena chunks.
+export MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=65536
 export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # A board with a GPU this image has a driver for: Labwc draws on wlroots' GLES2
 # renderer and applications on OpenGL, once gpu-probe has drawn a frame that
 # way in this boot and the display took its buffer. The A10's and the A9's
 # (kernel driver powervr) have a Vulkan driver only, so OpenGL runs through
-# Zink on it; the A12's (agx) has Mesa's own OpenGL and Vulkan drivers. Every
+# Zink on it; the A12's (agx) and the A11's (powervr, apple,t8015-gpu) have
+# Mesa's own OpenGL and Vulkan drivers (asahi and Honeykrisp); the
+# A5's, A5X's and A6's PowerVR SGX543 (apple-sgx) has Mesa's sgx, OpenGL ES 2
+# only, on one card that is both its display controller and its GPU. Every
 # other board, a boot with the GPU's driver blacklisted and a boot whose probe
 # fails or does not finish keep the software desktop above; the journal says
 # which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell and
-# its apps draw with Qt Quick on the GPU; on the software desktop with Qt's
-# software renderer.
+# its apps draw with Qt Quick on the GPU (on the SGX through Qt's OpenGL
+# backend, OpenGL ES 2); on the software desktop with Qt's software renderer.
 gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
   driver=$(basename "$(readlink -f "$node/device/driver")")
-  if [[ $driver == powervr || $driver == agx ]]; then gpu=$node gpu_driver=$driver; fi
+  if [[ $driver == powervr || $driver == agx || $driver == apple-sgx ]]; then gpu=$node gpu_driver=$driver; fi
 done
 if [[ -n $gpu ]]; then
+  # The A11's GPU is a powervr device too, but Mesa's asahi drives it (it takes
+  # a powervr device only for that GPU); Zink on powervr's Vulkan hung that GPU
+  # within seconds of the shell's first frames (a black screen).
+  gpu_compatible=$(tr '\0' ' ' <"$gpu/device/of_node/compatible" 2>/dev/null || true)
+  if [[ $gpu_driver == powervr && " $gpu_compatible " == *' apple,t8015-gpu '* ]]; then gpu_mesa=asahi; else gpu_mesa=; fi
   gpu_probe=/usr/lib/omarchy-a/gpu-probe
   gpu_log=$XDG_RUNTIME_DIR/omarchy-gpu-probe.log
-  # The GPU has no display outputs: Labwc must open the display's card only.
+  # The PowerVR and agx GPUs have no display outputs: Labwc must open the
+  # display's card only. The SGX's own card is the display.
   display=
   for card in /sys/class/drm/card*; do
-    if [[ ${card##*/} =~ ^card[0-9]+$ && $(readlink -f "$card/device") != "$(readlink -f "$gpu/device")" ]]; then
+    [[ ${card##*/} =~ ^card[0-9]+$ ]] || continue
+    if [[ $gpu_driver == apple-sgx ]]; then
+      if [[ $(readlink -f "$card/device") == "$(readlink -f "$gpu/device")" ]]; then display=/dev/dri/${card##*/}; fi
+    elif [[ $(readlink -f "$card/device") != "$(readlink -f "$gpu/device")" ]]; then
       display=/dev/dri/${card##*/}
     fi
   done
@@ -54,9 +70,12 @@ if [[ -n $gpu ]]; then
   # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which
   # drew text twice and WebKit's pages not at all (Web showed an empty window); Vulkan draws them right.
   gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}")
-  if [[ $gpu_driver == agx ]]; then
+  if [[ $gpu_driver == agx || $gpu_mesa == asahi ]]; then
     # Mesa's own drivers (asahi, Honeykrisp): GTK takes its GL renderer.
     gpu_icd=/usr/share/vulkan/icd.d/asahi_icd.json
+  elif [[ $gpu_driver == apple-sgx ]]; then
+    # Mesa's sgx (OpenGL ES 2, no Vulkan): the driver itself stands for the ICD.
+    gpu_icd=/usr/lib/dri/apple_sgx_dri.so
   else
     gpu_icd=/usr/share/vulkan/icd.d/powervr_mesa_icd.json
     gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
@@ -72,11 +91,22 @@ if [[ -n $gpu ]]; then
       gpu_desktop+=(WLR_SCENE_DISABLE_DIRECT_SCANOUT=1)
     fi
   fi
-  if [[ ! -e $gpu_icd ]]; then
+  if [[ ! -e $gpu_icd && $gpu_driver == apple-sgx ]]; then
+    gpu_verdict='software desktop: this image has no OpenGL ES driver for the GPU'
+  elif [[ ! -e $gpu_icd ]]; then
     gpu_verdict='software desktop: this image has no Vulkan driver for the GPU'
   elif [[ -z $display || ! -x $gpu_probe ]]; then
     gpu_verdict='software desktop: no display card or no gpu-probe to test the GPU with'
   else
+    # The kernel makes the GPU's and the display's device files (devtmpfs) as
+    # soon as their drivers load, but only root can open them until udev has
+    # given them their group and the seat's ACL: the login could start between
+    # the two (6 s apart on an iPhone 8 Plus) and the probe could open neither.
+    # Wait until this user can, 15 s at most; once it can this costs nothing.
+    for ((dri_tick = 0; dri_tick < 150; dri_tick++)); do
+      [[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]] && break
+      sleep 0.1
+    done
     # Cache a passing GPU probe keyed by kernel release, display driver and
     # Mesa/probe timestamps so repeat boots skip the ~1 s probe while any
     # kernel, Mesa or DTB change re-runs it automatically.
@@ -86,7 +116,7 @@ if [[ -n $gpu ]]; then
     if [[ -n $gpu_cache ]]; then
       gpu_icd_sig=$(stat -Lc '%Y:%s' "$gpu_icd" 2>/dev/null || echo icd)
       gpu_probe_sig=$(stat -Lc '%Y:%s' "$gpu_probe" 2>/dev/null || echo probe)
-      gpu_key="$(uname -r)|${display_driver:-none}|$gpu_icd_sig|$gpu_probe_sig"
+      gpu_key="$(uname -r)|${display_driver:-none}|$gpu_icd:$gpu_icd_sig|$gpu_probe_sig"
     fi
     if [[ -n $gpu_cache && -r $gpu_cache ]] && IFS= read -r cached_key <"$gpu_cache" && [[ $cached_key == "$gpu_key" ]]; then
       gpu_detail=$(sed -n '2p' "$gpu_cache" 2>/dev/null || true)
@@ -94,6 +124,7 @@ if [[ -n $gpu ]]; then
       export "${gpu_desktop[@]}" MESA_DISK_CACHE_SINGLE_FILE=1
       unset LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND
       export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
+      if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl; fi
     else
       # The probe runs with the environment the desktop would get. The login
       # waits for it 10 s at most and does not depend on it ending: a probe
@@ -117,6 +148,8 @@ if [[ -n $gpu ]]; then
             # keeps a full-size depth/stencil buffer in memory that the UI never
             # reads (on the iPod touch 6 that is about 50 MB in the shell alone).
             export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
+            # The SGX has OpenGL ES 2 and no Vulkan: Qt Quick draws through its OpenGL backend.
+            if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl; fi
             if [[ -n $gpu_cache ]]; then
               mkdir -p "$(dirname "$gpu_cache")" 2>/dev/null || true
               printf '%s\n%s\n' "$gpu_key" "$gpu_detail" >"$gpu_cache.tmp" 2>/dev/null &&
@@ -140,6 +173,9 @@ fi
 # and is a second card for that one screen, so Labwc opens the GPU's card only.
 for card in /sys/class/drm/card*; do
   if [[ ${card##*/} =~ ^card[0-9]+$ && $(basename "$(readlink -f "$card/device/driver")") == apple-sgx ]]; then
+    # SGX presents through Mesa's native Wayland EGL path. Limit each window
+    # to its front and back buffers, including the idle shell surfaces.
+    export egl_wayland_max_buffers=2
     export WLR_DRM_DEVICES=/dev/dri/${card##*/}
   fi
 done
@@ -151,19 +187,34 @@ done
 for video in /sys/class/video4linux/video*; do
   if [[ $(basename "$(readlink -f "$video/device/driver")") == apple-vxd ]]; then
     export LIBVA_DRIVER_NAME=v4l2_request
+    # Prefer H.264 in GStreamer browsers on boards with the stateless decoder.
+    if [[ -z ${GST_PLUGIN_FEATURE_RANK+x} ]]; then
+      export GST_PLUGIN_FEATURE_RANK=v4l2slh264dec:MAX
+      if [[ ${OMARCHY_ALLOW_SW_VP9_AV1:-0} != 1 ]]; then
+        GST_PLUGIN_FEATURE_RANK+=,vp9dec:NONE,avdec_vp9:NONE,dav1ddec:NONE,av1dec:NONE
+      fi
+    fi
     if [[ ${WLR_RENDERER:-} == gles2 ]]; then export MOZ_DISABLE_RDD_SANDBOX=1; fi
   fi
 done
 export PATH=/usr/local/bin:/usr/bin
+# Widevine CDM installed system-wide (AsahiLinux/widevine-installer): the
+# installer exports MOZ_GMP_PATH in /etc/profile.d and environment.d, which
+# this greetd session does not read, so add the directory here when present.
+if [[ -d /var/lib/widevine/gmp-widevinecdm/system-installed && ":${MOZ_GMP_PATH:-}:" != *":/var/lib/widevine/gmp-widevinecdm/system-installed:"* ]]; then
+  export MOZ_GMP_PATH="${MOZ_GMP_PATH:+${MOZ_GMP_PATH}:}/var/lib/widevine/gmp-widevinecdm/system-installed"
+fi
 # What an update changed in the tablet user's own files (desktop/shell/migrations),
 # once each, before anything reads them; a plain `pacman -Syu` gets them here.
 # An update still running is left to finish: they run at the next login then.
 OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate 2>&1 | logger -t omarchy-migrate || true
 # Services such as PipeWire and WirePlumber use the same user manager/bus as
 # Quickshell. Do not spawn a separate dbus-run-session instance.
-systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL
+systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ OMARCHY_PATH
 if [[ -n ${LIBVA_DRIVER_NAME:-} ]]; then systemctl --user import-environment LIBVA_DRIVER_NAME; fi
+if [[ -n ${GST_PLUGIN_FEATURE_RANK+x} ]]; then systemctl --user import-environment GST_PLUGIN_FEATURE_RANK; fi
 if [[ -n ${QT_QPA_PLATFORMTHEME:-} ]]; then systemctl --user import-environment QT_QPA_PLATFORMTHEME; fi
+if [[ -n ${MOZ_GMP_PATH:-} ]]; then systemctl --user import-environment MOZ_GMP_PATH; fi
 /usr/libexec/arch-ipad-first-theme
 # Windows open maximized unless the person turned that off (Trigger > Toggle).
 omarchy-toggle-maximize-windows --apply || true
@@ -180,10 +231,33 @@ export OMARCHY_START_LOCKED=1
 # here, behind the lock: there is no login screen to go back to. A desktop that
 # ends within 10 s three times in a row (a second apart) is not restarted: greetd then runs
 # omarchy-session-failed, and serial and SSH are there.
+# When the session itself is told to end (greetd stopping or restarting,
+# logind closing it), Labwc ends with it. Run in the foreground, Labwc
+# outlived this script: it kept the screen and the input devices, and the next
+# login's Labwc failed three times on them (no desktop). Bash runs a trap only
+# between commands, so Labwc runs in the background and the script waits for it.
+labwc_pid=
+end_desktop() {
+  trap - TERM HUP INT
+  if [[ -n $labwc_pid ]]; then
+    kill -TERM "$labwc_pid" 2>/dev/null || true
+    # 5 s for Labwc to close its clients, then it is ended.
+    for ((end_tick = 0; end_tick < 50; end_tick++)); do
+      kill -0 "$labwc_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$labwc_pid" 2>/dev/null || true
+  fi
+  exit 0
+}
+trap end_desktop TERM HUP INT
 quick=0
 while :; do
   started=$SECONDS
-  /usr/bin/labwc -m || true
+  /usr/bin/labwc -m </dev/null &
+  labwc_pid=$!
+  wait "$labwc_pid" || true
+  labwc_pid=
   if (( SECONDS - started < 10 )); then
     (( ++quick < 3 )) || { logger -t omarchy-session 'The desktop ended at once three times; not restarting it'; exit 1; }
     sleep 1

@@ -54,7 +54,7 @@ def version(project=PROJECT):
 
     A tree that is a release tag has that release's version. A tree N commits
     after the last release tag is <release>.r<N>.g<commit> (0.3.8.r12.gabc1234),
-    which pacman takes as newer than 0.3.8 and older than 0.3.9: the nightly
+    which pacman takes as newer than 0.3.8 and older than 0.3.9: the edge
     channel's packages update a tablet on every change and give way to the
     next release. OMARCHY_A_VERSION overrides it, for a tree without git
     history (the recipe passes its pkgver).

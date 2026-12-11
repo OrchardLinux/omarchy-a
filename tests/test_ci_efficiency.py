@@ -17,13 +17,15 @@ class CIEfficiency(unittest.TestCase):
     def setUp(self):
         self.workflow = (ROOT / '.github/workflows/build.yml').read_text()
 
-    def test_builds_start_beside_the_tests_and_only_assembly_waits_for_them(self):
+    def test_builds_start_beside_the_tests_and_only_publishing_waits_for_them(self):
         for name in ('artwork-check', 'artwork', 'userspace'):
             needs = re.search(r'^    needs: (.*)$', job(self.workflow, name), re.M)
             self.assertNotIn('test', needs.group(1) if needs else '', name)
-        self.assertIn('needs: [test, orchard, artwork, userspace]', job(self.workflow, 'assets'))
-        # The release goes through the assembly, and every job before it must have succeeded.
-        self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace, assets]', job(self.workflow, 'release'))
+        # The userspace job builds and assembles; it waits for the boot artwork only.
+        self.assertIn('    needs: [orchard, artwork-check, artwork]\n', job(self.workflow, 'userspace'))
+        # Every job that publishes waits for the tests, and the release for every job before it.
+        self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace]', job(self.workflow, 'release'))
+        self.assertIn('needs: [orchard, test, userspace]', job(self.workflow, 'dev'))
 
     def test_nothing_here_starts_another_repositorys_build_or_releases_on_orchards(self):
         # No cross-repository token: the package repository's schedule follows releases,
@@ -36,7 +38,7 @@ class CIEfficiency(unittest.TestCase):
     def test_orchards_downloads_are_retried(self):
         dependencies = (ROOT / 'ci/dependencies').read_text()
         self.assertIn('--retry-all-errors', dependencies)
-        self.assertIn('HARDWARE_TAG=$(retry newest_nightly)', dependencies)
+        self.assertIn('HARDWARE_TAG=$(retry newest_dev)', dependencies)
 
     def test_artwork_needs_a_mac_only_when_boot_changed(self):
         key = "key: boot-artwork-v1-${{ hashFiles('boot/**') }}"
@@ -54,8 +56,8 @@ class CIEfficiency(unittest.TestCase):
         for gone in ('ccache', 'makepkg', 'build-sources', 'build-labwc', 'labwc/install-toolchain', 'useradd',
                      'desktop/build '):
             self.assertNotIn(gone, body)
-        # The one package: this commit's omarchy-a, with the package repository's recipe; only a
-        # nightly publishes it, as the nightly channel's repository (ci/nightly-repo), with no build of its own.
+        # The one package: this commit's omarchy-a, with the package repository's recipe; the image
+        # installs it and nothing publishes it (pacman-nightly is frozen, see test_dev).
         self.assertIn('python -m release.package --output out/package --architecture aarch64', body)
         self.assertIn('system/build-rootfs --package out/package', body)
         for gone in ('publish-package', 'package-armv7h', 'package-aarch64', 'repo-add'):
@@ -71,9 +73,14 @@ class CIEfficiency(unittest.TestCase):
             self.assertNotRegex(toolchain, r'(?m)^packages=.*\b' + gone + r'\b')
         self.assertNotIn('labwc', self.workflow.replace('Labwc', ''))
 
-    def test_the_root_archive_is_not_compressed_twice_on_its_way_to_assembly(self):
-        self.assertIn('tar -C out -cf out/omarchy-userspace.tar base', job(self.workflow, 'userspace'))
-        self.assertIn('tar -xf out/downloads/omarchy-userspace.tar* -C out', job(self.workflow, 'assets'))
+    def test_the_root_is_assembled_where_it_is_built_and_never_travels_as_an_artifact(self):
+        body = job(self.workflow, 'userspace')
+        self.assertLess(body.index('system/build-rootfs --package out/package'), body.index('python -m release.build'))
+        self.assertIn('--base out/base/rootfs.tar.gz', body)
+        self.assertNotIn('omarchy-userspace', self.workflow)
+        self.assertNotRegex(self.workflow, r'(?m)^  assets:$')
+        # The one artifact it takes is the small boot artwork, from this run.
+        self.assertIn('name: omarchy-boot-inputs\n          path: out/downloads\n', body)
 
 
 if __name__ == '__main__':

@@ -85,6 +85,18 @@ class SupportedDevices(unittest.TestCase):
         self.assertIn('from A5 to A13.', supported.replaced(readme, TABLE))
         self.assertNotIn(supported.START, supported.replaced(readme, TABLE))
 
+    def test_builds_only_warn_and_an_hourly_workflow_proposes_the_block(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertIn('python3 ci/supported-devices check ||\n            echo "::warning ', build)
+        bot = (ROOT / '.github/workflows/supported-devices.yml').read_text()
+        self.assertIn("cron: '41 * * * *'", bot)
+        self.assertIn('workflow_dispatch:', bot)
+        self.assertIn('python3 ci/supported-devices write', bot)
+        self.assertIn('BRANCH: bot/supported-devices', bot)
+        self.assertIn('pull-requests: write', bot)
+        # Auto-merge is asked for, and its absence is no failure.
+        self.assertIn('gh pr merge "$BRANCH" --auto --merge ||', bot)
+
     def test_the_readme_matches_its_block_format(self):
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
         self.assertEqual(readme.count(supported.START), 1)

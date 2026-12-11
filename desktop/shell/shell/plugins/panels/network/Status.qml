@@ -81,8 +81,21 @@ Item {
     activeApSignalGeneration++
   }
 
+  FileView { id: wireless; path: "/proc/net/wireless"; printErrors: false }
   function pollActiveApSignal() {
-    if (activeApSignalProc.running) return
+    if (activeApSignalProc.running || !wifiDevice) return
+    // cfg80211 exposes the current link RSSI on many drivers even when
+    // NetworkManager has no strength for the profile. Read it without a scan.
+    wireless.reload()
+    wireless.waitForJob()
+    var lines = wireless.text().split("\n")
+    for (var line of lines) {
+      var m = /^\s*([^:]+):\s+\S+\s+\S+\s+(-\d+)\.?\s/.exec(line)
+      if (m && m[1] === wifiDevice.name && Number(m[2]) >= -120) {
+        activeApSignal = Math.max(1, Math.min(100, (Number(m[2]) + 100) * 2))
+        return
+      }
+    }
     activeApSignalRequest = activeApSignalGeneration
     activeApSignalProc.running = true
   }
@@ -119,7 +132,10 @@ Item {
   }
   readonly property bool hasCaptivePortal: connectivity === "portal"
   readonly property bool restricted: hasCaptivePortal || connectivity === "limited"
-  readonly property string icon: Model.connectionIcon(kind, signalStrength, connectivity)
+  // Held against a signal wavering at an edge: each change redraws the bar, waking the GPU.
+  property int wifiLevel: -1
+  onSignalStrengthChanged: wifiLevel = Model.wifiLevel(signalStrength, wifiLevel)
+  readonly property string icon: Model.connectionIcon(kind, signalStrength, connectivity, wifiLevel)
 
   // Reads the in-use access point's strength without triggering a scan, for
   // the connected network that has none of its own (see signalStrength).

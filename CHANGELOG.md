@@ -14,7 +14,424 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Releases state their architecture, so a locally built 32-bit Omarchy A
+  can be installed (with Orchard 0.4.10 or newer).
+
+- Images build again: Omaweb's WebKit engine and its WebGPU library come
+  from the Orchard repository, which the image's package list now allows.
+
 ### Desktop
+
+- On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
+  login. The A11's GPU goes to Mesa's own drivers instead of Zink, which hung
+  it, and the tablet stays on the software desktop until those drivers pass
+  the GPU check. At boot, the GPU check also waits for the GPU's device files
+  instead of failing when it runs before them.
+- When the desktop session is ended or restarted (for example by greetd), its
+  compositor now ends with it. Before, the old compositor kept the screen and
+  the next session could not start, leaving the tablet without a desktop.
+- The volume and Mute keys now change the sound the moment they are pressed,
+  even while the desktop is busy, frozen or still starting. This works on
+  every device: the side buttons, the Apple SMC's buttons on newer iPhones,
+  and a USB or Bluetooth keyboard. The volume overlay follows when the desktop
+  can draw it. Volume Down pressed while Power is held now only takes the
+  screenshot and leaves the volume as it was.
+- The iPhones' headphone card ("iPhone Headphones") is no longer forced to
+  32-bit audio, which its codecs cannot play (they take 16-bit only), nor
+  ranked above the loudspeaker. This lets the iPhone 6 and 6 Plus
+  headphones play once their kernel support lands. The iPad Pros' headphone
+  cards keep their 32-bit setting.
+- Locking is instant and no longer depends on the desktop. The moment Power
+  is pressed, the Smart Cover closes or the idle time runs out, the screen
+  goes dark and no touch or key reaches any app, until the lock screen holds
+  (before, apps behind the dark screen still took input for about a second,
+  longer on a busy tablet). A press in that moment lights the lock screen as
+  soon as it is ready. If the desktop is frozen or still starting, the tablet
+  now stays dark and ignores input until it can show the lock screen; before,
+  it stayed unlocked behind the dark screen for about a minute and then lit up
+  unlocked with "Unable to lock". The idle lock works even while the desktop
+  is frozen, and the service behind the buttons is kept in memory and ahead of
+  everything else when the tablet is busy.
+
+## [0.5.0] - 2026-12-09
+
+### Desktop
+
+- A keyboard put away while a Wi-Fi network signs in stays away: it no
+  longer comes back when the connection completes, nor after a weather
+  location is saved. It shows again when a text field is tapped.
+
+- The keyboard no longer pops up on its own from a swipe up from the bottom
+  edge in the overview, or as a pull down opens the home screen search; a
+  tap on the search field brings it up. Super+Space still opens the search
+  ready to type.
+
+- The control center's keyboard button no longer stutters the control
+  center going out as the keyboard comes or goes, and swiping between home
+  screen pages no longer stalls at the start of each swipe.
+
+- On the iPad, the home screen's Today cards are half width, two side by
+  side; phones keep them full width.
+
+- A tap beside or below the home screen search's results closes the search.
+
+- The overview goes on to the home screen when its last window is closed,
+  and 2 seconds after it opens with no windows.
+
+- On the iPad 2 and iPad mini 1, taps land where the finger is: touch is
+  mapped to the GPU's screen output, no longer to the boot framebuffer's when
+  the session sees both.
+
+- Tapping the screen wakes the display on devices with touchscreen wake
+  support.
+
+- Screen rotation no longer wakes the tablet while the rotation lock is on or
+  the tablet is still, and turning the lock off turns the screen at once.
+
+- The home screen's app names are readable on light themes: they take the
+  theme's text colour with a light shadow there, and stay white on dark ones.
+
+- The wallpaper uses far less memory: the shell shows a screen-sized copy,
+  made once when the wallpaper or theme is set and kept in the cache, instead
+  of decoding the full image (about 100 MB for a stock wallpaper) every time.
+  Tablets also keep one decoded wallpaper instead of two for the desktop and
+  the lock. It stays as sharp as before (cDurham).
+
+- Without a GPU (the software desktop) the shell no longer animates: menus,
+  the search, panels and the home screen change at once, as with animations
+  switched off, so the processor does not draw every moving frame. What
+  follows a finger still follows it.
+
+- New installs start in Tokyo Night again, with its wallpaper. Jade Horse,
+  upstream Omarchy's default, stays one switch away in the theme picker, and
+  a tablet already set up keeps the theme it has.
+
+### System
+
+- `omarchy-refresh-pacman`, `omarchy-apply-pacman` and `omarchy-reinstall-pkgs`
+  work instead of failing with a missing `pacman.sh`: they restore the
+  tablet's own package repositories for its channel (stable or edge), and
+  refresh then brings every package to its repository's version, while
+  reinstall also reinstalls Omarchy A and anything it needs that is missing.
+
+- Channels follow upstream Omarchy: edge takes every merged change of
+  Omarchy A, Omaweb, Camera and Activity as it lands, on 64-bit and 32-bit
+  tablets alike, and `omarchy-channel-current` says which channel a tablet is
+  on. Every tablet moves to the edge channel and orchard's dev kernel with its
+  next update, and new installs start there; `omarchy-channel-set stable` (or
+  Update > Channel > Stable) stays a choice, which the tablet keeps.
+
+- The newest build of main is a dev build, `dev-YYYYMMDD.HHMM`, and installs
+  with `curl -fsSL https://github.com/OrchardLinux/omarchy-a/releases/download/dev/install.sh | sh`
+  (it was `nightly`).
+
+- Tablets whose installer copied the kernel in as loose files get orchard's
+  dev kernel package with the move to edge, so their kernel updates with the
+  system again.
+
+- Suspend keeps working after a sleep that couldn't happen: on a board
+  without suspend, or when it was refused or blocked, the power daemon no
+  longer leaves the kernel's wakeup check on, which made every later suspend
+  of that boot fail after the next key press (ricktav).
+
+- The shell no longer fills the runtime folder on 1 GB phones: it keeps
+  only warnings and errors in its log, and the folders of earlier shells are
+  removed when it starts again. Restarting a hung shell now always works
+  (tcballard).
+
+- Less battery drain with the screen off on every board: the power daemon
+  learns from PipeWire when sound starts or stops, through one process that
+  stays open, instead of starting a new check every second the screen is
+  dark. Music playing with the screen off still keeps the tablet awake, and
+  it sleeps as before once the music stops (idea from brkosebay).
+
+- Compressed swap and the boot partition are there after a slow boot: the
+  system waits up to 3 minutes instead of 90 s for storage that is late to
+  answer. On an iPad mini 2 whose storage paused about 100 s at boot, both
+  were missing until the next boot (theChristopher16).
+
+- 32-bit boards with their root on the internal NAND (iPhone 5 and the
+  others with Apple's raw NAND): writes go out in small bursts instead of
+  stalling the desktop, reads stream with a larger read-ahead, and a device
+  whose NAND stops answering restarts by itself instead of hanging
+  (brkosebay).
+
+- When memory runs out, the tablet closes the heaviest app instead of
+  freezing: systemd-oomd is on, and it passes over the desktop itself
+  (compositor, shell, keyboard) as long as an app is left to close. On a
+  1 GB iPad Air, Firefox or a large terminal program used to lock the whole
+  device until a hard reboot (ozz1ee-dev).
+
+- Less CPU goes to swapping when memory is tight: pages are compressed
+  quickly with lz4 as they go to swap, and pages left untouched for 10
+  minutes are recompressed with zstd at idle priority, which makes them
+  about 40% smaller (brkosebay).
+
+- New installs are named `omarchy-a` instead of `omarchy-ipad`, which iPhones
+  and every other device got as well. Installed devices keep their name (li0nic).
+
+- Fewer stalls and less idle memory on 1 GB devices: transparent huge pages
+  are off (they caused tens of thousands of compaction stalls), the first
+  boot's gpg-agent ends after the keyring setup, and session programs keep
+  fewer malloc arenas (tcballard).
+
+- Boards whose kernel has no suspend (iPhone 5): with the screen off the
+  tablet stays dark and locked, instead of trying to sleep every 10 s for
+  as long as the screen is off (brkosebay).
+
+- The ring/silent switch's helper is a small C program instead of Python:
+  about 9 MiB more free memory, and it waits longer between retries while no
+  audio output is there (tcballard).
+
+### Desktop
+
+- Firefox's icon is upstream Omarchy's own drawing, in Papercraft and Arcade.
+
+- A home screen on every touch screen, phone and tablet, behind every
+  window: the apps in pages from the first one, a Today page with widgets
+  to the left, and a dock that holds five apps on a phone and as many as
+  fit across a tablet. Holding an app opens its menu (its actions, defaults, Add to
+  Dock or Remove from Dock, Uninstall); held in the dock, it can be moved to
+  another place. It replaces the launcher (from Tom Ballard's home screen).
+
+- Pulling the home screen down opens the search for apps, settings, menu
+  entries and actions, with the recently used apps; Cancel goes back. Super+
+  Space opens it too.
+
+- Swiping up from the bottom opens the overview, and swiping on goes to
+  the home screen: the windows shrink, gather and fly away. Home does the
+  same in one movement, and so does a tap beside the windows in the
+  overview. On a phone the overview has the latest window on the right.
+
+- Holding Power opens a power menu (Lock, Log out, Restart, Power off, and
+  the Omarchy menu); the logo in the bar opens the Omarchy menu.
+
+- The lock screen no longer opens the on-screen keyboard behind it: after
+  logging in, the keyboard no longer appeared for a moment and went away.
+  Its number pad types the PIN, and a physical keyboard still can.
+
+- The on-screen keyboard opens only for a text field you tap or one that
+  takes the focus by itself, never because a window comes back, is moved or
+  an app asks without a touch. It belongs to its window: it shows in that
+  window's card in the overview, goes away with it and comes back with it,
+  and no other window changes size for it.
+
+- Omaweb, a very light browser for the low-spec devices, the boards where
+  Firefox is too heavy to be usable: one page per window, ads and trackers
+  blocked, JavaScript on or off per site, videos only after a tap, search
+  through DuckDuckGo. It is on every board, among the apps beside Firefox
+  with Omarchy's browser icon, and Firefox stays the default browser.
+  Omaweb grew out of brkosebay's prototype, Omarchy Web.
+
+- Camera, the camera app, is on every board: the live picture of the
+  device's cameras full screen, a shutter that saves full-size photos to
+  Pictures, the switch between the front and back cameras and a 1×/2×
+  button for the telephoto, with its own icon in every theme. It is a Qt
+  rewrite of johnbeatty's camera app.
+
+- Tapping Sign in for a Wi-Fi network in the control center closes it, so
+  the sign-in window is no longer hidden behind it (tcballard).
+
+- The shell starts faster and holds less memory on every board: the
+  launcher, control center, notification center, menus and pickers are built
+  the first time they open, wallpapers are decoded at the screen's size, and
+  background checks wait until the desktop is up (brkosebay).
+
+- The launcher opens faster: its app list and icons stay ready between
+  opens, SVG icons are rendered once at the sizes the screen uses, and the
+  menu's checks and the frosted background follow changes instead of being
+  redone at every open. Home and the bottom swipe no longer start a process
+  to see whether a center is open (brkosebay).
+
+- Settings opens in a fraction of a second instead of seconds on slow
+  boards (about 0.12 s instead of 4 s on the iPhone 5): its pages are built
+  when first shown and what they read is kept between opens. Panels that
+  sit idle give their memory back, and Home reaches the shell through a
+  small native client instead of several commands (brkosebay).
+
+- Firefox offers WebGPU on the GPU desktop of the iPads and iPhones whose GPU
+  has a Vulkan driver (A7 to A10, A12): WebGPU sites and samples run there.
+  It can be turned off in about:config (brkosebay).
+
+- Menu entries that need gum or yay work as in upstream Omarchy, on every
+  board, 32-bit ones included: gum and yay are installed everywhere. Install >
+  AUR and the entries that build from the AUR (Install > Browser > Brave and
+  others) install, Install > Style > Icons and Remove > Icons ask in the
+  terminal as upstream's do, and Update > Omarchy shows upstream's prompt and
+  its Done/Failed screen, then also updates packages installed from the AUR.
+  Thanks to jannyg, whose reports and pull requests (#277, #290) showed which
+  entries were missing them.
+
+- iPhone 5: Auto Brightness follows the shape of iOS's own curve for its
+  screen: much dimmer in the dark, full brightness only in direct sunlight,
+  once its backlight driver is in. A panel can now bring its own curve this
+  way, chosen by its device tree (brkosebay).
+
+- iPads Pro with a ProMotion screen (10.5 and 12.9 inch, 2017), and any
+  screen with several refresh rates: after 5 s without a touch the desktop
+  drops to the lowest rate (24 Hz) and returns to full speed at the next
+  touch. About 0.5 W less than at 60 Hz, enough for an idle iPad Pro 10.5
+  to charge on a 500 mA port. Video, games and Stay Awake keep the full
+  rate (grierj).
+
+- YouTube and other web video players in Firefox send H.264 on every board,
+  which is far cheaper to play than the AV1 or VP9 the CPU had to decode on
+  boards without a hardware video decoder. It holds for a Firefox installed
+  later with pacman too (brkosebay).
+
+- iPhone X, XS, XS Max and XR: setting the ring/silent switch to silent
+  mutes once instead of toggling the mute on and off again and again
+  (17xande).
+
+- The power button turns OLED iPhone screens fully black instead of only
+  dim, and wake brings back the previous brightness (17xande).
+
+- Setup > Defaults > Browser can install a browser that isn't there yet,
+  and upstream Omarchy commands also work in SSH and console logins
+  (17xande).
+
+- Menu: Update > Channel offers Stable and Edge, Omarchy A's own channels,
+  instead of upstream's that could not work here. Update > Password > Drive
+  Encryption shows only where the drive is encrypted, and browsers that cannot
+  install on the device are no longer offered (17xande).
+
+- The power, lock and sleep daemon is a small C program instead of Python:
+  about 18 MiB more free memory on every board, with the same behaviour
+  (tcballard).
+
+- Lock, idle and brightness commands answer faster: the power control
+  command is a small C program instead of Python (tcballard).
+
+- The control center's brightness slider follows the finger smoothly instead
+  of in steps (abc2cb).
+
+- The on-screen keyboard shows and hides without a start-up delay, and
+  about 11 MiB more memory is free: its controller is a small C program
+  instead of Python (tcballard).
+
+- Screen rotation follows the device with less memory in use: the rotation
+  daemon is a small C program instead of Python (tcballard).
+
+- Automatic brightness uses less memory: its daemon is a small C program
+  instead of Python (tcballard).
+
+- Upstream's commands show their texts instead of raw keys like
+  `webapp.intro`, in every language upstream has, and Install > Browser
+  gets past its browser policy step (jannyg).
+
+- Coding agents on the device get Omarchy A's skills, among them one for
+  building apps for it as lightweight QML rather than web apps (tcballard).
+
+- iPhones: the control center's battery page shows the battery size in mAh (AryaVora621).
+
+- The theme and background pickers browse their previews with a horizontal
+  swipe; a swipe never applies the card it started on (MasadaIV).
+
+- Apps that run in a terminal, and the menu's Install or Remove Package
+  entries, open in foot. They did nothing before: xdg-terminal-exec was
+  called but not installed, and no default terminal was named (ozz1ee-dev).
+
+- The menu's floating terminal windows (Install > Web App, Update > Firmware
+  and the like) are named Terminal, with foot's icon, in the overview and the
+  dock instead of `org.omarchy.terminal` (jannyg).
+
+- A shell that crashes comes back by itself within seconds, with its bar,
+  lock screen and Home gesture, and Restart shell works, from a terminal or
+  over SSH too; before, both left the tablet with no shell. The idle shell
+  also uses 22-33 MB less memory (brkosebay).
+
+- The shell starts without the GTK3 Qt platform theme (apps keep it), saving
+  about 20 MiB of RAM; its icons stay the same (tcballard).
+
+- The on-screen keyboard releases its shared-memory drawing buffers while
+  hidden, freeing about 9 MiB of RAM at idle (tcballard).
+
+- The shell stops waking the tablet several times a second to check the
+  battery and the rotation lock: both now update when they change (grierj).
+
+- The on-screen keyboard can be put away again after an update installed
+  while the desktop was running, and it no longer opens a second copy of
+  itself (nyg).
+
+- Notched iPhones (X, XS, XS Max, XR, 11, 11 Pro, 11 Pro Max): the clock and
+  status icons sit beside the notch instead of under it, on the bar and on
+  the lock screen; widgets that don't fit move to further bar pages, and the
+  clock and battery take compact forms. On every phone and iPad with rounded
+  screen corners the bar's ends stay clear of the corners. The shape is
+  Apple's own, from orchard's screen data for the board (17xande).
+
+- On-screen keyboard on phones and iPads with rounded screen corners: the
+  bottom row stays inside the corners, with a thin strip below it, so its
+  outer keys are no longer cut off. The corner size is Apple's own, from
+  orchard's screen data for the board (17xande).
+
+- Notched iPhones turned sideways: maximized windows stop at the notch
+  instead of running under it, on whichever side the notch is (17xande).
+
+- Notched iPhones turned sideways: the on-screen keyboard keeps its keys
+  out of the notch, and lays itself out again when the phone turns
+  (17xande).
+
+- On the 32-bit iPads and iPhones with the SGX543 GPU (A5, A5X, A6), the
+  desktop composites on the GPU once the board's GPU firmware is installed
+  and the GPU check at login passes; otherwise it keeps drawing on the CPU.
+  The 32-bit images take Orchard's Mesa, which brings the GPU's OpenGL ES
+  driver. There the shell (lock screen, bar, panels) and the apps draw with
+  Qt Quick on the GPU too, instead of Qt's software renderer (brkosebay).
+
+- The Agents panel signs in to Claude, Codex and Grok, and its terminal
+  buttons open each agent in foot. Terminal apps opened through
+  omarchy-launch-tui start again, and agent usage refreshes two collectors
+  at a time on devices with under 2 GB (tcballard).
+
+- Updates no longer break the lock screen. An update that arrives while the
+  tablet is locked waits until you unlock it; before, it could leave the
+  screen locked with no way to enter the PIN. An update while the tablet is in
+  use no longer locks it.
+
+- Update Firmware ends on Done when there is nothing to update, instead of
+  showing "Failed (2)".
+
+- Netflix, Disney+, Prime Video, Max and Hulu play in Firefox on 64-bit
+  boards once Google's Widevine module is installed (brkosebay).
+
+- The Disk Speed Test panel works: its command is installed (jannyg).
+
+- On the slim 32-bit image, the browser key, About and image thumbnails
+  work without Firefox, fastfetch or libvips (17xande).
+
+- Settings > Wi-Fi keeps a half-typed password while the network list
+  updates (jannyg).
+
+- Windows scroll and draw faster: the empty notification banner no longer
+  covers the screen, about 50% more frames per second on an iPad mini 2
+  (cDurham).
+
+- Home brings up the launcher in about 0.65 s instead of 1.5 s on an iPad
+  mini 2: it no longer rebuilds itself at each open, and its menu checks run
+  at low priority (cDurham).
+
+- Theme changes, the launcher's recent files, the rotation lock and the
+  desktop-ready check start faster and use less memory: they are small C
+  programs instead of Python (tcballard).
+
+- Bluetooth pairing starts faster and uses about 25 MB less memory: its
+  helper is a small C program instead of Python (tcballard).
+
+## [0.4.10] - 2026-12-05
+
+Built on orchard 0.3.24.
+
+### Install
+
+- iPads and iPhones on iOS 12.0 to 13.7 can make room for Omarchy A without
+  DFU mode: the installer offers the Amethyst route, from iOS 12.0 on.
+
+## [0.4.9] - 2026-12-05
+
+### Desktop
+
+- Mesa 27.0.0.6: Firefox renders long pages and scrolls faster on the A9 devices, many more OpenGL and Vulkan features work on the A10 GPU, and apps draw up to nine times faster on the A7 iPads.
 
 - Actions that need the password ask for it: choosing Cloudflare or Google
   as DNS provider or setting up Tailscale did nothing before. Tapping the
@@ -42,6 +459,10 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- The shell no longer keeps an idle wallpaper transition mask texture
+  allocated, skips rescanning `/usr/share/icons` on every launcher and menu
+  open once icons are indexed, and stops retrying the absent
+  `omarchy-agent-local` command.
 - iPad 8: stereo plays from both speakers, named Speakers in the audio menu.
 
 - iPhone X: the desktop starts at the size it has under iOS, instead of
