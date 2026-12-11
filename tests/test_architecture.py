@@ -136,7 +136,7 @@ class ArchitectureSelectionTests(unittest.TestCase):
             (PROJECT / 'system/armv7/Containerfile').read_text().splitlines()[0],
             'ARG BASE_IMAGE=' + entry.ARMV7_COMPILER,
         )
-        self.assertIn('fakeroot jq)', (PROJECT / 'desktop/install-toolchain').read_text())
+        self.assertIn('fakeroot jq libpipewire)', (PROJECT / 'desktop/install-toolchain').read_text())
         self.assertEqual(entry.prepare_builder('armv7h', 'custom:armv7', Environment), 'custom:armv7')
         self.assertEqual(len(Environment.calls), 1)
 
