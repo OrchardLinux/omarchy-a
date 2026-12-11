@@ -19,11 +19,15 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
+all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-automount $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
 
 $(BUILD)/xr-hapticsd: desktop/configuration/xr-hapticsd.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $$($(PKG_CONFIG) --cflags --libs libpipewire-0.3) -lm $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-automount: desktop/configuration/automount.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -o $@
 
 $(BUILD)/omarchy-powerd: desktop/configuration/powerd.c
 	mkdir -p $(BUILD)
