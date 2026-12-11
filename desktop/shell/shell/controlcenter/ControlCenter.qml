@@ -248,15 +248,32 @@ Item {
     { key: "keyboard", glyph: "󰌌", label: Commons.I18n.t("controlCenter.keyboard"),
       on: root.keyboardShown, enabled: true, act: root.showKeyboard }
   ]
-  // Live once their backend exists (power profiles, Night Light, media); Focus is.
+  // Live once their backend exists (Night Light, media); power profiles and Focus are.
   // Focus is live: the notifications' Do Not Disturb, as the notification
   // center's header switches it.
+  readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
+  readonly property string activePowerProfile: batteryService ? batteryService.activePowerProfile : ""
+  readonly property string defaultPowerProfile: UPower.onBattery ? "balanced" : "performance"
+  function cyclePowerProfile() {
+    if (!batteryService || root.activePowerProfile === "" || powerProfileSet.running) return
+    var order = ["balanced", "power-saver", "performance"]
+    var idx = order.indexOf(root.activePowerProfile)
+    var next = order[(idx + 1) % order.length]
+    powerProfileSet.command = [omarchy("omarchy-powerprofiles-set"), UPower.onBattery ? "battery" : "ac", next]
+    powerProfileSet.running = true
+  }
+  Process { id: powerProfileSet }
   readonly property var notifications: shell ? shell.firstPartyServiceFor("omarchy.notifications") : null
   readonly property bool focusOn: !!notifications && notifications.doNotDisturb === true
   function toggleFocus() { if (notifications) notifications.setDoNotDisturb(!root.focusOn) }
   readonly property var later: [
-    { glyph: "󰓅", label: Commons.I18n.t("controlCenter.balanced") },
-    { glyph: "󰖔", label: Commons.I18n.t("controlCenter.focus"),
+    { key: "power-profile",
+      glyph: PowerModel.profileIcon(root.activePowerProfile || "balanced"),
+      label: PowerModel.profileLabel(root.activePowerProfile || "balanced", Commons.I18n.t),
+      on: root.activePowerProfile !== "" && root.activePowerProfile !== root.defaultPowerProfile,
+      enabled: !!root.batteryService && root.activePowerProfile !== "",
+      act: root.cyclePowerProfile },
+    { key: "focus", glyph: "󰖔", label: Commons.I18n.t("controlCenter.focus"),
       on: root.focusOn, enabled: !!root.notifications, act: root.toggleFocus },
     { glyph: "󰽟", label: Commons.I18n.t("controlCenter.night") },
     { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media") }
@@ -811,7 +828,7 @@ Item {
               // Dimmed until its backend exists; then live like the others.
               on: entry.on === true
               available: !!entry.act && entry.enabled === true
-              focusKey: "later:" + entry.label
+              focusKey: entry.key || ("later:" + entry.label)
               onActivated: if (entry.act) entry.act()
             }
           }

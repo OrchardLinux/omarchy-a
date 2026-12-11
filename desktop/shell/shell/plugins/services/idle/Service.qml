@@ -28,8 +28,11 @@ Item {
   readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, lockTimeoutSeconds)
   readonly property int screensaverDelaySeconds: IdleModel.delayAfterFirstIdle(screensaverTimeoutSeconds, firstIdleTimeoutSeconds)
   readonly property int lockDelaySeconds: IdleModel.delayAfterFirstIdle(lockTimeoutSeconds, firstIdleTimeoutSeconds)
+  readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
+  readonly property bool mediaRefreshAllowed: batteryService !== null && batteryService.activeProfileMediaRefresh30Hz === true
   readonly property bool idleEnabled: stayAwakeStateLoaded && !stayAwake
   readonly property bool idleRefreshEnabled: idleEnabled && idleRefreshSupported && idleRefreshTimeoutSeconds > 0
+  readonly property bool mediaRefreshEnabled: stayAwakeStateLoaded && idleRefreshSupported && idleRefreshTimeoutSeconds > 0 && mediaRefreshAllowed
 
   // A retimed IdleMonitor can reuse its notification's address and never rebind isIdle; pulsing it off sends the pointer through null.
   // While idle that pulse would read as the user coming back, so retiming waits until they have.
@@ -46,12 +49,20 @@ Item {
 
   function retimeRefreshIdleMonitor() {
     var timeout = Math.max(1, root.idleRefreshTimeoutSeconds)
-    if (refreshIdleMonitor.isIdle || refreshIdleMonitor.timeout === timeout) return
-
-    refreshIdleMonitor.timeout = timeout
-    if (root.idleRefreshEnabled) {
-      root.logEvent("refresh-monitor-rearm", "timeout=" + timeout)
-      refreshIdleMonitorRearmTimer.restart()
+    if (!refreshIdleMonitor.isIdle && refreshIdleMonitor.timeout !== timeout) {
+      refreshIdleMonitor.timeout = timeout
+      if (root.idleRefreshEnabled) {
+        root.logEvent("refresh-monitor-rearm", "timeout=" + timeout)
+        refreshIdleMonitorRearmTimer.restart()
+      }
+    }
+    var mediaTimeout = timeout + 1
+    if (!mediaRefreshIdleMonitor.isIdle && mediaRefreshIdleMonitor.timeout !== mediaTimeout) {
+      mediaRefreshIdleMonitor.timeout = mediaTimeout
+      if (root.mediaRefreshEnabled) {
+        root.logEvent("media-refresh-monitor-rearm", "timeout=" + mediaTimeout)
+        mediaRefreshIdleMonitorRearmTimer.restart()
+      }
     }
   }
 
@@ -65,13 +76,20 @@ Item {
   property bool idledThisCycle: false
   property bool screensaverStartedThisCycle: false
   property bool idleRefreshSupported: false
+  property bool mediaRefreshSupported: false
   property bool refreshProbeConfirmed: false
   property bool refreshLowered: false
+  property string refreshLoweredTier: ""
+  property string refreshFailedTier: ""
   property bool refreshLowerFailedThisIdle: false
+  property bool refreshManualOverrideThisIdle: false
   property string refreshOutput: ""
   property string refreshSavedMode: ""
+  property real refreshSavedRefresh: 0
   property string refreshIdleMode: ""
   property string refreshApplyingTarget: ""
+  property string refreshApplyingTier: ""
+  property string refreshApplyingMode: ""
   property string refreshProbePurpose: ""
   property bool refreshProbeExited: false
   property bool refreshProbeStreamDone: false
@@ -235,18 +253,42 @@ Item {
     refreshRestoreRetryTimer.restart()
   }
 
+  function desiredRefreshTier() {
+    if (root.idleRefreshEnabled && refreshIdleMonitor.isIdle) return "idle"
+    if (root.mediaRefreshEnabled && mediaRefreshIdleMonitor.isIdle) return "media"
+    return "active"
+  }
+
+  function clearRefreshLoweredState() {
+    root.refreshLowered = false
+    root.refreshLoweredTier = ""
+    root.refreshSavedMode = ""
+    root.refreshSavedRefresh = 0
+    root.refreshIdleMode = ""
+    root.refreshRestoreRetries = 0
+    refreshRestoreRetryTimer.stop()
+  }
+
   function reconcileRefreshRate() {
     if (refreshProbeProcess.running || refreshApplyProcess.running) return
 
-    var wantLowered = root.idleRefreshEnabled && refreshIdleMonitor.isIdle
-    if (wantLowered && !root.refreshLowered && !root.refreshLowerFailedThisIdle) {
-      refreshRestoreRetryTimer.stop()
-      startRefreshProbe("lower")
-    } else if (!wantLowered && root.refreshLowered) {
+    var desired = desiredRefreshTier()
+    if (desired !== "active") {
+      if (root.refreshManualOverrideThisIdle) return
+      if (!root.refreshLowered) {
+        if (!root.refreshLowerFailedThisIdle || root.refreshFailedTier !== desired) {
+          refreshRestoreRetryTimer.stop()
+          startRefreshProbe("lower:" + desired)
+        }
+      } else if (root.refreshLoweredTier !== desired) {
+        if (!root.refreshLowerFailedThisIdle || root.refreshFailedTier !== desired) {
+          refreshRestoreRetryTimer.stop()
+          startRefreshProbe("switch:" + desired)
+        }
+      }
+    } else if (root.refreshLowered) {
       if (!root.refreshOutput || !root.refreshSavedMode || !root.refreshIdleMode) {
-        root.refreshLowered = false
-        root.refreshSavedMode = ""
-        root.refreshIdleMode = ""
+        clearRefreshLoweredState()
         return
       }
       startRefreshProbe("verify-restore")
@@ -271,38 +313,102 @@ Item {
       root.refreshProbeRetries = 0
       root.refreshProbeConfirmed = true
       root.idleRefreshSupported = detected.supported
+      root.mediaRefreshSupported = !!detected.mediaSupported
       Qt.callLater(root.reconcileRefreshRate)
       return
     }
 
-    if (purpose === "lower") {
-      if (!(root.idleRefreshEnabled && refreshIdleMonitor.isIdle) || root.refreshLowered || root.refreshLowerFailedThisIdle) {
+    if (purpose.indexOf("lower:") === 0) {
+      var targetTier = purpose.slice(6)
+      if (desiredRefreshTier() !== targetTier || root.refreshLowered) {
         Qt.callLater(root.reconcileRefreshRate)
         return
       }
       if (exitCode !== 0) {
         root.refreshLowerFailedThisIdle = true
+        root.refreshFailedTier = targetTier
         return
       }
       var plan = IdleModel.selectIdleRefreshPlan(raw)
       if (!plan.valid || !plan.hasEnabledInternal) {
         root.refreshLowerFailedThisIdle = true
+        root.refreshFailedTier = targetTier
         return
       }
       root.idleRefreshSupported = plan.supported
-      if (!plan.idleMode || !plan.output) return
+      root.mediaRefreshSupported = !!plan.mediaSupported
+      var targetMode = targetTier === "media" ? plan.mediaMode : plan.idleMode
+      if (!targetMode || !plan.output) return
 
       root.refreshOutput = plan.output
       root.refreshSavedMode = plan.activeMode
-      root.refreshIdleMode = plan.idleMode
+      root.refreshSavedRefresh = plan.activeRefresh
+      root.refreshIdleMode = targetMode
       root.refreshApplyingTarget = "lower"
-      refreshApplyProcess.command = ["wlr-randr", "--output", plan.output, "--mode", plan.idleMode]
+      root.refreshApplyingTier = targetTier
+      root.refreshApplyingMode = targetMode
+      refreshApplyProcess.command = ["wlr-randr", "--output", plan.output, "--mode", targetMode]
+      refreshApplyProcess.running = true
+      return
+    }
+
+    if (purpose.indexOf("switch:") === 0) {
+      var nextTier = purpose.slice(7)
+      if (desiredRefreshTier() !== nextTier || !root.refreshLowered) {
+        Qt.callLater(root.reconcileRefreshRate)
+        return
+      }
+      if (exitCode !== 0) {
+        root.refreshLowerFailedThisIdle = true
+        root.refreshFailedTier = nextTier
+        Qt.callLater(root.reconcileRefreshRate)
+        return
+      }
+      var switchCheck = IdleModel.shouldRestoreIdleRefresh(raw, root.refreshOutput, root.refreshIdleMode)
+      if (!switchCheck.valid || !switchCheck.outputPresent) {
+        root.refreshLowerFailedThisIdle = true
+        root.refreshFailedTier = nextTier
+        Qt.callLater(root.reconcileRefreshRate)
+        return
+      }
+      if (!switchCheck.restore) {
+        // Another actor changed the mode while lowered: preserve their choice
+        // and do not re-lower during this idle cycle.
+        logEvent("refresh-preserved", root.refreshOutput + " current=" + (switchCheck.currentMode || "none"))
+        root.refreshManualOverrideThisIdle = true
+        clearRefreshLoweredState()
+        return
+      }
+      var nextMode = IdleModel.selectRefreshTierMode(raw, root.refreshOutput, root.refreshSavedRefresh, nextTier)
+      if (!nextMode) {
+        // No valid lower mode for this tier (e.g. 60/24 Hz panel entering media tier): restore saved mode.
+        root.refreshApplyingTarget = "restore"
+        root.refreshApplyingTier = "active"
+        root.refreshApplyingMode = root.refreshSavedMode
+        refreshApplyProcess.command = ["wlr-randr", "--output", root.refreshOutput, "--mode", root.refreshSavedMode]
+        refreshApplyProcess.running = true
+        return
+      }
+      if (nextMode === root.refreshIdleMode) {
+        root.refreshLoweredTier = nextTier
+        root.refreshLowerFailedThisIdle = false
+        root.refreshFailedTier = ""
+        Qt.callLater(root.reconcileRefreshRate)
+        return
+      }
+      root.refreshApplyingTarget = "switch"
+      root.refreshApplyingTier = nextTier
+      root.refreshApplyingMode = nextMode
+      refreshApplyProcess.command = ["wlr-randr", "--output", root.refreshOutput, "--mode", nextMode]
       refreshApplyProcess.running = true
       return
     }
 
     if (purpose === "verify-restore") {
-      if (root.idleRefreshEnabled && refreshIdleMonitor.isIdle) return
+      if (desiredRefreshTier() !== "active") {
+        Qt.callLater(root.reconcileRefreshRate)
+        return
+      }
       if (exitCode !== 0) {
         scheduleRefreshRestoreRetry()
         return
@@ -316,15 +422,12 @@ Item {
       if (!check.restore) {
         // Output is enabled and another actor changed its mode: preserve their choice.
         logEvent("refresh-preserved", root.refreshOutput + " current=" + (check.currentMode || "none"))
-        root.refreshLowered = false
-        root.refreshSavedMode = ""
-        root.refreshIdleMode = ""
-        root.refreshRestoreRetries = 0
-        refreshRestoreRetryTimer.stop()
-        Qt.callLater(root.reconcileRefreshRate)
+        clearRefreshLoweredState()
         return
       }
       root.refreshApplyingTarget = "restore"
+      root.refreshApplyingTier = "active"
+      root.refreshApplyingMode = root.refreshSavedMode
       refreshApplyProcess.command = ["wlr-randr", "--output", root.refreshOutput, "--mode", root.refreshSavedMode]
       refreshApplyProcess.running = true
     }
@@ -332,21 +435,34 @@ Item {
 
   function handleRefreshApplyExited(exitCode) {
     var target = root.refreshApplyingTarget
+    var appliedTier = root.refreshApplyingTier
+    var appliedMode = root.refreshApplyingMode
     root.refreshApplyingTarget = ""
-    if (target === "lower") {
+    root.refreshApplyingTier = ""
+    root.refreshApplyingMode = ""
+    if (target === "lower" || target === "switch") {
       if (exitCode === 0) {
+        var prevMode = target === "switch" ? root.refreshIdleMode : root.refreshSavedMode
         root.refreshLowered = true
+        root.refreshLoweredTier = appliedTier
+        root.refreshIdleMode = appliedMode
         root.refreshLowerFailedThisIdle = false
+        root.refreshFailedTier = ""
         root.refreshRestoreRetries = 0
         refreshRestoreRetryTimer.stop()
-        logEvent("refresh-idle", root.refreshOutput + " " + root.refreshSavedMode + " -> " + root.refreshIdleMode)
+        logEvent("refresh-" + appliedTier, root.refreshOutput + " " + prevMode + " -> " + appliedMode)
         Qt.callLater(root.reconcileRefreshRate)
       } else {
         // Do not tight-loop on a rejected mode; wait for a new idle cycle or output change.
-        logEvent("refresh-idle-failed", root.refreshOutput + " -> " + root.refreshIdleMode + " exitCode=" + exitCode)
+        logEvent("refresh-idle-failed", root.refreshOutput + " -> " + appliedMode + " exitCode=" + exitCode)
         root.refreshLowerFailedThisIdle = true
-        root.refreshSavedMode = ""
-        root.refreshIdleMode = ""
+        root.refreshFailedTier = appliedTier
+        if (target === "lower") {
+          root.refreshSavedMode = ""
+          root.refreshSavedRefresh = 0
+          root.refreshIdleMode = ""
+        }
+        Qt.callLater(root.reconcileRefreshRate)
       }
       return
     }
@@ -355,11 +471,7 @@ Item {
       if (exitCode === 0) {
         var restoredMode = root.refreshSavedMode
         var restoredOutput = root.refreshOutput
-        root.refreshLowered = false
-        root.refreshSavedMode = ""
-        root.refreshIdleMode = ""
-        root.refreshRestoreRetries = 0
-        refreshRestoreRetryTimer.stop()
+        clearRefreshLoweredState()
         logEvent("refresh-active", restoredOutput + " -> " + restoredMode)
         Qt.callLater(root.reconcileRefreshRate)
       } else {
@@ -372,11 +484,18 @@ Item {
 
   onIdleRefreshEnabledChanged: {
     if (idleRefreshEnabled) retimeRefreshIdleMonitor()
+    else if (!mediaRefreshEnabled) root.refreshManualOverrideThisIdle = false
     reconcileRefreshRate()
   }
 
-  onIdleEnabledChanged: {
-    if (idleEnabled && !refreshProbeConfirmed && !refreshProbeProcess.running) {
+  onMediaRefreshEnabledChanged: {
+    if (mediaRefreshEnabled) retimeRefreshIdleMonitor()
+    else if (!idleRefreshEnabled) root.refreshManualOverrideThisIdle = false
+    reconcileRefreshRate()
+  }
+
+  onStayAwakeStateLoadedChanged: {
+    if (stayAwakeStateLoaded && !refreshProbeConfirmed && !refreshProbeProcess.running) {
       root.refreshProbeRetries = 0
       startRefreshProbe("detect")
     }
@@ -408,8 +527,11 @@ Item {
       },
       refreshRate: {
         supported: root.idleRefreshSupported,
-        enabled: root.idleRefreshEnabled,
+        mediaSupported: root.mediaRefreshSupported,
+        enabled: root.idleRefreshEnabled || root.mediaRefreshEnabled,
+        mediaAllowed: root.mediaRefreshAllowed,
         lowered: root.refreshLowered,
+        tier: root.refreshLowered ? root.refreshLoweredTier : "active",
         timeout: root.idleRefreshTimeoutSeconds,
         output: root.refreshOutput,
         savedMode: root.refreshSavedMode,
@@ -502,8 +624,9 @@ Item {
 
   // On displays that advertise lower refresh rates (>= 24 Hz) at their active
   // resolution, step down after brief inactivity and restore on the first
-  // input. Respects Wayland idle inhibitors (video playback, games) and Stay
-  // Awake, and stays disabled on single-mode panels.
+  // input: >= 24 Hz when uninhibited and idle, or >= 30 Hz during hands-off
+  // video playback / Stay Awake while in the power-saver profile. Stays
+  // disabled on single-mode panels.
   IdleMonitor {
     id: refreshIdleMonitor
     enabled: root.idleRefreshEnabled && !refreshIdleMonitorRearmTimer.running
@@ -511,6 +634,24 @@ Item {
     onIsIdleChanged: {
       if (!isIdle) {
         root.refreshLowerFailedThisIdle = false
+        root.refreshFailedTier = ""
+        if (root.desiredRefreshTier() === "active") root.refreshManualOverrideThisIdle = false
+        root.refreshRestoreRetries = 0
+        root.retimeRefreshIdleMonitor()
+      }
+      root.reconcileRefreshRate()
+    }
+  }
+
+  IdleMonitor {
+    id: mediaRefreshIdleMonitor
+    enabled: root.mediaRefreshEnabled && !mediaRefreshIdleMonitorRearmTimer.running
+    respectInhibitors: false
+    onIsIdleChanged: {
+      if (!isIdle) {
+        root.refreshLowerFailedThisIdle = false
+        root.refreshFailedTier = ""
+        if (root.desiredRefreshTier() === "active") root.refreshManualOverrideThisIdle = false
         root.refreshRestoreRetries = 0
         root.retimeRefreshIdleMonitor()
       }
@@ -523,6 +664,8 @@ Item {
     ignoreUnknownSignals: true
     function onScreensChanged() {
       root.refreshLowerFailedThisIdle = false
+      root.refreshFailedTier = ""
+      root.refreshManualOverrideThisIdle = false
       root.refreshRestoreRetries = 0
       if (!root.refreshLowered) {
         root.refreshProbeConfirmed = false
@@ -535,6 +678,12 @@ Item {
 
   Timer {
     id: refreshIdleMonitorRearmTimer
+    interval: 150
+    repeat: false
+  }
+
+  Timer {
+    id: mediaRefreshIdleMonitorRearmTimer
     interval: 150
     repeat: false
   }
@@ -656,14 +805,22 @@ Item {
   }
 
   Component.onDestruction: {
-    var mayBeLowered = root.refreshLowered || root.refreshApplyingTarget === "lower"
-    if (mayBeLowered && root.refreshOutput && root.refreshSavedMode && root.refreshIdleMode) {
+    var mayBeLowered = root.refreshLowered || root.refreshApplyingTarget === "lower" || root.refreshApplyingTarget === "switch"
+    var ownedModes = []
+    if (root.refreshIdleMode) ownedModes.push(root.refreshIdleMode)
+    if (root.refreshApplyingTarget === "switch" && root.refreshApplyingMode && ownedModes.indexOf(root.refreshApplyingMode) === -1) {
+      ownedModes.push(root.refreshApplyingMode)
+    }
+    if (refreshApplyProcess.running) refreshApplyProcess.running = false
+    if (mayBeLowered && root.refreshOutput && root.refreshSavedMode && ownedModes.length > 0) {
       // Re-verify the output's mode before every attempt so manual mode changes
       // are preserved, and retry transient restore failures within a bound.
       var script =
         "import json, subprocess, sys, time\n" +
-        "out, idle, saved, inflight = sys.argv[1:5]\n" +
+        "out, saved, inflight = sys.argv[1:4]\n" +
+        "owned = set(sys.argv[4:])\n" +
         "tries = 6\n" +
+        "restored = False\n" +
         "for i in range(tries):\n" +
         "  try:\n" +
         "    data = json.loads(subprocess.check_output(['wlr-randr', '--json'], text=True, timeout=3))\n" +
@@ -678,22 +835,26 @@ Item {
         "          hz = ('%.3f' % float(m['refresh'])).rstrip('0').rstrip('.')\n" +
         "          cur = '%sx%s@%sHz' % (m['width'], m['height'], hz)\n" +
         "          break\n" +
-        "  if cur == idle:\n" +
+        "  if cur in owned:\n" +
         "    try:\n" +
         "      res = subprocess.run(['wlr-randr', '--output', out, '--mode', saved], timeout=3)\n" +
         "      if res.returncode == 0:\n" +
-        "        break\n" +
+        "        restored = True\n" +
+        "        if inflight != '1' or len(owned) <= 1:\n" +
+        "          break\n" +
         "    except Exception:\n" +
         "      pass\n" +
-        "  elif cur is not None and inflight != '1':\n" +
-        "    break\n" +
+        "  elif cur is not None:\n" +
+        "    if (restored and not (inflight == '1' and len(owned) > 1 and cur == saved)) or inflight != '1':\n" +
+        "      break\n" +
         "  if i + 1 < tries:\n" +
         "    time.sleep(0.1)\n"
-      Quickshell.execDetached([
+      var args = [
         "python3", "-c", script,
-        root.refreshOutput, root.refreshIdleMode, root.refreshSavedMode,
+        root.refreshOutput, root.refreshSavedMode,
         root.refreshApplyingTarget !== "" ? "1" : "0"
-      ])
+      ].concat(ownedModes)
+      Quickshell.execDetached(args)
     }
   }
 

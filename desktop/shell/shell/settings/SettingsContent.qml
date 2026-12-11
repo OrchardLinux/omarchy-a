@@ -770,7 +770,8 @@ Item {
               readonly property string pageFile: ({
                 theme: "Theme", background: "Background", icons: "Icons", about: "About",
                 wifi: "Wifi", wifinetwork: "WifiNetwork", bluetooth: "Bluetooth", sound: "Sound",
-                display: "Display", datetime: "DateTime", timezone: "Timezone", shortcuts: "Shortcuts"
+                power: "Power", display: "Display", datetime: "DateTime", timezone: "Timezone",
+                shortcuts: "Shortcuts"
               })[win.nativePage] || ""
               asynchronous: true
               visible: !!item
