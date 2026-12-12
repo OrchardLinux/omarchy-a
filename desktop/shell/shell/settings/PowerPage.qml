@@ -15,7 +15,6 @@ Item {
 
   property var settings: null
   property bool ready: false
-  property bool alive: true
   property var serverConfig: null
   property var config: null
   property string selectedProfile: ""
@@ -39,6 +38,7 @@ Item {
   readonly property bool hasGpuSection: !!avail.gpu_poll_ms || avail.gpu_autosuspend_max_ms > 0
   readonly property bool hasHardwareSection: !!avail.accel_hz
 
+  // Read on entry, after edits and on native profile changes. No polling or helper left running.
   Component.onCompleted: {
     refreshConfig()
     idleProbe.running = true
@@ -79,8 +79,6 @@ Item {
   }
 
   Component.onDestruction: {
-    page.alive = false
-    configWatcherRestart.stop()
     var toFlush = []
     if (page.activeCommand && commandRunner.running) {
       toFlush.push(page.activeCommand)
@@ -169,28 +167,6 @@ Item {
   Connections {
     target: PowerProfiles
     function onProfileChanged() { page.refreshConfig() }
-  }
-
-  Timer {
-    id: configWatcherRestart
-    interval: 2000
-    onTriggered: configWatcher.running = true
-  }
-
-  Process {
-    id: configWatcher
-    command: ["powerprofilesctl", "watch"]
-    running: true
-    stdout: SplitParser {
-      onRead: {
-        if (page.pendingCommands.length === 0 && !commandRunner.running) {
-          page.refreshConfig()
-        }
-      }
-    }
-    onExited: {
-      if (page.alive) configWatcherRestart.restart()
-    }
   }
 
   Process {

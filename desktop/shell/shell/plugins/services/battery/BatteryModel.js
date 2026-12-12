@@ -21,19 +21,16 @@ function shouldWarnLowBattery(device, onBattery, dischargingState, threshold, al
   }
 }
 
-function parseActiveProfile(text) {
-  // busctl --json=short prints {"type":"s","data":"balanced"}; an empty or
-  // malformed reply (daemon not running) reads as no active profile.
-  try {
-    return String(JSON.parse(text).data || "").trim()
-  } catch (e) {
-    return ""
-  }
-}
-
 function profileAfterRead(current, replyText, signalsAtStart, signalsNow) {
-  // A change signal that arrived during the read is newer than its reply.
-  return signalsAtStart === signalsNow ? parseActiveProfile(replyText) : current
+  // busctl --json=short returns [active profile, profiles allowing 30 Hz].
+  // A profile change signal during the read is newer than the snapshot.
+  var data
+  try { data = JSON.parse(replyText).data } catch (e) {}
+  if (!Array.isArray(data) || !Array.isArray(data[1])) data = ["", ["power-saver"]]
+  return {
+    active: signalsAtStart === signalsNow ? data[0] : current,
+    media: data[1]
+  }
 }
 
 if (typeof module !== "undefined") {
@@ -41,7 +38,6 @@ if (typeof module !== "undefined") {
     batteryPercentage: batteryPercentage,
     isDischarging: isDischarging,
     shouldWarnLowBattery: shouldWarnLowBattery,
-    parseActiveProfile: parseActiveProfile,
     profileAfterRead: profileAfterRead
   }
 }

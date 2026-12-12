@@ -1458,6 +1458,21 @@ static int format_config_json(struct daemon *d, char *buf, size_t cap)
 	return 0;
 }
 
+/* The shell's existing one-shot profile read also needs the media policy.
+ * Supply both from memory without probing hardware or loading Settings. */
+static int method_get_profile_state(sd_bus_message *m, void *userdata, sd_bus_error *err)
+{
+	struct daemon *d = userdata;
+	const char *media[PROFILE_COUNT] = { NULL };
+	int n = 0;
+	(void)err;
+	for (int i = 0; i < PROFILE_COUNT; i++)
+		if (d->profiles[i].media_refresh_30hz)
+			media[n++] = d->profiles[i].name;
+	return sd_bus_reply_method_return(m, "sas", d->profiles[d->effective_profile].name,
+					   n, media[0], media[1], media[2]);
+}
+
 static int method_get_config(sd_bus_message *m, void *userdata, sd_bus_error *err)
 {
 	struct daemon *d = userdata;
@@ -1543,6 +1558,7 @@ static int method_reset_profile(sd_bus_message *m, void *userdata, sd_bus_error 
  * already authorized them. */
 static const sd_bus_vtable omarchy_power_profiles_vtable[] = {
 	SD_BUS_VTABLE_START(0),
+	SD_BUS_METHOD("GetProfileState", "", "sas", method_get_profile_state, SD_BUS_VTABLE_UNPRIVILEGED),
 	SD_BUS_METHOD("GetConfig", "", "s", method_get_config, SD_BUS_VTABLE_UNPRIVILEGED),
 	SD_BUS_METHOD("SetKnob", "sss", "", method_set_knob, SD_BUS_VTABLE_UNPRIVILEGED),
 	SD_BUS_METHOD("ResetProfile", "s", "", method_reset_profile, SD_BUS_VTABLE_UNPRIVILEGED),

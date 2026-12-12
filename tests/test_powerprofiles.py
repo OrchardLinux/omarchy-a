@@ -734,6 +734,41 @@ import ctypes
 """
         self.run_in_session_bus(script_disabled, sysroot_kwargs={'gpu_autosuspend_ms': -1})
 
+    def test_session_snapshot_and_inherited_thresholds(self):
+        self.run_in_session_bus("""
+    def snapshot():
+        return json.loads(subprocess.check_output([
+            'busctl', '--user', '--json=short', 'call', 'org.freedesktop.UPower.PowerProfiles',
+            '/org/omarchy/PowerProfiles', 'org.omarchy.PowerProfiles', 'GetProfileState'
+        ], text=True))['data']
+
+    def edit(profile, key, value):
+        subprocess.run([ctl_bin, '--session', 'set-knob', profile, key, value], check=True)
+
+    assert snapshot() == ['balanced', ['power-saver']]
+    edit('power-saver', 'media_refresh_30hz', '0')
+    assert snapshot() == ['balanced', []]
+    for profile in ('balanced', 'performance', 'power-saver'):
+        edit(profile, 'media_refresh_30hz', '1')
+    assert snapshot() == ['balanced', ['power-saver', 'balanced', 'performance']]
+
+    gpu = sysroot / 'sys/class/devfreq/201000000.gpu'
+    def thresholds():
+        return [int((gpu / name).read_text()) for name in ('upthreshold', 'downdifferential')]
+    assert thresholds() == [90, 5]
+    edit('balanced', 'gpu_upthreshold', '3')
+    assert thresholds() == [3, 3]
+    cfg = json.loads(subprocess.check_output([ctl_bin, '--session', 'config'], text=True))
+    assert cfg['profiles']['balanced']['gpu_downdifferential'] == 3
+    assert cfg['defaults']['balanced']['gpu_downdifferential'] == 5
+    subprocess.run([ctl_bin, '--session', 'reset', 'balanced'], check=True)
+    assert thresholds() == [90, 5]
+    edit('balanced', 'gpu_downdifferential', '95')
+    assert thresholds() == [95, 95]
+    subprocess.run([ctl_bin, '--session', 'reset', 'balanced'], check=True)
+    assert thresholds() == [90, 5]
+""")
+
     def test_custom_knob_overrides_persistence_validation_and_reset(self):
         script = """
     def read(rel):
@@ -915,6 +950,18 @@ import ctypes
 
 @unittest.skipUnless(shutil.which('node'), 'node is required for PowerPageModel.js')
 class PowerSettingsModelTests(unittest.TestCase):
+    def test_media_snapshot_keeps_newer_profile_signals(self):
+        model = PROJECT / 'desktop/shell/shell/plugins/services/battery/BatteryModel.js'
+        script = r"""
+const assert = require('node:assert/strict');
+const M = require(process.argv[1]);
+const reply = JSON.stringify({type: "sas", data: ["balanced", ["performance"]]});
+assert.deepEqual(M.profileAfterRead("", reply, 0, 0), {active: "balanced", media: ["performance"]});
+assert.deepEqual(M.profileAfterRead("power-saver", reply, 0, 1), {active: "power-saver", media: ["performance"]});
+assert.deepEqual(M.profileAfterRead("", "", 0, 0), {active: "", media: ["power-saver"]});
+"""
+        subprocess.run(['node', '-e', script, str(model)], check=True)
+
     def test_presets_sliders_and_modified_detection(self):
         model = PROJECT / 'desktop/shell/shell/settings/PowerPageModel.js'
         script = r'''
@@ -997,7 +1044,9 @@ assert.equal(derivedInFlight.profiles.balanced.gpu_downdifferential, 20);
         qml = (PROJECT / 'desktop/shell/shell/settings/PowerPage.qml').read_text()
         self.assertIn('property bool ready', qml)
         self.assertIn('powerprofilesctl', qml)
-        self.assertIn('["powerprofilesctl", "watch"]', qml)
+        battery = (PROJECT / 'desktop/shell/shell/plugins/services/battery/Service.qml').read_text()
+        self.assertNotIn('["powerprofilesctl", "watch"]', qml + battery)
+        self.assertIn('Component.onCompleted: {\n    refreshConfig()', qml)
         self.assertIn('st.refreshRate.mediaSupported', qml)
         self.assertIn('page.activeCommand && commandRunner.running', qml)
         self.assertIn('gpu_autosuspend_ms', qml)
