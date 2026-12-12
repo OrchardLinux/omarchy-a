@@ -16,8 +16,11 @@ GMP_DIR = '/var/lib/widevine/gmp-widevinecdm/system-installed'
 # test_firefox_memory).
 CODEC_PREFS = {
     'media.av1.enabled': False, 'media.mediasource.vp9.enabled': False,
-    'dom.ipc.processPrelaunch.fission.number': 1, 'browser.newtab.preload': False,
+    'dom.ipc.processPrelaunch.enabled': False, 'browser.newtab.preload': False,
     'dom.ipc.keepProcessesAlive.privilegedabout': 0, 'browser.sessionhistory.max_total_viewers': 2,
+    'browser.cache.memory.capacity': 8192, 'image.mem.surfacecache.max_size_kb': 32768,
+    'network.dns.disablePrefetch': True, 'network.predictor.enabled': False,
+    'datareporting.policy.firstRunURL': '',
     'browser.low_commit_space_threshold_mb': 64, 'browser.low_commit_space_threshold_percent': 3,
     'browser.tabs.min_inactive_duration_before_unload': 60000,
 }
