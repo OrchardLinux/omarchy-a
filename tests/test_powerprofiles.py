@@ -61,16 +61,16 @@ def make_sysroot(root, *, include_aspm=True, include_thresholds=True, include_ii
     for policy in ('policy0', 'policy1'):
         p = root / f'sys/devices/system/cpu/cpufreq/{policy}/schedutil/rate_limit_us'
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text('4000\n')
+        p.write_text('2000\n')
         files[f'cpu_{policy}'] = p
 
     gpu = root / 'sys/class/devfreq/201000000.gpu'
     gpu.mkdir(parents=True, exist_ok=True)
-    (gpu / 'polling_interval').write_text('20\n')
+    (gpu / 'polling_interval').write_text('50\n')
     files['gpu_poll'] = gpu / 'polling_interval'
     if include_thresholds:
-        (gpu / 'upthreshold').write_text('40\n')
-        (gpu / 'downdifferential').write_text('10\n')
+        (gpu / 'upthreshold').write_text('90\n')
+        (gpu / 'downdifferential').write_text('5\n')
         files['gpu_upthreshold'] = gpu / 'upthreshold'
         files['gpu_downdifferential'] = gpu / 'downdifferential'
 
@@ -253,57 +253,73 @@ finally:
         )
         return json.loads(out)['data']
 
-    # Startup default is balanced, applied immediately to all knobs (gyro/pressure untouched).
+    def boot_values():
+        assert read('sys/module/pcie_aspm/parameters/policy') == 'default'
+        assert read('proc/sys/kernel/sched_util_clamp_min_rt_default') == '1024'
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '2000'
+        assert read('sys/devices/system/cpu/cpufreq/policy1/schedutil/rate_limit_us') == '2000'
+        assert read('sys/class/devfreq/201000000.gpu/polling_interval') == '50'
+        assert read('sys/class/devfreq/201000000.gpu/upthreshold') == '90'
+        assert read('sys/class/devfreq/201000000.gpu/downdifferential') == '5'
+        assert read('sys/bus/iio/devices/iio:device0/sampling_frequency') == '10.000000'
+
+    def untouched():
+        # Non-GPU devfreq, gyro and pressure, and the global ASPM policy: never written.
+        assert read('sys/module/pcie_aspm/parameters/policy') == 'default'
+        assert read('sys/class/devfreq/dmc/polling_interval') == '10'
+        assert read('sys/class/devfreq/dmc/upthreshold') == '90'
+        assert read('sys/class/devfreq/dmc/downdifferential') == '5'
+        assert read('sys/bus/iio/devices/iio:device1/sampling_frequency') == '100.000000'
+        assert read('sys/bus/iio/devices/iio:device2/sampling_frequency') == '1.000000'
+
+    # Startup default is balanced: the kernel's own values, nothing written.
     assert subprocess.check_output([ctl_bin, '--session', 'get'], text=True).strip() == 'balanced'
     assert bus_get('org.freedesktop.UPower.PowerProfiles', '/org/freedesktop/UPower/PowerProfiles',
                    'org.freedesktop.UPower.PowerProfiles', 'ActiveProfile') == 'balanced'
     assert bus_get('net.hadess.PowerProfiles', '/net/hadess/PowerProfiles',
                    'net.hadess.PowerProfiles', 'ActiveProfile') == 'balanced'
-    assert read('sys/module/pcie_aspm/parameters/policy') == 'powersave'
-    assert read('proc/sys/kernel/sched_util_clamp_min_rt_default') == '1024'
-    assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '4000'
-    assert read('sys/devices/system/cpu/cpufreq/policy1/schedutil/rate_limit_us') == '4000'
-    assert read('sys/class/devfreq/201000000.gpu/polling_interval') == '50'
-    assert read('sys/class/devfreq/201000000.gpu/upthreshold') == '75'
-    assert read('sys/class/devfreq/201000000.gpu/downdifferential') == '15'
-    assert read('sys/class/devfreq/dmc/polling_interval') == '10'
-    assert read('sys/class/devfreq/dmc/upthreshold') == '90'
-    assert read('sys/class/devfreq/dmc/downdifferential') == '5'
-    assert read('sys/bus/iio/devices/iio:device0/sampling_frequency') == '10'
-    assert read('sys/bus/iio/devices/iio:device1/sampling_frequency') == '100.000000'
-    assert read('sys/bus/iio/devices/iio:device2/sampling_frequency') == '1.000000'
+    boot_values()
+    untouched()
 
     # Switch to power-saver via powerprofilesctl.
     subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
     assert bus_get('net.hadess.PowerProfiles', '/net/hadess/PowerProfiles',
                    'net.hadess.PowerProfiles', 'ActiveProfile') == 'power-saver'
-    assert read('sys/module/pcie_aspm/parameters/policy') == 'powersupersave'
     assert read('proc/sys/kernel/sched_util_clamp_min_rt_default') == '0'
     assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '10000'
     assert read('sys/devices/system/cpu/cpufreq/policy1/schedutil/rate_limit_us') == '10000'
     assert read('sys/class/devfreq/201000000.gpu/polling_interval') == '100'
     assert read('sys/class/devfreq/201000000.gpu/upthreshold') == '85'
     assert read('sys/class/devfreq/201000000.gpu/downdifferential') == '20'
-    assert read('sys/class/devfreq/dmc/polling_interval') == '10'
-    assert read('sys/class/devfreq/dmc/upthreshold') == '90'
     assert read('sys/bus/iio/devices/iio:device0/sampling_frequency') == '2'
-    assert read('sys/bus/iio/devices/iio:device1/sampling_frequency') == '100.000000'
+    untouched()
 
-    # Switch to performance via legacy net.hadess.PowerProfiles interface.
+    # Back to balanced: every value power-saver changed is the boot value again.
+    subprocess.run([ctl_bin, '--session', 'set', 'balanced'], check=True)
+    boot_values()
+    untouched()
+
+    # Switch to performance via legacy net.hadess.PowerProfiles interface, from power-saver:
+    # what performance leaves alone (RT uclamp, accelerometer) goes back to its boot value.
+    subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
     subprocess.run(
         ['busctl', '--user', 'set-property', 'net.hadess.PowerProfiles',
          '/net/hadess/PowerProfiles', 'net.hadess.PowerProfiles', 'ActiveProfile', 's', 'performance'],
         check=True,
     )
     assert subprocess.check_output([ctl_bin, '--session', 'get'], text=True).strip() == 'performance'
-    assert read('sys/module/pcie_aspm/parameters/policy') == 'default'
     assert read('proc/sys/kernel/sched_util_clamp_min_rt_default') == '1024'
     assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '500'
     assert read('sys/devices/system/cpu/cpufreq/policy1/schedutil/rate_limit_us') == '500'
     assert read('sys/class/devfreq/201000000.gpu/polling_interval') == '20'
     assert read('sys/class/devfreq/201000000.gpu/upthreshold') == '40'
     assert read('sys/class/devfreq/201000000.gpu/downdifferential') == '10'
-    assert read('sys/bus/iio/devices/iio:device0/sampling_frequency') == '10'
+    assert read('sys/bus/iio/devices/iio:device0/sampling_frequency') == '10.000000'
+    untouched()
+
+    subprocess.run([ctl_bin, '--session', 'set', 'balanced'], check=True)
+    boot_values()
+    subprocess.run([ctl_bin, '--session', 'set', 'performance'], check=True)
 
     # Unknown profile is rejected and leaves active profile unchanged.
     bad = subprocess.run([ctl_bin, '--session', 'set', 'turbo'], capture_output=True, text=True)
@@ -438,7 +454,7 @@ import ctypes
         # Releasing k_perf restores user's balanced profile.
         release(c1, k_perf)
         assert subprocess.check_output([ctl_bin, '--session', 'get'], text=True).strip() == 'balanced'
-        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '4000'
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '2000'
 
         # Manual ActiveProfile set clears existing holds.
         hold(c1, 'power-saver', 'battery', 'app')
@@ -551,9 +567,9 @@ import ctypes
     def read(rel):
         return (sysroot / rel).read_text().strip()
 
-    # Boot default is 10000 ms (A7/A8): balanced caps at 3000, power-saver at 2000,
+    # Boot default is 10000 ms (A7/A8): balanced keeps it, power-saver caps at 2000,
     # performance restores 10000, display-only card0 stays untouched at 5000.
-    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '3000'
+    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
     assert read('sys/class/drm/card0/device/power/autosuspend_delay_ms') == '5000'
 
     subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
@@ -561,12 +577,15 @@ import ctypes
 
     subprocess.run([ctl_bin, '--session', 'set', 'performance'], check=True)
     assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+    subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
+    subprocess.run([ctl_bin, '--session', 'set', 'balanced'], check=True)
+    assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
 
     # Restart daemon with --runtime-file while sysfs holds 2000: must remember 10000 ceiling.
     proc.terminate()
     proc.wait(timeout=3)
     (sysroot / 'sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms').write_text('10000\\n')
-    runtime_file = state_dir / 'gpu_autosuspend_initial_ms'
+    runtime_file = state_dir / 'boot-values'
     persist = state_dir / 'profile'
     state_dir.mkdir(parents=True, exist_ok=True)
 
@@ -587,26 +606,35 @@ import ctypes
 
     p1 = start_daemon()
     try:
-        assert '=10000' in runtime_file.read_text()
+        # Balanced records nothing; the first change records the boot values first.
+        assert not runtime_file.exists()
         subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
+        assert '/autosuspend_delay_ms=10000' in runtime_file.read_text()
+        assert '/rate_limit_us=2000' in runtime_file.read_text()
         assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
     finally:
         p1.terminate()
         p1.wait(timeout=3)
 
-    # Sysfs is still 2000 on restart; runtime_file preserves the 10000 boot ceiling.
+    # Sysfs is still 2000 on restart; runtime_file preserves the 10000 boot ceiling
+    # and every other boot value, so balanced still finds today's settings.
     p2 = start_daemon()
     try:
         assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '10000'
         subprocess.run([ctl_bin, '--session', 'set', 'performance'], check=True)
         assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+        subprocess.run([ctl_bin, '--session', 'set', 'balanced'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '2000'
+        assert read('proc/sys/kernel/sched_util_clamp_min_rt_default') == '1024'
     finally:
         p2.terminate()
         p2.wait(timeout=3)
 
-    # Unwritable runtime_file refuses to lower 10000 so boot ceiling is never lost.
+    # Unwritable runtime_file: no knob changes, so no boot value is ever lost.
     (sysroot / 'sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms').write_text('10000\\n')
-    bad_rt = state_dir / 'missing-rt-dir' / 'gpu_autosuspend_initial_ms'
+    bad_rt = state_dir / 'missing-rt-dir' / 'boot-values'
     p3 = subprocess.Popen([daemon_bin, '--session', '--sysroot', str(sysroot),
                            '--runtime-file', str(bad_rt)],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -616,12 +644,15 @@ import ctypes
             if subprocess.run([ctl_bin, '--session', 'get'], capture_output=True).returncode == 0:
                 break
             time.sleep(0.05)
+        subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
         assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+        assert read('sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us') == '2000'
+        assert read('proc/sys/kernel/sched_util_clamp_min_rt_default') == '1024'
     finally:
         p3.terminate()
         p3.wait(timeout=3)
 
-    # Second distinct GPU (1000 ms) keeps its own ceiling and is never raised to 3000.
+    # Second distinct GPU (1000 ms) keeps its own ceiling and is never raised.
     gpu2 = sysroot / 'sys/devices/platform/202000000.gpu'
     (gpu2 / 'power').mkdir(parents=True, exist_ok=True)
     (gpu2 / 'power/autosuspend_delay_ms').write_text('1000\\n')
@@ -630,10 +661,13 @@ import ctypes
     (r2 / 'device').symlink_to(gpu2)
     p4 = start_daemon()
     try:
-        subprocess.run([ctl_bin, '--session', 'set', 'balanced'], check=True)
-        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '3000'
+        subprocess.run([ctl_bin, '--session', 'set', 'power-saver'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '2000'
         assert read('sys/devices/platform/202000000.gpu/power/autosuspend_delay_ms') == '1000'
         assert read('sys/devices/platform/disp0/power/autosuspend_delay_ms') == '5000'
+        subprocess.run([ctl_bin, '--session', 'set', 'balanced'], check=True)
+        assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
+        assert read('sys/devices/platform/202000000.gpu/power/autosuspend_delay_ms') == '1000'
         subprocess.run([ctl_bin, '--session', 'set', 'performance'], check=True)
         assert read('sys/devices/platform/201000000.gpu/power/autosuspend_delay_ms') == '10000'
         assert read('sys/devices/platform/202000000.gpu/power/autosuspend_delay_ms') == '1000'

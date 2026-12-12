@@ -6,9 +6,19 @@
  * powerprofilesctl) and standard Linux applications work without GLib or
  * Python.
  *
- * Each profile is modeled as a table of named runtime kernel knobs so custom
- * profiles can reuse the same apply path. Every knob is probed dynamically
- * and skipped cleanly when absent on a given board or kernel.
+ * Why not upstream's daemon: upstream Omarchy installs power-profiles-daemon.
+ * Its drivers act through ACPI platform profiles, amd-pstate, intel_pstate or
+ * the CPU's energy preference, none of which exist on Apple A-chips, so on an
+ * iPad or iPhone it would switch profiles and change nothing. This daemon
+ * speaks the same D-Bus API (upstream's omarchy-powerprofiles-* commands and
+ * the shell's PowerProfiles service work unchanged) and sets the knobs these
+ * boards do have, in about 1-2 MB of memory where a GLib daemon takes 5-8 MB.
+ *
+ * Each profile is a table of runtime kernel knobs. Every knob is probed
+ * dynamically and skipped cleanly when absent on a given board or kernel.
+ * Balanced is the kernel's own setting: before a profile first changes a knob
+ * the daemon records the value it found, and switching back to Balanced
+ * writes those values back.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -41,8 +51,13 @@
 
 #define DAEMON_VERSION       "0.1"
 #define DEFAULT_STATE_FILE   "/var/lib/omarchy-powerprofilesd/profile"
-#define DEFAULT_RUNTIME_FILE "/run/omarchy-powerprofilesd/gpu_autosuspend_initial_ms"
+/* The values the daemon found at boot; /run outlives a daemon restart
+ * (RuntimeDirectoryPreserve), not a reboot. */
+#define DEFAULT_RUNTIME_FILE "/run/omarchy-powerprofilesd/boot-values"
 #define MAX_GPU_PM_DEVS      8
+#define MAX_BOOT_VALUES      48
+#define MAX_KNOB_KEY         512
+#define MAX_KNOB_VALUE       64
 #define MAX_HOLDS            32
 #define MAX_HOLDS_PER_SENDER 4
 #define MAX_HOLD_STR         256
@@ -54,22 +69,31 @@ enum profile_id {
 	PROFILE_COUNT       = 3,
 };
 
+/* KEEP: the knob keeps (or gets back) the value the daemon found at boot. */
+#define KEEP UINT_MAX
+
 struct profile_knobs {
 	const char *name;
-	const char *pcie_aspm;
 	unsigned int cpu_rate_limit_us;
 	unsigned int rt_uclamp_min;
 	unsigned int gpu_poll_ms;
 	unsigned int gpu_upthreshold;
 	unsigned int gpu_downdifferential;
-	unsigned int gpu_autosuspend_ms; /* 0 = boot default ceiling */
-	const char *accel_hz;
+	unsigned int gpu_autosuspend_ms; /* a ceiling: never above the boot value */
+	const char *accel_hz;            /* NULL: KEEP */
 };
 
+/* Balanced writes nothing: it is today's kernel settings, and choosing it
+ * again puts back every value Power saver or Performance changed. Only those
+ * two profiles move knobs.
+ *
+ * No PCIe ASPM policy here: /sys/module/pcie_aspm/parameters/policy switches
+ * link power saving for every PCIe device at once, Wi-Fi and storage alike.
+ * Whether a link may sleep deeper is the device's driver's call in the kernel
+ * (per device, with its quirks), not the desktop's. */
 static const struct profile_knobs PROFILES[PROFILE_COUNT] = {
 	[PROFILE_POWER_SAVER] = {
 		.name                 = "power-saver",
-		.pcie_aspm            = "powersupersave",
 		.cpu_rate_limit_us    = 10000,
 		.rt_uclamp_min        = 0,
 		.gpu_poll_ms          = 100,
@@ -80,25 +104,23 @@ static const struct profile_knobs PROFILES[PROFILE_COUNT] = {
 	},
 	[PROFILE_BALANCED] = {
 		.name                 = "balanced",
-		.pcie_aspm            = "powersave",
-		.cpu_rate_limit_us    = 4000,
-		.rt_uclamp_min        = 1024,
-		.gpu_poll_ms          = 50,
-		.gpu_upthreshold      = 75,
-		.gpu_downdifferential = 15,
-		.gpu_autosuspend_ms   = 3000,
-		.accel_hz             = "10",
+		.cpu_rate_limit_us    = KEEP,
+		.rt_uclamp_min        = KEEP,
+		.gpu_poll_ms          = KEEP,
+		.gpu_upthreshold      = KEEP,
+		.gpu_downdifferential = KEEP,
+		.gpu_autosuspend_ms   = KEEP,
+		.accel_hz             = NULL,
 	},
 	[PROFILE_PERFORMANCE] = {
 		.name                 = "performance",
-		.pcie_aspm            = "default",
 		.cpu_rate_limit_us    = 500,
-		.rt_uclamp_min        = 1024,
+		.rt_uclamp_min        = KEEP,
 		.gpu_poll_ms          = 20,
 		.gpu_upthreshold      = 40,
 		.gpu_downdifferential = 10,
-		.gpu_autosuspend_ms   = 0,
-		.accel_hz             = "10",
+		.gpu_autosuspend_ms   = KEEP,
+		.accel_hz             = NULL,
 	},
 };
 
@@ -111,9 +133,10 @@ struct profile_hold {
 	char *sender;
 };
 
-struct gpu_pm_ceiling {
-	char key[PATH_MAX];
-	unsigned int initial_ms;
+/* A knob's value as the daemon first found it, by the knob file's real path. */
+struct boot_value {
+	char key[MAX_KNOB_KEY];
+	char value[MAX_KNOB_VALUE];
 };
 
 struct daemon {
@@ -124,9 +147,9 @@ struct daemon {
 	const char *sysroot;
 	const char *state_file;
 	const char *runtime_file;
-	bool gpu_pm_loaded;
-	struct gpu_pm_ceiling gpu_pm_ceilings[MAX_GPU_PM_DEVS];
-	size_t gpu_pm_ceiling_count;
+	bool boot_values_loaded;
+	struct boot_value boot_values[MAX_BOOT_VALUES];
+	size_t boot_value_count;
 	enum profile_id user_profile;
 	enum profile_id effective_profile;
 	struct profile_hold holds[MAX_HOLDS];
@@ -189,17 +212,17 @@ static int read_small_file(const char *path, char *buf, size_t cap)
 }
 
 static void apply_devfreq_thresholds(const char *dir,
-				     unsigned int upthreshold,
-				     unsigned int downdifferential)
+				     const char *upthreshold,
+				     const char *downdifferential)
 {
 	char up_path[PATH_MAX], down_path[PATH_MAX];
-	char up_val[32], down_val[32];
+	char up_val[MAX_KNOB_VALUE + 2], down_val[MAX_KNOB_VALUE + 2];
 
 	if (snprintf(up_path, sizeof(up_path), "%s/upthreshold", dir) >= (int)sizeof(up_path) ||
 	    snprintf(down_path, sizeof(down_path), "%s/downdifferential", dir) >= (int)sizeof(down_path))
 		return;
-	snprintf(up_val, sizeof(up_val), "%u\n", upthreshold);
-	snprintf(down_val, sizeof(down_val), "%u\n", downdifferential);
+	snprintf(up_val, sizeof(up_val), "%s\n", upthreshold);
+	snprintf(down_val, sizeof(down_val), "%s\n", downdifferential);
 
 	/* When lowering upthreshold below the current downdifferential, the
 	 * kernel requires downdifferential to be lowered first; when raising
@@ -375,20 +398,19 @@ static size_t find_gpu_autosuspend_paths(const struct daemon *d,
 	return count;
 }
 
-static void gpu_pm_device_key(const char *path, char *key, size_t cap)
+/* False when the knob's path is too long to record: it is then never changed. */
+static bool knob_key(const char *path, char *key, size_t cap)
 {
 	char resolved[PATH_MAX];
 	const char *src = (realpath(path, resolved) != NULL) ? resolved : path;
-	size_t n = strnlen(src, cap - 1);
-	memcpy(key, src, n);
-	key[n] = '\0';
+	return snprintf(key, cap, "%s", src) < (int)cap;
 }
 
-static void load_gpu_pm_ceilings(struct daemon *d)
+static void load_boot_values(struct daemon *d)
 {
-	if (d->gpu_pm_loaded)
+	if (d->boot_values_loaded)
 		return;
-	d->gpu_pm_loaded = true;
+	d->boot_values_loaded = true;
 	if (!d->runtime_file || !d->runtime_file[0])
 		return;
 
@@ -401,28 +423,25 @@ static void load_gpu_pm_ceilings(struct daemon *d)
 		return;
 	}
 
-	char line[PATH_MAX + 32];
-	while (d->gpu_pm_ceiling_count < MAX_GPU_PM_DEVS && fgets(line, sizeof(line), f)) {
+	char line[MAX_KNOB_KEY + MAX_KNOB_VALUE + 2];
+	while (d->boot_value_count < MAX_BOOT_VALUES && fgets(line, sizeof(line), f)) {
 		size_t len = strlen(line);
 		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
 			line[--len] = '\0';
 		char *eq = strrchr(line, '=');
-		if (!eq || eq == line)
+		if (!eq || eq == line || !eq[1])
 			continue;
 		*eq = '\0';
-		unsigned int ms = 0;
-		if (!parse_nonneg_ms(eq + 1, &ms))
+		struct boot_value *b = &d->boot_values[d->boot_value_count];
+		if (snprintf(b->key, sizeof(b->key), "%s", line) >= (int)sizeof(b->key) ||
+		    snprintf(b->value, sizeof(b->value), "%s", eq + 1) >= (int)sizeof(b->value))
 			continue;
-		struct gpu_pm_ceiling *c = &d->gpu_pm_ceilings[d->gpu_pm_ceiling_count];
-		if (snprintf(c->key, sizeof(c->key), "%s", line) >= (int)sizeof(c->key))
-			continue;
-		c->initial_ms = ms;
-		d->gpu_pm_ceiling_count++;
+		d->boot_value_count++;
 	}
 	fclose(f);
 }
 
-static bool save_gpu_pm_ceilings(const struct daemon *d)
+static bool save_boot_values(const struct daemon *d)
 {
 	if (!d->runtime_file || !d->runtime_file[0])
 		return true;
@@ -442,9 +461,8 @@ static bool save_gpu_pm_ceilings(const struct daemon *d)
 	}
 
 	bool ok = true;
-	for (size_t i = 0; i < d->gpu_pm_ceiling_count; i++) {
-		if (fprintf(f, "%s=%u\n", d->gpu_pm_ceilings[i].key,
-			    d->gpu_pm_ceilings[i].initial_ms) < 0)
+	for (size_t i = 0; i < d->boot_value_count; i++) {
+		if (fprintf(f, "%s=%s\n", d->boot_values[i].key, d->boot_values[i].value) < 0)
 			ok = false;
 	}
 	if (fclose(f) != 0)
@@ -456,46 +474,65 @@ static bool save_gpu_pm_ceilings(const struct daemon *d)
 	return true;
 }
 
-static bool ensure_gpu_pm_ceiling(struct daemon *d, const char *path,
-				  unsigned int *initial_out, bool *is_new_out)
+/* The value PATH had when the daemon first found it. With RECORD, a knob not
+ * seen before is read and recorded now; NULL when it cannot be (absent,
+ * unreadable, or the record could not be saved), and then the knob must not
+ * be changed, so that Balanced can always put it back. */
+static const char *boot_value(struct daemon *d, const char *path, bool record)
 {
-	load_gpu_pm_ceilings(d);
-	if (is_new_out)
-		*is_new_out = false;
+	load_boot_values(d);
 
-	char key[PATH_MAX];
-	gpu_pm_device_key(path, key, sizeof(key));
-
-	for (size_t i = 0; i < d->gpu_pm_ceiling_count; i++) {
-		if (strcmp(d->gpu_pm_ceilings[i].key, key) == 0) {
-			*initial_out = d->gpu_pm_ceilings[i].initial_ms;
-			return true;
-		}
+	char key[MAX_KNOB_KEY];
+	if (!knob_key(path, key, sizeof(key)))
+		return NULL;
+	for (size_t i = 0; i < d->boot_value_count; i++) {
+		if (strcmp(d->boot_values[i].key, key) == 0)
+			return d->boot_values[i].value;
 	}
+	if (!record || d->boot_value_count >= MAX_BOOT_VALUES)
+		return NULL;
 
-	if (d->gpu_pm_ceiling_count >= MAX_GPU_PM_DEVS)
-		return false;
+	char buf[MAX_KNOB_VALUE];
+	if (read_small_file(path, buf, sizeof(buf)) != 0 || !buf[0])
+		return NULL;
 
-	char buf[64];
-	unsigned int val = 0;
-	if (read_small_file(path, buf, sizeof(buf)) != 0 || !parse_nonneg_ms(buf, &val))
-		return false;
-
-	struct gpu_pm_ceiling *c = &d->gpu_pm_ceilings[d->gpu_pm_ceiling_count];
-	snprintf(c->key, sizeof(c->key), "%s", key);
-	c->initial_ms = val;
-	d->gpu_pm_ceiling_count++;
-
-	/* Do not lower a GPU's delay unless its boot ceiling was safely recorded. */
-	if (!save_gpu_pm_ceilings(d)) {
-		d->gpu_pm_ceiling_count--;
-		return false;
+	struct boot_value *b = &d->boot_values[d->boot_value_count];
+	snprintf(b->key, sizeof(b->key), "%s", key);
+	snprintf(b->value, sizeof(b->value), "%s", buf);
+	d->boot_value_count++;
+	if (!save_boot_values(d)) {
+		d->boot_value_count--;
+		return NULL;
 	}
+	return b->value;
+}
 
-	*initial_out = val;
-	if (is_new_out)
-		*is_new_out = true;
-	return true;
+/* The value PATH gets in a profile: WANT (recording the boot value first), or
+ * the boot value when WANT is NULL. NULL: leave the knob alone. */
+static const char *knob_target(struct daemon *d, const char *path, const char *want)
+{
+	if (!want)
+		return boot_value(d, path, false);
+	return boot_value(d, path, true) ? want : NULL;
+}
+
+static void apply_knob(struct daemon *d, const char *path, const char *want)
+{
+	const char *target = knob_target(d, path, want);
+	if (!target)
+		return;
+	char val[MAX_KNOB_VALUE + 2];
+	snprintf(val, sizeof(val), "%s\n", target);
+	write_sys_optional(path, val);
+}
+
+/* An unsigned knob's wanted value as text in BUF, or NULL for KEEP. */
+static const char *knob_text(unsigned int v, char *buf, size_t cap)
+{
+	if (v == KEEP)
+		return NULL;
+	snprintf(buf, cap, "%u", v);
+	return buf;
 }
 
 static void apply_gpu_autosuspend(struct daemon *d, unsigned int requested_ms)
@@ -504,15 +541,17 @@ static void apply_gpu_autosuspend(struct daemon *d, unsigned int requested_ms)
 	size_t n = find_gpu_autosuspend_paths(d, paths, MAX_GPU_PM_DEVS);
 	char cur[64], val[32];
 	for (size_t i = 0; i < n; i++) {
-		unsigned int cur_ms = 0, dev_initial = 0;
+		unsigned int cur_ms = 0, boot_ms = 0;
 		/* Never enable autosuspend on a device whose driver disabled it (-1). */
 		if (read_small_file(paths[i], cur, sizeof(cur)) != 0 ||
 		    !parse_nonneg_ms(cur, &cur_ms))
 			continue;
-		if (!ensure_gpu_pm_ceiling(d, paths[i], &dev_initial, NULL))
+		const char *boot = boot_value(d, paths[i], requested_ms != KEEP);
+		if (!boot || !parse_nonneg_ms(boot, &boot_ms))
 			continue;
-		unsigned int target = (requested_ms == 0 || requested_ms > dev_initial)
-			? dev_initial : requested_ms;
+		/* A ceiling: a profile only ever shortens the boot delay. */
+		unsigned int target = (requested_ms == KEEP || requested_ms > boot_ms)
+			? boot_ms : requested_ms;
 		snprintf(val, sizeof(val), "%u\n", target);
 		write_sys_optional(paths[i], val);
 	}
@@ -521,61 +560,65 @@ static void apply_gpu_autosuspend(struct daemon *d, unsigned int requested_ms)
 static void apply_knobs(struct daemon *d, const struct profile_knobs *k)
 {
 	char path[PATH_MAX];
-	char val[64];
+	char want[32];
 	const char *root = d->sysroot ? d->sysroot : "";
 	glob_t g;
 
-	/* 1. PCIe ASPM policy */
-	if (k->pcie_aspm &&
-	    snprintf(path, sizeof(path), "%s/sys/module/pcie_aspm/parameters/policy", root) < (int)sizeof(path)) {
-		snprintf(val, sizeof(val), "%s\n", k->pcie_aspm);
-		write_sys_optional(path, val);
-	}
+	/* 1. RT uclamp min default */
+	if (snprintf(path, sizeof(path), "%s/proc/sys/kernel/sched_util_clamp_min_rt_default", root) < (int)sizeof(path))
+		apply_knob(d, path, knob_text(k->rt_uclamp_min, want, sizeof(want)));
 
-	/* 2. RT uclamp min default */
-	if (snprintf(path, sizeof(path), "%s/proc/sys/kernel/sched_util_clamp_min_rt_default", root) < (int)sizeof(path)) {
-		snprintf(val, sizeof(val), "%u\n", k->rt_uclamp_min);
-		write_sys_optional(path, val);
-	}
-
-	/* 3. CPU schedutil rate_limit_us across all cpufreq policies */
+	/* 2. CPU schedutil rate_limit_us across all cpufreq policies */
 	if (snprintf(path, sizeof(path), "%s/sys/devices/system/cpu/cpufreq/policy*/schedutil/rate_limit_us", root) < (int)sizeof(path)) {
 		memset(&g, 0, sizeof(g));
 		if (glob(path, GLOB_NOSORT, NULL, &g) == 0) {
-			snprintf(val, sizeof(val), "%u\n", k->cpu_rate_limit_us);
+			const char *w = knob_text(k->cpu_rate_limit_us, want, sizeof(want));
 			for (size_t i = 0; i < g.gl_pathc; i++)
-				write_sys_optional(g.gl_pathv[i], val);
+				apply_knob(d, g.gl_pathv[i], w);
 		}
 		globfree(&g);
 	}
 
-	/* 4. GPU devfreq polling_interval + optional simple_ondemand thresholds */
+	/* 3. GPU devfreq polling_interval + optional simple_ondemand thresholds */
 	if (snprintf(path, sizeof(path), "%s/sys/class/devfreq/*", root) < (int)sizeof(path)) {
 		memset(&g, 0, sizeof(g));
 		if (glob(path, GLOB_NOSORT, NULL, &g) == 0) {
 			for (size_t i = 0; i < g.gl_pathc; i++) {
 				if (!is_gpu_devfreq(g.gl_pathv[i]))
 					continue;
-				char poll_path[PATH_MAX];
-				if (snprintf(poll_path, sizeof(poll_path), "%s/polling_interval",
-					     g.gl_pathv[i]) < (int)sizeof(poll_path)) {
-					snprintf(val, sizeof(val), "%u\n", k->gpu_poll_ms);
-					write_sys_optional(poll_path, val);
+				char knob[PATH_MAX];
+				if (snprintf(knob, sizeof(knob), "%s/polling_interval",
+					     g.gl_pathv[i]) < (int)sizeof(knob))
+					apply_knob(d, knob, knob_text(k->gpu_poll_ms, want, sizeof(want)));
+
+				char up_want[32], down_want[32];
+				char up_path[PATH_MAX], down_path[PATH_MAX];
+				if (snprintf(up_path, sizeof(up_path), "%s/upthreshold",
+					     g.gl_pathv[i]) >= (int)sizeof(up_path) ||
+				    snprintf(down_path, sizeof(down_path), "%s/downdifferential",
+					     g.gl_pathv[i]) >= (int)sizeof(down_path))
+					continue;
+				const char *up = knob_target(d, up_path,
+					knob_text(k->gpu_upthreshold, up_want, sizeof(up_want)));
+				const char *down = knob_target(d, down_path,
+					knob_text(k->gpu_downdifferential, down_want, sizeof(down_want)));
+				if (up && down) {
+					apply_devfreq_thresholds(g.gl_pathv[i], up, down);
+				} else if (up || down) {
+					char val[MAX_KNOB_VALUE + 2];
+					snprintf(val, sizeof(val), "%s\n", up ? up : down);
+					write_sys_optional(up ? up_path : down_path, val);
 				}
-				apply_devfreq_thresholds(g.gl_pathv[i],
-							 k->gpu_upthreshold,
-							 k->gpu_downdifferential);
 			}
 		}
 		globfree(&g);
 	}
 
-	/* 5. GPU runtime PM autosuspend delay (capped at boot-time initial value) */
+	/* 4. GPU runtime PM autosuspend delay (capped at boot-time value) */
 	apply_gpu_autosuspend(d, k->gpu_autosuspend_ms);
 
-	/* 6. Accelerometer IIO sampling frequency */
-	if (k->accel_hz &&
-	    snprintf(path, sizeof(path), "%s/sys/bus/iio/devices/iio:device*", root) < (int)sizeof(path)) {
+	/* 5. Accelerometer IIO sampling frequency */
+	if (snprintf(path, sizeof(path), "%s/sys/bus/iio/devices/iio:device*", root) < (int)sizeof(path)) {
 		memset(&g, 0, sizeof(g));
 		if (glob(path, GLOB_NOSORT, NULL, &g) == 0) {
 			for (size_t i = 0; i < g.gl_pathc; i++) {
@@ -590,10 +633,8 @@ static void apply_knobs(struct daemon *d, const struct profile_knobs *k)
 				if (!is_accel)
 					continue;
 				if (snprintf(freq_path, sizeof(freq_path), "%s/sampling_frequency",
-					     g.gl_pathv[i]) < (int)sizeof(freq_path)) {
-					snprintf(val, sizeof(val), "%s\n", k->accel_hz);
-					write_sys_optional(freq_path, val);
-				}
+					     g.gl_pathv[i]) < (int)sizeof(freq_path))
+					apply_knob(d, freq_path, k->accel_hz);
 			}
 		}
 		globfree(&g);
