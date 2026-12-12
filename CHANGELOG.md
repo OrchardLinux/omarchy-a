@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Firefox starts without telemetry, studies, Pocket, sponsored tiles and
+  suggestions or its first-run and what's-new pages, on every board, and
+  opens blank home and new-tab pages; it also keeps no spare process and
+  smaller caches. This also holds if Firefox is installed or reinstalled
+  later (Berkay Kösebay).
+
 - Themes you install yourself in ~/.config/omarchy/themes can be picked in
   Settings; as upstream, a theme installed from git can't bring files that
   start programs.

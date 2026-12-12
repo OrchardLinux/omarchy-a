@@ -14,11 +14,13 @@ FIREFOX_CFG = PROJECT / 'desktop/configuration/firefox.cfg'
 GMP_DIR = '/var/lib/widevine/gmp-widevinecdm/system-installed'
 # Set on every board, outside any condition (test_gpu_video_session,
 # test_firefox_memory).
-COMMON_PREFS = {
-    'widget.wayland.vsync.enabled': False,
+CODEC_PREFS = {
     'media.av1.enabled': False, 'media.mediasource.vp9.enabled': False,
-    'dom.ipc.processPrelaunch.fission.number': 1, 'browser.newtab.preload': False,
+    'dom.ipc.processPrelaunch.enabled': False, 'browser.newtab.preload': False,
     'dom.ipc.keepProcessesAlive.privilegedabout': 0, 'browser.sessionhistory.max_total_viewers': 2,
+    'browser.cache.memory.capacity': 8192, 'image.mem.surfacecache.max_size_kb': 32768,
+    'network.dns.disablePrefetch': True, 'network.predictor.enabled': False,
+    'datareporting.policy.firstRunURL': '',
     'browser.low_commit_space_threshold_mb': 64, 'browser.low_commit_space_threshold_percent': 3,
     'browser.tabs.min_inactive_duration_before_unload': 60000,
 }
@@ -264,30 +266,14 @@ class FirefoxWidevineConfig(unittest.TestCase):
         # Non-aarch64 architectures do nothing even if the Widevine path exists.
         for abi in ('x86_64-gcc3', 'arm-eabi-gcc3'):
             out = self.run_cfg({'abi': abi, 'files': ['/var/lib/widevine/libwidevinecdm.so']})
-            self.assertEqual(out['defaultPrefs'].get('toolkit.telemetry.enabled'),
-                             False if abi.startswith('arm-') else None)
-            self.assertNotIn('browser.eme.ui.enabled', out['defaultPrefs'])
+            self.assertEqual(out['defaultPrefs'], CODEC_PREFS)
             self.assertEqual(out['observerCounts'], {})
             self.assertEqual(out['errors'], [])
         # aarch64 without system-installed Widevine does nothing.
         out = self.run_cfg({'abi': 'aarch64-gcc3', 'files': []})
-        self.assertEqual(out['defaultPrefs'], COMMON_PREFS)
+        self.assertEqual(out['defaultPrefs'], CODEC_PREFS)
         self.assertEqual(out['observerCounts'], {})
         self.assertEqual(out['errors'], [])
-
-    def test_arm32_memory_defaults_survive_autoconfig_reevaluation(self):
-        for abi in ('arm-eabi-gcc3', 'aarch64-gcc3', 'x86_64-gcc3'):
-            with self.subTest(abi=abi):
-                out = self.run_cfg({'abi': abi, 'evalCount': 2})
-                prefs = out['defaultPrefs']
-                if abi.startswith('arm-'):
-                    self.assertEqual(prefs['browser.startup.homepage'], 'about:blank')
-                    self.assertEqual(prefs['browser.sessionhistory.max_total_viewers'], 0)
-                    self.assertIs(prefs['dom.ipc.processPrelaunch.enabled'], False)
-                    self.assertIs(prefs['extensions.webextensions.remote'], False)
-                else:
-                    self.assertEqual(prefs, COMMON_PREFS)
-                self.assertEqual(out['errors'], [])
 
     def test_activates_for_either_widevine_path(self):
         for path in (
@@ -295,7 +281,7 @@ class FirefoxWidevineConfig(unittest.TestCase):
             '/var/lib/widevine/gmp-widevinecdm/system-installed/libwidevinecdm.so',
         ):
             out = self.run_cfg({'abi': 'aarch64-gcc3', 'files': [path]})
-            self.assertEqual(out['defaultPrefs'], {**COMMON_PREFS, 'browser.eme.ui.enabled': True})
+            self.assertEqual(out['defaultPrefs'], {**CODEC_PREFS, 'browser.eme.ui.enabled': True})
             self.assertEqual(out['observerCounts']['http-on-modify-request'], 1)
             self.assertEqual(out['observerCounts']['browser-delayed-startup-finished'], 1)
             self.assertEqual(out['observerCounts']['quit-application'], 1)
@@ -382,9 +368,8 @@ class FirefoxWidevineConfig(unittest.TestCase):
 
         # A failure in XPCOM startup APIs is caught and never breaks Firefox startup.
         err_out = self.run_cfg({'throwAppinfo': True})
-        self.assertTrue(err_out['errors'])
-        for error in err_out['errors']:
-            self.assertIn('appinfo unavailable', error)
+        self.assertEqual(len(err_out['errors']), 1)
+        self.assertIn('appinfo unavailable', err_out['errors'][0])
 
 
 if __name__ == '__main__':
