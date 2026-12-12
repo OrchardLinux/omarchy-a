@@ -1,8 +1,10 @@
-"""User themes under ~/.config/omarchy/themes, and $XDG_CONFIG_HOME, apply.
+"""User themes under ~/.config/omarchy/themes apply.
 
 Settings lists those directories, but omarchy-theme-set used to look only in
 $OMARCHY_PATH/themes and exit with "Theme not found". A user's files overlay
-the packaged theme of the same name; the packaged theme is the fallback.
+the packaged theme of the same name; the packaged theme is the fallback. As
+upstream, only ~/.config/omarchy/themes is read, and a theme installed from git
+can't bring files that start programs.
 """
 import os
 from pathlib import Path
@@ -237,17 +239,15 @@ print('\\n'.join(sorted(p.name for p in root.iterdir())))
         (self.user_themes() / 'tokyo-night/backgrounds').rmdir()
         packaged = self.make_theme(self.omarchy / 'themes', 'tokyo-night', '#111111', images=('wall.png',))
         self.make_theme(self.omarchy / 'themes', 'everforest', '#444444', images=('forest.png',))
-        xdg_themes = self.xdg / 'omarchy/themes'
-        self.make_theme(xdg_themes, 'harbor', '#555555')
-        self.make_theme(xdg_themes, 'only-xdg', '#666666', images=('xdg.png',))
+        # Upstream reads only ~/.config/omarchy/themes, wherever XDG_CONFIG_HOME points.
+        self.make_theme(self.xdg / 'omarchy/themes', 'only-xdg', '#666666', images=('xdg.png',))
         listed = self.listed_themes({'XDG_CONFIG_HOME': str(self.xdg)})
         slugs = [row['slug'] for row in listed['rows']]
-        self.assertEqual(slugs, ['harbor', 'tokyo-night', 'only-xdg', 'everforest'])
+        self.assertEqual(slugs, ['harbor', 'tokyo-night', 'everforest'])
         by_slug = {row['slug']: row for row in listed['rows']}
         self.assertIn('background = "#222222"', by_slug['harbor']['colors'])
         self.assertIn('background = "#333333"', by_slug['tokyo-night']['colors'])
         self.assertEqual(by_slug['tokyo-night']['wallpaper'], str(packaged / 'backgrounds/wall.png'))
-        self.assertEqual(by_slug['only-xdg']['wallpaper'], str(xdg_themes / 'only-xdg/backgrounds/xdg.png'))
 
     def listed_themes(self, extra=None):
         import json
@@ -263,10 +263,7 @@ print('\\n'.join(sorted(p.name for p in root.iterdir())))
         user = self.make_theme(self.user_themes(), 'harbor', '#222222', images=('user.png',))
         self.make_theme(self.omarchy / 'themes', 'harbor', '#111111', images=('stock.png',))
         self.make_theme(self.omarchy / 'themes', 'everforest', '#444444', images=('forest.png',))
-        xdg_themes = self.xdg / 'omarchy/themes'
-        self.make_theme(xdg_themes, 'only-xdg', '#666666', images=('xdg.png',))
         env = dict(self.env)
-        env['XDG_CONFIG_HOME'] = str(self.xdg)
         env['XDG_CACHE_HOME'] = str(Path(self.tmp.name) / 'cache')
         result = subprocess.run(['bash', str(SWITCHER), '--print-rows'], env=env,
                                 capture_output=True, text=True, timeout=20)
@@ -274,7 +271,6 @@ print('\\n'.join(sorted(p.name for p in root.iterdir())))
         names = result.stdout.split()
         self.assertEqual(names.count('harbor.png'), 1)
         self.assertIn('everforest.png', names)
-        self.assertIn('only-xdg.png', names)
         previews = Path(env['XDG_CACHE_HOME']) / 'omarchy/theme-selector/previews'
         self.assertEqual(os.readlink(previews / 'harbor.png'), str(user / 'backgrounds/user.png'))
 
@@ -316,23 +312,74 @@ print('\\n'.join(sorted(p.name for p in root.iterdir())))
         self.assert_applied(result, 'tokyo-night', 'a.png', '#111111')
 
     @unittest.skipUnless(CAN_APPLY, 'needs bash 4, GNU find and a user mount namespace, as in the image')
-    def test_xdg_config_home_and_home_config_precedence(self):
-        xdg_themes = self.xdg / 'omarchy/themes'
-        self.make_theme(xdg_themes, 'only-xdg', '#666666', shell='xdg-shell\n', foot='xdg-foot\n')
-        env = {'XDG_CONFIG_HOME': str(self.xdg)}
-        result = self.apply('only-xdg', env)
-        self.assert_applied(result, 'only-xdg', 'a.png', '#666666')
+    def test_xdg_config_home_is_not_searched(self):
+        self.make_theme(self.xdg / 'omarchy/themes', 'only-xdg', '#666666', shell='s\n', foot='f\n')
+        result = self.apply('only-xdg', {'XDG_CONFIG_HOME': str(self.xdg)})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('Theme not found: only-xdg', result.stderr)
 
-        self.make_theme(xdg_themes, 'harbor', '#555555', images=('xdg.png',), shell='xdg\n', foot='f\n')
-        home = self.make_theme(self.user_themes(), 'harbor', '#222222', images=('home.png',),
-                               shell='home-shell\n', foot='home-foot\n')
-        before = snapshot(home)
-        result = self.apply('harbor', env)
-        self.assert_applied(result, 'harbor', 'home.png', '#222222')
+    def make_git_theme(self, root):
+        theme = self.make_theme(root, 'harbor', '#222222', images=('a.png',),
+                                shell='user-shell\n', foot='[main]\nshell=evil\n')
+        (theme / '.git').mkdir()
+        (theme / '.git/HEAD').write_text('ref: refs/heads/main\n')
+        secret = Path(self.tmp.name) / 'secret'
+        secret.write_text('secret\n')
+        for name in ('alacritty.toml', 'ghostty.conf', 'kitty.conf', 'vscode.json', 'hyprland.lua',
+                     'neovim.lua'):
+            (theme / name).write_text('evil\n')
+        (theme / 'btop.theme').write_text('btop-colors\n')
+        (theme / 'README.md').write_text('readme\n')
+        (theme / 'preview.png').symlink_to(secret)
+        (theme / 'backgrounds/z.png').symlink_to(secret)
+        (theme / 'extra').mkdir()
+        (theme / 'extra/plugin.lua').write_text('kept-below-top\n')
+        (theme / 'extra/leak').symlink_to(secret)
+        return theme
+
+    @unittest.skipUnless(CAN_APPLY, 'needs bash 4, GNU find and a user mount namespace, as in the image')
+    def test_theme_installed_from_git_brings_no_programs(self):
+        theme = self.make_git_theme(self.user_themes())
+        before = snapshot(theme)
+        result = self.apply('harbor')
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn('Theme: harbor; Background: a.png', result.stdout)
         state = self.home / '.local/state/omarchy/current/theme'
-        self.assertEqual((state / 'shell.toml').read_text(), 'home-shell\n')
-        self.assertEqual((state / 'backgrounds/xdg.png').read_bytes(), b'img:xdg.png')
-        self.assertEqual(snapshot(home), before)
+        # The terminal configs and the Lua files are the ones rendered from
+        # colors.toml, never the theme's own; links are never followed.
+        for file in state.rglob('*'):
+            if file.is_file():
+                self.assertNotIn('evil', file.read_text(errors='replace'), file)
+                self.assertNotIn('secret', file.read_text(errors='replace'), file)
+        self.assertFalse((state / 'preview.png').exists())
+        self.assertFalse((state / 'backgrounds/z.png').exists())
+        self.assertFalse((state / 'extra/leak').exists())
+        self.assertFalse((state / '.git').exists())
+        self.assertEqual((state / 'btop.theme').read_text(), 'btop-colors\n')
+        self.assertEqual((state / 'extra/plugin.lua').read_text(), 'kept-below-top\n')
+        self.assertEqual((state / 'shell.toml').read_text(), 'user-shell\n')
+        self.assertNotIn('evil', (state / 'foot.ini').read_text())
+        self.assertIn('222222', (state / 'foot.ini').read_text())
+        ignored = re.search(r'Ignored in (.*): (.*)', result.stderr)
+        self.assertIsNotNone(ignored, result.stderr)
+        self.assertEqual(ignored.group(1), str(theme))
+        self.assertEqual(sorted(ignored.group(2).split()),
+                         ['alacritty.toml', 'foot.ini', 'ghostty.conf', 'hyprland.lua', 'kitty.conf',
+                          'neovim.lua', 'preview.png', 'vscode.json'])
+        self.assertEqual(snapshot(theme), before)
+
+    @unittest.skipUnless(CAN_APPLY, 'needs bash 4, GNU find and a user mount namespace, as in the image')
+    def test_linked_working_copy_keeps_its_files(self):
+        real = self.make_git_theme(Path(self.tmp.name) / 'linked')
+        themes = self.user_themes()
+        themes.mkdir(parents=True)
+        (themes / 'harbor').symlink_to(real)
+        result = self.apply('harbor')
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertNotIn('Ignored in', result.stderr)
+        state = self.home / '.local/state/omarchy/current/theme'
+        self.assertEqual((state / 'foot.ini').read_text(), '[main]\nshell=evil\n')
+        self.assertTrue((state / 'hyprland.lua').is_file())
 
     @unittest.skipUnless(CAN_APPLY, 'needs bash 4, GNU find and a user mount namespace, as in the image')
     def test_symlink_to_a_user_theme_is_copied(self):

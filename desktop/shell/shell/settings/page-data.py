@@ -44,25 +44,6 @@ def entries(kind):
                 yield path
 
 
-def theme_roots():
-    """Directories omarchy-theme-set reads, in the order a shared name is shown.
-
-    ~/.config/omarchy/themes is where a theme install writes and where Settings
-    already looks. $XDG_CONFIG_HOME/omarchy/themes is included when it is a
-    different directory. The packaged themes come last, so a user's copy of a
-    built-in name is the one listed.
-    """
-    home_config = Path(os.path.normpath(home / ".config"))
-    roots = [home_config / "omarchy" / "themes"]
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    if xdg:
-        xdg_config = Path(os.path.normpath(xdg))
-        if xdg_config != home_config:
-            roots.append(xdg_config / "omarchy" / "themes")
-    roots.append(omarchy / "themes")
-    return roots
-
-
 def theme_images(folder):
     if not folder.is_dir():
         return []
@@ -73,7 +54,7 @@ def theme_images(folder):
 def themes():
     rows = []
     seen = set()
-    for root_dir in theme_roots():
+    for root_dir in (config / "themes", omarchy / "themes"):
         for path in sorted(root_dir.glob("*/")):
             if path.name in seen or not path.is_dir() or not (path / "colors.toml").is_file():
                 continue
