@@ -6,18 +6,112 @@ set -euo pipefail
 name=${1:-}
 [[ -n $name && $name != */* && $name != .* ]] || { echo 'Usage: omarchy-theme-set <theme-name>' >&2; exit 2; }
 root=${OMARCHY_PATH:?OMARCHY_PATH is required}
-source_theme="$root/themes/$name"
-[[ -f $source_theme/colors.toml && -d $source_theme/backgrounds ]] || { echo "Theme not found: $name" >&2; exit 1; }
+
+# A theme is the packaged one, a user's copy in ~/.config/omarchy/themes, or the
+# user's files laid over the packaged theme of the same name. As upstream, the
+# packaged theme is copied first, then the user's, so a directory that only
+# replaces colors.toml keeps the packaged backgrounds.
+system_theme="$root/themes/$name"
+user_themes="$HOME/.config/omarchy/themes"
+user_theme="$user_themes/$name"
+
+have_colors=0
+have_backgrounds=0
+note_theme() {
+  [[ -d $1 ]] || return 0
+  if [[ -f $1/colors.toml ]]; then have_colors=1; fi
+  if [[ -d $1/backgrounds ]]; then have_backgrounds=1; fi
+}
+note_theme "$system_theme"
+note_theme "$user_theme"
+[[ $have_colors == 1 && $have_backgrounds == 1 ]] || { echo "Theme not found: $name" >&2; exit 1; }
+
+# Upstream's rule for a theme installed from a git repo: it may not ship files
+# that run code. Each terminal config names the program the terminal launches,
+# vscode.json names an extension to install, and Lua is loaded by Hyprland and
+# Neovim, so no .lua from such a theme is staged at all. Everything else a
+# theme ships is colour and is kept; the terminal configs are rendered from its
+# colors.toml instead.
+installed_theme_denied=(alacritty.toml foot.ini ghostty.conf kitty.conf vscode.json)
+ignored_theme_files=()
+
+is_denied_installed_file() {
+  local denied
+  [[ $1 == *.lua ]] && return 0
+  for denied in "${installed_theme_denied[@]}"; do
+    [[ $1 == "$denied" ]] && return 0
+  done
+  return 1
+}
 
 state="$HOME/.local/state/omarchy/current"
 next="$state/next-theme"
 labwc_theme="$HOME/.local/share/themes/Omarchy-Current/labwc"
 mkdir -p "$state" "$labwc_theme"
 [[ ! -e $next ]] || { echo 'A theme switch is already staged' >&2; exit 1; }
-cp -a "$source_theme" "$next"
+mkdir "$next"
 rendered="$state/.labwc-themerc.$$"
 cleanup() { rm -rf -- "$next"; rm -f -- "$rendered"; }
 trap cleanup EXIT
+
+# `omarchy-theme-install` clones into ~/.config/omarchy/themes, so a .git
+# directory there means the contents came from a stranger and are held to the
+# list above. A directory the user wrote themselves, and a symlink to their own
+# working copy, are theirs to fill however they like.
+theme_came_from_a_repo() {
+  [[ ! -L $1 && -d $1/.git ]]
+}
+
+# Copies a directory without ever following a symlink: in an installed theme
+# one points wherever the theme author chose, which is how a preview.png
+# becomes a copy of any file the session can read.
+stage_installed_dir() {
+  local source=$1 dest=$2 entry
+  mkdir -p "$dest"
+  for entry in "$source"/*; do
+    [[ -e $entry && ! -L $entry ]] || continue
+    if [[ -d $entry ]]; then
+      stage_installed_dir "$entry" "$dest/${entry##*/}"
+    else
+      cp --remove-destination -- "$entry" "$dest/${entry##*/}"
+    fi
+  done
+}
+
+stage_installed_theme() {
+  local entry entry_name
+  for entry in "$1"/*; do
+    [[ -e $entry || -L $entry ]] || continue
+    entry_name=${entry##*/}
+    if [[ -L $entry ]] || is_denied_installed_file "$entry_name"; then
+      case ${entry_name,,} in
+        readme* | license* | changelog* | *.md | *.txt) ;;
+        *) ignored_theme_files+=("$entry_name") ;;
+      esac
+    elif [[ -d $entry ]]; then
+      stage_installed_dir "$entry" "$next/$entry_name"
+    else
+      cp --remove-destination -- "$entry" "$next/$entry_name"
+    fi
+  done
+  if ((${#ignored_theme_files[@]})); then
+    echo "Ignored in $1: ${ignored_theme_files[*]}" >&2
+    echo 'A theme installed from a git repo cannot supply Lua, a terminal config, or vscode.json.' >&2
+  fi
+}
+
+# Copy contents, so a theme directory that is itself a symlink becomes a real
+# tree and neither source is written. Links inside the theme stay links.
+stage_theme() {
+  [[ -d $1 ]] || return 0
+  cp -a "$1/." "$next/"
+}
+stage_theme "$system_theme"
+if [[ -d $user_theme ]] && theme_came_from_a_repo "$user_theme"; then
+  stage_installed_theme "$user_theme"
+else
+  stage_theme "$user_theme"
+fi
 
 omarchy-theme-set-templates
 for file in colors.toml shell.toml foot.ini; do [[ -s $next/$file ]] || { echo "Missing rendered $file" >&2; exit 1; }; done
@@ -33,8 +127,8 @@ if [[ -f $state/theme.name && $(<"$state/theme.name") == "$name" && -L $state/ba
   done
 fi
 
-# Replace only the generated current-theme directory; immutable sources in
-# OMARCHY_PATH/themes and the guest's prior config backup are never changed.
+# Replace only the generated current-theme directory. Packaged themes, the
+# user's theme directories, and the guest's prior config backup are never changed.
 previous="$state/.previous-theme"
 rm -rf -- "$previous"
 if [[ -d $state/theme ]]; then mv "$state/theme" "$previous"; fi

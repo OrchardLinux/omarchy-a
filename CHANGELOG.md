@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Themes you install yourself in ~/.config/omarchy/themes can be picked in
+  Settings; as upstream, a theme installed from git can't bring files that
+  start programs.
 - Settings: the Wi-Fi and Bluetooth pages no longer freeze touch or fold
   up while they scan, and their lists stretch past their ends and spring
   back.
