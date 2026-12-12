@@ -69,10 +69,12 @@ release is checked here and released on by hand.
   with more of the finger: putting it away takes a clear swipe down. Keys
   show no bubble when touched; the key itself lights up.
 
-- Omarchy A fits on smaller devices: each release says how much space it
-  needs (the system as built plus 2 GiB for updates, about 6 GB today) and
-  recommends 16 GB, so the installer no longer asks for a fixed 10 GB.
-  Between the two it installs after asking.
+- Omarchy A fits on smaller devices: each release says the least space it
+  installs and starts in (the system as built plus 512 MiB for its first
+  boot, about 6.5 GB today with the boot partition, so 16 GB iPads and
+  iPhones fit beside iOS) and recommends 16 GB, which leaves room for
+  updates; the installer no longer asks for a fixed 10 GB. Between the two
+  it installs after asking.
 
 - A tap on a dimmed screen (just before it turns off) now only brings the
   brightness back; it no longer also presses whatever is under your finger.
