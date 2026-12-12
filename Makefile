@@ -102,6 +102,7 @@ $(BUILD)/wvkbd-mobintl:
 	cp -R "$(WVKBD)" $(BUILD)/wvkbd
 	patch --batch --fuzz=0 -d $(BUILD)/wvkbd -p1 < desktop/keyboard/wvkbd-0.20.patch
 	patch --batch --fuzz=0 -d $(BUILD)/wvkbd -p1 < desktop/keyboard/wvkbd-0.20-layout.patch
+	patch --batch --fuzz=0 -d $(BUILD)/wvkbd -p1 < desktop/keyboard/wvkbd-0.20-feedback.patch
 	$(MAKE) -C $(BUILD)/wvkbd wvkbd-mobintl
 	cp $(BUILD)/wvkbd/wvkbd-mobintl $@
 
