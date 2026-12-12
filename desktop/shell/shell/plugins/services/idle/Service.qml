@@ -24,10 +24,13 @@ Item {
   readonly property int idleRefreshTimeoutSeconds: secondsFromConfig(idleConfig.refreshRate, defaultIdleRefreshSeconds)
   readonly property bool screensaverEnabled: screensaverTimeoutSeconds > 0
   readonly property bool lockEnabled: lockTimeoutSeconds > 0
-  readonly property bool idleTimersEnabled: screensaverEnabled || lockEnabled
-  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, lockTimeoutSeconds)
+  // The idle lock (and the dim before it) is omarchy-powerd's own timer, so a
+  // busy or hung shell cannot keep the tablet unlocked. This service only
+  // tells it the user's timeout (0: never, Stay Awake) and holds it off while
+  // an idle inhibitor (a video) lasts: see powerdIdleSeconds below.
+  readonly property bool idleTimersEnabled: screensaverEnabled
+  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, 0)
   readonly property int screensaverDelaySeconds: IdleModel.delayAfterFirstIdle(screensaverTimeoutSeconds, firstIdleTimeoutSeconds)
-  readonly property int lockDelaySeconds: IdleModel.delayAfterFirstIdle(lockTimeoutSeconds, firstIdleTimeoutSeconds)
   readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
   readonly property bool powerSaverActive: batteryService !== null && batteryService.activePowerProfile === "power-saver"
   readonly property bool idleEnabled: stayAwakeStateLoaded && !stayAwake
@@ -131,28 +134,18 @@ Item {
     runProcess(screensaverProcess, "screensaver", "[[ $(omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]] || omarchy-launch-screensaver")
   }
 
-  function lockSystem(reason) {
-    logEvent("lock-system", reason || "requested")
-    screensaverTimer.stop()
-    lockTimer.stop()
-    screensaverLaunchGraceTimer.stop()
-    root.idledThisCycle = false
-    root.screensaverStartedThisCycle = false
-    runProcess(lockProcess, "lock", Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? "/usr/libexec/omarchy-powerctl idle" : "omarchy-system-lock")
-  }
-
   function startIdleCycle() {
     if (root.idledThisCycle) {
       logEvent("idle-cycle-already-running")
       return
     }
 
-    logEvent("idle-cycle-start", "screensaver=" + root.screensaverTimeoutSeconds + " lock=" + root.lockTimeoutSeconds)
+    logEvent("idle-cycle-start", "screensaver=" + root.screensaverTimeoutSeconds)
     root.idledThisCycle = true
     root.screensaverStartedThisCycle = false
 
     // Set this cycle's deadlines once: a bound interval would restart a pending
-    // timer from the moment shell.json changes, locking early or late.
+    // timer from the moment shell.json changes, launching early or late.
     if (root.screensaverEnabled) {
       if (root.screensaverDelaySeconds === 0) launchScreensaver()
       else {
@@ -160,20 +153,11 @@ Item {
         screensaverTimer.restart()
       }
     }
-
-    if (root.lockEnabled) {
-      if (root.lockDelaySeconds === 0) lockSystem("lock-timeout-immediate")
-      else {
-        lockTimer.interval = root.lockDelaySeconds * 1000
-        lockTimer.restart()
-      }
-    }
   }
 
   function cancelIdleCycle(reason) {
     logEvent("idle-cycle-cancel", reason || "requested")
     screensaverTimer.stop()
-    lockTimer.stop()
     screensaverLaunchGraceTimer.stop()
 
     if (root.idledThisCycle) runProcess(wakeProcess, "wake", "omarchy-system-wake")
@@ -183,10 +167,8 @@ Item {
   }
 
   function handleActiveSignal() {
-    // Only powerd's idle-grace state accepts this wake; a locked dark screen
-    // still ignores incidental activity after the grace window has expired.
-    if (Quickshell.env("OMARCHY_TOUCH_MODE") === "1")
-      runProcess(wakeProcess, "idle-grace-input", "/usr/libexec/omarchy-powerctl input")
+    // omarchy-powerd reads the input devices itself: a touch in its idle grace
+    // wakes the panel without the shell.
     if (!root.idledThisCycle) return
 
     // Starting the screensaver can make the compositor report activity, so the
@@ -510,16 +492,15 @@ Item {
       screensaver: root.screensaverTimeoutSeconds,
       lock: root.lockTimeoutSeconds,
       screensaverDelay: root.screensaverDelaySeconds,
-      lockDelay: root.lockDelaySeconds,
+      powerdIdle: root.powerdIdleSeconds,
+      powerdHeld: root.powerdHeld,
       timers: {
         idleMonitorRearm: idleMonitorRearmTimer.running,
         screensaver: screensaverTimer.running,
-        lock: lockTimer.running,
         screensaverLaunchGrace: screensaverLaunchGraceTimer.running
       },
       processes: {
         screensaver: screensaverProcess.running,
-        lock: lockProcess.running,
         wake: wakeProcess.running
       },
       refreshRate: {
@@ -604,19 +585,48 @@ Item {
     onTriggered: if (root.screensaverEnabled) root.launchScreensaver()
   }
 
-  // Dim ten seconds before the lock, as a warning a touch cancels (iPadOS
-  // does the same). The power daemon serializes dim/ALS/off; any input
-  // restores the brightness from before the dim.
-  IdleMonitor {
-    id: dimMonitor
-    timeout: Math.max(1, root.lockTimeoutSeconds - 10)
-    enabled: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" && root.idleEnabled && root.lockEnabled
-    onIsIdleChanged: {
-      dimProcess.command = ["/usr/libexec/omarchy-powerctl", isIdle ? "dim" : "undim"]
-      dimProcess.running = true
+  // omarchy-powerd's idle timer: the user's timeout, 0 for never (Stay
+  // Awake, or idle.lock 0). It counts input on the devices itself and dims
+  // ten seconds before; an idle inhibitor (a video, a game) is something only
+  // the compositor knows, so while one holds this monitor up the shell says
+  // `active` every holdSeconds. Should the shell hang or go, the pings stop
+  // and the timer runs out as usual: the idle lock never waits for it.
+  readonly property int powerdIdleSeconds: root.stayAwake || !root.lockEnabled ? 0 : root.lockTimeoutSeconds
+  readonly property int holdSeconds: Math.max(5, Math.min(30, Math.floor(root.lockTimeoutSeconds / 2)))
+  readonly property bool powerdHeld: holdMonitor.enabled && !holdMonitor.isIdle
+  onPowerdIdleSecondsChanged: if (root.stayAwakeStateLoaded) root.tellPowerd()
+
+  property bool powerdTellPending: false
+  function tellPowerd() {
+    if (powerdProcess.running) {
+      root.powerdTellPending = true
+      return
     }
+    root.powerdTellPending = false
+    powerdProcess.command = ["/usr/libexec/omarchy-powerctl",
+      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]
+    powerdProcess.running = true
   }
-  Process { id: dimProcess }
+
+  IdleMonitor {
+    id: holdMonitor
+    timeout: root.holdSeconds
+    respectInhibitors: true
+    enabled: root.powerdIdleSeconds > 0
+  }
+
+  // Also repeats the timeout, for a daemon restarted since (an update).
+  Timer {
+    interval: root.holdSeconds * 1000
+    repeat: true
+    triggeredOnStart: true
+    running: root.stayAwakeStateLoaded
+    onTriggered: root.tellPowerd()
+  }
+  Process {
+    id: powerdProcess
+    onExited: if (root.powerdTellPending) Qt.callLater(root.tellPowerd)
+  }
 
   // On displays that advertise lower refresh rates (>= 24 Hz) at their active
   // resolution, step down after brief inactivity and restore on the first
@@ -722,17 +732,6 @@ Item {
   }
 
   Timer {
-    id: lockTimer
-    repeat: false
-    onTriggered: {
-      if (!root.idleEnabled || !root.idledThisCycle || !root.lockEnabled) return
-      // A deadline inside the launch grace must not lock a user who is already back.
-      if (root.screensaverStartedThisCycle && screensaverLaunchGraceTimer.running && !idleMonitor.isIdle) root.userReturned()
-      else root.lockSystem("lock-timeout")
-    }
-  }
-
-  Timer {
     id: screensaverLaunchGraceTimer
     interval: 3000
     repeat: false
@@ -751,10 +750,6 @@ Item {
   Process {
     id: screensaverStopProcess
     command: ["pkill", "-f", "[/]usr/lib/omarchy-screensaver/omarchy-screensaver"]
-  }
-  Process {
-    id: lockProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "lock exitCode=" + exitCode + " status=" + exitStatus) }
   }
   Process {
     id: wakeProcess

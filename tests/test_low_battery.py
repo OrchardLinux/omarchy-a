@@ -90,13 +90,15 @@ class CMachine:
         self.state = 'ON'
         self.lock_ok = self.settle_due = self.inflight = self.playing = False
         self.no_suspend = self.hold_release = self.empty = False
+        self.locking = self.wake_due = False
         self.aborts = 0
 
     def _sync_set(self):
         self._proc.stdin.write(
             f'm_set {self.state} {int(self.lock_ok)} {int(self.settle_due)} '
             f'{int(self.inflight)} {int(self.playing)} {int(self.no_suspend)} '
-            f'{int(self.hold_release)} {self.aborts} {int(self.empty)}\n'
+            f'{int(self.hold_release)} {self.aborts} {int(self.empty)} '
+            f'{int(self.locking)} {int(self.wake_due)}\n'
         )
         self._proc.stdin.flush()
         assert self._proc.stdout.readline().strip() == 'OK'
@@ -117,6 +119,8 @@ class CMachine:
         self.hold_release = parts[7] == '1'
         self.aborts = int(parts[8])
         self.empty = parts[9] == '1'
+        self.locking = parts[10] == '1'
+        self.wake_due = parts[11] == '1'
         return right.split()
 
     def close(self):

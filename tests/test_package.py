@@ -68,6 +68,24 @@ def vercmp(a, b):
 
 @unittest.skipUnless(shutil.which('bash'), 'bash runs desktop/install-tree')
 class Contents(unittest.TestCase):
+    def test_first_boot_key_generation_can_finish_after_graphical_login_starts(self):
+        unit = (tree() / 'usr/lib/systemd/system/omarchy-pacman-init.service').read_text().splitlines()
+        for setting in ('WantedBy=multi-user.target', 'DefaultDependencies=no',
+                        'After=local-fs.target sysinit.target time-set.target',
+                        'Conflicts=shutdown.target', 'Nice=19', 'IOSchedulingClass=idle', 'CPUSchedulingPolicy=idle'):
+            self.assertIn(setting, unit)
+        self.assertEqual([line for line in unit if line.startswith('Before=')], ['Before=shutdown.target'])
+
+    def test_first_boot_key_generation_resumes_after_an_interruption(self):
+        # The skip condition is a marker written after the last step, not a file
+        # the first step creates: a reboot halfway must not leave the keyring empty.
+        unit = (tree() / 'usr/lib/systemd/system/omarchy-pacman-init.service').read_text().splitlines()
+        marker = '/etc/pacman.d/gnupg/.omarchy-populated'
+        self.assertIn(f'ConditionPathExists=!{marker}', unit)
+        steps = [line for line in unit if line.startswith('ExecStart=')]
+        self.assertEqual(steps, ['ExecStart=/usr/bin/pacman-key --init', 'ExecStart=/usr/bin/pacman-key --populate',
+                                 f'ExecStart=/usr/bin/touch {marker}'])
+
     def test_the_package_is_the_payload_the_helpers_and_the_overlay(self):
         root = tree()
         self.assertEqual(os.readlink(root / 'usr/bin/omarchy-update'), '/usr/share/omarchy/bin/omarchy-update')
@@ -268,7 +286,7 @@ class Install(unittest.TestCase):
             self.assertFalse((local / 'libexec').exists())
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
-    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True):
+    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, big_cores_done=False):
         """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
@@ -286,6 +304,11 @@ class Install(unittest.TestCase):
             '[ "$first" = "$1" ] && echo -1 || echo 1\n')
         for tool in ('systemctl', 'systemd-detect-virt', 'vercmp'):
             (bin_dir / tool).chmod(0o755)
+        stamp = root / 'big-cores.enabled'
+        if big_cores_done:
+            stamp.write_text('')
+        else:
+            stamp.unlink(missing_ok=True)
         psi_path = root / 'psi-memory'
         if psi:
             psi_path.write_text('some avg10=0.00\n')
@@ -295,7 +318,10 @@ class Install(unittest.TestCase):
             '/var/lib/omarchy-greeter-theme', str(root / 'greeter-theme')).replace(
             '/usr/local', str(root / 'local')).replace(
             '/arch-ipad-ui-manifest.json', str(root / 'manifest.json')).replace(
-            '/proc/pressure/memory', str(psi_path))
+            '/proc/pressure/memory', str(psi_path)).replace(
+            '/var/lib/omarchy-a/big-cores.enabled', str(stamp)).replace(
+            # The computer's own pacman.conf (an Arch one) would move it to edge.
+            '/etc/pacman.conf', str(root / 'pacman.conf'))
         path = root / 'package-install'
         path.write_text(script)
         result = subprocess.run(['bash', str(path), *argv], capture_output=True, text=True, check=True,
@@ -306,8 +332,9 @@ class Install(unittest.TestCase):
         # A logout restarts the session, not its system services: an old
         # omarchy-powerd's lock requests fail against the new shell (#101).
         restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
-        oomd = restart + ['enable --now systemd-oomd.service', 'enable omarchy-powerprofilesd.service']
-        no_psi = restart + ['enable omarchy-powerprofilesd.service']
+        big_cores = ['enable --now omarchy-big-cores.service']
+        oomd = restart + ['enable --now systemd-oomd.service', 'enable omarchy-powerprofilesd.service'] + big_cores
+        no_psi = restart + ['enable omarchy-powerprofilesd.service'] + big_cores
         for argv in (('post-install', '1-1'), ('post-upgrade', '0.4.11-1', '0.4.10-1')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -327,8 +354,22 @@ class Install(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
-            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1')[0], restart)
-            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.11-2', '0.4.11-1')[0], restart)
+            kept = {'big_cores_done': True}
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', **kept)[0], restart)
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.11-2', '0.4.11-1', **kept)[0], restart)
+
+    def test_the_big_cores_service_is_enabled_once_not_on_every_upgrade(self):
+        # Tablets from before omarchy-big-cores.service get it enabled by the
+        # first upgrade; an owner who turns it off afterwards keeps it off.
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1')[0],
+                             restart + ['enable --now omarchy-big-cores.service'])
+            self.assertTrue((root / 'big-cores.enabled').exists())
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', big_cores_done=True)[0],
+                             restart)
 
     def test_the_restarted_services_are_the_long_running_ones_the_package_ships(self):
         units = PROJECT / 'system/overlay/usr/lib/systemd/system'
@@ -392,7 +433,7 @@ class Audit(unittest.TestCase):
                     audit.verify_package_setup(self.ENTRIES, hashes)
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
-        self.assertEqual(set(audit.HELPERS), {'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
+        self.assertEqual(set(audit.HELPERS), {'usr/libexec/xr-hapticsd', 'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',
                                               'usr/libexec/omarchy-powerd',
                                               'usr/libexec/omarchy-powerprofilesd',
                                               'usr/bin/powerprofilesctl',

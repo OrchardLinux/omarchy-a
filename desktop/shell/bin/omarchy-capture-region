@@ -1,0 +1,58 @@
+#!/bin/bash
+
+# omarchy:summary=Pick a screen region over frozen screen content
+# omarchy:args=[region|windows|smart|fullscreen] [--keep-freeze] [--match-monitor] | --take-fullscreen | --take-window | --select-window <next|prev|left|right|up|down>
+# omarchy:hidden=true
+
+# Upstream's command on labwc. Upstream finds outputs and windows through
+# hyprctl and picks with slurp over a hyprpicker freeze; labwc has neither.
+# As omarchy-capture-screenshot does, every mode takes the whole screen until
+# a selection tool runs on labwc: it prints the screen's geometry in slurp's
+# "X,Y WxH" format (logical pixels, turned with the screen), or with
+# --match-monitor "monitor:NAME". With --keep-freeze the first line is the
+# freeze's PID, empty: no freeze is started. --take-fullscreen,
+# --take-window and --select-window are upstream's keyboard bindings for the
+# picker while it runs; there is none here, so they end at once. Exits 1 when
+# no screen is found.
+
+set -euo pipefail
+
+keep_freeze=0
+match_monitor=0
+for arg in "$@"; do
+  case "$arg" in
+    region|windows|smart|fullscreen) ;;
+    --keep-freeze) keep_freeze=1 ;;
+    --match-monitor) match_monitor=1 ;;
+    --take-fullscreen|--take-window|--select-window) exit 0 ;;
+    next|prev|left|right|up|down) ;;
+    *) echo "omarchy-capture-region: unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
+
+# Started outside the session (omarchy-powerd, a plugin's helper), the
+# session's display is not in the environment.
+if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
+  for socket in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/wayland-[0-9]; do
+    [[ -S $socket ]] && export WAYLAND_DISPLAY=${socket##*/} && break
+  done
+fi
+
+# The first enabled output: a tablet has one screen.
+screen=$(wlr-randr --json 2>/dev/null | jq -r '
+  [.[] | select(.enabled)][0] // empty
+  | (.modes[] | select(.current)) as $mode
+  | (.scale // 1) as $scale
+  | (($mode.width / $scale) | floor) as $w
+  | (($mode.height / $scale) | floor) as $h
+  | (.transform // "normal" | test("90|270")) as $turned
+  | "\(.name)\t\(.position.x // 0),\(.position.y // 0) \(if $turned then "\($h)x\($w)" else "\($w)x\($h)" end)"
+') || true
+[[ -n $screen ]] || { echo 'omarchy-capture-region: no screen found' >&2; exit 1; }
+
+((keep_freeze)) && echo
+if ((match_monitor)); then
+  echo "monitor:${screen%%$'\t'*}"
+else
+  echo "${screen#*$'\t'}"
+fi

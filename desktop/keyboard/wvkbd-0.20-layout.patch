@@ -68,7 +68,7 @@ diff -ruN a/keyboard.c b/keyboard.c
          k++;
      }
  }
-@@ -407,6 +411,9 @@
+@@ -414,6 +418,9 @@
  void
  kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
  {
@@ -78,7 +78,7 @@ diff -ruN a/keyboard.c b/keyboard.c
      if ((kb->compose == 1) && (k->type != Compose) && (k->type != Mod)) {
          if ((k->type == NextLayer) || (k->type == BackLayer) ||
              ((k->type == Code) && (k->code == KEY_SPACE))) {
-@@ -462,6 +469,19 @@
+@@ -469,6 +476,19 @@
          }
          break;
      case Mod:
@@ -98,7 +98,7 @@ diff -ruN a/keyboard.c b/keyboard.c
          kb->mods ^= k->code;
          if (kb->mods & k->code) {
              if (kb->debug)
-@@ -632,6 +652,8 @@
+@@ -662,6 +682,8 @@
  {
      const char *label = ((kb->mods & Shift)||((kb->mods & CapsLock) && 
          strlen(k->label) == 1 && isalpha(k->label[0]))) ? k->shift_label : k->label;
@@ -107,7 +107,7 @@ diff -ruN a/keyboard.c b/keyboard.c
      if (kb->debug)
          fprintf(stderr, "Draw key +%d+%d %dx%d -> %s\n", k->x, k->y, k->w, k->h,
                  label);
-@@ -703,6 +725,7 @@
+@@ -732,6 +754,7 @@
              continue;
          }
          if ((next_key->type == Mod && kb->mods & next_key->code) ||
@@ -850,7 +850,7 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 diff -ruN a/main.c b/main.c
 --- a/main.c	2026-12-06 23:35:20.554078883 +0200
 +++ b/main.c	2026-12-06 23:35:20.581526218 +0200
-@@ -1574,6 +1574,14 @@
+@@ -1635,6 +1635,14 @@
          zwp_input_method_v2_add_listener(input_method, &input_method_listener, NULL);
      }
  

@@ -33,7 +33,7 @@ def inputs(base):
     """BUILD, OMARCHY and DBUS_NEXT for install-tree, under BASE."""
     build, upstream, wheel = base / 'build', base / UPSTREAM_DIR, base / 'wheel'
     build.mkdir()
-    for name in ('wvkbd-mobintl', 'wtype', 'omarchy-powerd', 'omarchy-powerprofilesd', 'powerprofilesctl', 'omarchy-bluetooth-pair', 'omarchy-mute-switch', 'omarchy-powerctl', 'omarchy-keyboard', 'arch-ipad-rotate-output', 'arch-ipad-auto-brightness', 'omarchy-desktop-ready', 'omarchy-rotation-lock', 'omarchy-launcher-recent-files', 'omarchy-render-labwc-theme', 'omarchy-render-labwc-buttons', 'omarchy-shell-ipc'):
+    for name in ('xr-hapticsd', 'wvkbd-mobintl', 'wtype', 'omarchy-powerd', 'omarchy-powerprofilesd', 'powerprofilesctl', 'omarchy-bluetooth-pair', 'omarchy-mute-switch', 'omarchy-powerctl', 'omarchy-keyboard', 'arch-ipad-rotate-output', 'arch-ipad-auto-brightness', 'omarchy-desktop-ready', 'omarchy-rotation-lock', 'omarchy-launcher-recent-files', 'omarchy-render-labwc-theme', 'omarchy-render-labwc-buttons', 'omarchy-shell-ipc', 'uwsm-app-fast'):
         (build / name).write_bytes(elf())
     (build / 'wtype.LICENSE').write_text('MIT\n')
     (upstream / 'themes/jade-horse/backgrounds').mkdir(parents=True)
@@ -102,6 +102,10 @@ def inputs(base):
     (upstream / 'default/firefox/policies.json').write_text('{}\n')
     (upstream / 'config').mkdir()
     (upstream / 'config/chromium-flags.conf').write_text('--ozone-platform=wayland\n')
+    (upstream / 'config/qtengine').mkdir()
+    (upstream / 'config/qtengine/config.json').write_text('{"theme": {}}\n')
+    (upstream / 'default/themed').mkdir()
+    (upstream / 'default/themed/qtengine.colors.tpl').write_text('[Colors:Window]\n')
     (upstream / 'applications').mkdir()
     (upstream / 'applications/foot.desktop').write_text('[Desktop Entry]\nName=Terminal\n')
     (wheel / 'dbus_next/aio').mkdir(parents=True)

@@ -16,7 +16,8 @@ from release.manifests import read_release
 from .public_root import sha
 
 # The compiled helpers of the omarchy-a package, of the root's architecture.
-HELPERS = {'usr/libexec/omarchy-shell-ipc': 'shell socket client',
+HELPERS = {'usr/libexec/xr-hapticsd': 'Taptic Engine force-feedback bridge',
+           'usr/libexec/omarchy-shell-ipc': 'shell socket client',
            'usr/libexec/omarchy-wtype': 'startup cursor helper',
            'usr/libexec/omarchy-powerd': 'power, lock and sleep daemon',
            'usr/libexec/omarchy-powerprofilesd': 'power profiles daemon',
