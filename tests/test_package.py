@@ -286,7 +286,8 @@ class Install(unittest.TestCase):
             self.assertFalse((local / 'libexec').exists())
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
-    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, big_cores_done=False):
+    def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, big_cores_done=False,
+                 powerprofilesd_done=False):
         """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
@@ -304,6 +305,11 @@ class Install(unittest.TestCase):
             '[ "$first" = "$1" ] && echo -1 || echo 1\n')
         for tool in ('systemctl', 'systemd-detect-virt', 'vercmp'):
             (bin_dir / tool).chmod(0o755)
+        ppd_stamp = root / 'powerprofilesd.enabled'
+        if powerprofilesd_done:
+            ppd_stamp.write_text('')
+        else:
+            ppd_stamp.unlink(missing_ok=True)
         stamp = root / 'big-cores.enabled'
         if big_cores_done:
             stamp.write_text('')
@@ -320,6 +326,7 @@ class Install(unittest.TestCase):
             '/arch-ipad-ui-manifest.json', str(root / 'manifest.json')).replace(
             '/proc/pressure/memory', str(psi_path)).replace(
             '/var/lib/omarchy-a/big-cores.enabled', str(stamp)).replace(
+            '/var/lib/omarchy-a/powerprofilesd.enabled', str(ppd_stamp)).replace(
             # The computer's own pacman.conf (an Arch one) would move it to edge.
             '/etc/pacman.conf', str(root / 'pacman.conf'))
         path = root / 'package-install'
@@ -354,9 +361,22 @@ class Install(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
-            kept = {'big_cores_done': True}
+            kept = {'big_cores_done': True, 'powerprofilesd_done': True}
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', **kept)[0], restart)
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.11-2', '0.4.11-1', **kept)[0], restart)
+
+    def test_the_power_profiles_service_is_enabled_once_not_on_every_upgrade(self):
+        # Tablets on any earlier release (0.5.0 too) get it enabled by the first
+        # upgrade; an owner who turns it off afterwards keeps it off.
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.5.1-1', '0.5.0-1', big_cores_done=True)[0],
+                             restart + ['enable omarchy-powerprofilesd.service'])
+            self.assertTrue((root / 'powerprofilesd.enabled').exists())
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.5.1-1', '0.5.0-1', big_cores_done=True,
+                                           powerprofilesd_done=True)[0], restart)
 
     def test_the_big_cores_service_is_enabled_once_not_on_every_upgrade(self):
         # Tablets from before omarchy-big-cores.service get it enabled by the
@@ -365,10 +385,11 @@ class Install(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
-            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1')[0],
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', powerprofilesd_done=True)[0],
                              restart + ['enable --now omarchy-big-cores.service'])
             self.assertTrue((root / 'big-cores.enabled').exists())
-            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', big_cores_done=True)[0],
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', big_cores_done=True,
+                                           powerprofilesd_done=True)[0],
                              restart)
 
     def test_the_restarted_services_are_the_long_running_ones_the_package_ships(self):

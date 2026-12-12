@@ -52,15 +52,21 @@ oomd_never_enabled() {
   [[ -n $1 && $1 != 0.4.10.r* ]] && (( $(vercmp "$1" 0.4.11) < 0 ))
 }
 
-# Enable omarchy-powerprofilesd at boot once on install or upgrade from a
-# release before 0.4.11 (D-Bus activation in /usr/share/dbus-1/system-services
-# starts it on demand after pacman's PostTransaction dbus reload unless the
-# owner masks the unit, so enable without --now here).
+# Tablets installed before omarchy-powerprofilesd.service never had it enabled
+# by the image. Once (the stamp), so an owner who disables it keeps that
+# choice. Without --now: D-Bus activation (/usr/share/dbus-1/system-services)
+# starts it on its first use after pacman's dbus reload, unless the owner
+# masked the unit.
 enable_powerprofilesd() {
+  local stamp=/var/lib/omarchy-a/powerprofilesd.enabled
+  [[ ! -e $stamp ]] || return 0
   [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
   ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
-  systemctl enable omarchy-powerprofilesd.service ||
-    echo "omarchy-a: enable omarchy-powerprofilesd by hand, or restart the tablet" >&2
+  if systemctl enable omarchy-powerprofilesd.service; then
+    { mkdir -p "${stamp%/*}" && : >"$stamp"; } 2>/dev/null || true
+  else
+    echo "omarchy-a: enable omarchy-powerprofilesd.service by hand" >&2
+  fi
 }
 
 # Tablets installed before omarchy-big-cores.service never had it enabled by
@@ -153,8 +159,8 @@ post_upgrade() {
   restart_services
   if oomd_never_enabled "$old"; then
     enable_oomd
-    enable_powerprofilesd
   fi
+  enable_powerprofilesd
   enable_big_cores
   move_to_edge
 }
