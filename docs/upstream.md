@@ -106,6 +106,19 @@ The package sets `OMARCHY_PATH` for login shells in `/etc/profile.d/omarchy.sh`,
 as upstream does. Omarchy A needs neither `/etc/omarchy.conf` nor mise, so
 its profile does not load upstream's `env-bootstrap`.
 
+**Power profiles.** Upstream installs power-profiles-daemon. Its drivers
+work through ACPI platform profiles, amd-pstate, intel_pstate or the CPU's
+energy preference, none of which an Apple A-chip has, so on a tablet it
+would switch profiles and change nothing. Omarchy A ships
+`omarchy-powerprofilesd` and `powerprofilesctl` instead
+(`configuration/powerprofilesd.c`, `powerprofilesctl.c`): the same D-Bus API
+under both names, so upstream's `omarchy-powerprofiles-*` commands, menu and
+Power panel work unchanged, in about 1-2 MB of memory where a GLib daemon
+takes 5-8 MB. Balanced keeps the kernel's settings; Power saver and
+Performance tune the CPU and GPU frequency response (its profile table
+lists the knobs). The omarchy-a package conflicts with
+power-profiles-daemon.
+
 **Our own files** (no upstream counterpart): the control center
 (`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`, fitted to the notch's ear on the lock screen's row), the launcher
 (`shell/launcher/`, `configuration/launcher-recent-files.c`,
