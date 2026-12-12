@@ -302,7 +302,7 @@ left it dark.
 | Lock: wait for `secure` | 8 s | after the shell answered `ok`, then asked again; the shell itself keeps asking the compositor until the lock holds |
 | Screen fade | 240 ms | Smoothstep easing, reversible immediately; event loop never sleeps for animation |
 | Settle (lock requested → sleep) | 10 s | After Power immediately, or after the idle grace expires |
-| Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake |
+| Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake; in the `power-saver` profile also ≥ 30 Hz during hands-off media playback / Stay Awake |
 | Desktop idle → dim | 10 s before dark | the daemon's idle timer |
 | Desktop idle → dark | 5 min | the daemon's idle timer, set from the shell's `idle.lock` (`idle-config`) |
 | Lock screen idle → dark | 30 s | the lock's blank timer, sent as `idle` |

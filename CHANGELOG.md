@@ -14,6 +14,15 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Power profiles work: the Control Center tile, the menu and the Power
+  panel switch between Power saver, Balanced and Performance. As upstream
+  Omarchy does, the tablet uses Performance on a charger and Balanced on
+  battery, and remembers a profile you pick for each. Balanced keeps
+  today's settings; Performance makes the CPU and GPU speed up sooner;
+  Power saver lets them speed up later, turns the screen-rotation sensor
+  down and, on screens that can change their refresh rate, plays video
+  at 30 Hz while you don't touch the screen (Jeremy Grier).
+
 - Firefox starts without telemetry, studies, Pocket, sponsored tiles and
   suggestions or its first-run and what's-new pages, on every board, and
   opens blank home and new-tab pages; it also keeps no spare process and

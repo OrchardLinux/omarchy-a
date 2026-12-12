@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=net.hadess.PowerProfiles
+Exec=/usr/libexec/omarchy-powerprofilesd
+User=root
+SystemdService=omarchy-powerprofilesd.service

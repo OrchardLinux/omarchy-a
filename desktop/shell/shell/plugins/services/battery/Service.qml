@@ -141,5 +141,5 @@ Item {
     }
   }
 
-  AfterStartup { onTriggered: root.refreshPowerProfile() }
+  AfterStartup { onTriggered: root.applyPowerProfile() }
 }
