@@ -39,7 +39,7 @@ sys.exit('Unexpected fixture Podman command: ' + repr(args))
 @unittest.skipUnless(shutil.which('bash') and shutil.which('tar') and shutil.which('python3'),
                      'bash, tar and Python are required for the export fixture')
 class RootfsExportTests(unittest.TestCase):
-    def run_export(self, change=None):
+    def run_export(self, change=None, with_local_packages=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -80,29 +80,52 @@ class RootfsExportTests(unittest.TestCase):
         stream = root / 'export.tar'
         stream.write_bytes(data)
         drained, calls, output = root / 'drained', root / 'calls.jsonl', root / 'output'
-        result = subprocess.run(['bash', str(project / 'system/build-rootfs'),
+        arguments = ['bash', str(project / 'system/build-rootfs'),
             '--output', str(output), '--package', str(package), '--release', 'export-fixture',
-            '--architecture', 'armv7h', '--builder-image', 'export-fixture'], capture_output=True,
+            '--architecture', 'armv7h', '--builder-image', 'export-fixture']
+        if with_local_packages:
+            local_packages = root / 'local-packages'
+            local_packages.mkdir()
+            arguments.extend(('--local-packages', str(local_packages)))
+        result = subprocess.run(arguments, capture_output=True,
             text=True, timeout=20, env={**os.environ, 'ORCHARD_BUILD_NATIVE': '0',
                 'PATH': str(binary) + os.pathsep + os.environ['PATH'],
                 'EXPORT_ARCHIVE': str(stream), 'EXPORT_DRAINED': str(drained), 'EXPORT_CALLS': str(calls)})
-        self.assertTrue(any(row[:2] == ['volume', 'rm']
-                            for row in map(json.loads, calls.read_text().splitlines())))
-        return result, output, drained, files
+        calls = list(map(json.loads, calls.read_text().splitlines()))
+        self.assertTrue(any(row[:2] == ['volume', 'rm'] for row in calls))
+        return result, output, drained, files, calls
 
     def test_padded_export_is_drained_before_success(self):
-        result, output, drained, files = self.run_export()
+        result, output, drained, files, _ = self.run_export()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertTrue(drained.is_file(), 'The archive producer did not reach EOF')
         for name, expected in files.items():
             self.assertEqual((output / name).read_bytes(), expected)
 
+    def test_no_local_packages_uses_only_the_required_mounts(self):
+        result, _, _, _, calls = self.run_export()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        assemble = next(row for row in calls if '/repo/system/assemble-rootfs' in row)
+        mounts = [assemble[index + 1] for index, value in enumerate(assemble) if value == '-v']
+        self.assertEqual([':'.join(mount.rsplit(':', 2)[1:]) for mount in mounts],
+                         ['/work:rw', '/repo:ro', '/inputs/package:ro'])
+        self.assertNotIn('--local-packages', assemble)
+
+    def test_local_packages_adds_its_mount_and_argument(self):
+        result, _, _, _, calls = self.run_export(with_local_packages=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        assemble = next(row for row in calls if '/repo/system/assemble-rootfs' in row)
+        mounts = [assemble[index + 1] for index, value in enumerate(assemble) if value == '-v']
+        self.assertEqual([':'.join(mount.rsplit(':', 2)[1:]) for mount in mounts],
+                         ['/work:rw', '/repo:ro', '/inputs/package:ro', '/inputs/local:ro'])
+        self.assertEqual(assemble[-2:], ['--local-packages', '/inputs/local'])
+
     def test_corrupted_export_is_refused(self):
-        result, output, _, _ = self.run_export('corrupt')
+        result, output, _, _, _ = self.run_export('corrupt')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output.exists())
 
     def test_truncated_export_is_refused(self):
-        result, output, _, _ = self.run_export('truncated')
+        result, output, _, _, _ = self.run_export('truncated')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output.exists())

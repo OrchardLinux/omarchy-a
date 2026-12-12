@@ -38,10 +38,8 @@ absolute() { "$PYTHON" -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).e
 output=$(absolute "$output")
 package=$(absolute "$package")
 # Orchard packages built from a packages checkout (tools/build.py), installed ahead of [orchard]'s.
-local_mount=()
 if [[ -n "$local_packages" ]]; then
   local_packages=$(absolute "$local_packages")
-  local_mount=(-v "$local_packages:/inputs/local:ro")
 fi
 (cd "$project" && "$PYTHON" -m release.package --verify "$package" --architecture "$architecture")
 
@@ -72,9 +70,11 @@ else
   volume_name="omarchy-a-rootfs-${stage##*/}-$$"
   "$podman" volume create "$volume_name" >/dev/null
   volume=$volume_name
-  "$podman" run --rm "${container_args[@]}" \
-    -v "$volume:/work:rw" \
-    -v "$project:/repo:ro" -v "$package:/inputs/package:ro" "${local_mount[@]}" \
+  run_mounts=(-v "$volume:/work:rw" -v "$project:/repo:ro" -v "$package:/inputs/package:ro")
+  if [[ -n "$local_packages" ]]; then
+    run_mounts+=(-v "$local_packages:/inputs/local:ro")
+  fi
+  "$podman" run --rm "${container_args[@]}" "${run_mounts[@]}" \
     "$builder_image" \
     /repo/system/assemble-rootfs \
       --root /work/root --output /work/rootfs.tar.gz \

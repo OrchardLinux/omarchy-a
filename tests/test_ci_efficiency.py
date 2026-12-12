@@ -25,8 +25,7 @@ class CIEfficiency(unittest.TestCase):
         self.assertIn('    needs: [orchard, artwork-check, artwork]\n', job(self.workflow, 'userspace'))
         # Every job that publishes waits for the tests, and the release for every job before it.
         self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace]', job(self.workflow, 'release'))
-        self.assertIn('needs: [orchard, test, userspace]', job(self.workflow, 'nightly'))
-        self.assertIn('needs: [orchard, test, userspace]', job(self.workflow, 'pacman-nightly'))
+        self.assertIn('needs: [orchard, test, userspace]', job(self.workflow, 'dev'))
 
     def test_nothing_here_starts_another_repositorys_build_or_releases_on_orchards(self):
         # No cross-repository token: the package repository's schedule follows releases,
@@ -39,7 +38,7 @@ class CIEfficiency(unittest.TestCase):
     def test_orchards_downloads_are_retried(self):
         dependencies = (ROOT / 'ci/dependencies').read_text()
         self.assertIn('--retry-all-errors', dependencies)
-        self.assertIn('HARDWARE_TAG=$(retry newest_nightly)', dependencies)
+        self.assertIn('HARDWARE_TAG=$(retry newest_dev)', dependencies)
 
     def test_artwork_needs_a_mac_only_when_boot_changed(self):
         key = "key: boot-artwork-v1-${{ hashFiles('boot/**') }}"
@@ -57,8 +56,8 @@ class CIEfficiency(unittest.TestCase):
         for gone in ('ccache', 'makepkg', 'build-sources', 'build-labwc', 'labwc/install-toolchain', 'useradd',
                      'desktop/build '):
             self.assertNotIn(gone, body)
-        # The one package: this commit's omarchy-a, with the package repository's recipe; only a
-        # nightly publishes it, as the nightly channel's repository (ci/nightly-repo), with no build of its own.
+        # The one package: this commit's omarchy-a, with the package repository's recipe; the image
+        # installs it and nothing publishes it (pacman-nightly is frozen, see test_dev).
         self.assertIn('python -m release.package --output out/package --architecture aarch64', body)
         self.assertIn('system/build-rootfs --package out/package', body)
         for gone in ('publish-package', 'package-armv7h', 'package-aarch64', 'repo-add'):

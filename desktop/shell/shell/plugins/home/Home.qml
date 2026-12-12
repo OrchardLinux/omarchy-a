@@ -268,7 +268,7 @@ Item {
       if (!root.active) return "inactive"
       if (search.opened) { search.close(); return "ok" }
       Quickshell.execDetached(["labwc", "--home"])
-      search.open()
+      search.open(true)
       return "ok"
     }
   }
@@ -364,9 +364,13 @@ Item {
       // finger down, and letting go far enough opens it; less, and they
       // spring back. Not on Today, where a pull scrolls its cards.
       property real pull: 0
+      // One gesture per drag: a diagonal drag opened search and also turned
+      // the page under it. The one that starts first has the finger: while
+      // the pages move, no pull; a pull holds the pages on their page.
       DragHandler {
         id: pullDown
         enabled: !(root.hasToday && pages.currentIndex === 0) && !appMenu.open && dock.dragId === ""
+                 && (active || (!pages.dragging && !pages.flicking))
         target: null
         xAxis.enabled: false
         // A small threshold, counted off the pull, so the column follows the
@@ -380,7 +384,10 @@ Item {
           search.follow(home.pull / full)
         }
         onActiveChanged: {
-          if (active) return
+          if (active) {
+            pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
+            return
+          }
           search.followEnd(home.pull > full * 0.4)
           home.pull = 0
         }
@@ -402,12 +409,15 @@ Item {
         // pages the dock stays on top, where it is tapped.
         z: home.todayAmount > 0 ? 1 : 0
         // A finger that opened an app's menu moves within the menu, not the pages.
-        interactive: !appMenu.open && dock.dragId === ""
+        interactive: !appMenu.open && dock.dragId === "" && !pullDown.active
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: 250
-        cacheBuffer: 0
+        // Every page kept built, so a swipe follows the finger from its
+        // first frame: built as they came into view, the next page's icons
+        // (images, shadowed labels) were made at the start of each swipe.
+        cacheBuffer: Math.max(0, width * (pageCount - 1))
         clip: true
         // An int property, so a recount that comes to the same number is no
         // change: a new model value resets the view to the first page.
@@ -461,17 +471,20 @@ Item {
             contentHeight: todayColumn.height
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            Column {
+            // A phone's cards are full width, one under another; a tablet's
+            // half, two side by side.
+            Flow {
               id: todayColumn
               width: parent.width
               spacing: 12
+              readonly property real cardWidth: home.phone ? width : (width - spacing) / 2
               Repeater {
                 model: page.today ? root.todayIds : []
                 delegate: Rectangle {
                   id: todayCard
                   required property string modelData
                   readonly property var content: root.todayContents[modelData] || null
-                  width: todayColumn.width
+                  width: todayColumn.cardWidth
                   height: cardContent.item ? Math.min(cardContent.item.implicitHeight + 16, pages.height - 28) : 60
                   radius: Style.cornerRadius
                   color: Commons.Color.popups.background

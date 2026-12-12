@@ -1,0 +1,27 @@
+# Tells OrchardLinux/packages that main moved, so its -dev twin of this
+# repository is rebuilt from the new commit at once (Follow sources) instead
+# of at its next scheduled run, which GitHub can skip for hours.
+name: Notify packages
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Tell the package repository
+        env:
+          GH_TOKEN: ${{ secrets.ORCHARD_DISPATCH_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice::ORCHARD_DISPATCH_TOKEN is not set: the package repository finds this commit at its next scheduled run"
+            exit 0
+          fi
+          timeout -k 5 60 gh api repos/OrchardLinux/packages/dispatches -f event_type=source-updated \
+            -f "client_payload[repo]=$REPOSITORY"

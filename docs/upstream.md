@@ -11,9 +11,11 @@ means moving both pins together.
 - **At build time, unchanged:** `themes/` (Tokyo Night is the tablet's first
   theme, where upstream starts in Jade Horse), `icons/` (the app icon sets) and
   `applications/foot.desktop`, taken from the pinned tarball by
-  `desktop/install-tree`. Our own drawings in `desktop/icons/` join upstream's sets
-  (Firefox, which they do not draw), and Omactivity takes upstream's Activity
-  drawing.
+  `desktop/install-tree`. `desktop/icons/` goes over upstream's sets:
+  upstream's newer drawings from quattro (dfd243718edf: Firefox and the apps
+  drawn since the pin, with the sets' previews; drop them when the pin moves
+  past it) and our own (Camera, Settings). Omactivity takes upstream's
+  Activity drawing.
 - **Copied into this repository:** `desktop/shell/` holds upstream's whole
   `shell/` tree and the parts of `bin/`, `default/` and `config/` the tablet
   uses, at the same paths as upstream. Most files are upstream's unchanged; the
@@ -36,7 +38,10 @@ over wlr-foreign-toplevel), `omarchy-system` (logout ends labwc),
 `omarchy-battery-status` (measured iPad battery data), the update chain
 (`omarchy-update`, `-restart`, `-system-pkgs`, `omarchy-migrate`:
 one pacman upgrade of the omarchy-a package, then upstream's AUR update; no
-snapshots, mise or boot verification), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
+snapshots, mise or boot verification), the pacman commands
+(`omarchy-refresh-pacman`, `omarchy-apply-pacman`, `omarchy-reinstall-pkgs`:
+the channel's repositories as `omarchy-channel-set` sets them, never
+upstream's templates), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-toggle-enabled`, `omarchy-menu-images`, `omarchy-bluetooth-device`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
 apps need Chromium).

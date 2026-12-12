@@ -18,6 +18,10 @@ omafox
 omactivity
 folio-touch
 omaweb
+# Omaweb's engine: Orchard's own WPE WebKit, and on 64-bit boards the WebGPU
+# implementation it uses (wgpu-native), both built in the Orchard repository.
+wpewebkit
+wgpu-native aarch64
 omacam
 yay
 # Mesa from OrchardLinux's fork in the place of Arch's, with the login's GPU probe: on 64-bit
@@ -29,3 +33,6 @@ libva-v4l2-request aarch64
 libqmi
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omacalc armv7h
+# The Network Speed Test's client (/usr/lib/omarchy/speedtest), which ARMv7's omarchy-a
+# depends on: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
+omarchy-speedtest armv7h

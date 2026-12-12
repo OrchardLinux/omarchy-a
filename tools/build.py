@@ -13,7 +13,8 @@ repository's [orchard] (system/assemble-rootfs, system/orchard-packages.txt). Wi
 of that repository (ORCHARD_PACKAGES, which orchard build --packages or packages in
 orchard.local.toml sets, or --packages DIR), those whose recipe there is not the published one
 are built from it with its own container build (ci/build-package) and installed instead, and
-omarchy-a's recipe comes from it too. The one part of orchard the root
+omarchy-a's recipe comes from it too. ORCHARD_PACKAGE_SOURCE (mesa=DIR, which orchard build --mesa
+sets) reaches that build as it is: Mesa is then built from the tree DIR, and keyed by its state. The one part of orchard the root
 takes is its static tools (BusyBox and dropbear, for SSH and the USB network
 of every boot), finished as --inputs FILE, the document orchard's
 orchard.inputs writes: orchard build gets the parts orchard.toml declares and
@@ -53,8 +54,11 @@ INPUTS = {
 }
 
 
-# The ARMv7 Arch Linux ARM builder system/build-armv7-builder prepares; it runs ARMv7 code (emulated on arm64).
-ARMV7_BUILDER = 'localhost/omarchy-a-arch-builder:armv7h'
+# system/build-armv7-builder prepares the pinned compiler. A release derives
+# its current desktop builder from it, so changes to desktop/install-toolchain
+# cannot leave a stale compiler tag missing a package-time tool.
+ARMV7_COMPILER = 'localhost/omarchy-a-arch-builder:armv7h'
+ARMV7_BUILDER = 'localhost/omarchy-a-desktop-builder:armv7h'
 
 
 def run(*argv):
@@ -86,7 +90,8 @@ def targets(orchard, requested, architecture=None):
 
 # What the packages checkout builds with besides a package's own recipe: its container build.
 PACKAGES_BUILD = ['ci/build-package', 'ci/container', 'ci/container-build', 'ci/containers.json',
-                  'ci/prepare-pacman', 'ci/tablet-repos', 'ci/rank-mirrors', 'ci/pacman-download']
+                  'ci/prepare-pacman', 'ci/tablet-repos', 'ci/rank-mirrors', 'ci/pacman-download',
+                  'ci/container-native-clang']
 
 
 def orchard_packages(architecture):
@@ -118,7 +123,9 @@ def local_packages(checkout, architecture):
     except subprocess.CalledProcessError as error:
         raise SystemExit(f'{checkout}: its tools/pkgrepo local failed (a checkout from before local builds? '
                          'update it to OrchardLinux/packages main)') from error
-    scripts = hashlib.sha256(b''.join(name.encode() + b'\0' + (checkout / name).read_bytes()
+    # A checkout from before one of them lacks it: it builds without.
+    scripts = hashlib.sha256(b''.join(name.encode() + b'\0' + ((checkout / name).read_bytes()
+                                      if (checkout / name).exists() else b'')
                                       for name in PACKAGES_BUILD)).hexdigest()
     built = {}
     for row in plan['packages']:
@@ -161,6 +168,19 @@ def builder_key(image):
     return subprocess.check_output(['podman', 'image', 'inspect', '--format', '{{.Id}}', image], text=True).strip()
 
 
+def prepare_builder(architecture, image, environment=None):
+    """Refresh the default ARMv7 desktop builder from this checkout's toolchain."""
+    if architecture != 'armv7h' or image != ARMV7_COMPILER:
+        return image
+    if environment is None:
+        from desktop.snapshot_buildenv import buildenv
+        environment = buildenv
+    if environment.native():
+        return image
+    environment.build(ARMV7_BUILDER, PROJECT / 'system/armv7/Containerfile', PROJECT, arch='arm')
+    return ARMV7_BUILDER
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--version', required=True)
@@ -194,7 +214,8 @@ def main():
         parser.error(str(error))
     target_args = ['--architecture', architecture]
     if architecture == 'armv7h' and not args.builder_image:
-        args.builder_image = ARMV7_BUILDER  # what system/build-armv7-builder prepares
+        args.builder_image = ARMV7_COMPILER  # the pinned compiler prepared once for this host
+    args.builder_image = prepare_builder(architecture, args.builder_image)
     builder_args = ['--builder-image', args.builder_image] if args.builder_image else []
     identity = builder_key(args.builder_image)
 
@@ -264,9 +285,6 @@ def main():
              for part in ('--' + name, tools[name])),
            *target_args, '--output', args.output)
     python('-m', 'release.audit', args.output / 'release.toml')
-    # install.sh: installs the orchard command and runs `orchard install` for the index beside it.
-    python(orchard / 'producers/install_script.py', '--name', 'Omarchy A', '--index', 'index.toml',
-           '--url', 'install.sh', '--output', Path(args.output) / 'install.sh')
 
 
 if __name__ == '__main__':

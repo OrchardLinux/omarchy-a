@@ -1,0 +1,31 @@
+#!/bin/bash
+# Moves a tablet to the edge channel and orchard's dev kernel without its
+# owner: omarchy-channel-set edge, unattended (the swap only). Run by
+# omarchy-channel-edge.service: started by package-install on every tablet
+# whose owner has not chosen stable, and enabled in every image
+# (system/assemble-rootfs). It runs again at every boot until the move has
+# worked once; then the stamp keeps it off.
+set -euo pipefail
+
+stamp=/var/lib/omarchy-a/edge-move.done
+chosen=/var/lib/omarchy-a/channel-stable.chosen
+
+finish() {
+  mkdir -p "${stamp%/*}"
+  : >"$stamp"
+}
+
+if [[ -e $chosen ]]; then
+  echo "omarchy-channel-edge: the owner chose stable (omarchy-channel-set stable): nothing to do"
+  finish
+  exit 0
+fi
+# The update that started this still holds pacman's lock for a moment.
+for _ in $(seq 1 300); do
+  [[ -e /var/lib/pacman/db.lck ]] || break
+  sleep 1
+done
+echo "omarchy-channel-edge: moving to the edge channel and orchard's dev kernel"
+OMARCHY_CHANNEL_UNATTENDED=1 omarchy-channel-set edge
+finish
+echo "omarchy-channel-edge: done"

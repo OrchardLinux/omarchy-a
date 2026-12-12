@@ -19,10 +19,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(dirname "$here")
 shell=$here/shell config=$here/configuration
 omarchy=$root/usr/share/omarchy
-for input in "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-bluetooth-pair" "$build/omarchy-desktop-ready" "$build/omarchy-rotation-lock" "$build/omarchy-launcher-recent-files" "$build/omarchy-render-labwc-theme" "$build/omarchy-render-labwc-buttons" "$build/omarchy-shell-ipc" "$upstream/themes" "$upstream/bin" \
+for input in "$build/xr-hapticsd" "$build/wvkbd-mobintl" "$build/wtype" "$build/wtype.LICENSE" "$build/arch-ipad-auto-brightness" "$build/arch-ipad-rotate-output" "$build/omarchy-keyboard" "$build/omarchy-powerctl" "$build/omarchy-mute-switch" "$build/omarchy-powerd" "$build/omarchy-bluetooth-pair" "$build/omarchy-desktop-ready" "$build/omarchy-rotation-lock" "$build/omarchy-launcher-recent-files" "$build/omarchy-render-labwc-theme" "$build/omarchy-render-labwc-buttons" "$build/omarchy-shell-ipc" "$build/uwsm-app-fast" "$upstream/themes" "$upstream/bin" \
     "$upstream/themes/tokyo-night/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
-    "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf"; do
+    "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
+    "$upstream/default/themed/qtengine.colors.tpl" "$upstream/config/qtengine/config.json"; do
   [[ -e $input ]] || { echo "Missing input: $input" >&2; exit 1; }
 done
 umask 022
@@ -48,7 +49,9 @@ for script in "$upstream"/bin/*; do
   grep -qxF "${script##*/}" <<<"$held" && continue
   cp -P "$script" "$omarchy/bin/"
 done
-cp -R "$shell/." "$omarchy/"
+for entry in "$shell"/*; do
+  [[ $entry == "$shell/src" ]] || cp -RP "$entry" "$omarchy/"
+done
 # Upstream's command texts at the pin, in each of its languages: the commands
 # above print them through omarchy-i18n, which shows the bare key for a text
 # its catalogs lack. English is upstream's with ours over it, where the
@@ -72,6 +75,9 @@ for name in install/helpers/as-root.sh install/helpers/browser-policy.sh \
     default/firefox/policies.json config/chromium-flags.conf; do
   put "$upstream/$name" "$omarchy/$name"
 done
+# Upstream's Qt theming at the pin: the template qtengine's palette is drawn
+# from, rendered into each theme like the others in default/themed.
+put "$upstream/default/themed/qtengine.colors.tpl" "$omarchy/default/themed/qtengine.colors.tpl"
 # -L: some are links within upstream's tree (copy-url's icon.png is its
 # icon.png); the extension needs the file itself.
 (cd "$upstream" && find -L default/chromium -type f | LC_ALL=C sort) | while read -r name; do
@@ -102,10 +108,12 @@ cp -RP "$upstream/icons" "$omarchy/icons"
 # Upstream's glassy-bar toggle: labwc never reads it, but omarchy-bar puts it
 # where Hyprland would, and refuses the Glassy background without it.
 put "$upstream/default/hypr/toggles/bar-glassy.lua" "$omarchy/default/hypr/toggles/bar-glassy.lua"
-# Drawings for the tablet's own apps, in upstream's sets: Firefox, the
-# default browser, is upstream's own drawing from its quattro branch
-# (a5874a35ffd4), which our pinned version does not have yet; Camera
-# (org.orchardlinux.camera, the omacam package) is ours.
+# Drawings over upstream's sets. Upstream's newer drawings, from its quattro
+# branch (dfd243718edf) and not yet in our pinned version: Firefox (the
+# default browser) and the apps upstream drew since (Steam, VS Code, Zed, Zen,
+# Ladybird and more), with both sets' previews. Drop them when the pin moves
+# past that commit. Ours: Camera (org.orchardlinux.camera, the omacam package)
+# and Settings (org.omarchy.settings).
 cp -R "$here/icons/." "$omarchy/icons/"
 # Firefox stays the browser web links open in; Omaweb is there beside it.
 put "$config/mimeapps.list" "$root/etc/xdg/mimeapps.list"
@@ -120,6 +128,9 @@ done
 # and the power-control and hardware mute-switch helpers.
 put "$build/wvkbd-mobintl" "$omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state" 755
 put "$build/omarchy-keyboard" "$omarchy/bin/omarchy-keyboard" 755
+put "$build/xr-hapticsd" "$root/usr/libexec/xr-hapticsd" 755
+mkdir -p "$root/usr/lib/systemd/user/wireplumber.service.wants"
+ln -sfn ../xr-hapticsd.service "$root/usr/lib/systemd/user/wireplumber.service.wants/xr-hapticsd.service"
 put "$build/omarchy-shell-ipc" "$root/usr/libexec/omarchy-shell-ipc" 755
 put "$build/wtype" "$root/usr/libexec/omarchy-wtype" 755
 put "$build/wtype.LICENSE" "$root/usr/share/licenses/omarchy-wtype/LICENSE"
@@ -134,6 +145,7 @@ put "$build/omarchy-rotation-lock" "$omarchy/bin/omarchy-rotation-lock" 755
 put "$build/omarchy-launcher-recent-files" "$omarchy/bin/omarchy-launcher-recent-files" 755
 put "$build/omarchy-render-labwc-theme" "$root/usr/libexec/omarchy-render-labwc-theme" 755
 put "$build/omarchy-render-labwc-buttons" "$root/usr/libexec/omarchy-render-labwc-buttons" 755
+put "$build/uwsm-app-fast" "$root/usr/libexec/omarchy-uwsm-app" 755
 
 # Every command on PATH as /usr/bin/NAME, as upstream's.
 mkdir -p "$root/usr/bin"
@@ -158,6 +170,7 @@ $shell/foot/foot.ini .config/foot/foot.ini
 $shell/fastfetch/config.jsonc .config/fastfetch/config.jsonc
 $shell/starship/starship.toml .config/starship.toml
 $shell/fontconfig/fonts.conf .config/fontconfig/fonts.conf
+$upstream/config/qtengine/config.json .config/qtengine/config.json
 $shell/fastfetch/about.txt .config/omarchy/branding/about.txt
 $shell/fastfetch/about-compact.txt .config/omarchy/branding/about-compact.txt
 $upstream/applications/foot.desktop .local/share/applications/foot.desktop
@@ -222,7 +235,7 @@ put "$xpi" "$root/usr/lib/firefox/distribution/extensions/@omafox.xpi"
   case $name in
     etc/os-release|etc/bluetooth/main.conf) put "$project/system/overlay/$name" "$overrides/$name" ;;
     etc/sudoers.d/*) put "$project/system/overlay/$name" "$root/$name" 440 ;;
-    usr/libexec/*|etc/NetworkManager/dispatcher.d/*|usr/share/libalpm/scripts/*|usr/lib/omarchy-a/package-install|usr/lib/omarchy-a/kernel-adopt)
+    usr/libexec/*|etc/NetworkManager/dispatcher.d/*|usr/share/libalpm/scripts/*|usr/lib/omarchy-a/package-install|usr/lib/omarchy-a/channel-repository|usr/lib/omarchy-a/channel-edge)
       put "$project/system/overlay/$name" "$root/$name" 755 ;;
     *) put "$project/system/overlay/$name" "$root/$name" ;;
   esac

@@ -1,0 +1,12 @@
+[Unit]
+Description=Taptic Engine force-feedback device
+After=pipewire.service wireplumber.service
+PartOf=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+# Only where a sound card carries the actuator (xr-haptics-present).
+ExecCondition=/usr/libexec/xr-haptics-present
+ExecStart=/usr/libexec/xr-hapticsd
+Restart=on-failure
+RestartSec=3

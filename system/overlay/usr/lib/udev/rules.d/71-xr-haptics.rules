@@ -1,0 +1,12 @@
+# Taptic Engine force feedback, on every board whose speaker card carries the
+# actuator. The kernel decides that from the card's TDM slots and then
+# advertises the padded haptics playback as the card component
+# cfg-haptic-pcm:4 (the XR, XS and XS Max today); nothing here names a board.
+
+# Such a card: load uinput and start the bridge for an already active
+# session. Re-check uinput's access, in case uinput was there before the card.
+SUBSYSTEM=="sound", KERNEL=="controlC*", ACTION=="add", PROGRAM=="/usr/libexec/xr-haptics-present %n", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="xr-hapticsd.service", RUN{builtin}+="kmod load uinput", RUN+="/usr/bin/udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput"
+
+# Only there does the active seat user need to create the virtual FF device.
+SUBSYSTEM=="misc", KERNEL=="uinput", PROGRAM=="/usr/libexec/xr-haptics-present", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="xr-taptic-engine", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"

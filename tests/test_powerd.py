@@ -22,21 +22,32 @@ SOURCE = PROJECT / 'desktop/configuration/powerd.c'
 
 ON, GRACE, SETTLING, DARK, SUSPENDING = 'ON', 'GRACE', 'SETTLING', 'DARK', 'SUSPENDING'
 STATES = (ON, GRACE, SETTLING, DARK, SUSPENDING)
-EVENTS = ('power', 'home', 'wake', 'idle', 'settle', 'lock-ok', 'lock-failed', 'playing', 'not-playing',
+EVENTS = ('power', 'home', 'wake', 'idle', 'settle', 'lock-ok', 'playing', 'not-playing',
           'suspend-refused', 'suspend-unavailable', 'suspend-blocked', 'suspend-busy', 'sleep-signal', 'sleep-ended',
           'sleep-aborted', 'timeout', 'grace-ended', 'lock')
 ABORTS_BEFORE_DARK = 3
+LOCK = ['block-input', 'dark', 'lock']
 IDLE_GRACE_SECONDS = 8.0
 SETTLE_SECONDS = 10.0
 INPUT_EVENT = struct.Struct('llHHi')
 EV_SYN, EV_KEY = 0, 1
 SYN_REPORT, SYN_DROPPED = 0, 3
 KEY_POWER, KEY_WAKEUP, KEY_HOMEPAGE = 116, 143, 172
+KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
 
 
 def input_event(event_type, code, value, when=None):
     when = time.monotonic() if when is None else when
     return INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), event_type, code, value)
+
+
+def key_capabilities(*codes):
+    """Encode Linux input capability words for the architecture under test."""
+    word_bits = struct.calcsize('@L') * 8
+    words = [0] * (max(codes) // word_bits + 1)
+    for code in codes:
+        words[code // word_bits] |= 1 << (code % word_bits)
+    return ' '.join(f'{word:x}' for word in reversed(words))
 
 
 @functools.lru_cache(maxsize=1)
@@ -130,13 +141,16 @@ class Machine:
         self.hold_release = False
         self.aborts = 0
         self.empty = False
+        self.locking = False
+        self.wake_due = False
 
     def handle(self, event):
         h = shared_harness()
         assert h.ask(
             f'm_set {self.state} {int(self.lock_ok)} {int(self.settle_due)} '
             f'{int(self.inflight)} {int(self.playing)} {int(self.no_suspend)} '
-            f'{int(self.hold_release)} {self.aborts} {int(self.empty)}'
+            f'{int(self.hold_release)} {self.aborts} {int(self.empty)} '
+            f'{int(self.locking)} {int(self.wake_due)}'
         ) == 'OK'
         reply = h.ask(f'm_handle {event}')
         left, right = reply.split('|', 1)
@@ -150,6 +164,8 @@ class Machine:
         self.hold_release = parts[7] == '1'
         self.aborts = int(parts[8])
         self.empty = parts[9] == '1'
+        self.locking = parts[10] == '1'
+        self.wake_due = parts[11] == '1'
         return right.split()
 
 
@@ -197,9 +213,12 @@ class SupplyEvents(unittest.TestCase):
 class Scenarios(unittest.TestCase):
     def test_power_darkens_at_once_and_sleeps_after_the_settle_time(self):
         machine = Machine()
-        self.assertEqual(machine.handle('power'), ['dark', 'lock', 'arm-settle'])
-        self.assertEqual(machine.state, SETTLING)
-        self.assertEqual(machine.handle('lock-ok'), [])
+        # Input is blocked first, in the same step as the dark, before the
+        # shell is asked for the lock; it is let go once the lock holds.
+        self.assertEqual(machine.handle('power'), LOCK + ['arm-settle'])
+        self.assertEqual((machine.state, machine.locking), (SETTLING, True))
+        self.assertEqual(machine.handle('lock-ok'), ['unblock-input'])
+        self.assertFalse(machine.locking)
         self.assertEqual(machine.handle('settle'), ['suspend'])
         self.assertEqual(machine.state, SUSPENDING)
 
@@ -218,32 +237,49 @@ class Scenarios(unittest.TestCase):
     def test_a_press_after_the_panel_lit_is_a_command_even_while_the_sleep_finishes(self):
         machine = asleep()
         machine.handle('power')
-        self.assertEqual(machine.handle('power'), ['dark', 'lock', 'arm-settle'])
+        self.assertEqual(machine.handle('power'), LOCK + ['arm-settle'])
         run(machine, 'lock-ok')
         self.assertEqual(machine.handle('settle'), [])
         self.assertEqual(machine.state, SETTLING)
         self.assertEqual(machine.handle('sleep-ended'), ['take-inhibitor', 'suspend'])
         self.assertEqual(machine.state, SUSPENDING)
 
-    def test_quick_presses_while_awake_just_toggle_the_screen(self):
+    def test_quick_presses_light_the_lock_screen_once_the_lock_holds(self):
         machine = Machine()
         for _ in range(5):
             self.assertIn('dark', machine.handle('power'))
             self.assertEqual(machine.state, SETTLING)
+            # Before the lock holds a press lights nothing: it is kept.
+            self.assertEqual(machine.handle('power'), [])
+            self.assertEqual((machine.state, machine.wake_due), (SETTLING, True))
+            self.assertEqual(machine.handle('home'), [])
+            self.assertEqual(machine.handle('lock-ok'), ['unblock-input', 'cancel-settle', 'light', 'woke'])
+            self.assertEqual((machine.state, machine.wake_due), (ON, False))
+            # Once it holds, a press lights at once.
+            machine.handle('power')
+            machine.handle('lock-ok')
             self.assertEqual(machine.handle('power'), ['cancel-settle', 'light', 'woke'])
-            self.assertEqual(machine.state, ON)
 
     def test_no_sleep_before_the_lock_is_confirmed(self):
         machine = Machine()
         run(machine, 'power', 'settle')
         self.assertEqual(machine.state, SETTLING)
-        self.assertEqual(machine.handle('lock-ok'), ['suspend'])
+        self.assertEqual(machine.handle('lock-ok'), ['unblock-input', 'suspend'])
 
-    def test_a_failed_lock_lights_the_screen_and_never_sleeps(self):
+    def test_a_lock_that_never_holds_stays_dark_and_blocked_whatever_is_pressed(self):
+        # A hung shell: no answer ever comes. Nothing lights, nothing sleeps,
+        # input stays blocked; there is no failed lock to light the desktop on.
+        self.assertNotIn('lock-failed', EVENTS)
         machine = Machine()
         machine.handle('power')
-        self.assertEqual(machine.handle('lock-failed'), ['cancel-settle', 'notify', 'light', 'woke'])
-        self.assertEqual(machine.state, ON)
+        for event in ('power', 'home', 'wake', 'settle', 'power', 'playing', 'not-playing', 'home'):
+            actions = machine.handle(event)
+            self.assertNotIn('light', actions)
+            self.assertNotIn('suspend', actions)
+            self.assertNotIn('unblock-input', actions)
+            self.assertNotEqual(machine.state, ON)
+            self.assertTrue(machine.locking)
+        self.assertIn('light', machine.handle('lock-ok'))
 
     def test_a_wake_without_a_button_stays_dark_and_sleeps_again(self):
         machine = asleep()
@@ -330,9 +366,9 @@ class Scenarios(unittest.TestCase):
 
     def test_a_suspend_from_elsewhere_locks_and_darkens_before_it_is_let_through(self):
         machine = Machine()
-        self.assertEqual(machine.handle('sleep-signal'), ['dark', 'lock'])
+        self.assertEqual(machine.handle('sleep-signal'), LOCK)
         self.assertEqual(machine.state, SUSPENDING)
-        self.assertEqual(machine.handle('lock-ok'), ['release-inhibitor'])
+        self.assertEqual(machine.handle('lock-ok'), ['unblock-input', 'release-inhibitor'])
 
     def test_a_suspend_this_daemon_asked_for_needs_nothing_more_from_the_signal(self):
         machine = asleep()
@@ -346,9 +382,15 @@ class IdleGrace(unittest.TestCase):
         self.assertEqual(machine.state, GRACE)
         self.assertEqual(machine.handle('settle'), [])
         self.assertEqual(machine.handle('playing'), [])
-        self.assertEqual(machine.handle('grace-ended'), ['dark', 'lock', 'arm-settle'])
+        self.assertEqual(machine.handle('grace-ended'), LOCK + ['arm-settle'])
         self.assertEqual(machine.state, SETTLING)
         self.assertIn('DEFAULT_IDLE_GRACE_SECONDS  8.0', SOURCE.read_text())
+
+    def test_the_grace_is_no_lock_and_blocks_no_input(self):
+        machine = Machine()
+        actions = machine.handle('idle')
+        self.assertNotIn('block-input', actions)
+        self.assertFalse(machine.locking)
 
     def test_quick_wake_never_requests_lock_or_suspend(self):
         for event in ('power', 'home', 'wake'):
@@ -367,15 +409,15 @@ class IdleGrace(unittest.TestCase):
         self.assertIn('cancel-grace', actions)
         self.assertIn('lock', actions)
         self.assertNotIn('release-inhibitor', actions)
-        self.assertEqual(machine.handle('lock-ok'), ['release-inhibitor'])
+        self.assertEqual(machine.handle('lock-ok'), ['unblock-input', 'release-inhibitor'])
 
     def test_menu_lock_locks_at_once_also_during_grace(self):
         machine = Machine()
-        self.assertEqual(machine.handle('lock'), ['dark', 'lock', 'arm-settle'])
+        self.assertEqual(machine.handle('lock'), LOCK + ['arm-settle'])
         self.assertEqual(machine.state, SETTLING)
         machine = Machine()
         machine.handle('idle')
-        self.assertEqual(machine.handle('lock'), ['cancel-grace', 'dark', 'lock', 'arm-settle'])
+        self.assertEqual(machine.handle('lock'), ['cancel-grace'] + LOCK + ['arm-settle'])
         self.assertEqual(machine.state, SETTLING)
         self.assertEqual(machine.handle('lock'), [])
 
@@ -401,6 +443,7 @@ class Exhaustive(unittest.TestCase):
                         now_dark = True
                     elif action == 'light':
                         now_dark = False
+                        yield 'light', event, machine, after, now_dark
                     elif action == 'suspend':
                         yield 'suspend', event, machine, after, now_dark
                     elif action == 'release-inhibitor':
@@ -427,17 +470,50 @@ class Exhaustive(unittest.TestCase):
                 self.assertTrue(after.lock_ok, context)
                 self.assertEqual(after.state, SUSPENDING, context)
                 self.assertIn(before.state, (SETTLING,), context)
+            elif kind == 'light':
+                # Never lit while a lock waits: no desktop before the lock holds.
+                self.assertFalse(after.locking, context)
+                self.assertTrue(event != 'lock-ok' or before.wake_due, context)
+            if kind == 'state':
+                # A lock that waits is always behind a dark screen.
+                self.assertTrue(not after.locking or after.state != ON, context)
         self.assertEqual(states, set(STATES))
 
-    def test_power_and_home_always_light_a_dark_screen(self):
+    def test_a_lock_blocks_input_before_it_asks_and_lets_go_only_when_it_holds(self):
+        for kind, event, before, after, dark in self.walk():
+            if kind != 'state':
+                continue
+            actions = Machine()
+            vars(actions).update(vars(before))
+            got = actions.handle(event)
+            context = (event, vars(before), got)
+            if 'lock' in got:
+                self.assertIn('block-input', got, context)
+                self.assertLess(got.index('block-input'), got.index('lock'), context)
+                self.assertTrue(after.locking, context)
+            if 'unblock-input' in got:
+                self.assertEqual(event, 'lock-ok', context)
+                self.assertFalse(after.locking, context)
+            if before.locking and event != 'lock-ok':
+                self.assertNotIn('unblock-input', got, context)
+                self.assertTrue(after.locking, context)
+
+    def test_power_and_home_always_light_a_dark_screen_once_the_lock_holds(self):
         for kind, event, before, after, dark in self.walk():
             if kind == 'state' and event in ('power', 'home') and before.state != ON:
-                self.assertEqual(after.state, ON, (event, vars(before)))
+                if before.locking:
+                    self.assertEqual((after.state, after.wake_due), (before.state, True), (event, vars(before)))
+                    lit = Machine()
+                    vars(lit).update(vars(after))
+                    self.assertIn('light', lit.handle('lock-ok'), (event, vars(before)))
+                else:
+                    self.assertEqual(after.state, ON, (event, vars(before)))
 
     def test_home_never_darkens(self):
         for kind, event, before, after, dark in self.walk():
             if kind == 'state' and event == 'home':
-                self.assertEqual(after.state, ON, vars(before))
+                # While a lock waits it is kept for the lock screen instead.
+                self.assertEqual(after.state, before.state if before.locking else ON, vars(before))
 
 
 class SmartCover(unittest.TestCase):
@@ -451,9 +527,9 @@ class SmartCover(unittest.TestCase):
 
     def test_power_and_home_come_from_any_device_that_has_them(self):
         h = shared_harness()
-        self.assertEqual(h.ask('reports_keys 10000000000000 0'), 'VAL 1')
-        self.assertEqual(h.ask('reports_keys ffffffffff ffffffffffffffff ffffffffffffffff fffffffffffffffe'), 'VAL 1')
-        self.assertEqual(h.ask('reports_keys 100000000000 0 0'), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(116)), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(172)), 'VAL 1')
+        self.assertEqual(h.ask('reports_keys ' + key_capabilities(114)), 'VAL 1')
         self.assertEqual(h.ask('reports_keys 30400 1f0000 0 0 0 0'), 'VAL 0')
         self.assertEqual(h.ask('reports_keys 1f0000 0 0 0 0'), 'VAL 0')
         self.assertEqual(h.ask('reports_keys'), 'VAL 0')
@@ -489,14 +565,60 @@ class SmartCover(unittest.TestCase):
 
     def test_closing_darkens_and_locks_and_opening_lights(self):
         machine = Machine()
-        self.assertEqual(machine.handle('lock'), ['dark', 'lock', 'arm-settle'])
-        self.assertEqual(machine.handle('wake'), ['cancel-settle', 'light', 'woke'])
+        self.assertEqual(machine.handle('lock'), LOCK + ['arm-settle'])
+        self.assertEqual(machine.handle('wake'), [])
+        self.assertEqual(machine.handle('lock-ok'), ['unblock-input', 'cancel-settle', 'light', 'woke'])
         self.assertEqual(machine.state, ON)
+
+
+class InputEventRecords(unittest.TestCase):
+    @staticmethod
+    def event(code, value, seconds=10):
+        return INPUT_EVENT.pack(seconds, 123456, 1, code, value)
+
+    def test_every_partial_record_boundary_is_reassembled(self):
+        h = shared_harness()
+        payload = self.event(116, 1) + self.event(116, 0)
+        for split in range(1, INPUT_EVENT.size):
+            with self.subTest(split=split):
+                self.assertEqual(h.ask('i_reset'), 'OK')
+                self.assertEqual(h.ask('i_feed ' + payload[:split].hex()), f'I 0 {split}')
+                self.assertEqual(h.ask('i_feed ' + payload[split:].hex()),
+                                 'I 2 0 1:116:1 1:116:0')
+                self.assertEqual(h.ask('i_finish'), 'OK')
+
+    def test_one_read_can_finish_a_partial_record_and_carry_more_records(self):
+        h = shared_harness()
+        events = [self.event(116, 1), self.event(116, 0), self.event(172, 1), self.event(114, 1)]
+        payload = b''.join(events)
+        split = INPUT_EVENT.size // 2
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        self.assertEqual(h.ask('i_feed ' + payload[:split].hex()), f'I 0 {split}')
+        tail = payload[split:-split]
+        self.assertEqual(h.ask('i_feed ' + tail.hex()),
+                         f'I 3 {INPUT_EVENT.size - split} 1:116:1 1:116:0 1:172:1')
+        self.assertEqual(h.ask('i_feed ' + payload[-split:].hex()), 'I 1 0 1:114:1')
+
+    def test_eof_rejects_and_clears_a_truncated_record(self):
+        h = shared_harness()
+        payload = self.event(116, 1)
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        self.assertEqual(h.ask('i_feed ' + payload[:-1].hex()), f'I 0 {INPUT_EVENT.size - 1}')
+        self.assertEqual(h.ask('i_finish'), 'ERR')
+        self.assertEqual(h.ask('i_finish'), 'OK')
+
+    def test_malformed_hex_and_an_oversized_batch_are_refused(self):
+        h = shared_harness()
+        self.assertEqual(h.ask('i_reset'), 'OK')
+        for value in ('0', 'zz'):
+            self.assertEqual(h.ask('i_feed ' + value), 'ERR')
+        oversized = self.event(116, 1) * 65
+        self.assertEqual(h.ask('i_feed ' + oversized.hex()), 'ERR')
 
 
 class Buttons(unittest.TestCase):
     def test_evdev_mask_keeps_only_the_watched_keys_and_drops_motion(self):
-        self.assertEqual(shared_harness().ask('input_masks'), 'MASK 1:114,116,143,172, 3: 4: 2:')
+        self.assertEqual(shared_harness().ask('input_masks'), 'MASK 1:113,114,115,116,143,172, 3: 4: 2:')
 
     def edge(self, name, down, when, lit=True):
         reply = shared_harness().ask(f'b_edge {name} {int(down)} {when} {int(lit)}')
@@ -567,6 +689,55 @@ class Buttons(unittest.TestCase):
         words = [0] * 4
         words[-1 - 114 // width] |= 1 << (114 % width)
         self.assertEqual(shared_harness().ask('reports_keys ' + ' '.join('%x' % w for w in words)), 'VAL 1')
+
+    def test_volume_keys_step_on_the_press_and_its_repeats(self):
+        h = shared_harness()
+        h.ask('b_reset')
+        self.assertEqual(h.ask('v_keys volume-up 1'), 'VAL 1')
+        self.assertEqual(h.ask('v_keys volume-up 2'), 'VAL 1')
+        self.assertEqual(h.ask('v_keys volume-up 0'), 'VAL 0')
+        self.assertEqual(h.ask('v_keys volume-down 1'), 'VAL -1')
+        self.assertEqual(h.ask('v_keys volume-down 2'), 'VAL -1')
+        self.assertEqual(h.ask('v_keys volume-down 0'), 'VAL 0')
+        self.assertEqual(h.ask('v_keys power 1'), 'VAL 0')
+
+    def test_volume_down_while_power_is_held_is_the_screenshot_not_a_step(self):
+        h = shared_harness()
+        h.ask('b_reset')
+        self.edge('power', True, 1.0, True)
+        self.assertEqual(h.ask('v_keys volume-down 1'), 'VAL 0')
+        self.edge('volume-down', True, 1.1, True)
+        self.assertEqual(h.ask('v_keys volume-down 2'), 'VAL 0')
+        # Volume Up is no chord here: it still steps.
+        self.assertEqual(h.ask('v_keys volume-up 1'), 'VAL 1')
+        self.edge('power', False, 1.3, True)
+        self.edge('volume-down', False, 1.4, True)
+        # Pressed first, Volume Down steps; Power after it takes the screenshot.
+        self.assertEqual(h.ask('v_keys volume-down 1'), 'VAL -1')
+
+    def test_volume_steps_land_on_multiples_of_five_within_the_range(self):
+        h = shared_harness()
+        for percent, steps, expected in ((45, 1, 50), (12, 1, 15), (12, -1, 10), (45, -1, 40), (98, 1, 100),
+                                         (3, -1, 0), (100, 3, 100), (0, -2, 0), (12, 3, 25), (12, -3, 0),
+                                         (150, -1, 100), (50, 0, 50)):
+            with self.subTest(percent=percent, steps=steps):
+                self.assertEqual(h.ask(f'v_step {percent} {steps}'), f'VAL {expected}')
+
+    def test_wpctls_volume_is_read_in_percent_with_its_mute(self):
+        h = shared_harness()
+        self.assertEqual(h.ask('v_parse Volume: 0.45'), 'VAL 45 0')
+        self.assertEqual(h.ask('v_parse Volume: 0.125 [MUTED]'), 'VAL 13 1')
+        self.assertEqual(h.ask('v_parse Volume: 1.00'), 'VAL 100 0')
+        for bad in ('nothing', 'Volume: x', 'Volume: -1'):
+            self.assertEqual(h.ask('v_parse ' + bad), 'ERR')
+
+    def test_the_side_switchs_mute_is_no_mute_key(self):
+        h = shared_harness()
+        for name, phys, switch in (('gpio-keys', 'gpio-keys/input0', 1), ('keys', 'gpio-keys/input0', 1),
+                                   ('Apple SMC power/lid events', '', 1), ('SMC input', 'macsmc-input (0)', 1),
+                                   ('USB Keyboard', 'usb-1/input0', 0), ('Magic Keyboard', '', 0)):
+            with self.subTest(name=name):
+                self.assertEqual(h.ask(f'v_switch {name}|{phys}'), f'VAL {switch}')
 
     def test_a_home_press_that_wakes_the_screen_opens_nothing(self):
         shared_harness().ask('b_reset')
@@ -667,7 +838,13 @@ class Integration(unittest.TestCase):
         lock = (PROJECT / 'desktop/shell/shell/plugins/lock/Service.qml').read_text()
         idle = (PROJECT / 'desktop/shell/shell/plugins/services/idle/Service.qml').read_text()
         self.assertIn(f'["{client}", "idle"]', lock)
-        self.assertIn(f'{client} idle', idle)
+        # The idle lock is the daemon's own timer: the shell only sends the
+        # user's timeout and holds it off for idle inhibitors. It never sends
+        # `idle` or locks itself, so nothing can lock twice.
+        self.assertIn(f'["{client}",\n      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]', idle)
+        self.assertNotIn('"idle"]', idle)
+        self.assertNotIn('omarchy-system-lock', idle)
+        self.assertNotIn(' dim"', idle)
         self.assertIn('"1" ? 30000 : 5000', lock)
         self.assertIn('DEFAULT_SETTLE_SECONDS      10.0', SOURCE.read_text())
 
@@ -688,6 +865,18 @@ class Integration(unittest.TestCase):
         self.assertEqual(files['usr/libexec/omarchy-powerctl'][1], 0o755)
         self.assertEqual(files['usr/lib/systemd/system/omarchy-powerd.service'][1], 0o644)
         self.assertIn("multi-user.target.wants/omarchy-powerd.service", (PROJECT / 'release/audit.py').read_text())
+
+    def test_the_daemon_is_never_killed_for_memory_goes_first_and_stays_in_ram(self):
+        unit = (PROJECT / 'system/overlay/usr/lib/systemd/system/omarchy-powerd.service').read_text().splitlines()
+        self.assertIn('OOMScoreAdjust=-1000', unit)
+        self.assertIn('Nice=-10', unit)
+        self.assertIn('LimitMEMLOCK=infinity', unit)
+        # No realtime policy: a spinning thread could starve the system.
+        self.assertFalse([line for line in unit if line.startswith('CPUScheduling')])
+        source = SOURCE.read_text()
+        self.assertIn('mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)', source)
+        # Its children run at the normal priority.
+        self.assertEqual(source.count('child_normal_priority();'), 3)
 
     def test_assemble_enables_no_unit_of_the_overlay_which_joins_the_root_later(self):
         lines = [line for line in (PROJECT / 'system/assemble-rootfs').read_text().splitlines()
@@ -872,6 +1061,7 @@ class EventLoopFixture(unittest.TestCase):
         self.unit_state_file = self.work / 'unit_state'
         self.unit_state_file.write_text('activating\n')
         self.spawn_log = self.work / 'spawn.log'
+        self.evdev_log = self.work / 'evdev.log'
 
         bin_dir = self.work / 'bin'
         bin_dir.mkdir()
@@ -893,6 +1083,7 @@ class EventLoopFixture(unittest.TestCase):
         for fd in (self.key_read, self.key_write, self.monitor_read, self.monitor_write):
             self.addCleanup(os.close, fd)
         self.bin_dir = bin_dir
+        self.extra_fds = ()
 
     def _start_daemon(self, extra_env=None):
         env = {
@@ -914,6 +1105,7 @@ class EventLoopFixture(unittest.TestCase):
             'OMARCHY_POWERD_NO_SESSION': '1',
             'OMARCHY_POWERD_KEY_FD': str(self.key_read),
             'OMARCHY_POWERD_MONITOR_FD': str(self.monitor_read),
+            'OMARCHY_POWERD_FAKE_EVDEV': str(self.evdev_log),
             **(extra_env or {}),
         }
         env = {key: value for key, value in env.items() if value is not None}
@@ -928,7 +1120,7 @@ class EventLoopFixture(unittest.TestCase):
                     env=env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    pass_fds=(self.key_read, self.monitor_read, children_write),
+                    pass_fds=(self.key_read, self.monitor_read, children_write, *self.extra_fds),
                     start_new_session=True,
                 )
         finally:
@@ -997,7 +1189,115 @@ class EventLoopFixture(unittest.TestCase):
             return connection.recv(128).decode().strip()
 
 
+class VolumeKeys(EventLoopFixture):
+    """Volume and Mute keys: changed by the daemon itself, the OSD sent to the shell's socket."""
+
+    def setUp(self):
+        self._prepare()
+        self.level = self.work / 'level'
+        self.level.write_text('0.45\n')
+        self.wpctl_log = self.work / 'wpctl.log'
+        wpctl = self.work / 'bin/wpctl'
+        wpctl.write_text(f"""#!/bin/sh
+echo "$*" >> "{self.wpctl_log}"
+case $1 in
+  get-volume) if [ -e "{self.work}/muted" ]; then echo "Volume: $(cat "{self.level}") [MUTED]"; else echo "Volume: $(cat "{self.level}")"; fi ;;
+  set-volume) awk -v v="${{3%\\%}}" 'BEGIN {{ printf "%.2f\\n", v / 100 }}' > "{self.level}" ;;
+  set-mute) if [ "$3" = 1 ]; then touch "{self.work}/muted"; else rm -f "{self.work}/muted"; fi ;;
+esac
+""")
+        wpctl.chmod(0o755)
+        runtime = self.work / 'runtime/1000'
+        runtime.mkdir(parents=True)
+        self.shell = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(self.shell.close)
+        self.shell.bind(str(runtime / 'omarchy-shell-display-wayland-1.sock'))
+        self.shell.listen(4)
+        self.shell.settimeout(3)
+        self._start_daemon({'OMARCHY_POWERD_NO_SESSION': None, 'OMARCHY_POWERD_TEST_USER': 'tablet',
+                            'OMARCHY_POWERD_WPCTL': str(wpctl),
+                            'OMARCHY_POWERD_USER_RUNTIME': str(self.work / 'runtime')})
+
+    def key(self, code, value=None):
+        values = (1, 0) if value is None else (value,)
+        os.write(self.key_write, b''.join(input_event(EV_KEY, code, v) for v in values))
+
+    def calls(self):
+        return [line for line in (self.wpctl_log.read_text().splitlines() if self.wpctl_log.exists() else [])
+                if not line.startswith('get-volume')]
+
+    def osd(self):
+        connection, _ = self.shell.accept()
+        with connection:
+            connection.settimeout(3)
+            data = b''
+            while not data.endswith(b'\x1e'):
+                chunk = connection.recv(512)
+                if not chunk:
+                    break
+                data += chunk
+        fields = data.rstrip(b'\x1e').decode().split('\x1f')
+        self.assertEqual(fields[:3], ['shell', 'summon', 'omarchy.osd'])
+        return json.loads(fields[3])
+
+    def test_volume_up_and_down_change_the_volume_then_show_the_osd(self):
+        self.key(KEY_VOLUMEUP)
+        self.assertEqual(self.osd()['progressText'], '50%')
+        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 50%'])
+        self.key(KEY_VOLUMEDOWN)
+        payload = self.osd()
+        self.assertEqual((payload['value'], payload['icon'], payload['max']), ('45', 'volume-high', '100'))
+        self.assertEqual(self.calls()[-1], 'set-volume @DEFAULT_AUDIO_SINK@ 45%')
+        # A volume key is no machine event: the screen stays as it was.
+        self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_mute_toggles_and_the_osd_shows_it(self):
+        self.key(KEY_MUTE)
+        self.assertEqual(self.osd()['icon'], 'volume-muted')
+        self.key(KEY_MUTE)
+        self.assertEqual(self.osd()['icon'], 'volume-high')
+        self.assertEqual(self.calls(), ['set-mute @DEFAULT_AUDIO_SINK@ 1', 'set-mute @DEFAULT_AUDIO_SINK@ 0'])
+
+    def test_volume_down_with_power_held_takes_the_screenshot_and_keeps_the_volume(self):
+        self.key(KEY_POWER, 1)
+        self.key(KEY_VOLUMEDOWN, 1)
+        self.key(KEY_VOLUMEDOWN, 0)
+        self.key(KEY_POWER, 0)
+        self.key(KEY_VOLUMEUP)
+        self.assertEqual(self.osd()['value'], '50')
+        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 50%'])
+
+    def test_a_volume_key_works_on_a_dark_screen_and_lights_nothing(self):
+        self.press(KEY_POWER)
+        self.wait(lambda: self.state_tuple()['state'] != ON)
+        before = self.state_tuple()['state']
+        self.key(KEY_VOLUMEDOWN)
+        self.assertEqual(self.osd()['value'], '40')
+        self.assertEqual(self.state_tuple()['state'], before)
+        self.assertEqual(self.brightness(), '0')
+
+    def test_a_shell_that_never_answers_does_not_hold_up_the_next_press(self):
+        # Nobody accepts: the OSD requests wait in the backlog, the volume moves on.
+        for _ in range(3):
+            self.key(KEY_VOLUMEUP)
+            time.sleep(0.2)
+        self.wait(lambda: self.level.read_text().strip() == '0.60')
+
+
 class EventLoop(EventLoopFixture):
+    def test_an_input_record_split_across_kernel_reads_is_reassembled(self):
+        when = time.monotonic()
+        up = when + 0.05
+        payload = (INPUT_EVENT.pack(int(when), int(when % 1 * 1e6), 1, 116, 1) +
+                   INPUT_EVENT.pack(int(up), int(up % 1 * 1e6), 1, 116, 0))
+        split = INPUT_EVENT.size - 1
+
+        os.write(self.key_write, payload[:split])
+        self.assertEqual(self.ask('input'), 'lit')
+        os.write(self.key_write, payload[split:])
+
+        self.wait(lambda: self.brightness() == '0')
+
     def test_idle_dim_halves_the_range_and_any_input_restores_the_level(self):
         self.assertEqual(self.ask('dim'), 'ok')
         self.assertEqual(self.brightness(), '1500')
@@ -1028,8 +1328,7 @@ class EventLoop(EventLoopFixture):
         self.assertEqual(self.brightness(), '900')
 
     def test_the_idle_dim_comes_ten_seconds_before_the_lock(self):
-        idle = (PROJECT / 'desktop/shell/shell/plugins/services/idle/Service.qml').read_text()
-        self.assertIn('timeout: Math.max(1, root.lockTimeoutSeconds - 10)', idle)
+        self.assertIn('#define IDLE_DIM_AHEAD_SECONDS      10.0', SOURCE.read_text())
 
     def test_automatic_brightness_obeys_power_state_and_manual_changes(self):
         self.assertEqual(self.ask('brightness panel 1800 1563'), 'ok')
@@ -1266,6 +1565,200 @@ class EventLoop(EventLoopFixture):
         prepare_for_sleep(False)
         self.wait(lambda: not self.state_tuple()['inflight'])
         self.assertFalse(self.state_tuple()['logind_asleep'])
+
+
+class InstantLockFixture(EventLoopFixture):
+    """A lock blocks every input device at once, before the shell is asked, and
+    lets go only once the session lock holds; the idle lock is the daemon's own.
+
+    The input devices are pipes and FIFOs (OMARCHY_POWERD_FAKE_EVDEV): the
+    daemon writes its grabs and releases to evdev.log instead of EVIOCGRAB."""
+
+    def setUp(self):
+        self._prepare()
+        self.shell_log = self.work / 'shell.log'
+        self.shell_up = self.work / 'shell-up'
+        self.secure = self.work / 'secure'
+        self.shell_up.touch()
+        self.secure.touch()
+        # The session's shell: answers `lock lock` while up, reports `secure`
+        # while that file exists. Each request records how many devices were
+        # already held when it came.
+        shell = self.bin_dir / 'omarchy-shell'
+        shell.write_text(f"""#!/bin/sh
+[ "$1" = -q ] && shift
+echo "$* held=$(grep -c '^grab' "{self.evdev_log}" 2>/dev/null)" >> "{self.shell_log}"
+case "$1 $2" in
+  "lock lock") [ -e "{self.shell_up}" ] || exit 1; echo ok ;;
+  "lock status") if [ -e "{self.secure}" ]; then echo '{{"secure":true}}'; else echo '{{"secure":false}}'; fi ;;
+esac
+""")
+        shell.chmod(0o755)
+        self.touch_read, self.touch_write = os.pipe()
+        for fd in (self.touch_read, self.touch_write):
+            self.addCleanup(os.close, fd)
+        self.extra_fds = (self.touch_read,)
+
+    def start(self, **env):
+        self._start_daemon({'OMARCHY_POWERD_NO_SESSION': None, 'OMARCHY_POWERD_TEST_USER': 'tablet',
+                            'OMARCHY_POWERD_INPUT_FD': str(self.touch_read), **env})
+
+    def evdev(self):
+        return self.evdev_log.read_text().splitlines() if self.evdev_log.exists() else []
+
+    def shell_calls(self):
+        return self.shell_log.read_text().splitlines() if self.shell_log.exists() else []
+
+    def touch(self):
+        os.write(self.touch_write, input_event(EV_KEY, 330, 1) + input_event(EV_SYN, SYN_REPORT, 0))
+
+    def blocked(self):
+        return self.ask('test-state').split()[6] == '1'
+
+    def lift(self):
+        os.write(self.touch_write, input_event(EV_KEY, 330, 0) + input_event(EV_SYN, SYN_REPORT, 0))
+
+
+class InstantLock(InstantLockFixture):
+
+    def test_input_is_blocked_before_the_shell_is_asked_and_let_go_when_the_lock_holds(self):
+        self.secure.unlink()
+        self.start()
+        self.press()
+        self.wait(lambda: any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.assertEqual(sorted(self.evdev()), ['grab fake', 'grab fake-touch'])
+        # Both devices were held before the shell heard of the lock.
+        self.assertEqual(self.shell_calls()[0], 'lock lock held=2')
+        self.assertTrue(self.blocked())
+        self.assertEqual(self.brightness(), '0')
+        # The compositor confirms the lock: the devices are let go.
+        self.secure.touch()
+        self.wait(lambda: not self.blocked())
+        self.assertEqual(sorted(self.evdev()[2:]), ['release fake', 'release fake-touch'])
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+
+    def test_a_hung_shell_keeps_the_tablet_dark_with_input_blocked_until_the_lock_holds(self):
+        self.shell_up.unlink()
+        self.start()
+        self.press()
+        self.wait(lambda: self.brightness() == '0')
+        self.wait(lambda: sum(line.startswith('lock lock') for line in self.shell_calls()) >= 3)
+        # A press neither lights the desktop nor lets input through.
+        self.press()
+        time.sleep(0.3)
+        state = self.ask('test-state').split()
+        self.assertNotEqual(state[0], ON)
+        self.assertEqual(state[6:9], ['1', '1', '1'])  # blocked, locking, wake due
+        self.assertEqual(self.brightness(), '0')
+        self.assertFalse(any(line.startswith('release') for line in self.evdev()))
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertNotIn('Unable to lock', self.daemon_log.read_text())
+        # The shell comes back: the lock holds, input is let go, and the
+        # press it kept lights the lock screen.
+        self.shell_up.touch()
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertFalse(self.blocked())
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.assertIn('release fake-touch', self.evdev())
+
+    def test_the_idle_lock_is_the_daemons_own(self):
+        self.start()
+        self.assertEqual(self.ask('idle-config 2'), 'ok')
+        # Input keeps it lit; nobody sends `idle`.
+        for _ in range(10):
+            self.touch()
+            time.sleep(0.3)
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.assertEqual(self.evdev(), [])
+        # No input: the dim (which holds the touchscreen), idle (dark), then
+        # after the grace the lock, which blocks input like any lock (the
+        # keys too) and lets go once it holds.
+        self.wait(lambda: 'grab fake' in self.evdev(), seconds=6)
+        self.assertEqual(self.brightness(), '0')
+        self.wait(lambda: 'release fake-touch' in self.evdev())
+        self.assertIn('idle: no input', self.daemon_log.read_text())
+
+    def test_the_shell_holds_the_idle_off_while_an_inhibitor_lasts_and_sets_its_time(self):
+        self.start()
+        self.assertEqual(self.ask('active 2'), 'ok')
+        for _ in range(10):
+            self.assertEqual(self.ask('active'), 'ok')
+            time.sleep(0.3)
+        self.assertEqual(self.state_tuple()['state'], ON)
+        # Stay Awake: never idle.
+        self.assertEqual(self.ask('idle-config 0'), 'ok')
+        time.sleep(2.5)
+        self.assertEqual(self.state_tuple()['state'], ON)
+        self.assertEqual(self.ask('idle-config x'), 'unknown')
+
+    def test_the_idle_dim_comes_ten_seconds_before_and_any_input_takes_it_back(self):
+        self.start()
+        self.assertEqual(self.ask('idle-config 11'), 'ok')
+        self.wait(lambda: self.brightness() == '1500', seconds=3)
+        self.assertEqual(self.ask('test-state').split()[9], '1')
+        self.touch()
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_the_tap_that_takes_the_dim_back_reaches_no_app(self):
+        self.start()
+        self.assertEqual(self.ask('idle-config 11'), 'ok')
+        self.wait(lambda: self.brightness() == '1500', seconds=3)
+        # Dimmed: the touchscreen is held, the daemon's own keys are not.
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        self.touch()
+        self.wait(lambda: self.brightness() == '1563')
+        # Lit again, but the waking touch is still down: still held.
+        time.sleep(0.3)
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        # The finger lifts: the next touch goes to the session again.
+        self.lift()
+        self.wait(lambda: 'release fake-touch' in self.evdev())
+        self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_a_tap_during_the_idle_grace_lights_without_a_lock(self):
+        self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='5')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE)
+        self.touch()
+        self.wait(lambda: self.state_tuple()['state'] == ON)
+        self.assertEqual(self.evdev(), [])
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+
+
+class HotPlug(InstantLockFixture):
+    """A device that appears while input is blocked is held as it appears."""
+
+    def test_a_device_that_appears_while_locked_is_grabbed(self):
+        sys_input = self.work / 'sys'
+        dev_input = self.work / 'dev'
+        sys_input.mkdir()
+        dev_input.mkdir()
+        self.secure.unlink()
+        self.start(OMARCHY_POWERD_NO_SCAN=None, OMARCHY_POWERD_SCAN_SECONDS='0.05',
+                   OMARCHY_POWERD_SYS_INPUT=str(sys_input), OMARCHY_POWERD_DEV_INPUT=str(dev_input))
+        self.press()
+        self.wait(lambda: 'grab fake-touch' in self.evdev())
+        # A keyboard connects while the lock waits.
+        node = dev_input / 'event7'
+        os.mkfifo(node)
+        writer = os.open(node, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, writer)
+        caps = sys_input / 'event7/device/capabilities'
+        caps.mkdir(parents=True)
+        (caps / 'key').write_text(key_capabilities(30) + '\n')  # KEY_A
+        (caps / 'ev').write_text('3\n')  # EV_SYN, EV_KEY
+        self.wait(lambda: f'grab {node}' in self.evdev())
+        self.secure.touch()
+        self.wait(lambda: f'release {node}' in self.evdev())
+
+    def test_an_accelerometer_or_a_switch_alone_is_no_input(self):
+        h = shared_harness()
+        self.assertEqual(h.ask('gives_input 3|0'), 'VAL 1')
+        self.assertEqual(h.ask('gives_input 3'), 'VAL 1')
+        self.assertEqual(h.ask('gives_input b|40'), 'VAL 0')  # INPUT_PROP_ACCELEROMETER
+        self.assertEqual(h.ask('gives_input 9|0'), 'VAL 0')  # EV_ABS without keys
+        self.assertEqual(h.ask('gives_input 21|0'), 'VAL 0')  # EV_SW: a cover sensor
 
 
 FAKE_LOGIND = r"""

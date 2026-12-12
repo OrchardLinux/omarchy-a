@@ -8,6 +8,7 @@ import QtQml.Models
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 
 import qs.Commons
 import qs.Commons as Commons
@@ -43,6 +44,31 @@ ShellRoot {
     function openApps(): void { Quickshell.execDetached(["labwc", "--home"]) }
   }
 
+  // The overview (labwc's) with no window left to pick goes on to the home
+  // screen, as Home does from it: at once when its last window closes, and
+  // 2 s after it opened with none. omarchy-overview-changed tells it.
+  property bool overviewOpen: false
+  readonly property int openWindowCount: ToplevelManager.toplevels.values.length
+  onOpenWindowCountChanged: if (overviewOpen && openWindowCount === 0 && !overviewEmpty.running)
+    Quickshell.execDetached(["labwc", "--home"])
+  Timer {
+    id: overviewEmpty
+    interval: 2000
+    onTriggered: if (shell.overviewOpen && shell.openWindowCount === 0)
+      Quickshell.execDetached(["labwc", "--home"])
+  }
+  ShellIpc {
+    target: "omarchy.overview"
+    function opened(): void {
+      shell.overviewOpen = true
+      if (shell.openWindowCount === 0) overviewEmpty.restart()
+    }
+    function closed(): void {
+      shell.overviewOpen = false
+      overviewEmpty.stop()
+    }
+  }
+
   component CenterLoader: OnDemandLoader {
     id: center
     required property string noteName
@@ -57,17 +83,36 @@ ShellRoot {
     function pullTo(distance) { if (item) item.pullTo(distance) }
     function endPull(velocity) { if (item) item.endPull(velocity) }
 
-    // Home and the bottom swipe read a nonempty marker while this center is open.
-    FileView {
-      id: note
-      path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/" + center.noteName
-      blockAllReads: true
-      blockWrites: true
-      printErrors: false
-    }
+    // Home and the bottom swipe read a nonempty marker while this center is
+    // open. Writing "" only truncates the file, and that write is skipped
+    // when the cache is already empty, so a "1" from a crashed shell stayed
+    // and every Home press only "closed" a center that was not open. Closing
+    // removes the file. One writer, run again until it matches, so an open
+    // that arrives during the removal still wins. A new shell removes both
+    // notes before this runs (omarchy-launch-shell); this removes one again
+    // at startup, including a shell that was not started that way.
+    property bool noteReady: false
+    property string noteWant: ""
     function writeOpenNote() {
-      var value = opened ? "1" : ""
-      if (note.text() !== value) note.setText(value)
+      if (noteWriter.running) return
+      var want = opened ? "opened" : "closed"
+      if (noteReady && noteWant === want) return
+      noteWriter.want = want
+      var root = Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy"
+      noteWriter.command = [root + "/bin/omarchy-center-note", want, noteName]
+      noteWriter.running = true
+    }
+    Process {
+      id: noteWriter
+      property string want: ""
+      onExited: function(exitCode) {
+        if (exitCode !== 0) return
+        center.noteWant = noteWriter.want
+        center.noteReady = true
+        // running is still true in this handler; the follow-up has to wait
+        // until it is not, or an open that arrived during the removal is dropped.
+        Qt.callLater(center.writeOpenNote)
+      }
     }
     Component.onCompleted: writeOpenNote()
     onOpenedChanged: writeOpenNote()
@@ -96,6 +141,10 @@ ShellRoot {
     OnDemandLoader {
       id: weatherLoader
       requested: notificationCenterLoader.mapped
+      // Built between frames, not inside the first open: its forecast comes
+      // from the network after it is made anyway, so the centre's first
+      // frames need not wait for the panel.
+      asynchronous: true
       keepAlive: true
       sourceComponent: NotificationWeather { shell: notificationCenterLoader.rootShell }
     }

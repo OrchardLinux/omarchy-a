@@ -4,17 +4,39 @@
 # XDG_CONFIG_DIRS: one <touch> entry per touchscreen, named, because named
 # entries take precedence over the default one in ~/.config/labwc/rc.xml.
 # The panel's DRM connector name (card0-NAME) is its wlroots output name.
+#
+# One screen can be two cards: on the A5 boards simpledrm keeps iBoot's
+# scanout for the boot console and apple-sgx drives the same screen, and
+# Labwc opens apple-sgx's card only (WLR_DRM_DEVICES, login-session). Touch
+# goes to a connector of the card Labwc opens, else to one that isn't
+# simpledrm's, else to any; mapped to simpledrm's output, taps land in the
+# wrong place.
 set -euo pipefail
 out=$1
 sys=${SYSFS_ROOT:-/sys}
 
-panel=''
+opened=" "
+IFS=: read -ra devices <<< "${WLR_DRM_DEVICES:-}"
+for device in "${devices[@]}"; do opened+="${device##*/} "; done
+
+panel='' rank=4
 for status in "$sys"/class/drm/card*-*/status; do
   [[ -r $status && $(<"$status") == connected ]] || continue
   connector=${status%/status}
   connector=${connector##*/}
-  panel=${connector#card*-}
-  break
+  card=${connector%%-*}
+  driver=$(readlink -f "$sys/class/drm/$card/device/driver" 2>/dev/null || true)
+  driver=${driver##*/}
+  if [[ $opened == *" $card "* ]]; then
+    this=1
+  elif [[ $driver != simple-framebuffer && $driver != simpledrm ]]; then
+    this=2
+  else
+    this=3
+  fi
+  if (( this < rank )); then
+    panel=${connector#card*-} rank=$this
+  fi
 done
 [[ -n $panel ]] || exit 0
 

@@ -5,6 +5,7 @@ import Quickshell.Bluetooth
 import qs.Commons
 import qs.Commons as Commons
 import "../plugins/panels/bluetooth/Model.js" as BluetoothModel
+import "ListSync.js" as ListSync
 
 // Bluetooth: the switch, my devices (a tap connects or disconnects), and the
 // devices nearby while the page shows (a tap pairs), through the commands the
@@ -24,7 +25,7 @@ Item {
   readonly property var groups: BluetoothModel.deviceLists(devices)
 
   // Searching while the page shows; the host ends it after (Settings.qml).
-  Component.onCompleted: if (settings && settings.host) settings.host.bluetoothScan = true
+  function startScan() { if (settings && settings.host) settings.host.bluetoothScan = true }
   Component.onDestruction: if (settings && settings.host) settings.host.bluetoothScan = false
 
   function rowsOf(list) {
@@ -39,6 +40,18 @@ Item {
   }
   readonly property var mine: rowsOf(groups.connected.concat(groups.known))
   readonly property var nearby: rowsOf(groups.discovered)
+
+  // The rows on screen, kept rather than rebuilt (ListSync.js says why):
+  // devices found while searching only add their rows.
+  ListModel { id: mineModel }
+  ListModel { id: nearbyModel }
+  onMineChanged: ListSync.sync(mineModel, mine, "address")
+  onNearbyChanged: ListSync.sync(nearbyModel, nearby, "address")
+  Component.onCompleted: {
+    ListSync.sync(mineModel, mine, "address")
+    ListSync.sync(nearbyModel, nearby, "address")
+    startScan()
+  }
 
   // One action at a time, as in the control center: the address it is for and
   // what it does.
@@ -96,19 +109,19 @@ Item {
       settings: page.settings
       width: parent.width
       title: Commons.I18n.t("settings.myDevices")
-      visible: page.powered && page.mine.length > 0
+      visible: page.powered && mineModel.count > 0
       Repeater {
-        model: page.mine
+        model: mineModel
         SettingsItem {
-          required property var modelData
+          required property var model
           required property int index
           settings: page.settings
           first: index === 0
-          glyph: page.glyphFor(modelData.icon)
-          accent: modelData.connected
-          label: modelData.label
-          value: page.stateOf(modelData)
-          onActivated: page.act(modelData)
+          glyph: page.glyphFor(model.icon)
+          accent: model.connected
+          label: model.label
+          value: page.stateOf(model)
+          onActivated: page.act(model)
         }
       }
     }
@@ -119,23 +132,23 @@ Item {
       title: Commons.I18n.t("settings.otherDevices")
       visible: page.powered
       SettingsItem {
-        visible: page.nearby.length === 0
+        visible: nearbyModel.count === 0
         settings: page.settings
         first: true
         label: Commons.I18n.t("settings.searching")
         usable: false
       }
       Repeater {
-        model: page.nearby
+        model: nearbyModel
         SettingsItem {
-          required property var modelData
+          required property var model
           required property int index
           settings: page.settings
           first: index === 0
-          glyph: page.glyphFor(modelData.icon)
-          label: modelData.label
-          value: page.stateOf(modelData)
-          onActivated: page.act(modelData)
+          glyph: page.glyphFor(model.icon)
+          label: model.label
+          value: page.stateOf(model)
+          onActivated: page.act(model)
         }
       }
     }

@@ -52,6 +52,21 @@ oomd_never_enabled() {
   [[ -n $1 && $1 != 0.4.10.r* ]] && (( $(vercmp "$1" 0.4.11) < 0 ))
 }
 
+# Tablets installed before omarchy-big-cores.service never had it enabled by
+# the image. Once (the stamp), so an owner who disables it keeps that choice.
+enable_big_cores() {
+  local stamp=/var/lib/omarchy-a/big-cores.enabled
+  [[ ! -e $stamp ]] || return 0
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  # restart_services, which runs first, has reloaded the units.
+  if systemctl enable --now omarchy-big-cores.service; then
+    { mkdir -p "${stamp%/*}" && : >"$stamp"; } 2>/dev/null || true
+  else
+    echo "omarchy-a: enable omarchy-big-cores.service by hand" >&2
+  fi
+}
+
 post_install() {
   # A tablet installed before this package had the desktop copied into the
   # tablet user's home, its commands linked from /usr/local/bin and its helpers
@@ -76,18 +91,46 @@ post_install() {
   # The image's copy of the services may be running.
   restart_services
   enable_oomd
+  enable_big_cores
+  move_to_edge
 }
 
-# A tablet whose installer copied the kernel in as loose files gets the
-# kernel package now, after this transaction (kernel-adopt waits for it), so
-# its kernel updates again. Nothing happens where a package owns it.
-adopt_kernel() {
+# Every tablet moves to the edge channel ([orchard-edge], the -dev twins from
+# main, as upstream Omarchy names it) and orchard's dev kernel once, unless its
+# owner chose stable (omarchy-channel-set stable leaves channel-stable.chosen).
+# A scriptlet cannot run pacman (the transaction holds its lock), so
+# omarchy-channel-edge.service runs omarchy-channel-set edge after this
+# transaction. The service is enabled, so it runs again at boot until the move
+# has worked once (edge-move.done). A tablet on the retired nightly channel
+# ([omarchy-a-nightly]) gets its repository replaced here first.
+move_to_edge() {
+  local conf=/etc/pacman.conf state=/var/lib/omarchy-a new
+  [[ -f $conf ]] || return 0
+  if grep -qx '\[omarchy-a-nightly\]' "$conf"; then
+    new=$(mktemp)
+    if /usr/lib/omarchy-a/channel-repository edge "$conf" >"$new"; then
+      # cat keeps the file's owner and mode.
+      cat "$new" >"$conf"
+      echo "omarchy-a: the nightly channel is now edge: $conf lists [orchard-edge]"
+    else
+      echo "omarchy-a: run omarchy-channel-set edge by hand to leave the retired nightly channel" >&2
+    fi
+    rm -f "$new"
+  fi
+  # The stamp of the earlier move (nightly tablets and dev images): where
+  # pacman.conf no longer lists [orchard-edge], the owner went back to stable
+  # after it, and that choice stands; a tablet still on edge moves again, for
+  # the dev kernel.
+  if [[ -e $state/channel-edge.done ]]; then
+    grep -qx '\[orchard-edge\]' "$conf" || : >"$state/channel-stable.chosen"
+    rm -f "$state/channel-edge.done"
+  fi
+  [[ ! -e $state/edge-move.done && ! -e $state/channel-stable.chosen ]] || return 0
   [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
   ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
-  pacman -Qqo /usr/lib/orchard/platform.json >/dev/null 2>&1 && return 0
   systemctl daemon-reload || true
-  systemctl --no-block start omarchy-kernel-adopt.service ||
-    echo "omarchy-a: run /usr/lib/omarchy-a/kernel-adopt by hand" >&2
+  { systemctl enable omarchy-channel-edge.service && systemctl --no-block start omarchy-channel-edge.service; } ||
+    echo "omarchy-a: run omarchy-channel-set edge by hand" >&2
 }
 
 post_upgrade() {
@@ -99,7 +142,8 @@ post_upgrade() {
   if oomd_never_enabled "$old"; then
     enable_oomd
   fi
-  adopt_kernel
+  enable_big_cores
+  move_to_edge
 }
 
 case "${1:-}" in

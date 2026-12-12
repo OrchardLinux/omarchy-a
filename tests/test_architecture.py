@@ -110,6 +110,36 @@ class ArchitectureSelectionTests(unittest.TestCase):
                 with self.subTest(names=names, arch=arch), self.assertRaises(ValueError):
                     entry.targets(root, names, arch)
 
+    def test_default_armv7_compiler_is_refreshed_with_the_current_toolchain(self):
+        entry = build_entry()
+
+        class Environment:
+            calls = []
+
+            @staticmethod
+            def native():
+                return False
+
+            @classmethod
+            def build(cls, *args, **kwargs):
+                cls.calls.append((args, kwargs))
+
+        self.assertEqual(
+            entry.prepare_builder('armv7h', entry.ARMV7_COMPILER, Environment),
+            entry.ARMV7_BUILDER,
+        )
+        self.assertEqual(
+            Environment.calls,
+            [((entry.ARMV7_BUILDER, PROJECT / 'system/armv7/Containerfile', PROJECT), {'arch': 'arm'})],
+        )
+        self.assertEqual(
+            (PROJECT / 'system/armv7/Containerfile').read_text().splitlines()[0],
+            'ARG BASE_IMAGE=' + entry.ARMV7_COMPILER,
+        )
+        self.assertIn('fakeroot jq libpipewire)', (PROJECT / 'desktop/install-toolchain').read_text())
+        self.assertEqual(entry.prepare_builder('armv7h', 'custom:armv7', Environment), 'custom:armv7')
+        self.assertEqual(len(Environment.calls), 1)
+
     def test_build_propagates_isa_and_separates_component_cache_keys(self):
         entry = build_entry()
         with tempfile.TemporaryDirectory() as folder:
@@ -141,6 +171,7 @@ class ArchitectureSelectionTests(unittest.TestCase):
                     '--orchard', str(orchard), '--platform', 'apple-armv7', '--inputs', str(handed)]
             with patch.dict(os.environ, dict(os.environ)), patch.object(sys, 'argv', argv), patch.object(entry, 'PROJECT', root), \
                     patch.object(entry, 'component', component), \
+                    patch.object(entry, 'prepare_builder', return_value=entry.ARMV7_BUILDER), \
                     patch.object(entry, 'builder_key', side_effect=lambda image: 'id:' + (image or '')), \
                     patch.object(entry, 'package_version', return_value='0.3.1'), \
                     patch.object(entry, 'fetch_recipe', side_effect=lambda path: (path.mkdir(parents=True),
