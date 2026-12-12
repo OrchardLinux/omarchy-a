@@ -1587,6 +1587,7 @@ class InstantLockFixture(EventLoopFixture):
         self.shell_log = self.work / 'shell.log'
         self.shell_up = self.work / 'shell-up'
         self.secure = self.work / 'secure'
+        self.shell_warns = self.work / 'shell-warns'
         self.shell_up.touch()
         self.secure.touch()
         # The session's shell: answers `lock lock` while up, reports `secure`
@@ -1597,7 +1598,9 @@ class InstantLockFixture(EventLoopFixture):
 [ "$1" = -q ] && shift
 echo "$* held=$(grep -c '^grab' "{self.evdev_log}" 2>/dev/null)" >> "{self.shell_log}"
 case "$1 $2" in
-  "lock lock") [ -e "{self.shell_up}" ] || exit 1; echo ok ;;
+  "lock lock") [ -e "{self.shell_up}" ] || exit 1
+    [ -e "{self.shell_warns}" ] && echo "  WARN: Detected locale \"C\" ... Qt depends on a UTF-8 locale, LANG=$LANG"
+    echo ok ;;
   "lock status") if [ -e "{self.secure}" ]; then echo '{{"secure":true}}'; else echo '{{"secure":false}}'; fi ;;
 esac
 """)
@@ -1644,6 +1647,15 @@ class InstantLock(InstantLockFixture):
         self.wait(lambda: not self.blocked())
         self.assertEqual(sorted(self.evdev()[2:]), ['release fake', 'release fake-touch'])
         self.wait(lambda: 'systemctl suspend' in self.requests())
+
+    def test_a_warning_printed_before_the_shells_answer_is_not_a_refusal(self):
+        # Qt prints a locale warning ahead of the answer (omarchy-a#444): the
+        # answer is the last line, so the lock holds on the first ask.
+        self.shell_warns.touch()
+        self.start()
+        self.press()
+        self.wait(lambda: not self.blocked())
+        self.assertEqual(len([c for c in self.shell_calls() if c.startswith('lock lock')]), 1)
 
     def test_a_hung_shell_keeps_the_tablet_dark_with_input_blocked_until_the_lock_holds(self):
         self.shell_up.unlink()

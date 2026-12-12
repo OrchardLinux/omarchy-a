@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Locking no longer leaves the screen dark with touch blocked until a
+  restart: the power service misread a harmless Qt locale warning in the
+  shell's answer as a refusal and kept asking (ricktav found and diagnosed
+  it, omarchy-a#444).
+
 - Power profiles work: the Control Center tile, the menu and the Power
   panel switch between Power saver, Balanced and Performance. As upstream
   Omarchy does, the tablet uses Performance on a charger and Balanced on
