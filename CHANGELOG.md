@@ -24,6 +24,10 @@ release is checked here and released on by hand.
 - Omaweb: when the keyboard opens or closes, the page no longer shows a
   stretched picture of itself while it resizes.
 
+- Scrolling is smoother on devices with big and small CPU cores: the screen
+  updates are now done on the fast cores. On an iPhone 8 Plus the screen
+  updates about 33 times a second while scrolling, up from about 26 (Dugs).
+
 - iPhone XR, XS and XS Max: the Taptic Engine buzzes when a program asks for
   a vibration (feedbackd, or any program using Linux's standard vibrator
   interface). It is set up only where the motor exists, and does nothing and
