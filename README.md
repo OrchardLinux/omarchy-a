@@ -6,9 +6,9 @@ The full [Omarchy](https://omarchy.org/) desktop for Apple A-series iPads, iPhon
 
 **For the whole Apple A-series platform, A5 to A13.** Installs confirmed on A7, A8, A8X, A9, A9X, A10, A10X, A11 and A12.
 
-**Installed and running on** the iPad Air, iPad mini 2, iPad mini 3, iPhone 5s, iPad mini 4, iPhone 6, iPhone 6 Plus, iPod touch 6, iPad Air 2, iPad 5, iPhone 6s, iPhone 6s Plus, iPad Pro 9.7-inch, iPad 6, iPad 7, iPhone 7, iPhone 7 Plus, iPad Pro (10.5-inch), iPad Pro 2 (12.9-inch), iPhone 8, iPhone 8 Plus, iPhone X, iPad 8, iPhone XR, iPhone XS and iPhone XS Max.
+**Installed and running on** the iPad Air, iPad mini 2, iPad mini 3, iPhone 5s, iPad mini 4, iPhone 6, iPhone 6 Plus, iPod touch 6, iPad Air 2, iPad 5, iPhone 6s, iPhone 6s Plus, iPhone SE, iPad Pro 12.9-inch, iPad Pro 9.7-inch, iPad 6, iPad 7, iPhone 7, iPhone 7 Plus, iPad Pro (10.5-inch), iPad Pro 2 (12.9-inch), iPhone 8, iPhone 8 Plus, iPhone X, iPad 8, iPhone XR, iPhone XS and iPhone XS Max.
 
-**Fully GPU-accelerated desktop on** the iPad mini 4, iPhone 6, iPod touch 6, iPad 5, iPhone 6s, iPhone 6s Plus, iPhone SE, iPad 6, iPad 7, iPhone 7, iPad Pro (10.5-inch), iPad Pro 2 (12.9-inch), iPhone XR and iPhone XS Max.
+**Fully GPU-accelerated desktop on** the iPad mini 4, iPhone 6, iPod touch 6, iPad 5, iPhone 6s, iPhone 6s Plus, iPhone SE, iPad 6, iPad 7, iPhone 7, iPad Pro (10.5-inch), iPad Pro 2 (12.9-inch), iPad 8, iPhone XR and iPhone XS Max.
 
 <!-- supported:end -->
 
