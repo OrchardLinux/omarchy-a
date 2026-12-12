@@ -1,0 +1,95 @@
+#!/bin/bash
+# Live-edit a color key in the active Omarchy A (labwc) theme's colors.toml
+# and re-render shell, labwc, foot, and KDE without cycling the wallpaper or
+# re-rendering app icons.
+# Usage:
+#   omarchy-theme-color-set <key> <#rrggbb>
+#   omarchy-theme-color-set reset
+set -euo pipefail
+
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+state="$HOME/.local/state/omarchy/current"
+active="$state/theme"
+next="$state/next-theme"
+labwc_theme="$HOME/.local/share/themes/Omarchy-Current/labwc"
+
+[[ -d $active && -f $active/colors.toml ]] || { echo 'No active theme found' >&2; exit 1; }
+
+mode=${1:-}
+value=${2:-}
+
+case "$mode" in
+  reset)
+    [[ -f $state/theme.name ]] || { echo 'Current theme name missing' >&2; exit 1; }
+    name=$(<"$state/theme.name")
+    orig="$OMARCHY_PATH/themes/$name/colors.toml"
+    [[ -f $orig ]] || { echo "Original theme colors not found: $name" >&2; exit 1; }
+    ;;
+  accent|background|foreground|selection|muted|red|yellow|orange|green|cyan|blue|magenta|brown)
+    [[ $value =~ ^#[0-9a-fA-F]{6}$ ]] || { echo "Invalid hex color: $value" >&2; exit 2; }
+    value=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
+    ;;
+  *)
+    echo 'Usage: omarchy-theme-color-set <accent|background|foreground|selection|muted|...> <#rrggbb> | reset' >&2
+    exit 2
+    ;;
+esac
+
+mkdir -p "$state" "$labwc_theme"
+[[ ! -e $next ]] || { echo 'A theme switch is already staged' >&2; exit 1; }
+cp -rL "$active" "$next"
+rendered="$state/.labwc-themerc.$$"
+cleanup() { rm -rf -- "$next"; rm -f -- "$rendered"; }
+trap cleanup EXIT
+
+if [[ $mode == reset ]]; then
+  cp --remove-destination "$orig" "$next/colors.toml"
+else
+  if grep -qE "^[[:space:]]*${mode}[[:space:]]*=" "$next/colors.toml"; then
+    sed -i -E "s|^([[:space:]]*${mode}[[:space:]]*=[[:space:]]*)\"[^\"]*\"|\1\"${value}\"|" "$next/colors.toml"
+  else
+    printf '%s = "%s"\n' "$mode" "$value" >>"$next/colors.toml"
+  fi
+fi
+
+# Remove previously rendered template outputs so omarchy-theme-set-templates
+# re-renders them from the updated colors.toml instead of skipping existing files.
+for tpl in "$OMARCHY_PATH/default/themed"/*.tpl "$HOME/.config/omarchy/themed"/*.tpl; do
+  [[ -f $tpl ]] || continue
+  rm -f "$next/$(basename "$tpl" .tpl)"
+done
+
+omarchy-theme-set-templates
+for file in colors.toml shell.toml foot.ini; do
+  [[ -s $next/$file ]] || { echo "Missing rendered $file" >&2; exit 1; }
+done
+/usr/libexec/omarchy-render-labwc-theme "$next/colors.toml" "$next/shell.toml" >"$rendered"
+
+# Preserve the exact current wallpaper without cycling it.
+current_bg=""
+if [[ -L $state/background ]]; then
+  current_bg=$(basename "$(readlink "$state/background")")
+fi
+
+previous="$state/.previous-theme"
+rm -rf -- "$previous"
+mv "$active" "$previous"
+mv "$next" "$active"
+if [[ -n $current_bg && -f $active/backgrounds/$current_bg ]]; then
+  ln -nsf "$active/backgrounds/$current_bg" "$state/background"
+fi
+install -m644 "$rendered" "$labwc_theme/themerc"
+/usr/libexec/omarchy-render-labwc-buttons "$active/colors.toml" "$labwc_theme"
+
+colors_payload=$(base64 -w0 "$active/colors.toml")
+shell_payload=$(base64 -w0 "$active/shell.toml")
+omarchy-shell -q shell applyTheme "$colors_payload" "$shell_payload"
+if pgrep -x labwc >/dev/null 2>&1; then
+  kill -HUP "$(pgrep -x labwc | head -n1)"
+fi
+omarchy-theme-set-foot || true
+if [[ -x $OMARCHY_PATH/bin/omarchy-theme-set-kde ]] && "$OMARCHY_PATH/bin/omarchy-theme-set-kde"; then
+  if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v dbus-send >/dev/null; then
+    dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 || true
+  fi
+fi
