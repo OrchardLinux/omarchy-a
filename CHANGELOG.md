@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Moving the kernel's work to the big cores, and keeping the shell in RAM
+  on boards under 1.5 GiB, now actually run: their programs were installed
+  without the execute bit (omarchy-a#452).
+
 - The battery percentage goes down smoothly instead of in jumps, as on
   iOS; it follows the battery's real charge (li0nic found why it jumped,
   orchard#482).
