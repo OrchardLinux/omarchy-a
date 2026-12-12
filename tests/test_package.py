@@ -101,6 +101,20 @@ class Contents(unittest.TestCase):
         self.assertTrue((root / 'usr/share/libalpm/hooks/omarchy-a-etc-overrides.hook').is_file())
         self.assertFalse((root / 'home').exists())
 
+    def test_overlay_programs_stay_executable(self):
+        # A program in system/overlay that is installed without its execute bit fails where it is run (a unit's
+        # ExecStart= gets "Permission denied"), so every executable overlay file is installed executable.
+        root = tree()
+        overlay = PROJECT / 'system/overlay'
+        programs = [path.relative_to(overlay).as_posix() for path in sorted(overlay.rglob('*'))
+                    if path.is_file() and '__pycache__' not in path.parts and mode(path) & 0o111]
+        self.assertIn('usr/lib/omarchy-a/big-cores-workqueue', programs)
+        for name in programs:
+            if name in OVERRIDES or name.startswith('etc/sudoers.d/'):
+                continue
+            with self.subTest(name=name):
+                self.assertEqual(mode(root / name), 0o755)
+
     def test_files_another_package_owns_go_to_the_overrides(self):
         root = tree()
         for name in OVERRIDES:
