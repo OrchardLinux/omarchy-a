@@ -61,7 +61,8 @@ rotate menu stays shut (the screen turns with the iPad), as do the resolution
 and refresh rows (no labwc command; an iPad's panel has one mode). Upstream's text size
 slider ships unchanged. The Power panel is upstream's reading the iPad's
 battery as it is: charging from the battery's own state, the charger from
-sysfs, no rotating phrases, scrolling on short screens. Smaller
+sysfs, the percentage smoothed as on iOS (a phone's gauge jumps under load;
+the empty-battery sleep reads the raw value), no rotating phrases, scrolling on short screens. Smaller
 changes: the bar (narrow-bar pages, notch and rounded-corner insets from
 orchard's screen data for the board, `/usr/lib/orchard/screens.json`, at the
 physical mode reported by wlr-randr on labwc, ear paging beside a wide notch with

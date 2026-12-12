@@ -28,8 +28,9 @@ Item {
     property bool notifiedLowBattery: false
   }
 
+  // The shown (smoothed) percentage; the empty-battery sleep reads the raw one.
   function batteryPercentage() {
-    return BatteryModel.batteryPercentage(UPower.displayDevice)
+    return BatteryStatus.percentage >= 0 ? BatteryStatus.percentage : BatteryModel.batteryPercentage(UPower.displayDevice)
   }
 
   function isDischarging() {
@@ -37,7 +38,7 @@ Item {
   }
 
   function checkBattery() {
-    var state = BatteryModel.shouldWarnLowBattery(UPower.displayDevice, UPower.onBattery, UPowerDeviceState.Discharging, batteryThreshold, persisted.notifiedLowBattery)
+    var state = BatteryModel.shouldWarnLowBattery(UPower.displayDevice, UPower.onBattery, UPowerDeviceState.Discharging, batteryThreshold, persisted.notifiedLowBattery, BatteryStatus.percentage)
     persisted.notifiedLowBattery = state.notifiedLowBattery
     if (state.notify) sendLowBatteryWarning(state.level)
   }

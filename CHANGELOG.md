@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The battery percentage goes down smoothly instead of in jumps, as on
+  iOS; it follows the battery's real charge (li0nic found why it jumped,
+  orchard#482).
+
 - Locking no longer leaves the screen dark with touch blocked until a
   restart: the power service misread a harmless Qt locale warning in the
   shell's answer as a refusal and kept asking (ricktav found and diagnosed
