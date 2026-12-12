@@ -1672,7 +1672,7 @@ static int run_as_user(const struct user_info *u, char *const user_argv[],
 		snprintf(e_path, sizeof(e_path), "PATH=%s", env_str("PATH", "/usr/local/bin:/usr/bin"));
 		char e_rt[64];
 		snprintf(e_rt, sizeof(e_rt), "XDG_RUNTIME_DIR=/run/user/%lu", (unsigned long)u->uid);
-		char *envp[] = { e_path, e_rt, "OMARCHY_PATH=" SHELL_ROOT, NULL };
+		char *envp[] = { e_path, e_rt, "OMARCHY_PATH=" SHELL_ROOT, "LANG=C.UTF-8", NULL };
 		return run_cmd(user_argv, envp, "/", timeout_s, out_buf, out_len);
 	}
 	char reuid[32], regid[32];
@@ -1698,6 +1698,8 @@ static int run_as_user(const struct user_info *u, char *const user_argv[],
 		e_home, e_user, e_rt,
 		"OMARCHY_PATH=" SHELL_ROOT,
 		"PATH=/usr/local/bin:/usr/bin",
+		/* Without a UTF-8 locale Qt prints a warning into the shell's answer. */
+		"LANG=C.UTF-8",
 		NULL
 	};
 	return run_cmd(argv, envp, "/", timeout_s, out_buf, out_len);
@@ -2752,6 +2754,14 @@ static bool lock_secure(struct daemon *d, const struct user_info *u)
 	return false;
 }
 
+/* The shell's answer is its last line: anything a library printed before it
+ * (a Qt locale warning, say) is not part of the answer. */
+static const char *last_line(const char *s)
+{
+	const char *nl = strrchr(s, '\n');
+	return nl ? nl + 1 : s;
+}
+
 /* Asks the session's shell for the lock (`omarchy-shell lock lock`), then
  * waits for the compositor to confirm it (`secure` in `lock status`), and
  * asks again until it holds: input stays blocked and the screen dark all that
@@ -2771,7 +2781,7 @@ static bool lock_session(struct daemon *d, const struct user_info *u)
 		char *out = NULL;
 		int rc = run_as_user(u, a1, 5.0, &out, NULL);
 		tries++;
-		const char *answer = rc == 0 && out ? trim_ws(out) : NULL;
+		const char *answer = rc == 0 && out ? last_line(trim_ws(out)) : NULL;
 		bool asked = answer && strcmp(answer, "ok") == 0;
 		if (!asked && tries == 1)
 			log_msg("lock: the shell cannot lock yet (%s): input stays blocked and the screen "
