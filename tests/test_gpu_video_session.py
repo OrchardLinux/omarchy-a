@@ -8,7 +8,7 @@ import unittest.mock
 
 PROJECT = Path(__file__).resolve().parents[1]
 SESSION = PROJECT / 'desktop/configuration/login-session'
-START, END = '# A board with a GPU', 'export PATH=/usr/local/bin:/usr/bin'
+START, END = "# The GPU's driver can come up", 'export PATH=/usr/local/bin:/usr/bin'
 
 
 PROBE = '/usr/lib/omarchy-a/gpu-probe'
@@ -22,12 +22,14 @@ def detection():
     assert PROBE in block and 'tick < 100' in block and '[[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]]' in block
     return block.replace('/sys/', '"$FAKE"/sys/').replace(PROBE, '"$FAKE"/gpu-probe').replace(
         '-e $gpu_icd', '-n ${ICD:-}').replace('tick < 100', 'tick < ${TICKS:-100}').replace(
+        '/proc/', '"$FAKE"/proc/').replace('gpu_tick < 200', 'gpu_tick < ${GPU_TICKS:-200}').replace(
         # udev's access to the device files: there unless a test names it late ($NODES_LATE ticks)
         '[[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]]', '{ (( dri_tick >= ${NODES_LATE:-0} )) && : > "$FAKE/dev-dri"; }')
 
 
 class Session(unittest.TestCase):
-    def run_session(self, devices, icd=True, probe=PASS, ticks=None, nodes_late=None, **overrides):
+    def run_session(self, devices, icd=True, probe=PASS, ticks=None, nodes_late=None, platform=None, uptime='5000.00',
+                    cmdline='console=tty0', modprobe_conf='', **overrides):
         """devices: {sysfs class path: (device path, driver name[, devicetree compatible])}; probe: the probe's
         shell text, None for no probe; nodes_late: 0.1 s ticks before udev's device files appear."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -48,7 +50,19 @@ class Session(unittest.TestCase):
                                                 'env > "$FAKE/probe-env"\n' + probe + '\n')
                 (root / 'gpu-probe').chmod(0o755)
             # The journal is a file here: the session's logger call lands in it.
+            # /proc: an uptime past the boot unless a test says otherwise; modprobe: the GPU drivers'
+            # aliases, its configuration from $FAKE/modprobe.conf.
+            (root / 'proc').mkdir()
+            (root / 'proc/uptime').write_text(f'{uptime} 1.00\n')
+            (root / 'proc/cmdline').write_text(cmdline + '\n')
+            (root / 'modprobe.conf').write_text(modprobe_conf)
+            for name, alias in (platform or {}).items():
+                dev = root / 'sys/bus/platform/devices' / name
+                dev.mkdir(parents=True)
+                (dev / 'modalias').write_text(alias + '\n')
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
+                      'modprobe() { case $1 in -c) cat "$FAKE/modprobe.conf";; -R) case $2 in'
+                      ' *t8015-gpu*) echo powervr;; *t8103-agx*) echo agx;; *) return 1;; esac;; esac; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
                       '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|GST_|QSG_RHI_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
@@ -218,7 +232,13 @@ class Session(unittest.TestCase):
                 (node / 'device').symlink_to(target)
             (root / 'gpu-probe').write_text('#!/bin/sh\necho "$@" >> "$FAKE/probe-runs"\n' + PASS + '\n')
             (root / 'gpu-probe').chmod(0o755)
+            (root / 'proc').mkdir()
+            (root / 'proc/uptime').write_text('5000.00 1.00\n')
+            (root / 'proc/cmdline').write_text('console=tty0\n')
+            (root / 'modprobe.conf').write_text('')
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
+                      'modprobe() { case $1 in -c) cat "$FAKE/modprobe.conf";; -R) case $2 in'
+                      ' *t8015-gpu*) echo powervr;; *t8103-agx*) echo agx;; *) return 1;; esac;; esac; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
                       '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
@@ -304,6 +324,30 @@ class Session(unittest.TestCase):
                      'defaultPref("gfx.webrender.all", true);', 'defaultPref("webgl.force-enabled", true);'):
             self.assertIn(pref, block)
         self.assertNotIn('webgpu', session.lower())
+
+    A11_UNBOUND = {'204000000.gpu': 'of:NgpuT(null)Capple,t8015-gpu'}
+
+    def test_login_early_in_the_boot_waits_for_the_gpu_driver(self):
+        # The GPU's driver not bound yet 5 s into the boot: the login waits for it (here 0.3 s, then gives up).
+        self.assertEqual(self.run_session({}, platform=self.A11_UNBOUND, uptime='5.20', GPU_TICKS='3'), self.SOFTWARE)
+        self.assertIn('waited 0.3 s for the GPU', self.journal)
+
+    def test_no_wait_without_reason(self):
+        cases = {
+            'later in the boot (a session restart)': dict(platform=self.A11_UNBOUND),
+            'a board without such a device': dict(platform={'2000000.other': 'of:NotherT(null)Cvendor,thing'}, uptime='5.20'),
+            'a blacklisted driver': dict(platform=self.A11_UNBOUND, uptime='5.20', modprobe_conf='blacklist powervr\n'),
+            'a driver blacklisted on the command line': dict(platform=self.A11_UNBOUND, uptime='5.20',
+                                                             cmdline='quiet module_blacklist=foo,powervr'),
+            'the driver already bound': dict(platform=None, uptime='5.20'),
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                self.run_session({}, GPU_TICKS='3', **case)
+                self.assertIsNone(self.journal)
+        # A bound device (driver link present) is not waited for either.
+        self.run_session(self.GPU, uptime='5.20', GPU_TICKS='3', platform=self.A11_UNBOUND)
+        self.assertNotIn('waited', self.journal or '')
 
 if __name__ == '__main__':
     unittest.main()

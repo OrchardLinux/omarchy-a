@@ -34,6 +34,39 @@ export WLR_LIBINPUT_NO_DEVICES=1
 # 2 MiB anonymous arena chunks.
 export MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=65536
 export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
+# The GPU's driver can come up after greetd starts this login: on an iPhone 8
+# Plus it bound 6 s later (its firmware and power domains come up late), and
+# a login without it got the software desktop until the next one. Early in
+# the boot (the first 30 s), wait while a device a GPU driver this image has
+# (powervr, agx, apple-sgx) claims has no driver bound yet, 20 s at most;
+# not for a driver that is blacklisted, and not on a board without such a
+# device, where this costs a look through the platform devices.
+gpu_unbound() {
+  local dev alias mod blacklist cmdline
+  blacklist=$(modprobe -c 2>/dev/null | sed -n 's/^blacklist //p' | tr '-' '_') || true
+  cmdline=$(</proc/cmdline) || cmdline=
+  for dev in /sys/bus/platform/devices/*; do
+    [[ ! -e $dev/driver && -r $dev/modalias ]] || continue
+    alias=$(<"$dev/modalias") || continue
+    [[ $alias == of:* ]] || continue
+    for mod in $(modprobe -R "$alias" 2>/dev/null); do
+      mod=${mod//-/_}
+      [[ $mod == powervr || $mod == agx || $mod == apple_sgx ]] || continue
+      grep -qx "$mod" <<<"$blacklist" && continue
+      [[ " $cmdline " =~ [[:space:]](module_blacklist|modprobe\.blacklist)=([^[:space:]]*,)?$mod[,[:space:]] ]] && continue
+      return 0
+    done
+  done
+  return 1
+}
+read -r gpu_uptime _ </proc/uptime || gpu_uptime=999
+if (( ${gpu_uptime%.*} < 30 )) && ! compgen -G "/sys/class/drm/renderD*" >/dev/null && gpu_unbound; then
+  for ((gpu_tick = 0; gpu_tick < 200; gpu_tick++)); do
+    compgen -G "/sys/class/drm/renderD*" >/dev/null && break
+    sleep 0.1
+  done
+  logger -t omarchy-gpu-probe -- "waited $((gpu_tick / 10)).$((gpu_tick % 10)) s for the GPU's driver" 2>/dev/null || true
+fi
 # A board with a GPU this image has a driver for: Labwc draws on wlroots' GLES2
 # renderer and applications on OpenGL, once gpu-probe has drawn a frame that
 # way in this boot and the display took its buffer. The A10's and the A9's

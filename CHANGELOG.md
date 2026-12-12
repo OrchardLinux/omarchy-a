@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The desktop no longer starts without the GPU when the GPU's driver comes up
+  a few seconds after the login: early in the boot the login waits for it
+  (Dugs).
+
 - The battery percentage goes down smoothly instead of in jumps, as on
   iOS; it follows the battery's real charge (li0nic found why it jumped,
   orchard#482).
