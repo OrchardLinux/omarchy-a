@@ -58,7 +58,7 @@ Panel {
 
   function batteryIcon() {
     var device = root.batteryDevice
-    return Model.batteryIcon(device, root.discharging, upowerStates(), root.externalPower)
+    return Model.batteryIcon(device, root.discharging, upowerStates(), root.externalPower, root.displayedPercentage)
   }
 
   function modeLabel() {
