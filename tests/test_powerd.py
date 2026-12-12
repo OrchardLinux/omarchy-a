@@ -1179,7 +1179,15 @@ class EventLoopFixture(unittest.TestCase):
         self.fail(f'not reached; requests={self.requests()}')
 
     def brightness(self):
-        return (self.panel / 'brightness').read_text().strip()
+        # The daemon writes this file as it writes sysfs: open with O_TRUNC,
+        # then write. A sysfs attribute is never empty in between, but this
+        # plain file is, so a read that lands there is read again.
+        deadline = time.monotonic() + 1
+        while True:
+            value = (self.panel / 'brightness').read_text().strip()
+            if value or time.monotonic() >= deadline:
+                return value
+            time.sleep(0.001)
 
     def ask(self, request):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
