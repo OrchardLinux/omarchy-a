@@ -41,8 +41,8 @@ the bottom of the pull request): that puts it back in our next review. A pull
 request that is not a draft is always waiting on us, never on you.
 
 After three days without activity on a draft, we look at it again and decide
-whether it is ready as it stands, finishing what's missing ourselves where we
-can.
+whether it is ready as it stands. A draft whose request goes unanswered for a
+week is closed; reopen it any time once you've added what was asked.
 
 ## Performance and memory changes
 
