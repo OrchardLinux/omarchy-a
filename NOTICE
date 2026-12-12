@@ -4,3 +4,7 @@ m1n1: boot/m1n1/LICENSE.
 PongoOS and its components (pongo.bin, built by OrchardLinux/orchard): boot/pongo/LICENSE.md.
 Packages installed from the Orchard package repository (Mesa with the Vulkan driver for the Apple PowerVR GPUs and the GPU probe, wlroots, Labwc, libva-v4l2_request, Omafox, ARMv7's Omacalc): their licenses are in the packages; sources, patches, recipes and provenance in https://github.com/OrchardLinux/packages (NOTICE there).
 Omacalc package licenses: embedded usr/share/licenses/omacalc/LICENSE and OFL.txt in desktop/arm64/inputs/omacalc.pkg.tar.zst.
+
+"Orchard Linux" and the pear logo are trademarks of Henrik Klee and are not
+covered by these licenses; see
+https://github.com/OrchardLinux/orchard/blob/main/TRADEMARKS.md.
