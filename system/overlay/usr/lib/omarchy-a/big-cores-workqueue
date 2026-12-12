@@ -6,13 +6,15 @@
 # it is. On an iPhone 8 Plus (A11) a scrolling frame's copy took 13.9 ms of
 # conversion on a small core and 3.8 ms on a big one; updates while scrolling
 # went from about 26 to 33 a second.
+# Every core of the top capacity goes into the mask, online or not: the
+# kernel uses only the online ones, and a big core that comes online later
+# then takes the work too.
 set -eu
 sys=${SYS:-/sys}
 mask=$sys/devices/virtual/workqueue/cpumask
 [ -w "$mask" ] || exit 0
 for cpu in "$sys"/devices/system/cpu/cpu[0-9]*; do
     [ -r "$cpu/cpu_capacity" ] || continue
-    [ "$(cat "$cpu/online" 2>/dev/null || echo 1)" = 1 ] || continue
     printf '%s %s\n' "${cpu##*/cpu}" "$(cat "$cpu/cpu_capacity")"
 done | awk -v mask="$mask" '
     { capacity[$1] = $2; if ($2 > top) top = $2; if ($1 > last) last = $1; n++ }

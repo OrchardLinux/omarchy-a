@@ -38,8 +38,8 @@ class BigCores(unittest.TestCase):
     def test_more_than_32_cpus_are_written_in_32_bit_groups(self):
         self.assertEqual(self.run_script([512] * 32 + [1024] * 4), '0000000f,00000000')
 
-    def test_an_offline_big_core_is_not_chosen(self):
-        self.assertEqual(self.run_script([431, 431, 1024, 1024], offline=(3,)), '00000004')
+    def test_an_offline_big_core_is_chosen_for_when_it_comes_online(self):
+        self.assertEqual(self.run_script([431, 431, 1024, 1024], offline=(3,)), '0000000c')
 
     def test_the_unit_is_enabled_on_images_and_on_installed_tablets(self):
         self.assertTrue(os.access(SCRIPT, os.X_OK))
