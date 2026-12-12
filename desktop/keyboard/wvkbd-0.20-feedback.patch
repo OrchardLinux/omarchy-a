@@ -104,4 +104,4 @@
 +
      while (run_display) {
          wl_display_flush(display);
-         poll(fds, 2, (animating || pending_source != DRAG_NONE) ? 16 : -1);
+         poll(fds, 3, (animating || pending_source != DRAG_NONE) ? 16 : -1);
