@@ -7,8 +7,10 @@ function isDischarging(device, onBattery, dischargingState) {
   return !!(device && device.isPresent && onBattery && device.state === dischargingState)
 }
 
-function shouldWarnLowBattery(device, onBattery, dischargingState, threshold, alreadyNotified) {
-  var level = batteryPercentage(device)
+// shown: the percentage the desktop shows (BatteryStatus, smoothed), so the
+// warning names the number on the bar; the device's own value without one.
+function shouldWarnLowBattery(device, onBattery, dischargingState, threshold, alreadyNotified, shown) {
+  var level = typeof shown === "number" && shown >= 0 ? shown : batteryPercentage(device)
   if (level < 0) return { level: level, notify: false, notifiedLowBattery: false }
 
   var low = isDischarging(device, onBattery, dischargingState) && level <= threshold

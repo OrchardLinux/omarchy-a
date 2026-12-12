@@ -11,9 +11,11 @@ means moving both pins together.
 - **At build time, unchanged:** `themes/` (Tokyo Night is the tablet's first
   theme, where upstream starts in Jade Horse), `icons/` (the app icon sets) and
   `applications/foot.desktop`, taken from the pinned tarball by
-  `desktop/install-tree`. Our own drawings in `desktop/icons/` join upstream's sets
-  (Firefox, which they do not draw), and Omactivity takes upstream's Activity
-  drawing.
+  `desktop/install-tree`. `desktop/icons/` goes over upstream's sets:
+  upstream's newer drawings from quattro (dfd243718edf: Firefox and the apps
+  drawn since the pin, with the sets' previews; drop them when the pin moves
+  past it) and our own (Camera, Settings). Omactivity takes upstream's
+  Activity drawing.
 - **Copied into this repository:** `desktop/shell/` holds upstream's whole
   `shell/` tree and the parts of `bin/`, `default/` and `config/` the tablet
   uses, at the same paths as upstream. Most files are upstream's unchanged; the
@@ -59,7 +61,8 @@ rotate menu stays shut (the screen turns with the iPad), as do the resolution
 and refresh rows (no labwc command; an iPad's panel has one mode). Upstream's text size
 slider ships unchanged. The Power panel is upstream's reading the iPad's
 battery as it is: charging from the battery's own state, the charger from
-sysfs, no rotating phrases, scrolling on short screens. Smaller
+sysfs, the percentage smoothed as on iOS (a phone's gauge jumps under load;
+the empty-battery sleep reads the raw value), no rotating phrases, scrolling on short screens. Smaller
 changes: the bar (narrow-bar pages, notch and rounded-corner insets from
 orchard's screen data for the board, `/usr/lib/orchard/screens.json`, at the
 physical mode reported by wlr-randr on labwc, ear paging beside a wide notch with
@@ -103,6 +106,19 @@ what it installs (`default/chromium/`, `default/firefox/policies.json`,
 The package sets `OMARCHY_PATH` for login shells in `/etc/profile.d/omarchy.sh`,
 as upstream does. Omarchy A needs neither `/etc/omarchy.conf` nor mise, so
 its profile does not load upstream's `env-bootstrap`.
+
+**Power profiles.** Upstream installs power-profiles-daemon. Its drivers
+work through ACPI platform profiles, amd-pstate, intel_pstate or the CPU's
+energy preference, none of which an Apple A-chip has, so on a tablet it
+would switch profiles and change nothing. Omarchy A ships
+`omarchy-powerprofilesd` and `powerprofilesctl` instead
+(`configuration/powerprofilesd.c`, `powerprofilesctl.c`): the same D-Bus API
+under both names, so upstream's `omarchy-powerprofiles-*` commands, menu and
+Power panel work unchanged, in about 1-2 MB of memory where a GLib daemon
+takes 5-8 MB. Balanced keeps the kernel's settings; Power saver and
+Performance tune the CPU and GPU frequency response (its profile table
+lists the knobs). The omarchy-a package conflicts with
+power-profiles-daemon.
 
 **Our own files** (no upstream counterpart): the control center
 (`shell/controlcenter/`, its bar button `shell/plugins/control-center/`), the status cluster (`shell/plugins/status/`, fitted to the notch's ear on the lock screen's row), the launcher

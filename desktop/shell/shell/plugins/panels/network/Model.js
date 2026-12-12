@@ -21,10 +21,22 @@ function parseNetworkStatus(raw) {
 // -70 dBm, so every cut-off leaves a few dB where they disagree; these keep
 // those bands to about 4 dB: full from -60 dBm (-64 for scan results), three
 // from -70, two from -80 (-76), one down to about -90.
-function wifiIconFor(strength) {
-  var icons = ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
-  var index = strength >= 60 ? 4 : strength >= 50 ? 3 : strength >= 40 ? 2 : strength >= 15 ? 1 : 0
-  return icons[index]
+// Where each Wi-Fi bar starts, in percent.
+var wifiEdges = [15, 40, 50, 60]
+
+// The bars for strength; the bars shown, if given, stay until strength is 5 past their band.
+function wifiLevel(strength, shown) {
+  var level = 0
+  while (level < wifiEdges.length && strength >= wifiEdges[level]) level++
+  if (shown >= 0 && shown <= wifiEdges.length
+      && strength >= (shown > 0 ? wifiEdges[shown - 1] - 5 : -Infinity)
+      && strength < (shown < wifiEdges.length ? wifiEdges[shown] + 5 : Infinity))
+    return shown
+  return level
+}
+
+function wifiIconFor(strength, shown) {
+  return ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"][wifiLevel(strength, shown)]
 }
 
 // The connected network's own strength comes from the access points
@@ -66,9 +78,9 @@ function connectivityState(kind, connectivity, states, checksEnabled, limitedSet
   return "unknown"
 }
 
-function connectionIcon(kind, signalStrength, connectivity) {
+function connectionIcon(kind, signalStrength, connectivity, shownLevel) {
   var restricted = connectivity === "portal" || connectivity === "limited"
-  if (kind === "wifi") return restricted ? "󰤩" : wifiIconFor(signalStrength)
+  if (kind === "wifi") return restricted ? "󰤩" : wifiIconFor(signalStrength, shownLevel)
   if (kind === "ethernet") return restricted ? "󰈂" : "󰈀"
   return "󰤮"
 }
@@ -471,6 +483,7 @@ function shouldRepromptPassphrase(reason, needsCredentials, reasons) {
 if (typeof module !== "undefined") {
   module.exports = {
     parseNetworkStatus: parseNetworkStatus,
+    wifiLevel: wifiLevel,
     wifiIconFor: wifiIconFor,
     connectionIcon: connectionIcon,
     connectedSignalStrength: connectedSignalStrength,

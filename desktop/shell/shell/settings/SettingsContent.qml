@@ -421,7 +421,8 @@ Item {
         anchors.fill: parent
         contentHeight: sideColumn.height + win.pad * 2
         clip: true
-        boundsBehavior: Flickable.StopAtBounds
+        // Qt's default bounds: past an end the list stretches and springs
+        // back, as a tablet's settings do (Orchard's qt6-declarative).
         interactive: contentHeight > height
 
         Column {
@@ -656,7 +657,7 @@ Item {
           anchors.fill: parent
           contentHeight: pageColumn.height + win.pad * 2
           clip: true
-          boundsBehavior: Flickable.StopAtBounds
+          // Stretches past an end and springs back, as the sidebar does.
           interactive: contentHeight > height
 
           Column {

@@ -35,7 +35,7 @@ function unescape(text) {
 
 // What a binding does: { group, label } (i18n keys), or null for one that is
 // there only to swallow a key (Execute /usr/bin/true).
-//   groups: shell, apps, windows, screenshots, hardware, other
+//   groups: shell, apps, edit, windows, screenshots, hardware, other
 var COMMANDS = [
   [/omarchy\.dock apps$/, "shell", "shortcuts.launcher"],
   [/omarchy\.dock search$/, "shell", "shortcuts.search"],
@@ -49,6 +49,12 @@ var COMMANDS = [
   [/omarchy\.menu .*"system"/, "shell", "shortcuts.systemMenu"],
   [/omarchy\.menu .*"root"/, "shell", "shortcuts.menu"],
   [/omarchy-toggle-bar\b/, "shell", "shortcuts.bar"],
+  // The universal clipboard: keys sent through the virtual keyboard. Copy and
+  // paste are an If (terminal or not), named by its first branch.
+  [/omarchy-wtype .* x -m /, "edit", "shortcuts.cut"],
+  [/omarchy-wtype .*( c|-k Insert) -m /, "edit", "shortcuts.copy"],
+  [/omarchy-wtype .* v -m /, "edit", "shortcuts.paste"],
+  [/omarchy-wtype .* a -m /, "edit", "shortcuts.selectAll"],
   [/\bfoot\b|omarchy-launch-terminal/, "apps", "shortcuts.terminal"],
   [/\bfirefox\b|omarchy-launch-browser/, "apps", "shortcuts.browser"],
   [/omactivity|\bbtop\b/, "apps", "shortcuts.activity"],
@@ -75,12 +81,26 @@ var ACTIONS = {
   ShowMenu: "shortcuts.menu"
 }
 
+// Keys omarchy-powerd acts on itself, which labwc only swallows: still listed,
+// by what the daemon does with them.
+var DAEMON_KEYS = {
+  XF86AudioRaiseVolume: "shortcuts.volumeUp",
+  XF86AudioLowerVolume: "shortcuts.volumeDown",
+  XF86AudioMute: "shortcuts.mute"
+}
+
 function describe(binding) {
   var first = binding.actions[0]
   if (!first) return null
+  // <action name="If">…<then><action …/></then>: what it does is its then.
+  if (first.name === "If" && binding.actions[1]) first = binding.actions[1]
   if (first.name === "Execute") {
     var command = first.command
-    if (/^\s*(\/usr\/bin\/)?true\s*$/.test(command)) return null
+    if (/^\s*(\/usr\/bin\/)?true\s*$/.test(command)) {
+      if (!DAEMON_KEYS[binding.key]) return null
+      for (var k = 0; k < COMMANDS.length; k++)
+        if (COMMANDS[k][2] === DAEMON_KEYS[binding.key]) return { group: COMMANDS[k][1], label: COMMANDS[k][2], rank: k }
+    }
     for (var i = 0; i < COMMANDS.length; i++) {
       // A window command (display scale) after the window actions.
       if (COMMANDS[i][0].test(command)) return { group: COMMANDS[i][1], label: COMMANDS[i][2], rank: COMMANDS[i][1] === "windows" ? 300 + i : i }
@@ -97,7 +117,7 @@ function describe(binding) {
   return { group: "other", label: "", command: first.name, rank: 1000 }
 }
 
-var GROUPS = ["shell", "apps", "windows", "screenshots", "hardware", "other"]
+var GROUPS = ["shell", "apps", "edit", "windows", "screenshots", "hardware", "other"]
 
 // The bindings in their groups: [{ group, rows: [{ keys, label, command, direction }] }].
 // Two keys for one thing (Super_L, Super_R) are one row.

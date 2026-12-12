@@ -1253,6 +1253,26 @@ Item {
   property var checkedResults: ({})    // id → true|false (show ✓)
   property var disabledResults: ({})   // id → true|false (dim, skip cursor)
   property bool guardsPending: false
+  // Replacing identical maps rebinds every reader (home search, its app menu,
+  // Settings) on every poll.
+  // Set to 0 to refresh all bindings after every successful guard batch.
+  readonly property bool diffGuardResults: Quickshell.env("OMARCHY_MENU_GUARD_DIFF") !== "0"
+
+  function mapsEqual(a, b) {
+    var keys = Object.keys(a)
+    if (keys.length !== Object.keys(b).length) return false
+    return keys.every(function(k) { return a[k] === b[k] })
+  }
+
+  function updateGuardResults(nextWhen, nextChecked, nextDisabled) {
+    var whenChanged = !root.diffGuardResults || !mapsEqual(root.whenResults, nextWhen)
+    var checkedChanged = !root.diffGuardResults || !mapsEqual(root.checkedResults, nextChecked)
+    var disabledChanged = !root.diffGuardResults || !mapsEqual(root.disabledResults, nextDisabled)
+    if (whenChanged) root.whenResults = nextWhen
+    if (checkedChanged) root.checkedResults = nextChecked
+    if (disabledChanged) root.disabledResults = nextDisabled
+    return whenChanged || checkedChanged || disabledChanged
+  }
 
   // The launcher shares these answers. Refresh when their inputs change,
   // including changes made outside Settings, without tying work to a window.
@@ -1312,9 +1332,7 @@ Item {
 
     var script = MenuModel.guardScript(root.items, ShellFacts.hardware, ShellFacts.hypr, ShellFacts.hyprland)
     if (!script) {
-      root.whenResults = ({})
-      root.checkedResults = ({})
-      root.disabledResults = ({})
+      root.updateGuardResults({}, {}, {})
       return
     }
     guardProc.command = ["nice", "-n", "19", "bash", "-c", script]
@@ -1353,10 +1371,8 @@ Item {
         else if (tag === "c") nextChecked[id] = value
         else if (tag === "d") nextDisabled[id] = value
       }
-      root.whenResults = nextWhen
-      root.checkedResults = nextChecked
-      root.disabledResults = nextDisabled
-      if (root.opened) root.rebuildDisplay()
+      var changed = root.updateGuardResults(nextWhen, nextChecked, nextDisabled)
+      if (root.opened && changed) root.rebuildDisplay()
       // Run the evaluation that had to stand aside. Deferred by a turn so the
       // process is settled before its command is set again.
       if (root.guardsPending) Qt.callLater(function() { root.evaluateGuards() })

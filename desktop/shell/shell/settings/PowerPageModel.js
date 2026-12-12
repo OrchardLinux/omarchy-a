@@ -35,7 +35,9 @@ function nextCpuPreset(rateLimitUs) {
   return CPU_PRESETS[1]
 }
 
-function cpuPresetLabel(rateLimitUs, t) {
+function cpuPresetLabel(rateLimitUs, t, system) {
+  if (system && rateLimitUs === system.cpu_rate_limit_us)
+    return tr(t, "settings.powerSystemDefault", "System default")
   var id = cpuPresetId(rateLimitUs)
   if (id === "fast") return tr(t, "settings.powerPresetFast", "Fast")
   if (id === "balanced") return tr(t, "settings.powerPresetBalanced", "Balanced")
@@ -72,7 +74,11 @@ function nextGpuPreset(profile, hasThresholds) {
   return GPU_PRESETS[1]
 }
 
-function gpuPresetLabel(profile, hasThresholds, t) {
+function gpuPresetLabel(profile, hasThresholds, t, system) {
+  if (system && profile.gpu_poll_ms === system.gpu_poll_ms &&
+      (!hasThresholds || (profile.gpu_upthreshold === system.gpu_upthreshold &&
+                          profile.gpu_downdifferential === system.gpu_downdifferential)))
+    return tr(t, "settings.powerSystemDefault", "System default")
   var id = gpuPresetId(profile, hasThresholds)
   if (id === "responsive") return tr(t, "settings.powerPresetResponsive", "Responsive")
   if (id === "balanced") return tr(t, "settings.powerPresetBalanced", "Balanced")
@@ -101,9 +107,9 @@ function formatAutosuspendMs(ms) {
 }
 
 function nextGpuAutosuspendMs(currentMs, maxMs) {
-  var opts = GPU_AUTOSUSPEND_PRESETS.slice()
   var ceiling = Math.min(GPU_AUTOSUSPEND_MAX_MS, Number(maxMs))
-  if (isFinite(ceiling) && ceiling > opts[opts.length - 1]) opts.push(ceiling)
+  var opts = GPU_AUTOSUSPEND_PRESETS.filter(function(ms) { return ms < ceiling })
+  opts.push(ceiling)
   var v = Number(currentMs)
   for (var i = 0; i < opts.length; i++) {
     if (opts[i] === v) return opts[(i + 1) % opts.length]
@@ -125,25 +131,12 @@ function nextAccelHz(hz) {
   return Number(hz) === 2 ? 10 : 2
 }
 
-function aspmLabel(policy, t) {
-  var p = String(policy || "")
-  if (p === "default") return tr(t, "settings.powerAspmDefault", "Default")
-  if (p === "performance") return tr(t, "settings.powerAspmPerformance", "Performance")
-  if (p === "powersave") return tr(t, "settings.powerAspmPowersave", "Powersave")
-  if (p === "powersupersave") return tr(t, "settings.powerAspmSuperSave", "Super-save")
-  return p ? p.charAt(0).toUpperCase() + p.slice(1) : ""
-}
-
-function nextAspmPolicy(current, available) {
-  if (!Array.isArray(available) || available.length === 0) return String(current || "default")
-  var idx = available.indexOf(String(current || ""))
-  return available[(idx + 1) % available.length]
-}
-
 function isProfileModified(profile, defaults) {
   if (!profile || !defaults) return false
+  // An explicit override can match this boot’s value and still need a reset.
+  if (profile.modified) return true
   var keys = [
-    "pcie_aspm", "cpu_rate_limit_us", "rt_uclamp_min",
+    "cpu_rate_limit_us", "rt_uclamp_min",
     "gpu_poll_ms", "gpu_upthreshold", "gpu_downdifferential",
     "gpu_autosuspend_ms", "accel_hz", "media_refresh_30hz"
   ]
@@ -175,8 +168,6 @@ function applyCommandToConfig(cfg, argv) {
     var value = argv[4]
     if (key === "media_refresh_30hz") {
       p[key] = (value === "1" || value === "true" || value === true)
-    } else if (key === "pcie_aspm") {
-      p[key] = String(value)
     } else {
       var n = Number(value)
       if (isFinite(n)) p[key] = n
@@ -239,8 +230,6 @@ if (typeof module !== "undefined") {
     nextGpuAutosuspendMs: nextGpuAutosuspendMs,
     accelPresetLabel: accelPresetLabel,
     nextAccelHz: nextAccelHz,
-    aspmLabel: aspmLabel,
-    nextAspmPolicy: nextAspmPolicy,
     isProfileModified: isProfileModified,
     sliderToInt: sliderToInt,
     intToSlider: intToSlider,

@@ -1,12 +1,13 @@
 /*
  * omarchy-mute-switch: follow the hardware ring/silent switch (KEY_MUTE on
- * gpio-keys or Apple SMC input) and forward Mute keys from external keyboards.
+ * gpio-keys or Apple SMC input).
  *
  * The kernel reports the side switch as KEY_MUTE, held down on silent and
  * released on ring. While this helper follows a switch,
  * $XDG_RUNTIME_DIR/omarchy-mute-switch holds its PID so omarchy-volume mute-key
- * leaves the mute alone and external keyboards' Mute keys are toggled here
- * instead. Without a switch it exits 0 at once.
+ * leaves the mute alone. The Mute keys of keyboards are omarchy-powerd's, which
+ * leaves the switch's KEY_MUTE to this helper. Without a switch it exits 0 at
+ * once.
  *
  * Build: cc -O2 -Wall -Wextra -std=c99 mute-switch.c -o omarchy-mute-switch
  */
@@ -37,7 +38,6 @@
 #define SETTLE_MS     300
 #define RETRY_MS      2000
 #define MAX_RETRY_MS  60000
-#define KEYS_SCAN_MS  10000
 #define IDLE_WAIT_MS  5000
 #define CMD_TIMEOUT_MS 10000
 
@@ -322,15 +322,6 @@ static bool set_mute(bool muted, bool quiet) {
     return false;
 }
 
-static bool toggle_mute(void) {
-    char *osd_argv[]   = {"omarchy-volume", "mute-toggle", NULL};
-    char *plain_argv[] = {"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle", NULL};
-    char err[256] = "";
-    if (run_cmd(osd_argv, err, sizeof(err)) == 0)
-        return true;
-    return run_cmd(plain_argv, err, sizeof(err)) == 0;
-}
-
 static bool flag_paths(char *flag, size_t fsz, char *tmp, size_t tsz) {
     const char *rt = getenv("XDG_RUNTIME_DIR");
     if (!rt || !*rt)
@@ -398,14 +389,14 @@ int main(void) {
     const char *pid_env = getenv("LABWC_PID");
     pid_t compositor = (pid_env && *pid_env) ? (pid_t)strtol(pid_env, NULL, 10) : 0;
 
-    struct dev_entry switches[MAX_DEVICES], keyboards[MAX_DEVICES];
-    size_t nswitches = 0, nkeyboards = 0;
+    struct dev_entry switches[MAX_DEVICES];
+    size_t nswitches = 0;
 
     bool found_once = false;
     int applied = -1; /* -1 = none yet, 0 = ring, 1 = silent */
     int64_t due = -1; /* -1 = not scheduled */
     unsigned int failures = 0;
-    int64_t next_scan = 0, next_keys = 0;
+    int64_t next_scan = 0;
 
     while (g_running && compositor_alive(compositor)) {
         int64_t now = monotonic_ms();
@@ -438,31 +429,6 @@ int main(void) {
             }
         }
 
-        if (nswitches > 0 && now >= next_keys) {
-            char sw_paths[MAX_DEVICES][128], kb_paths[MAX_DEVICES][128];
-            size_t nsw = 0, nkb = 0;
-            scan_input_devices(input_root, sw_paths, &nsw, kb_paths, &nkb);
-            for (size_t i = 0; i < nkb && nkeyboards < MAX_DEVICES; i++) {
-                bool known = false;
-                for (size_t j = 0; j < nkeyboards; j++) {
-                    if (strcmp(keyboards[j].path, kb_paths[i]) == 0) {
-                        known = true;
-                        break;
-                    }
-                }
-                if (!known) {
-                    int fd = open(kb_paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-                    if (fd >= 0) {
-                        keyboards[nkeyboards].fd = fd;
-                        memcpy(keyboards[nkeyboards].path, kb_paths[i], sizeof(keyboards[nkeyboards].path));
-                        log_msg("Mute key of %s", kb_paths[i]);
-                        nkeyboards++;
-                    }
-                }
-            }
-            next_keys = now + KEYS_SCAN_MS;
-        }
-
         int timeout = IDLE_WAIT_MS;
         if (nswitches > 0 && due >= 0) {
             int64_t rem = due - now;
@@ -476,7 +442,7 @@ int main(void) {
             continue;
         }
 
-        struct pollfd pfds[MAX_DEVICES * 2];
+        struct pollfd pfds[MAX_DEVICES];
         size_t npfds = 0;
         for (size_t i = 0; i < nswitches; i++) {
             pfds[npfds].fd = switches[i].fd;
@@ -484,13 +450,6 @@ int main(void) {
             pfds[npfds].revents = 0;
             npfds++;
         }
-        for (size_t i = 0; i < nkeyboards; i++) {
-            pfds[npfds].fd = keyboards[i].fd;
-            pfds[npfds].events = POLLIN;
-            pfds[npfds].revents = 0;
-            npfds++;
-        }
-
         int ready = poll(pfds, (nfds_t)npfds, timeout);
         bool lost = false;
 
@@ -521,33 +480,6 @@ int main(void) {
                         failures = 0;
                     }
                 }
-            }
-
-            for (size_t i = 0; i < nkeyboards; ) {
-                short rev = pfds[nswitches + i].revents;
-                if (!(rev & (POLLIN | POLLERR | POLLHUP))) {
-                    i++;
-                    continue;
-                }
-                struct input_event evs[64];
-                ssize_t n = read(keyboards[i].fd, evs, sizeof(evs));
-                if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                    i++;
-                    continue;
-                }
-                if (n <= 0) {
-                    log_msg("gone: %s", keyboards[i].path);
-                    close(keyboards[i].fd);
-                    keyboards[i] = keyboards[--nkeyboards];
-                    pfds[nswitches + i] = pfds[nswitches + nkeyboards];
-                    continue;
-                }
-                size_t count = (size_t)n / sizeof(evs[0]);
-                for (size_t k = 0; k < count; k++) {
-                    if (evs[k].type == EV_KEY && evs[k].code == KEY_MUTE && evs[k].value == 1)
-                        toggle_mute();
-                }
-                i++;
             }
         }
 
@@ -590,7 +522,6 @@ int main(void) {
     }
 
     close_list(switches, &nswitches);
-    close_list(keyboards, &nkeyboards);
     lower_flag();
     return 0;
 }

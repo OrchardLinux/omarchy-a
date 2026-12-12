@@ -17,6 +17,12 @@
 # Unlike UWSM's, this takes commands only, not desktop entry ids, and returns
 # once the app has started instead of becoming it.
 
+# Start the app while its scope is registered by default. Set to 0 for the
+# serial systemd-run path when diagnosing scope membership.
+if [[ ${OMARCHY_UWSM_FAST:-1} != 0 && -x /usr/libexec/omarchy-uwsm-app ]]; then
+  exec /usr/libexec/omarchy-uwsm-app "$@"
+fi
+
 usage='Usage: uwsm-app [-a <app-id>] -- <command> [args...]'
 app=
 while (( $# )); do

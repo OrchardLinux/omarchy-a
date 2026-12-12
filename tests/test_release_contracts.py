@@ -13,6 +13,7 @@ from unittest.mock import patch
 import orchard_source  # noqa: F401 (makes orchard importable outside CI)
 import orchard
 from release import build, manifests, smoke_desktop
+from test_manifests_and_recovery import ROOT_MAP
 from test_release_architecture import elf
 
 SNAPSHOT = Path(orchard.__file__).resolve().parents[2]
@@ -54,8 +55,8 @@ class ReleaseContracts(unittest.TestCase):
                 commands.append((module, argv))
                 events.append(module)
                 if module == 'orchard.image.root_image':
-                    for name in ('root.blocks.zst', 'root.map.json'):
-                        (output / name).write_bytes(name.encode())
+                    (output / 'root.blocks.zst').write_bytes(b'root.blocks.zst')
+                    (output / 'root.map.json').write_text(json.dumps(ROOT_MAP))
                     block = {**manifests.receipt(output / 'root.blocks.zst'), 'compression': 'zstd',
                              'format': 'blocks', 'expanded_bytes': 100, 'members': 3,
                              'map': manifests.receipt(output / 'root.map.json')}

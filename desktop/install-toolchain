@@ -19,7 +19,8 @@ mapfile -t unneeded < <(pacman -Qq | grep -E '^(linux-aarch64|linux-armv7|linux-
 # come built from the Orchard package repository (system/assemble-rootfs).
 # fakeroot: makepkg packs the omarchy-a package with it (release/package.py).
 # jq: desktop/install-tree lays upstream's English texts under ours.
-packages=(gcc make pkgconf patch wayland libxkbcommon pango python python-pip git curl tar gzip fakeroot jq)
+# libpipewire: the XR force-feedback daemon (xr-hapticsd) is compiled against it.
+packages=(gcc make pkgconf patch wayland libxkbcommon pango python python-pip git curl tar gzip fakeroot jq libpipewire)
 # With the whole system brought up to date: a package installed new beside the
 # image's older libraries can miss symbols in them (today's Python and the
 # image's expat), and pacman does not update a dependency that is installed.

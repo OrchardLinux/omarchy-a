@@ -1,0 +1,18 @@
+#!/bin/sh
+# xr-haptics-present [CARD]: succeeds when sound card CARD (default: any card)
+# carries a Taptic Engine channel. The kernel decides that from the card's TDM
+# slots and then advertises the padded haptics playback as the card component
+# cfg-haptic-pcm:4. Used by 71-xr-haptics.rules and xr-hapticsd.service.
+if [ $# -gt 0 ]; then
+	cards=$1
+else
+	cards=
+	for control in /dev/snd/controlC*; do
+		[ -e "$control" ] && cards="$cards ${control#/dev/snd/controlC}"
+	done
+fi
+for card in $cards; do
+	/usr/bin/amixer -c "$card" info 2>/dev/null |
+		/usr/bin/grep -Fq cfg-haptic-pcm:4 && exit 0
+done
+exit 1

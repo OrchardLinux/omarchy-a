@@ -9,11 +9,17 @@ import "../plugins/panels/power/Model.js" as Model
 // control center and the power panel. Refreshes immediately on UPower source
 // or battery changes and on demand when a panel opens; a slow fallback timer
 // keeps discovery independent of UPower without polling every second at idle.
+// Its percentage is the smoothed one (Model.smoothBattery), which every view
+// and the low-battery warning show; rawPercentage is the gauge's own value.
 Singleton {
   id: root
 
   property var batteryInfo: ({})
   property bool refreshPending: false
+  property var smoothing: null
+  // The shown percentage (0..100), or -1 without a battery reading.
+  readonly property int percentage: smoothing ? smoothing.shown : -1
+  property int rawPercentage: -1
 
   function refresh() {
     // A read already running may have sampled before the event this refresh is
@@ -26,12 +32,34 @@ Singleton {
     batteryProc.running = true
   }
 
+  function flow(device) {
+    if (!device || !device.isPresent) return ""
+    if (device.state === UPowerDeviceState.FullyCharged) return "full"
+    if (device.state === UPowerDeviceState.Charging) return "charging"
+    if (device.state === UPowerDeviceState.Discharging) return "discharging"
+    return ""
+  }
+
   function updateKeyValue(raw) {
     var next = Model.parseKeyValue(raw)
     // Keep last known good data if a refresh briefly returns nothing — happens
     // around AC plug/unplug events. Avoids the section collapsing mid-transition.
-    if (Object.keys(next).length > 0) batteryInfo = next
-    else batteryInfo = Object.assign({}, batteryInfo, { external_power: "unknown" })
+    if (Object.keys(next).length === 0) next = Object.assign({}, batteryInfo, { external_power: "unknown" })
+
+    // The raw value comes from sysfs, else from UPower; what the views read as
+    // batteryInfo.percentage is the smoothed one. Smoothing runs on the reads
+    // this reader already makes, so it adds no timer.
+    var device = UPower.displayDevice
+    var measured = Model.batteryPercentage(device, { percentage: next.raw_percentage || next.percentage })
+    var plugged = next.external_power === "connected" ? true
+        : next.external_power === "disconnected" ? false : !UPower.onBattery
+    smoothing = Model.smoothBattery(smoothing, measured, flow(device), plugged, Date.now())
+    rawPercentage = measured === null ? -1 : measured
+    if (smoothing) {
+      next.raw_percentage = measured + "%"
+      next.percentage = smoothing.shown + "%"
+    }
+    batteryInfo = next
   }
 
   Process {

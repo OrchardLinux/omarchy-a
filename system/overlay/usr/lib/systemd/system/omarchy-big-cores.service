@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the kernel's unbound work, the display's frame copy among it, on the big cores
+ConditionPathExists=/sys/devices/virtual/workqueue/cpumask
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omarchy-a/big-cores-workqueue
+
+[Install]
+WantedBy=multi-user.target

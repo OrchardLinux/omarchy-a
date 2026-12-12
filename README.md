@@ -14,6 +14,11 @@ The full [Omarchy](https://omarchy.org/) desktop for Apple A-series iPads, iPhon
 
 Every device and feature: [Does my device work?](https://github.com/OrchardLinux/orchard/blob/main/docs/compatibility.md#does-my-device-work)
 
+> [!TIP]
+> <a href="https://buymeacoffee.com/henrikklee"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="40"></a>
+>
+> ☕ The orchard doesn't grow itself: AI, test devices and domains add up. If Orchard Linux is useful to you, [buy me a coffee](https://buymeacoffee.com/henrikklee).
+
 ## Install
 
 As with installing any system, back up anything on the device you want to keep. Then, on a Mac or Linux computer, run:

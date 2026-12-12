@@ -1,0 +1,67 @@
+#!/bin/bash
+
+# omarchy:summary=Note whether the control center or the notification center is open
+# omarchy:args=clear | opened <note> | closed <note>
+# omarchy:hidden=true
+
+# Home and the bottom swipe treat a nonempty note in $XDG_RUNTIME_DIR as that
+# center being open. Closing has to remove the file: writing nothing only
+# truncates it, and the file still exists for the next shell. A crash leaves
+# the previous session's note; `clear` drops both, because a shell that has
+# not started has neither center open. The overview, the keyboard, the mute
+# switch and lock files are other owners' state and are not touched.
+
+runtime="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+
+usage() {
+  echo "Usage: omarchy-center-note clear | opened <note> | closed <note>" >&2
+  exit 1
+}
+
+# Checked in this shell. A usage failure inside $(...) would only fail the
+# substitution, and the command would still exit 0.
+case ${2:-} in
+omarchy-control-center-open|omarchy-notification-center-open)
+  file="$runtime/$2"
+  ;;
+*)
+  file=
+  ;;
+esac
+
+remove_note() {
+  # A directory is not a note. rm without -r leaves it, and never follows a
+  # symlink into somewhere else: the link itself is what gets removed.
+  if [[ -L $1 || -f $1 ]]; then
+    rm -f -- "$1"
+  fi
+}
+
+write_open() {
+  if [[ -L $1 ]]; then
+    rm -f -- "$1"
+  elif [[ -d $1 ]]; then
+    echo "omarchy-center-note: $1 is not a file" >&2
+    exit 1
+  fi
+  printf '%s' 1 >"$1"
+}
+
+case ${1:-} in
+clear)
+  [[ $# -eq 1 ]] || usage
+  remove_note "$runtime/omarchy-control-center-open"
+  remove_note "$runtime/omarchy-notification-center-open"
+  ;;
+opened)
+  [[ $# -eq 2 && -n $file ]] || usage
+  write_open "$file"
+  ;;
+closed)
+  [[ $# -eq 2 && -n $file ]] || usage
+  remove_note "$file"
+  ;;
+*)
+  usage
+  ;;
+esac

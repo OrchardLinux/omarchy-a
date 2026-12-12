@@ -36,6 +36,8 @@ static int64_t animation_started, now;
 static int keyboard, releases, clears, hides;
 static int64_t monotonic_ms(void) { return now; }
 static void pending_preview_clear(void) { clears++; }
+static int linger_clears;
+static void popup_linger_clear(void) { linger_clears++; }
 static void kbd_release_key(int *kb, uint32_t time) { (void)kb; (void)time; releases++; }
 static void drag_position(int offset) { drag_offset = offset; }
 static void hide(void) { hides++; animating = false; layer_surface = NULL; }
@@ -51,7 +53,7 @@ int main(void) {
     assert(hides == 0 && animating && animation_hide);
     assert(animation_from == 0 && animation_to == 270);
     assert(!cur_press && pending_source == DRAG_NONE && drag_source == DRAG_NONE);
-    assert(releases == 1 && clears == 1);
+    assert(releases == 1 && clears == 1 && linger_clears == 1); /* a lingering key bubble goes at once */
     now = 1090;
     animation_tick();
     assert(drag_offset > 0 && drag_offset < 270 && hides == 0);

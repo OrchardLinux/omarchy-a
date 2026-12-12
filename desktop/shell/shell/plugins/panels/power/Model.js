@@ -55,6 +55,46 @@ function batteryPercentage(device, info) {
   return null
 }
 
+// The percentage the desktop shows. A phone's gauge works its own capacity
+// out of its estimate of the full charge, and that estimate moves under load,
+// so the raw value drops in steps of several points. Shown, it follows the raw
+// value at most 1 point a minute, never against the battery's flow (no rise
+// while discharging, no fall while charging), and 5 points a minute once it
+// has been more than 5 points off for 2 minutes. A plug or unplug, a full
+// battery and the first reading take the raw value as it is. The raw value
+// stays what the kernel reports; the empty-battery sleep (UPower, powerd)
+// reads it, never this.
+// state: the last result or null; raw: 0..100 or null; flow: "charging",
+// "discharging", "full" or anything else; plugged: external power present.
+var smoothRatePerMinute = 1
+var smoothCatchUpPerMinute = 5
+var smoothFarPoints = 5
+var smoothFarMs = 120000
+
+function smoothBattery(state, raw, flow, plugged, nowMs) {
+  if (typeof raw !== "number" || !isFinite(raw)) return null
+  raw = Math.max(0, Math.min(100, raw))
+  var fresh = { value: raw, shown: Math.round(raw), plugged: plugged, at: nowMs, farSince: null }
+  if (!state || state.plugged !== plugged || flow === "full" || (raw >= 100 && flow !== "discharging"))
+    return fresh
+
+  var value = state.value
+  var gap = raw - value
+  var farSince = Math.abs(gap) > smoothFarPoints
+      ? (state.farSince === null ? nowMs : state.farSince) : null
+  var minutes = Math.max(0, nowMs - state.at) / 60000
+  var rate = farSince !== null && nowMs - farSince >= smoothFarMs ? smoothCatchUpPerMinute : smoothRatePerMinute
+  var step = rate * minutes
+  if (gap < 0 && flow !== "charging") value = Math.max(raw, value - step)
+  else if (gap > 0 && flow !== "discharging") value = Math.min(raw, value + step)
+
+  var shown = Math.round(value)
+  // Rounding never takes the shown value against the flow either.
+  if (flow === "discharging" && shown > state.shown) shown = state.shown
+  if (flow === "charging" && shown < state.shown) shown = state.shown
+  return { value: value, shown: shown, plugged: plugged, at: nowMs, farSince: farSince }
+}
+
 function batteryFraction(device, info) {
   var value = batteryPercentage(device, info)
   return value === null ? 0 : value / 100
@@ -66,13 +106,15 @@ function chargeThresholdActive(device, onBattery, states) {
   return !!(device && device.isPresent && device.chargeThresholdActive === true)
 }
 
-function batteryIcon(device, onBattery, states, externalPower) {
+function batteryIcon(device, onBattery, states, externalPower, level) {
   var d = device || {}
   if (!d.isPresent) return ""
+  // level: the shown percentage (smoothBattery), so the icon matches the text.
+  var fraction = typeof level === "number" && isFinite(level) ? level / 100 : d.percentage
 
   var chargingIcons = ["󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"]
   var defaultIcons = ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
-  var index = Math.max(0, Math.min(9, Math.floor(d.percentage * 10)))
+  var index = Math.max(0, Math.min(9, Math.floor(fraction * 10)))
   if (d.state === states.FullyCharged) return externalPower === false ? defaultIcons[9] : "󰂅"
   if (externalPower === true || (externalPower !== false && d.state === states.Charging)) return chargingIcons[index]
   return defaultIcons[index]
@@ -122,6 +164,7 @@ if (typeof module !== "undefined") {
     profileIcon: profileIcon,
     batteryPercentage: batteryPercentage,
     batteryFraction: batteryFraction,
+    smoothBattery: smoothBattery,
     chargeThresholdActive: chargeThresholdActive,
     batteryIcon: batteryIcon,
     modeLabel: modeLabel,

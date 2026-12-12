@@ -5,6 +5,7 @@ import Quickshell.Networking
 import qs.Commons
 import qs.Commons as Commons
 import "../plugins/panels/network/Model.js" as NetModel
+import "ListSync.js" as ListSync
 
 // Wi-Fi: the switch, the network in use, known and other networks (a tap
 // joins; a network that needs a password asks for it in place; a known
@@ -35,6 +36,8 @@ Item {
   }
   Component.onCompleted: {
     page.shownRows = page.rows
+    ListSync.sync(knownModel, plain(known), "ssid")
+    ListSync.sync(otherModel, plain(others), "ssid")
     scan(true)
   }
   Component.onDestruction: scan(false)
@@ -64,6 +67,21 @@ Item {
   onAskingSsidChanged: if (page.askingSsid === "") page.shownRows = page.rows
   readonly property var known: shownRows.filter(function(r) { return r.known })
   readonly property var others: shownRows.filter(function(r) { return !r.known })
+
+  // The rows on screen, kept rather than rebuilt (ListSync.js says why): a
+  // scan's signal readings only change the rows' icons. An unknown security
+  // is -1 (a list model's role needs a value), which asks for a password as
+  // unknown did.
+  function plain(rows) {
+    return rows.map(function(r) {
+      return { ssid: r.ssid, connected: r.connected, known: r.known, changing: !!r.changing, signal: r.signal,
+               security: r.security === undefined || r.security === null ? -1 : Number(r.security) }
+    })
+  }
+  ListModel { id: knownModel }
+  ListModel { id: otherModel }
+  onKnownChanged: ListSync.sync(knownModel, plain(known), "ssid")
+  onOthersChanged: ListSync.sync(otherModel, plain(others), "ssid")
 
   function networkFor(ssid) {
     var list = status.wifiNetworkObjects || []
@@ -194,52 +212,56 @@ Item {
       font.pixelSize: Style.font.subtitle
     }
 
+    NetworkBox {
+      title: Commons.I18n.t("network.knownNetworks")
+      rows: knownModel
+      visible: page.wifiOn && page.hasWifi && knownModel.count > 0
+    }
+    NetworkBox {
+      title: Commons.I18n.t("network.otherNetworks")
+      rows: otherModel
+      visible: page.wifiOn && page.hasWifi
+    }
+  }
+
+  // A group of networks: its rows stay while the list changes.
+  component NetworkBox: SettingsBox {
+    id: groupBox
+    property var rows: null
+    settings: page.settings
+    width: column.width
+    SettingsItem {
+      visible: groupBox.rows.count === 0
+      settings: page.settings
+      first: true
+      label: Commons.I18n.t("network.scanningWifi")
+      usable: false
+    }
     Repeater {
-      model: page.wifiOn && page.hasWifi ? [
-        { title: Commons.I18n.t("network.knownNetworks"), rows: page.known },
-        { title: Commons.I18n.t("network.otherNetworks"), rows: page.others }
-      ] : []
-      SettingsBox {
-        id: groupBox
-        required property var modelData
-        settings: page.settings
-        width: column.width
-        title: modelData.title
-        visible: modelData.rows.length > 0 || modelData.title === Commons.I18n.t("network.otherNetworks")
+      model: groupBox.rows
+      Column {
+        id: entry
+        required property var model
+        required property int index
+        width: groupBox.width
         SettingsItem {
-          visible: groupBox.modelData.rows.length === 0
           settings: page.settings
-          first: true
-          label: Commons.I18n.t("network.scanningWifi")
-          usable: false
+          first: entry.index === 0
+          glyph: NetModel.wifiIconFor(entry.model.signal)
+          accent: entry.model.connected
+          label: entry.model.ssid
+          value: page.stateOf(entry.model)
+          trailingGlyph: !entry.model.known && page.needsPassword(entry.model) ? "󰌾" : ""
+          // A known network's page behind its info button; the one in
+          // use opens it with a tap anywhere.
+          info: entry.model.known
+          onInfoActivated: page.details(entry.model)
+          onActivated: entry.model.connected ? page.details(entry.model) : page.join(entry.model)
         }
-        Repeater {
-          model: groupBox.modelData.rows
-          Column {
-            id: entry
-            required property var modelData
-            required property int index
-            width: groupBox.width
-            SettingsItem {
-              settings: page.settings
-              first: entry.index === 0
-              glyph: NetModel.wifiIconFor(entry.modelData.signal)
-              accent: entry.modelData.connected
-              label: entry.modelData.ssid
-              value: page.stateOf(entry.modelData)
-              trailingGlyph: !entry.modelData.known && page.needsPassword(entry.modelData) ? "󰌾" : ""
-              // A known network's page behind its info button; the one in
-              // use opens it with a tap anywhere.
-              info: entry.modelData.known
-              onInfoActivated: page.details(entry.modelData)
-              onActivated: entry.modelData.connected ? page.details(entry.modelData) : page.join(entry.modelData)
-            }
-            PasswordRow {
-              visible: page.askingSsid === entry.modelData.ssid
-              ssid: entry.modelData.ssid
-              withIdentity: page.enterprise(entry.modelData)
-            }
-          }
+        PasswordRow {
+          visible: page.askingSsid === entry.model.ssid
+          ssid: entry.model.ssid
+          withIdentity: page.enterprise(entry.model)
         }
       }
     }

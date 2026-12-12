@@ -45,18 +45,20 @@
     <keybind key="A-W-h">
       <action name="HideCursor" />
     </keybind>
-    <!-- Volume keys: 5% steps with the shell's OSD.
-         Brightness is in the Control Center. The side mute switch is
-         omarchy-mute-switch's, and so are keyboards' Mute keys on such a
-         device: mute-key toggles only without one. -->
+    <!-- Volume and Mute keys are omarchy-powerd's: it reads them itself and
+         changes the volume at once, whatever the shell or this compositor is
+         doing, then asks the shell for its OSD (docs/power-and-lock.md).
+         Here they are only kept from the focused app and, locked, from the
+         lock screen, where a key would light the screen. The side mute
+         switch is omarchy-mute-switch's. Brightness is in the Control Center. -->
     <keybind key="XF86AudioRaiseVolume" allowWhenLocked="yes">
-      <action name="Execute" command="omarchy-volume raise" />
+      <action name="Execute" command="/usr/bin/true" />
     </keybind>
     <keybind key="XF86AudioLowerVolume" allowWhenLocked="yes">
-      <action name="Execute" command="omarchy-volume lower" />
+      <action name="Execute" command="/usr/bin/true" />
     </keybind>
     <keybind key="XF86AudioMute" allowWhenLocked="yes">
-      <action name="Execute" command="omarchy-volume mute-key" />
+      <action name="Execute" command="/usr/bin/true" />
     </keybind>
     <!-- Power is omarchy-powerd's: it reads the key itself (docs/power-and-lock.md). -->
     <!-- Modifier-only release bindings preserve ordinary Cmd/Super chords. -->
@@ -186,6 +188,39 @@
     <!-- Super+Shift+Space hides or shows the top bar, as in upstream Omarchy. -->
     <keybind key="W-S-space">
       <action name="Execute" command="omarchy-toggle-bar" />
+    </keybind>
+    <!-- Super (Command on an Apple keyboard) with X, C, V and A: upstream
+         Omarchy's universal clipboard. Apps get Ctrl; a terminal copies with
+         Ctrl+Insert and pastes with Ctrl+Shift+V. Ghostty does not take
+         Ctrl+Shift+C from the virtual keyboard as copy: it reaches the shell
+         as Ctrl+C and stops what runs. The keys go through the virtual
+         keyboard (omarchy-wtype), whose modifiers labwc keeps apart from the
+         held Super. -->
+    <keybind key="W-x">
+      <action name="Execute" command="/usr/libexec/omarchy-wtype -M ctrl x -m ctrl" />
+    </keybind>
+    <keybind key="W-c">
+      <action name="If">
+        <query identifier="foot" />
+        <query identifier="footclient" />
+        <query identifier="org.omarchy.terminal" />
+        <query identifier="com.mitchellh.ghostty" />
+        <then><action name="Execute" command="/usr/libexec/omarchy-wtype -M ctrl -k Insert -m ctrl" /></then>
+        <else><action name="Execute" command="/usr/libexec/omarchy-wtype -M ctrl c -m ctrl" /></else>
+      </action>
+    </keybind>
+    <keybind key="W-v">
+      <action name="If">
+        <query identifier="foot" />
+        <query identifier="footclient" />
+        <query identifier="org.omarchy.terminal" />
+        <query identifier="com.mitchellh.ghostty" />
+        <then><action name="Execute" command="/usr/libexec/omarchy-wtype -M ctrl -M shift v -m shift -m ctrl" /></then>
+        <else><action name="Execute" command="/usr/libexec/omarchy-wtype -M ctrl v -m ctrl" /></else>
+      </action>
+    </keybind>
+    <keybind key="W-a">
+      <action name="Execute" command="/usr/libexec/omarchy-wtype -M ctrl a -m ctrl" />
     </keybind>
   </keyboard>
   <!-- The bottom-edge swipe: over the notification center or the control

@@ -25,14 +25,14 @@ log="$XDG_RUNTIME_DIR/omarchy-shell.log"
 # allocator ignores the variable; a value set by the person wins.
 export MALLOC_CONF=${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0}
 
-# The shell draws its own theme (Commons.Color/Style), so it starts without
-# the GTK3 Qt platform theme: no GTK3, GLib, Cairo or Pango in the process and
-# no portal settings queries, about 20 MiB less (iPhone 6). Apps keep it: they
-# take QT_QPA_PLATFORMTHEME from the user manager. Without that theme Qt no
-# longer learns the icon theme from GTK's settings, so the shell is told it
-# (QS_ICON_THEME): the one GNOME's settings name, Adwaita for every theme
-# (omarchy-theme-set-gnome). Icons looked up by name, in notifications and as
-# the launcher's fallback, keep coming from it.
+# Unlike upstream's, the shell runs without the session's Qt platform theme: it
+# draws its own theme (Commons.Color/Style), and on the iPad 6 a Qt process with
+# qtengine takes 16 MB more (3 MB of it private) than with none. The apps it
+# starts inherit its environment, so the session's value is kept for them and
+# uwsm-app puts it back. Icons looked up by name, in notifications and as the
+# launcher's fallback, come from the icon theme GNOME's settings name, Adwaita
+# for every theme (omarchy-theme-set-gnome).
+export OMARCHY_APP_QT_QPA_PLATFORMTHEME=${QT_QPA_PLATFORMTHEME:-}
 unset QT_QPA_PLATFORMTHEME
 if [[ -z ${QS_ICON_THEME:-} ]]; then
   QS_ICON_THEME=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
@@ -97,6 +97,10 @@ window_started=$SECONDS
 while true; do
   (( terminating )) && exit 0
   prune_dead_instances
+  # Neither center is open in a shell that has not started. A note left by a
+  # crash makes Home and the bottom swipe treat that center as open. Overview
+  # stays: labwc may still be showing it (a new compositor clears it itself).
+  "$OMARCHY_PATH/bin/omarchy-center-note" clear
   startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
   # --no-detailed-logs: the detailed log took every debug message, the full
   # text of each QML file the shell loads among them, about 8 MB an hour on

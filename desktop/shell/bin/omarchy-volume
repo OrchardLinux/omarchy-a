@@ -1,8 +1,11 @@
 #!/bin/bash
-# The volume keys: step the default output in 5% steps (at most 100%), then show
-# the shell's volume OSD, as the media service draws it on Hyprland.
+# Step the default output in 5% steps (at most 100%), or set its mute, then show
+# the shell's volume OSD, as the media service draws it on Hyprland. The
+# volume and Mute keys themselves are omarchy-powerd's, which does the same
+# without a process per press; omarchy-mute-switch runs this for the side
+# switch (mute-on, mute-off), and it is there to run by hand or from a binding.
 set -u
-# labwc runs key bindings without the session's OMARCHY_PATH (labwc-autostart's).
+# A labwc key binding runs without the session's OMARCHY_PATH (labwc-autostart's).
 export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 # labwc's XF86AudioMute. A hardware mute switch (KEY_MUTE held down while on
 # silent, from gpio-keys or the Apple SMC) is omarchy-mute-switch's while that

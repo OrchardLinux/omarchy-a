@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Firefox's memory defaults: firefox.cfg and the policy file the package ships."""
+"""Firefox's memory defaults and clean start: firefox.cfg and the policy file the package ships."""
 import json
 import re
 import unittest
@@ -20,9 +20,9 @@ class FirefoxMemory(unittest.TestCase):
         self.policy = json.loads(POLICY.read_text())['policies']['Preferences']
 
     def test_no_idle_content_processes_are_kept(self):
-        # One spare content process instead of three; the home page's
+        # No spare content process instead of three; the home page's
         # privileged process is neither preloaded nor kept once unused.
-        self.assertEqual(self.prefs['dom.ipc.processPrelaunch.fission.number'], 1)
+        self.assertIs(self.prefs['dom.ipc.processPrelaunch.enabled'], False)
         self.assertIs(self.prefs['browser.newtab.preload'], False)
         self.assertEqual(self.prefs['dom.ipc.keepProcessesAlive.privilegedabout'], 0)
         self.assertLessEqual(self.prefs['browser.sessionhistory.max_total_viewers'], 2)
@@ -50,6 +50,67 @@ class FirefoxMemory(unittest.TestCase):
         # may take any tab left alone for a minute.
         self.assertIs(self.policy['browser.tabs.unloadOnLowMemory']['Value'], True)
         self.assertLessEqual(self.prefs['browser.tabs.min_inactive_duration_before_unload'], 60000)
+
+
+    def test_caches_are_smaller(self):
+        self.assertLessEqual(self.prefs['browser.cache.memory.capacity'], 8192)
+        self.assertLessEqual(self.prefs['image.mem.surfacecache.max_size_kb'], 32768)
+
+
+class FirefoxStartsClean(unittest.TestCase):
+    """Firefox's bundled extras are off on every board, in files the package
+    owns (/usr/lib/firefox), so a Firefox installed or reinstalled later
+    with pacman gets them too; nothing is written into a profile."""
+
+    def setUp(self):
+        self.policies = json.loads(POLICY.read_text())['policies']
+        self.cfg = CFG.read_text()
+
+    def test_telemetry_studies_pocket_and_feedback_are_off(self):
+        for name in ('DisableTelemetry', 'DisableFirefoxStudies', 'DisablePocket',
+                     'DisableFeedbackCommands', 'DontCheckDefaultBrowser'):
+            self.assertIs(self.policies[name], True, name)
+
+    def test_no_first_run_or_whats_new_pages(self):
+        self.assertEqual(self.policies['OverrideFirstRunPage'], '')
+        self.assertEqual(self.policies['OverridePostUpdatePage'], '')
+        self.assertIn('defaultPref("datareporting.policy.firstRunURL", "");', self.cfg)
+        messaging = self.policies['UserMessaging']
+        self.assertIs(messaging['SkipOnboarding'], True)
+        for name in ('WhatsNew', 'ExtensionRecommendations', 'FeatureRecommendations',
+                     'UrlbarInterventions', 'MoreFromMozilla'):
+            self.assertIs(messaging[name], False, name)
+
+    def test_blank_home_and_new_tab_without_sponsored_content(self):
+        self.assertEqual(self.policies['Homepage'], {'URL': 'about:blank', 'StartPage': 'none'})
+        self.assertIs(self.policies['NewTabPage'], False)
+        home = self.policies['FirefoxHome']
+        for name in ('Search', 'TopSites', 'SponsoredTopSites', 'Highlights', 'Pocket',
+                     'SponsoredPocket', 'Snippets'):
+            self.assertIs(home[name], False, name)
+        self.assertIs(home['Locked'], True)
+        suggest = self.policies['FirefoxSuggest']
+        for name in ('WebSuggestions', 'SponsoredSuggestions', 'ImproveSuggest'):
+            self.assertIs(suggest[name], False, name)
+
+    def test_existing_policies_are_kept(self):
+        self.assertIn('@omafox', self.policies['ExtensionSettings'])
+        for name in ('browser.tabs.unloadOnLowMemory', 'dom.ipc.processCount',
+                     'network.prefetch-next', 'browser.sessionstore.interval'):
+            self.assertIn(name, self.policies['Preferences'])
+
+    def test_no_board_condition(self):
+        # Every board: nothing keyed on the ABI or the RAM size, and the
+        # process model is Firefox's own (extensions keep their process).
+        self.assertNotIn('arm-', self.cfg)
+        self.assertNotIn('memsize', self.cfg)
+        self.assertNotIn('extensions.webextensions.remote', self.cfg)
+
+    def test_the_package_puts_them_where_firefox_reads_them(self):
+        tree = (PROJECT / 'desktop/install-tree').read_text()
+        self.assertIn('$config/firefox-policies.json usr/lib/firefox/distribution/policies.json', tree)
+        self.assertIn('$config/firefox-autoconfig.js usr/lib/firefox/defaults/pref/omarchy-a.js', tree)
+        self.assertIn('$config/firefox.cfg usr/lib/firefox/omarchy-a.cfg', tree)
 
 
 if __name__ == '__main__':

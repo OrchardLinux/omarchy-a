@@ -30,15 +30,14 @@ Item {
 
   readonly property string activeProfile: config && config.active ? String(config.active) : ""
   readonly property var avail: config && config.available ? config.available : ({})
-  readonly property var aspmList: Array.isArray(avail.pcie_aspm) ? avail.pcie_aspm : []
   readonly property var cur: config && config.profiles && page.selectedProfile && config.profiles[page.selectedProfile]
     ? config.profiles[page.selectedProfile] : null
   readonly property var def: config && config.defaults && page.selectedProfile && config.defaults[page.selectedProfile]
     ? config.defaults[page.selectedProfile] : null
   readonly property bool selectedModified: Model.isProfileModified(cur, def)
   readonly property bool hasCpuSection: !!avail.cpu_rate_limit_us || !!avail.rt_uclamp_min
-  readonly property bool hasGpuSection: !!avail.gpu_poll_ms || !!avail.gpu_autosuspend_ms
-  readonly property bool hasHardwareSection: aspmList.length > 0 || !!avail.accel_hz
+  readonly property bool hasGpuSection: !!avail.gpu_poll_ms || avail.gpu_autosuspend_max_ms > 0
+  readonly property bool hasHardwareSection: !!avail.accel_hz
 
   Component.onCompleted: {
     refreshConfig()
@@ -272,7 +271,7 @@ Item {
         first: true
         glyph: "󰒓"
         label: Commons.I18n.t("settings.powerExactValues", "Exact values")
-        detail: Commons.I18n.t("settings.powerExactValuesDetail", "Show numeric sliders for individual power knobs")
+        detail: Commons.I18n.t("settings.powerExactValuesDetail", "Show sliders for precise adjustments")
         isSwitch: true
         switchOn: page.exactValues
         onActivated: page.exactValues = !page.exactValues
@@ -321,7 +320,8 @@ Item {
         glyph: "󰻠"
         label: Commons.I18n.t("settings.powerCpuResponsiveness", "CPU responsiveness")
         detail: page.cur ? Model.formatRateLimitMs(page.cur.cpu_rate_limit_us) : ""
-        value: page.cur ? Model.cpuPresetLabel(page.cur.cpu_rate_limit_us, Commons.I18n.t) : ""
+        value: page.cur ? Model.cpuPresetLabel(page.cur.cpu_rate_limit_us, Commons.I18n.t,
+          page.selectedProfile === "balanced" ? page.def : null) : ""
         onActivated: {
           var next = Model.nextCpuPreset(page.cur.cpu_rate_limit_us)
           page.setKnob("cpu_rate_limit_us", next.rateLimitUs)
@@ -383,7 +383,8 @@ Item {
         glyph: "󰢮"
         label: Commons.I18n.t("settings.powerGpuScaling", "GPU scaling")
         detail: page.cur ? Model.gpuDetail(page.cur, !!page.avail.gpu_thresholds) : ""
-        value: page.cur ? Model.gpuPresetLabel(page.cur, !!page.avail.gpu_thresholds, Commons.I18n.t) : ""
+        value: page.cur ? Model.gpuPresetLabel(page.cur, !!page.avail.gpu_thresholds, Commons.I18n.t,
+          page.selectedProfile === "balanced" ? page.def : null) : ""
         onActivated: {
           var next = Model.nextGpuPreset(page.cur, !!page.avail.gpu_thresholds)
           if (page.avail.gpu_thresholds) {
@@ -453,7 +454,7 @@ Item {
       }
 
       SettingsItem {
-        visible: !!page.avail.gpu_autosuspend_ms
+        visible: page.avail.gpu_autosuspend_max_ms > 0
         settings: page.settings
         first: !page.avail.gpu_poll_ms
         glyph: "󰒲"
@@ -464,13 +465,13 @@ Item {
       }
 
       SettingsSlider {
-        visible: page.exactValues && !!page.avail.gpu_autosuspend_ms
+        visible: page.exactValues && page.avail.gpu_autosuspend_max_ms > 0
         settings: page.settings
         glyph: "󰒲"
-        readonly property int maxMs: Math.min(30000, Math.max(10000, Number(page.avail.gpu_autosuspend_max_ms) || 10000))
+        readonly property int maxMs: Math.min(30000, Number(page.avail.gpu_autosuspend_max_ms) || 0)
         level: page.cur ? Model.intToSlider(page.cur.gpu_autosuspend_ms, 0, maxMs) : 0
         onMoved: function(v) {
-          var ms = Model.sliderToInt(v, 0, maxMs, 200)
+          var ms = Model.sliderToInt(v, 0, maxMs, Math.min(200, maxMs))
           if (page.cur && ms !== page.cur.gpu_autosuspend_ms) page.setKnob("gpu_autosuspend_ms", ms)
         }
       }
@@ -484,20 +485,9 @@ Item {
       visible: !!page.cur && page.hasHardwareSection
 
       SettingsItem {
-        visible: page.aspmList.length > 0
-        settings: page.settings
-        first: true
-        glyph: "󰘚"
-        label: Commons.I18n.t("settings.powerPcieAspm", "PCIe power saving")
-        detail: page.exactValues && page.cur ? page.cur.pcie_aspm : ""
-        value: page.cur ? Model.aspmLabel(page.cur.pcie_aspm, Commons.I18n.t) : ""
-        onActivated: page.setKnob("pcie_aspm", Model.nextAspmPolicy(page.cur.pcie_aspm, page.aspmList))
-      }
-
-      SettingsItem {
         visible: !!page.avail.accel_hz
         settings: page.settings
-        first: page.aspmList.length === 0
+        first: true
         glyph: "󰑓"
         label: Commons.I18n.t("settings.powerAccelPolling", "Accelerometer polling")
         value: page.cur ? Model.accelPresetLabel(page.cur.accel_hz, Commons.I18n.t) : ""

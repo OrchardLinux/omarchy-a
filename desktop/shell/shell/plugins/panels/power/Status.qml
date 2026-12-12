@@ -20,12 +20,13 @@ Item {
     return measured === null ? null : { isPresent: true, percentage: measured / 100, state: 0 }
   }
   readonly property bool batteryPresent: batteryDevice !== null
+  // The smoothed percentage BatteryStatus keeps (Model.smoothBattery).
   readonly property var displayedPercentage: Model.batteryPercentage(batteryDevice, batteryInfo)
   readonly property bool discharging: {
     var device = UPower.displayDevice
     return !!(device && device.isPresent && device.state === UPowerDeviceState.Discharging)
   }
-  readonly property string icon: Model.batteryIcon(batteryDevice, discharging, upowerStates(), externalPower)
+  readonly property string icon: Model.batteryIcon(batteryDevice, discharging, upowerStates(), externalPower, displayedPercentage)
 
   function upowerStates() {
     return {
