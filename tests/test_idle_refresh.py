@@ -50,6 +50,7 @@ class IdleRefreshModelTests(unittest.TestCase):
             plan = eval_js('m.selectIdleRefreshPlan(JSON.parse(process.argv[2]))', outputs)
             self.assertTrue(plan['valid'])
             self.assertTrue(plan['supported'])
+            self.assertTrue(plan['mediaSupported'])
             self.assertEqual(plan['output'], 'Unknown-1')
             self.assertEqual(plan['activeMode'], f'1668x2224@{int(current_hz)}Hz')
             self.assertEqual(plan['idleMode'], '1668x2224@24Hz')
@@ -66,6 +67,8 @@ class IdleRefreshModelTests(unittest.TestCase):
             ],
         }]
         plan = eval_js('m.selectIdleRefreshPlan(JSON.parse(process.argv[2]))', two_mode)
+        self.assertTrue(plan['supported'])
+        self.assertFalse(plan['mediaSupported'])
         self.assertEqual(plan['idleMode'], '1668x2224@24Hz')
         self.assertEqual(plan['mediaMode'], '')
 
@@ -331,8 +334,8 @@ class IdleRefreshTeardownTests(unittest.TestCase):
     def test_service_guards_rejected_lowers_and_screen_changes(self):
         text = SERVICE.read_text()
         self.assertIn('readonly property bool idleRefreshEnabled: idleEnabled && idleRefreshSupported && idleRefreshTimeoutSeconds > 0', text)
-        self.assertIn('readonly property bool powerSaverActive:', text)
-        self.assertIn('readonly property bool mediaRefreshEnabled: stayAwakeStateLoaded && idleRefreshSupported && idleRefreshTimeoutSeconds > 0 && powerSaverActive', text)
+        self.assertIn('readonly property bool mediaRefreshAllowed:', text)
+        self.assertIn('readonly property bool mediaRefreshEnabled: stayAwakeStateLoaded && idleRefreshSupported && idleRefreshTimeoutSeconds > 0 && mediaRefreshAllowed', text)
         self.assertIn('function retimeRefreshIdleMonitor()', text)
         self.assertIn('refreshIdleMonitorRearmTimer', text)
         self.assertIn('mediaRefreshIdleMonitorRearmTimer', text)
