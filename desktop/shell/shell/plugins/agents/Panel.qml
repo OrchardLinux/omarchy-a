@@ -1631,7 +1631,12 @@ Panel {
                                            Math.max(0, panelFlick.contentHeight - panelFlick.height))
       }
       onDeleteRequested: root.deleteSelected()
+      // A field takes the letters before the panel sees them, but not Tab,
+      // Return or the arrows past the text's ends: those would leave the panel
+      // or move its cursor from under the typing.
       blocked: root.renaming || root.deleteTarget !== null
+        || (addNameField.visible && addNameField.activeFocus)
+        || (pasteField.visible && pasteField.activeFocus)
       onActivateRequested: function(modifiers) { root.activateSelection(modifiers) }
       onCloseRequested: {
         if (root.dragIndex >= 0) root.settleProviderDrag(true)
@@ -1994,7 +1999,9 @@ Panel {
         font.family: root.fontFamily
         font.pixelSize: Style.font.body
         onVisibleChanged: if (visible) { text = ""; forceActiveFocus() }
-        onAccepted: root.startAdd(text.trim())
+        // Starting hides this field, and the Return would go on to the panel,
+        // no longer blocked, and act on its selection: start once it is done.
+        onAccepted: Qt.callLater(root.startAdd, text.trim())
         Keys.onEscapePressed: function(event) { root.cancelAdd(); event.accepted = true }
       }
     }
@@ -3116,7 +3123,7 @@ Panel {
         font.pixelSize: Style.font.body
         horizontalPadding: Style.space(4)
         verticalPadding: Style.space(1)
-        onAccepted: head.finishRename(true)
+        onAccepted: Qt.callLater(head.finishRename, true)
         onActiveFocusChanged: if (!activeFocus) head.finishRename(false)
         Keys.onEscapePressed: function(event) {
           head.finishRename(false)
