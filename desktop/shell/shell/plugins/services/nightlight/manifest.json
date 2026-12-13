@@ -4,7 +4,7 @@
   "name": "Night Light",
   "version": "1.0.0",
   "author": "Omarchy",
-  "description": "Owns the hyprsunset night light temperature for the bar indicator and CLI.",
+  "description": "Owns the night light for the control center, the bar indicator and the CLI.",
   "kinds": [
     "service"
   ],

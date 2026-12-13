@@ -23,7 +23,7 @@
   "disabledPlugins": [
     "omarchy.dock",
     "omarchy.media",
-    "omarchy.nightlight", "omarchy.remote-session",
+    "omarchy.remote-session",
     "omarchy.reminders", "omarchy.emojis",
     "omarchy.clipboard"
   ],

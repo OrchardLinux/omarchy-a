@@ -19,7 +19,7 @@ CC ?= cc
 CFLAGS ?= -O2
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-powerprofilesd $(BUILD)/powerprofilesctl $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
+all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-powerprofilesd $(BUILD)/powerprofilesctl $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-nightlight $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
 
 $(BUILD)/xr-hapticsd: desktop/configuration/xr-hapticsd.c
 	mkdir -p $(BUILD)
@@ -64,6 +64,14 @@ $(BUILD)/arch-ipad-rotate-output: desktop/configuration/rotate-output.c
 $(BUILD)/arch-ipad-auto-brightness: desktop/configuration/auto-brightness.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< $(LDFLAGS) -lm -o $@
+
+$(BUILD)/omarchy-nightlight: desktop/configuration/nightlight.c desktop/configuration/protocols/wlr-gamma-control-unstable-v1.xml
+	mkdir -p $(BUILD)/nightlight-protocol
+	wayland-scanner client-header desktop/configuration/protocols/wlr-gamma-control-unstable-v1.xml $(BUILD)/nightlight-protocol/wlr-gamma-control-unstable-v1-client-protocol.h
+	wayland-scanner private-code desktop/configuration/protocols/wlr-gamma-control-unstable-v1.xml $(BUILD)/nightlight-protocol/wlr-gamma-control-unstable-v1-protocol.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 -I$(BUILD)/nightlight-protocol $< \
+		$(BUILD)/nightlight-protocol/wlr-gamma-control-unstable-v1-protocol.c \
+		$$($(PKG_CONFIG) --cflags --libs wayland-client) $(LDFLAGS) -lm -o $@
 
 $(BUILD)/omarchy-desktop-ready: desktop/configuration/desktop-ready.c
 	mkdir -p $(BUILD)
