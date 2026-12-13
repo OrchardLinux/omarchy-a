@@ -239,7 +239,12 @@ put "$xpi" "$root/usr/lib/firefox/distribution/extensions/@omafox.xpi"
     etc/sudoers.d/*) put "$project/system/overlay/$name" "$root/$name" 440 ;;
     usr/libexec/*|etc/NetworkManager/dispatcher.d/*|usr/share/libalpm/scripts/*|usr/lib/omarchy-a/package-install|usr/lib/omarchy-a/channel-repository|usr/lib/omarchy-a/channel-edge)
       put "$project/system/overlay/$name" "$root/$name" 755 ;;
-    *) put "$project/system/overlay/$name" "$root/$name" ;;
+    # Any other program keeps its execute bit: systemd skips a generator, and a unit's ExecStart= fails, without it.
+    *) if [[ -x $project/system/overlay/$name ]]; then
+         put "$project/system/overlay/$name" "$root/$name" 755
+       else
+         put "$project/system/overlay/$name" "$root/$name"
+       fi ;;
   esac
 done
 
