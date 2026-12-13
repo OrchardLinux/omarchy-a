@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Moving the kernel's work to the big cores, and keeping the shell in RAM
+  on boards under 1.5 GiB, now actually run: their programs were installed
+  without the execute bit (omarchy-a#452).
+
 - Settings has a Power page: pick Power saver, Balanced or Performance
   with a preview, and change a profile's settings one by one (CPU and GPU
   responsiveness, 30 Hz during hands-off video, accelerometer polling),
