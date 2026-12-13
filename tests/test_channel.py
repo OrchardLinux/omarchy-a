@@ -56,6 +56,8 @@ def fake_bin(root, calls):
             ('sudo', f'echo "sudo $*" >> "{calls}"\nexec "$@"'),
             ('pacman', f'echo "pacman $*" >> "{calls}"\n'
                        'if [ "$1" = -Qq ]; then for p in $INSTALLED; do [ "$p" = "$2" ] && exit 0; done; exit 1; fi\n'
+                       # A twin the repository does not have: $UNAVAILABLE.
+                       'if [ "$1" = -Si ]; then for p in ${UNAVAILABLE:-}; do [ "$p" = "$2" ] && exit 1; done; exit 0; fi\n'
                        # Whether a package owns the platform layer: not where the kernel came as loose files.
                        '[ "$1" = -Qqo ] && [ -n "${LOOSE:-}" ] && exit 1; exit 0'),
             ('omarchy-update-pacman', f'echo "update $*" >> "{calls}"'),
@@ -84,19 +86,25 @@ class ChannelSet(unittest.TestCase):
         result = subprocess.run(['sh', str(script), *args], env={**self.env, **env},
                                 capture_output=True, text=True, timeout=30)
         return result.returncode, [c for c in self.calls.read_text().splitlines()
-                                   if not c.startswith(('pacman -Qq', 'sudo env', 'sudo rm', 'sudo mkdir', 'sudo touch'))], result
+                                   if not c.startswith(('pacman -Qq', 'pacman -Si', 'sudo env', 'sudo rm', 'sudo mkdir', 'sudo touch'))], result
 
     def test_edge_lists_the_repository_after_orchard_and_swaps_in_the_twins(self):
-        code, calls, result = self.run_command(SET, 'edge', INSTALLED='omarchy-a omaweb omactivity')
+        code, calls, result = self.run_command(SET, 'edge', INSTALLED='omarchy-a omaweb omactivity mesa')
         self.assertEqual(code, 0, result.stderr)
         self.assertEqual(self.conf.read_text(), EDGE_CONF)
         self.assertTrue(any(call.startswith('sudo cp ') for call in calls))
         self.assertEqual([c for c in calls if not c.startswith('sudo cp')], [
             'pacman -Sy',
-            'pacman -S --needed --noconfirm --ask 4 omarchy-a-dev omaweb-dev omactivity-dev',
+            # Mesa from its main too (mesa-dev).
+            'pacman -S --needed --noconfirm --ask 4 omarchy-a-dev omaweb-dev omactivity-dev mesa-dev',
             # orchard's dev kernel in place of the release kernel.
             'pacman -S --needed --noconfirm --ask 4 linux-orchard-dev-apple-16k',
             'update -Syu'])
+
+    def test_edge_leaves_out_a_twin_the_repository_does_not_have(self):
+        code, calls, result = self.run_command(SET, 'edge', INSTALLED='omarchy-a omaweb mesa', UNAVAILABLE='mesa-dev')
+        self.assertEqual(code, 0, result.stderr)
+        self.assertIn('pacman -S --needed --noconfirm --ask 4 omarchy-a-dev omaweb-dev', calls)
 
     def test_edge_twice_changes_the_file_once(self):
         self.run_command(SET, 'edge')
@@ -144,12 +152,12 @@ class ChannelSet(unittest.TestCase):
 
     def test_stable_takes_it_out_and_swaps_the_releases_back(self):
         self.run_command(SET, 'edge')
-        code, calls, _ = self.run_command(SET, 'stable', INSTALLED='omarchy-a-dev omacam-dev')
+        code, calls, _ = self.run_command(SET, 'stable', INSTALLED='omarchy-a-dev omacam-dev mesa-dev')
         self.assertEqual(code, 0)
         self.assertEqual(self.conf.read_text(), CONF)
         # The dev kernel stays: every channel runs it.
         self.assertEqual([c for c in calls if not c.startswith('sudo cp')],
-                         ['pacman -Sy', 'pacman -S --noconfirm --ask 4 omarchy-a omacam', 'update -Syuu'])
+                         ['pacman -Sy', 'pacman -S --noconfirm --ask 4 omarchy-a omacam mesa', 'update -Syuu'])
         # On stable already: nothing to write or swap, only the update.
         code, calls, _ = self.run_command(SET, 'stable')
         self.assertEqual((code, calls), (0, ['pacman -Sy', 'update -Syuu']))
@@ -203,7 +211,7 @@ class ChannelSet(unittest.TestCase):
 class EveryTabletMovesToEdge(unittest.TestCase):
     """package-install starts the move to edge once on every tablet whose owner did not choose stable."""
 
-    def hook(self, root, conf_text, stamp=False, chosen=False, old_stamp=False):
+    def hook(self, root, conf_text, stamp=False, chosen=False, old_stamp=False, stamp_text='2\n'):
         conf = root / 'pacman.conf'
         conf.write_text(conf_text)
         calls = root / 'calls'
@@ -222,7 +230,7 @@ class EveryTabletMovesToEdge(unittest.TestCase):
                               ('channel-edge.done', old_stamp)):
             (state / name).unlink(missing_ok=True)
             if present:
-                (state / name).write_text('')
+                (state / name).write_text(stamp_text if name == 'edge-move.done' else '')
         script = (INSTALL.read_text()
                   .replace('/run/systemd/system', str(root / 'run-systemd'))
                   .replace('/var/lib/omarchy-greeter-theme', str(root / 'greeter-theme'))
@@ -249,6 +257,18 @@ class EveryTabletMovesToEdge(unittest.TestCase):
             # After it worked: nothing more, on stable or edge.
             self.assertEqual(self.hook(root, EDGE_CONF, stamp=True), (EDGE_CONF, []))
             self.assertEqual(self.hook(root, CONF, stamp=True), (CONF, []))
+
+    def test_an_edge_tablet_moved_before_mesa_dev_moves_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # The earlier move's stamp is empty: on edge, moved again to swap mesa-dev in.
+            self.assertEqual(self.hook(root, EDGE_CONF, stamp=True, stamp_text=''), (EDGE_CONF, self.START))
+            self.assertFalse((root / 'state/edge-move.done').exists())
+            # On stable (the move never worked, or not on edge): the stamp stays.
+            self.assertEqual(self.hook(root, CONF, stamp=True, stamp_text=''), (CONF, []))
+            self.assertTrue((root / 'state/edge-move.done').exists())
+            # An owner's stable choice stands.
+            self.assertEqual(self.hook(root, EDGE_CONF, stamp=True, chosen=True, stamp_text=''), (EDGE_CONF, []))
 
     def test_an_owner_who_chose_stable_stays(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -292,7 +312,7 @@ class EveryTabletMovesToEdge(unittest.TestCase):
                                env={**os.environ, 'PATH': f'{bin}:{os.environ["PATH"]}'})
                 asked = root / 'asked'
                 self.assertEqual(asked.read_text() if asked.exists() else '', '' if chosen else '1 edge\n')
-                self.assertTrue((root / 'state/edge-move.done').exists())
+                self.assertEqual((root / 'state/edge-move.done').read_text(), '2\n')
 
     def test_the_unit_runs_once_until_done_and_after_the_network(self):
         unit = UNIT.read_text()

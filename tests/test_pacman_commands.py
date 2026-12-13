@@ -35,7 +35,7 @@ class PacmanCommands(unittest.TestCase):
         result = subprocess.run(['sh', str(script), *args], env={**self.env, **env},
                                 capture_output=True, text=True, timeout=30)
         return result.returncode, [c for c in self.calls.read_text().splitlines()
-                                   if not c.startswith(('pacman -Qq', 'sudo env', 'sudo cp', 'sudo rm'))], result
+                                   if not c.startswith(('pacman -Qq', 'pacman -Si', 'sudo env', 'sudo cp', 'sudo rm'))], result
 
     def test_apply_sets_the_channel_in_a_target_and_keeps_a_backup(self):
         code, calls, result = self.run_command(APPLY, 'edge', str(self.root / 'target'))

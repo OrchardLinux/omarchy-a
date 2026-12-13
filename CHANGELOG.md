@@ -173,6 +173,10 @@ release is checked here and released on by hand.
 
 ### System
 
+- On the edge channel, Mesa comes from its main branch (`mesa-dev`) like
+  Omarchy A and the apps, so merged GPU fixes arrive within minutes; tablets
+  already on edge swap it in at their next update. Stable keeps Mesa's
+  releases.
 - The first boot reaches the login sooner: the package keyring is set up
   alongside it, at idle priority, instead of before it (brkosebay).
 - 32-bit boards with less than 1.5 GB of memory (iPhone 5, iPad 3 class):
