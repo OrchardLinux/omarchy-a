@@ -358,7 +358,17 @@ Item {
       }
       WlrLayershell.namespace: "omarchy-home"
       WlrLayershell.layer: WlrLayer.Bottom
-      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      // Today's cards have text fields (an agent's name, a sign-in code), and
+      // a field gets no typing unless the surface has the keyboard. Only
+      // Exclusive gives it: labwc moves focus to a layer surface on a pointer
+      // press, not on a touch. Nothing else can take the keyboard from an
+      // Exclusive surface, so it is held only while a field on Today has
+      // focus and no window is in front of the home screen.
+      readonly property Item focusItem: pages.Window.activeFocusItem
+      readonly property bool typing: root.hasToday && pages.currentIndex === 0
+        && !!focusItem && focusItem.cursorPosition !== undefined && !focusItem.readOnly
+        && !ToplevelManager.toplevels.values.some(function(window) { return !window.minimized })
+      WlrLayershell.keyboardFocus: typing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
       // A pull down on the home screen opens search: the pages follow the
       // finger down, and letting go far enough opens it; less, and they
