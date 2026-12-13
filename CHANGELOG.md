@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Settings has a Power page: pick Power saver, Balanced or Performance
+  with a preview, and change a profile's settings one by one (CPU and GPU
+  responsiveness, 30 Hz during hands-off video, accelerometer polling),
+  with exact values behind a switch (grierj, omarchy-a#390).
+
 - The battery percentage goes down smoothly instead of in jumps, as on
   iOS; it follows the battery's real charge (li0nic found why it jumped,
   orchard#482).
