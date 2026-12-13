@@ -1,0 +1,31 @@
+#!/bin/bash
+
+# omarchy:summary=Toggle the night light, a warm white point through the display's gamma table
+# omarchy:group=toggle
+# omarchy:args=[toggle|on|off|status]
+# omarchy:examples=omarchy toggle nightlight | omarchy toggle nightlight on | omarchy-toggle-nightlight --status
+
+# omarchy-a's own version for the Labwc tablet session. Upstream's drives
+# hyprsunset, which needs Hyprland. Here the shell's night light service owns
+# the night light (it holds the gamma table through
+# /usr/libexec/omarchy-nightlight), so this asks the shell. "available" is
+# false where the display driver has no gamma table.
+
+case "${1:-toggle}" in
+  toggle)
+    omarchy-shell nightlight toggle
+    ;;
+  on)
+    omarchy-shell nightlight enable
+    ;;
+  off)
+    omarchy-shell nightlight disable
+    ;;
+  status|--status)
+    omarchy-shell nightlight status 2>/dev/null || printf '{"enabled":false,"available":false}\n'
+    ;;
+  *)
+    echo "Usage: omarchy-toggle-nightlight [toggle|on|off|status]" >&2
+    exit 1
+    ;;
+esac

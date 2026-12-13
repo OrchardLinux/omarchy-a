@@ -49,7 +49,6 @@ omarchy-system-sleep-lock	plugins/lock/Service.qml
 omarchy-tailscale-send	plugins/panels/tailscale/Service.qml
 omarchy-theme-bg-boot-intro	bin/omarchy-theme-bg-set plugins/image-picker/ImagePicker.qml
 omarchy-theme-remove	plugins/image-picker/ImagePicker.qml
-omarchy-toggle-nightlight	plugins/services/nightlight/NightlightModel.js
 omarchy-tray-context-menu	plugins/bar/widgets/Tray.qml
 omarchy-update-available	plugins/bar/widgets/SystemUpdate.qml
 omarchy-weather-icon	plugins/panels/weather/Panel.qml

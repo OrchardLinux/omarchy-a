@@ -1297,6 +1297,14 @@ Item {
     function onBarConfigChanged() { guardInputsChanged.restart() }
     function onScreenRecordingChanged() { guardInputsChanged.restart() }
   }
+  // The night light's entries ask its service, which the control center and
+  // the bar also switch.
+  Connections {
+    target: root.shell ? root.shell.firstPartyServiceFor("omarchy.nightlight") : null
+    ignoreUnknownSignals: true
+    function onEnabledChanged() { guardInputsChanged.restart() }
+    function onAvailableChanged() { guardInputsChanged.restart() }
+  }
   FileView {
     path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/mimeapps.list"
     preload: false

@@ -500,6 +500,7 @@ class Audit(unittest.TestCase):
                                               'usr/share/omarchy/bin/omarchy-keyboard',
                                               'usr/libexec/arch-ipad-rotate-output',
                                               'usr/libexec/arch-ipad-auto-brightness',
+                                              'usr/libexec/omarchy-nightlight',
                                               'usr/libexec/omarchy-desktop-ready',
                                               'usr/share/omarchy/bin/omarchy-rotation-lock',
                                               'usr/share/omarchy/bin/omarchy-launcher-recent-files',

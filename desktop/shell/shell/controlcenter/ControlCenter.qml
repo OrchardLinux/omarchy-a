@@ -248,7 +248,7 @@ Item {
     { key: "keyboard", glyph: "󰌌", label: Commons.I18n.t("controlCenter.keyboard"),
       on: root.keyboardShown, enabled: true, act: root.showKeyboard }
   ]
-  // Live once their backend exists (Night Light, media); power profiles and Focus are.
+  // Live once their backend exists (media); power profiles, Focus and Night Light are.
   // Focus is live: the notifications' Do Not Disturb, as the notification
   // center's header switches it.
   readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
@@ -266,6 +266,10 @@ Item {
   readonly property var notifications: shell ? shell.firstPartyServiceFor("omarchy.notifications") : null
   readonly property bool focusOn: !!notifications && notifications.doNotDisturb === true
   function toggleFocus() { if (notifications) notifications.setDoNotDisturb(!root.focusOn) }
+  // Night Light: the display's gamma table; greyed out where the driver has none.
+  readonly property var nightlight: shell ? shell.firstPartyServiceFor("omarchy.nightlight") : null
+  readonly property bool nightOn: !!nightlight && nightlight.enabled === true
+  function toggleNight() { if (nightlight) nightlight.setNightlight(!root.nightOn) }
   readonly property var later: [
     { key: "power-profile",
       glyph: PowerModel.profileIcon(root.activePowerProfile || "balanced"),
@@ -275,7 +279,9 @@ Item {
       act: root.cyclePowerProfile },
     { key: "focus", glyph: "󰖔", label: Commons.I18n.t("controlCenter.focus"),
       on: root.focusOn, enabled: !!root.notifications, act: root.toggleFocus },
-    { glyph: "󰽟", label: Commons.I18n.t("controlCenter.night") },
+    { key: "night", glyph: "󰽟", label: Commons.I18n.t("controlCenter.night"),
+      on: root.nightOn, enabled: !!root.nightlight && root.nightlight.available === true,
+      act: root.toggleNight },
     { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media") }
   ]
 

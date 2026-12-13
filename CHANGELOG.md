@@ -31,6 +31,12 @@ release is checked here and released on by hand.
   them, freezing the tablet for over a minute until the session fell apart.
   Takes effect after the next restart.
 
+- The Night tile in the control center works: night light warms the screen
+  through the display's gamma table, so nothing is drawn over it and
+  screenshots keep their colours. It needs a display driver with a gamma
+  table, such as the A7 iPads' new one; elsewhere the tile is greyed out and
+  Settings has no Night Light row.
+
 ## [0.6.2] - 2026-12-14
 
 - The touch keyboard that Orchard's kernel package now starts on the console

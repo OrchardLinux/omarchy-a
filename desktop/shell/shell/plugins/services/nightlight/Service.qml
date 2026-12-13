@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import "NightlightModel.js" as NightlightModel
 import qs.Commons
@@ -9,90 +10,71 @@ Item {
   // Injected by omarchy-shell (the first-party service loader).
   property var shell: null
 
-  // Keep in sync with bin/omarchy-toggle-nightlight, which sets the same
-  // temperatures for callers outside the shell (keybindings, menu, ssh).
+  readonly property string helper: "/usr/libexec/omarchy-nightlight"
   readonly property int nightTemperature: 4000
   readonly property int dayTemperature: 6500
 
-  property bool stateLoaded: false
-  property var temperature: null
-  readonly property bool enabled: stateLoaded && NightlightModel.isNightlight(temperature)
-
-  property bool hasPendingTemperature: false
-  property int pendingTemperature: 0
-
-  function refresh() {
-    if (!statusProbe.running) statusProbe.running = true
-  }
+  // What the user chose, kept over shell restarts and reboots.
+  property bool wanted: false
+  // Whether the display takes a gamma table; a driver such as simpledrm has
+  // none, and then there is no night light. Not known until the helper answers.
+  property bool available: false
+  readonly property int temperature: wanted && available ? nightTemperature : dayTemperature
+  readonly property bool enabled: NightlightModel.isNightlight(temperature)
 
   function setNightlight(value) {
-    applyTemperature(value ? nightTemperature : dayTemperature)
+    var next = !!value
+    if (root.wanted === next) return
+    root.wanted = next
+    stateFile.setText(next ? "1\n" : "")
   }
 
   function toggle() {
     setNightlight(!enabled)
   }
 
-  function applyTemperature(temp) {
-    root.temperature = temp
-    root.stateLoaded = true
-
-    if (applyProcess.running) {
-      root.pendingTemperature = temp
-      root.hasPendingTemperature = true
-      return
-    }
-
-    runApply(temp)
+  function refresh() {
+    if (!holder.running && !check.running) check.running = true
   }
 
-  function runApply(temp) {
-    applyProcess.command = ["bash", "-lc",
-      "pgrep -x hyprsunset >/dev/null || { setsid uwsm-app -- hyprsunset >/dev/null 2>&1 & sleep 1; }; " +
-      "hyprctl hyprsunset temperature " + Number(temp) +
-      // Even daylight tints the screen, so off also restores the identity matrix
-      (temp === dayTemperature ? " && hyprctl hyprsunset identity" : "")]
-    applyProcess.running = true
+  FileView {
+    id: stateFile
+    path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/nightlight"
+    blockAllReads: true
+    blockWrites: true
+    printErrors: false
+    Component.onCompleted: root.wanted = text().trim() === "1"
   }
 
+  // The helper holds the gamma table for as long as it runs: the night light
+  // is on while this process lives, and no process exists while it is off.
   Process {
-    id: statusProbe
-    command: ["hyprctl", "hyprsunset", "temperature"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.temperature = NightlightModel.temperatureFromOutput(text)
-        root.stateLoaded = true
-      }
-    }
+    id: holder
+    command: [root.helper, String(root.nightTemperature)]
+    running: root.enabled && !check.running
     onExited: function(exitCode) {
-      if (exitCode !== 0) {
-        root.temperature = null
-        root.stateLoaded = true
-      }
+      if (exitCode === 2) root.available = false
     }
   }
 
+  // The running helper holds every output's gamma control, so the display is
+  // only asked while no helper runs: once as the shell starts, before the
+  // helper can, and on request after that.
   Process {
-    id: applyProcess
-    onExited: function() {
-      if (root.hasPendingTemperature) {
-        root.hasPendingTemperature = false
-        root.runApply(root.pendingTemperature)
-        return
-      }
-
-      root.refresh()
+    id: check
+    command: [root.helper, "--check"]
+    onExited: function(exitCode) {
+      root.available = exitCode !== 2
     }
   }
 
-  AfterStartup { onTriggered: root.refresh() }
+  Component.onCompleted: refresh()
 
   ShellIpc {
     target: "nightlight"
 
     function status(): string {
-      return JSON.stringify({ enabled: root.enabled, temperature: root.temperature })
+      return JSON.stringify({ enabled: root.enabled, available: root.available, temperature: root.temperature })
     }
 
     function refresh(): void {
@@ -101,7 +83,7 @@ Item {
 
     function enable(): string {
       root.setNightlight(true)
-      return "enabled"
+      return root.enabled ? "enabled" : "unavailable"
     }
 
     function disable(): string {
@@ -110,9 +92,8 @@ Item {
     }
 
     function toggle(): string {
-      var enabling = !root.enabled
-      root.setNightlight(enabling)
-      return enabling ? "enabled" : "disabled"
+      root.toggle()
+      return root.enabled ? "enabled" : root.wanted ? "unavailable" : "disabled"
     }
   }
 }
