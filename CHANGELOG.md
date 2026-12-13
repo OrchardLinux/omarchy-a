@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Auto-brightness uses less power: it stays completely idle when turned off,
+  stops reading the light sensor when off or when the screen is dark, and
+  wakes less often when enabled.
+
 - The battery percentage goes down smoothly instead of in jumps, as on
   iOS; it follows the battery's real charge (li0nic found why it jumped,
   orchard#482).
