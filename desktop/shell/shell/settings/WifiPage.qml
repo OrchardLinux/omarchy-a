@@ -214,36 +214,37 @@ Item {
 
     NetworkBox {
       title: Commons.I18n.t("network.knownNetworks")
-      rows: knownModel
+      entries: knownModel
       visible: page.wifiOn && page.hasWifi && knownModel.count > 0
     }
     NetworkBox {
       title: Commons.I18n.t("network.otherNetworks")
-      rows: otherModel
+      entries: otherModel
       visible: page.wifiOn && page.hasWifi
     }
   }
 
   // A group of networks: its rows stay while the list changes.
+  // Property name must not shadow SettingsBox's default property alias `rows`.
   component NetworkBox: SettingsBox {
     id: groupBox
-    property var rows: null
+    property var entries: null
     settings: page.settings
     width: column.width
     SettingsItem {
-      visible: groupBox.rows.count === 0
+      visible: !groupBox.entries || groupBox.entries.count === 0
       settings: page.settings
       first: true
       label: Commons.I18n.t("network.scanningWifi")
       usable: false
     }
     Repeater {
-      model: groupBox.rows
+      model: groupBox.entries
       Column {
         id: entry
         required property var model
         required property int index
-        width: groupBox.width
+        width: parent ? parent.width : 0
         SettingsItem {
           settings: page.settings
           first: entry.index === 0
