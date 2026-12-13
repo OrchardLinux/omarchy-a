@@ -27,6 +27,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef __linux__
+#include <sys/inotify.h>
+#include <sys/syscall.h>
+#endif
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -39,7 +43,7 @@
 
 #define IIO_ROOT       "/sys/bus/iio/devices"
 #define BACKLIGHT_ROOT "/sys/class/backlight"
-#define TICK_SECS      0.1
+#define IDLE_TICK_SECS 1.0
 #define RAMP_TICK_SECS (1.0 / 30.0)
 #define RAMP_GAMMA     2.2
 #define RAMP_MIN_SECS  0.3
@@ -64,18 +68,73 @@ static const char *USAGE_DOC =
 
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_reload = 0;
+static int g_sig_pipe[2] = { -1, -1 };
 static bool g_force_enabled = false;
+
+static void notify_sig_pipe(void)
+{
+	if (g_sig_pipe[1] >= 0) {
+		char b = 1;
+		ssize_t r = write(g_sig_pipe[1], &b, 1);
+		(void)r;
+	}
+}
 
 static void handle_stop(int sig)
 {
+	int saved = errno;
 	(void)sig;
 	g_stop = 1;
+	notify_sig_pipe();
+	errno = saved;
 }
 
 static void handle_reload(int sig)
 {
+	int saved = errno;
 	(void)sig;
 	g_reload = 1;
+	notify_sig_pipe();
+	errno = saved;
+}
+
+static void sig_pipe_init(void)
+{
+	if (pipe(g_sig_pipe) != 0) {
+		g_sig_pipe[0] = g_sig_pipe[1] = -1;
+		return;
+	}
+	for (int i = 0; i < 2; i++) {
+		int fl = fcntl(g_sig_pipe[i], F_GETFL, 0);
+		if (fl >= 0)
+			fcntl(g_sig_pipe[i], F_SETFL, fl | O_NONBLOCK);
+		int fdfl = fcntl(g_sig_pipe[i], F_GETFD, 0);
+		if (fdfl >= 0)
+			fcntl(g_sig_pipe[i], F_SETFD, fdfl | FD_CLOEXEC);
+	}
+}
+
+static void sig_pipe_drain(void)
+{
+	if (g_sig_pipe[0] < 0)
+		return;
+	char buf[64];
+	while (read(g_sig_pipe[0], buf, sizeof(buf)) > 0)
+		;
+}
+
+static void sig_pipe_close(void)
+{
+	/* Close write end first (and stop writing) before closing read end so a
+	 * late handled signal cannot trigger SIGPIPE during shutdown. */
+	int wr = g_sig_pipe[1];
+	g_sig_pipe[1] = -1;
+	if (wr >= 0)
+		close(wr);
+	int rd = g_sig_pipe[0];
+	g_sig_pipe[0] = -1;
+	if (rd >= 0)
+		close(rd);
 }
 
 static void log_msg(const char *fmt, ...)
@@ -652,6 +711,19 @@ static void smoother_feed(struct smoother *s, double lux, double now)
 static double smoother_lux(const struct smoother *s)
 {
 	return expm1(s->level);
+}
+
+static bool smoother_is_settled(const struct smoother *s, double lux)
+{
+	if (lux < 0.0)
+		lux = 0.0;
+	if (!s->has_level || s->count < s->window)
+		return false;
+	for (int i = 0; i < s->count; i++) {
+		if (fabs(s->readings[i] - lux) > 1e-6)
+			return false;
+	}
+	return fabs(s->level - log1p(lux)) < 1e-3;
 }
 
 struct policy {
@@ -1409,15 +1481,331 @@ static bool parse_proxy_light_line(const char *text, double *out_lux,
 	return false;
 }
 
-static bool source_poll(struct source *src, double timeout, double *out_latest)
+#ifdef __linux__
+struct watch_slot {
+	int wd;
+	char want_name[NAME_MAX + 1];
+	bool watching_leaf;
+};
+#endif
+
+struct daemon_watch {
+	int in_fd;
+#ifdef __linux__
+	struct watch_slot state;
+	struct watch_slot conf;
+#endif
+	int pidfd;
+	pid_t compositor;
+	bool compositor_exited;
+};
+
+#ifdef __linux__
+/* Watch the deepest existing ancestor of file_path and record the exact child
+ * name we care about so unrelated files in the directory never wake us.
+ * Sets *raced if a missing child directory appeared between its ENOENT and
+ * arming the parent watch, so the caller can re-arm without missing its
+ * creation event. */
+static void watch_arm_slot(int in_fd, const char *file_path,
+			   struct watch_slot *slot, bool *raced)
+{
+	if (raced)
+		*raced = false;
+	if (in_fd < 0)
+		return;
+	slot->wd = -1;
+	slot->want_name[0] = '\0';
+	slot->watching_leaf = false;
+
+	char path[PATH_MAX];
+	snprintf(path, sizeof(path), "%s", file_path);
+	bool leaf = true;
+	for (;;) {
+		char *slash = strrchr(path, '/');
+		if (!slash)
+			return;
+		char child[NAME_MAX + 1];
+		snprintf(child, sizeof(child), "%s", slash + 1);
+		char child_path[PATH_MAX];
+		snprintf(child_path, sizeof(child_path), "%s", path);
+		if (slash == path)
+			path[1] = '\0';
+		else
+			*slash = '\0';
+		uint32_t mask = leaf
+			? (IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM |
+			   IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF)
+			: (IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM |
+			   IN_DELETE_SELF | IN_MOVE_SELF);
+		int wd = inotify_add_watch(in_fd, path, mask | IN_MASK_ADD);
+		if (wd >= 0) {
+			slot->wd = wd;
+			snprintf(slot->want_name, sizeof(slot->want_name), "%s", child);
+			slot->watching_leaf = leaf;
+			if (!leaf && raced) {
+				struct stat st;
+				if (stat(child_path, &st) == 0 && S_ISDIR(st.st_mode))
+					*raced = true;
+			}
+			return;
+		}
+		if (errno != ENOENT && errno != ENOTDIR)
+			return;
+		leaf = false;
+		if (strcmp(path, "/") == 0)
+			return;
+	}
+}
+
+static void daemon_watch_disarm(struct daemon_watch *w)
+{
+	if (w->in_fd < 0)
+		return;
+	if (w->state.wd >= 0) {
+		if (w->conf.wd == w->state.wd)
+			w->conf.wd = -1;
+		inotify_rm_watch(w->in_fd, w->state.wd);
+		w->state.wd = -1;
+	}
+	if (w->conf.wd >= 0) {
+		inotify_rm_watch(w->in_fd, w->conf.wd);
+		w->conf.wd = -1;
+	}
+	w->state.want_name[0] = '\0';
+	w->state.watching_leaf = false;
+	w->conf.want_name[0] = '\0';
+	w->conf.watching_leaf = false;
+}
+
+static void daemon_watch_arm(struct daemon_watch *w)
+{
+	if (w->in_fd < 0)
+		return;
+	char state_path[PATH_MAX];
+	get_state_path(state_path, sizeof(state_path));
+
+	char cfg_home[PATH_MAX];
+	char conf_path[PATH_MAX + 64];
+	get_config_home(cfg_home, sizeof(cfg_home));
+	snprintf(conf_path, sizeof(conf_path), "%s/omarchy/als-brightness.conf", cfg_home);
+
+	for (int attempt = 0; attempt < 8; attempt++) {
+		daemon_watch_disarm(w);
+		bool state_raced = false;
+		bool conf_raced = false;
+		watch_arm_slot(w->in_fd, state_path, &w->state, &state_raced);
+		watch_arm_slot(w->in_fd, conf_path, &w->conf, &conf_raced);
+		if (!state_raced && !conf_raced)
+			return;
+	}
+	/* Persistent concurrent directory churn: disarm so poll falls back to
+	 * 1 s ticks and retries instead of sleeping indefinitely. */
+	daemon_watch_disarm(w);
+}
+
+static bool watch_slot_matches(const struct watch_slot *slot,
+			       const struct inotify_event *ev)
+{
+	if (slot->wd < 0 || ev->wd != slot->wd)
+		return false;
+	if (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED | IN_Q_OVERFLOW))
+		return true;
+	if (ev->len > 0 && slot->want_name[0] != '\0' &&
+	    strcmp(ev->name, slot->want_name) == 0)
+		return true;
+	return false;
+}
+#endif
+
+static bool daemon_watch_all_armed(const struct daemon_watch *w)
+{
+#ifdef __linux__
+	return w && w->in_fd >= 0 && w->state.wd >= 0 && w->conf.wd >= 0 &&
+	       (w->compositor <= 0 || w->pidfd >= 0);
+#else
+	(void)w;
+	return false;
+#endif
+}
+
+static void daemon_watch_init(struct daemon_watch *w, pid_t compositor)
+{
+	memset(w, 0, sizeof(*w));
+	w->in_fd = -1;
+	w->pidfd = -1;
+	w->compositor = compositor;
+#ifdef __linux__
+	w->in_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	w->state.wd = -1;
+	w->conf.wd = -1;
+	daemon_watch_arm(w);
+#ifdef SYS_pidfd_open
+	if (compositor > 0) {
+		long fd = syscall(SYS_pidfd_open, compositor, 0);
+		if (fd >= 0) {
+			w->pidfd = (int)fd;
+			int fl = fcntl(w->pidfd, F_GETFD, 0);
+			if (fl >= 0)
+				fcntl(w->pidfd, F_SETFD, fl | FD_CLOEXEC);
+		}
+	}
+#endif
+#endif
+}
+
+static void daemon_watch_close(struct daemon_watch *w)
+{
+	if (w->in_fd >= 0) {
+		close(w->in_fd);
+		w->in_fd = -1;
+	}
+	if (w->pidfd >= 0) {
+		close(w->pidfd);
+		w->pidfd = -1;
+	}
+}
+
+/* Wait up to timeout_secs (<0: indefinitely when event fds cover all wakes).
+ * Returns true if extra_fd became readable; drains signal/inotify fds. */
+static bool daemon_watch_poll(struct daemon_watch *w, int extra_fd,
+			      double timeout_secs, bool *out_interrupted)
+{
+	if (out_interrupted)
+		*out_interrupted = false;
+
+	if (g_stop || g_reload || (w && w->compositor_exited)) {
+		sig_pipe_drain();
+		if (out_interrupted)
+			*out_interrupted = true;
+		return false;
+	}
+
+	struct pollfd pfds[4];
+	int nfds = 0;
+	int idx_extra = -1, idx_sig = -1, idx_in = -1, idx_pid = -1;
+
+	if (extra_fd >= 0) {
+		idx_extra = nfds;
+		pfds[nfds++] = (struct pollfd){ .fd = extra_fd, .events = POLLIN };
+	}
+	if (g_sig_pipe[0] >= 0) {
+		idx_sig = nfds;
+		pfds[nfds++] = (struct pollfd){ .fd = g_sig_pipe[0], .events = POLLIN };
+	}
+	if (w && w->in_fd >= 0) {
+		idx_in = nfds;
+		pfds[nfds++] = (struct pollfd){ .fd = w->in_fd, .events = POLLIN };
+	}
+	if (w && w->pidfd >= 0) {
+		idx_pid = nfds;
+		pfds[nfds++] = (struct pollfd){ .fd = w->pidfd, .events = POLLIN };
+	}
+
+	int timeout_ms;
+	bool fallback_poll = false;
+	if (timeout_secs < 0.0) {
+		if (daemon_watch_all_armed(w)) {
+			timeout_ms = -1;
+		} else {
+			timeout_ms = (int)(IDLE_TICK_SECS * 1000.0);
+			fallback_poll = true;
+		}
+	} else if (timeout_secs <= 0.0) {
+		timeout_ms = 0;
+	} else {
+		double ms = ceil(timeout_secs * 1000.0);
+		timeout_ms = (ms > (double)INT_MAX) ? INT_MAX : (int)ms;
+	}
+
+	if (nfds == 0) {
+		if (timeout_ms > 0)
+			sleep_secs((double)timeout_ms / 1000.0);
+		if (fallback_poll)
+			g_reload = 1;
+		return false;
+	}
+
+	int r = poll(pfds, (nfds_t)nfds, timeout_ms);
+	if (r <= 0) {
+		if (r == 0 && fallback_poll) {
+#ifdef __linux__
+			if (w && w->in_fd >= 0)
+				daemon_watch_arm(w);
+#endif
+			g_reload = 1;
+		}
+		return false;
+	}
+
+	if (idx_sig >= 0 && (pfds[idx_sig].revents & POLLIN)) {
+		sig_pipe_drain();
+		if (out_interrupted)
+			*out_interrupted = true;
+	}
+#ifdef __linux__
+	if (idx_in >= 0 && (pfds[idx_in].revents & (POLLIN | POLLERR | POLLHUP))) {
+		union {
+			struct inotify_event ev;
+			char buf[4096];
+		} u;
+		bool relevant = false;
+		bool rearm = false;
+		ssize_t n;
+		while ((n = read(w->in_fd, u.buf, sizeof(u.buf))) > 0) {
+			ssize_t off = 0;
+			while (off + (ssize_t)sizeof(struct inotify_event) <= n) {
+				const struct inotify_event *ev =
+					(const struct inotify_event *)(u.buf + off);
+				if (ev->mask & IN_Q_OVERFLOW) {
+					relevant = true;
+					rearm = true;
+				}
+				if (watch_slot_matches(&w->state, ev)) {
+					relevant = true;
+					if (!w->state.watching_leaf ||
+					    (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED)))
+						rearm = true;
+				}
+				if (watch_slot_matches(&w->conf, ev)) {
+					relevant = true;
+					if (!w->conf.watching_leaf ||
+					    (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED)))
+						rearm = true;
+				}
+				off += (ssize_t)(sizeof(struct inotify_event) + ev->len);
+			}
+		}
+		if (rearm)
+			daemon_watch_arm(w);
+		if (relevant) {
+			g_reload = 1;
+			if (out_interrupted)
+				*out_interrupted = true;
+		}
+	}
+#else
+	(void)idx_in;
+#endif
+	if (idx_pid >= 0 && (pfds[idx_pid].revents & (POLLIN | POLLHUP | POLLERR))) {
+		w->compositor_exited = true;
+		if (out_interrupted)
+			*out_interrupted = true;
+	}
+	return (idx_extra >= 0 &&
+		(pfds[idx_extra].revents & (POLLIN | POLLHUP | POLLERR)));
+}
+
+static bool source_poll(struct source *src, struct daemon_watch *w,
+			double timeout, double *out_latest)
 {
 	bool got = false;
+	bool interrupted = false;
 	if (src->kind == SRC_IIO) {
 		double wait = src->due - monotonic_now();
 		if (wait < 0.0) wait = 0.0;
 		if (wait > timeout) wait = timeout;
-		sleep_secs(wait);
-		if (monotonic_now() < src->due)
+		daemon_watch_poll(w, -1, wait, &interrupted);
+		if (interrupted || monotonic_now() < src->due)
 			return false;
 		src->due = monotonic_now() + src->interval;
 		char dev[PATH_MAX];
@@ -1442,8 +1830,7 @@ static bool source_poll(struct source *src, double timeout, double *out_latest)
 			got = true;
 		}
 		if (src->is_fifo) {
-			struct pollfd pfd = { .fd = src->fifo_fd, .events = POLLIN };
-			if (poll(&pfd, 1, (int)(timeout * 1000.0)) > 0 && (pfd.revents & POLLIN)) {
+			if (daemon_watch_poll(w, src->fifo_fd, timeout, &interrupted)) {
 				char chunk[4096];
 				ssize_t n = read(src->fifo_fd, chunk, sizeof(chunk));
 				if (n > 0) {
@@ -1463,7 +1850,9 @@ static bool source_poll(struct source *src, double timeout, double *out_latest)
 				}
 			}
 		} else {
-			sleep_secs(timeout < 0.2 ? timeout : 0.2);
+			daemon_watch_poll(w, -1, timeout < 0.2 ? timeout : 0.2, &interrupted);
+			if (interrupted)
+				return got;
 			struct stat st;
 			if (stat(src->mock_path, &st) == 0) {
 				if (st.st_size < src->offset)
@@ -1510,7 +1899,7 @@ static bool source_poll(struct source *src, double timeout, double *out_latest)
 	/* SRC_PROXY */
 	if (src->proc_pid <= 0) {
 		if (monotonic_now() < src->retry_at) {
-			sleep_secs(timeout);
+			daemon_watch_poll(w, -1, timeout, &interrupted);
 			return false;
 		}
 		if (!proxy_start(src)) {
@@ -1520,15 +1909,15 @@ static bool source_poll(struct source *src, double timeout, double *out_latest)
 		}
 	}
 
-	struct pollfd pfd = { .fd = src->master_fd, .events = POLLIN };
-	int r = poll(&pfd, 1, (int)(timeout * 1000.0));
-	if (r <= 0) {
-		int status = 0;
-		if (waitpid(src->proc_pid, &status, WNOHANG) == src->proc_pid) {
-			src->proc_pid = -1;
-			log_msg("monitor-sensor exited; retrying in 3 s");
-			proxy_stop(src);
-			src->retry_at = monotonic_now() + 3.0;
+	if (!daemon_watch_poll(w, src->master_fd, timeout, &interrupted)) {
+		if (!interrupted) {
+			int status = 0;
+			if (waitpid(src->proc_pid, &status, WNOHANG) == src->proc_pid) {
+				src->proc_pid = -1;
+				log_msg("monitor-sensor exited; retrying in 3 s");
+				proxy_stop(src);
+				src->retry_at = monotonic_now() + 3.0;
+			}
 		}
 		return false;
 	}
@@ -1566,14 +1955,22 @@ static bool source_poll(struct source *src, double timeout, double *out_latest)
 	return got;
 }
 
+static void source_suspend(struct source *src)
+{
+	if (src && src->kind == SRC_PROXY) {
+		proxy_stop(src);
+		src->retry_at = 0.0;
+		src->buf_len = 0;
+	}
+}
+
 static void source_close(struct source *src)
 {
 	if (src->fifo_fd >= 0) {
 		close(src->fifo_fd);
 		src->fifo_fd = -1;
 	}
-	if (src->kind == SRC_PROXY)
-		proxy_stop(src);
+	source_suspend(src);
 }
 
 /* --------------------------------------------------------------------------
@@ -1604,8 +2001,11 @@ struct daemon_state {
 	bool held;
 	double settle_until;
 	bool active;
+	bool suppress_status;
+	bool backlight_err;
 	int moves;
 	bool has_shown;
+	bool shown_enabled;
 	double shown;
 };
 
@@ -1708,9 +2108,12 @@ static void daemon_step(struct daemon_state *d, int raw, double now)
 static void daemon_write_status(struct daemon_state *d, double now,
 				bool enabled, double override_left)
 {
-	if (d->has_shown && now - d->shown < 1.0)
+	if (d->suppress_status)
+		return;
+	if (d->has_shown && d->shown_enabled == enabled && now - d->shown < 1.0)
 		return;
 	d->has_shown = true;
+	d->shown_enabled = enabled;
 	d->shown = now;
 
 	char path[PATH_MAX];
@@ -1753,10 +2156,19 @@ static void daemon_write_status(struct daemon_state *d, double now,
 		unlink(tmp);
 }
 
+static void daemon_reset_sensor_state(struct daemon_state *d)
+{
+	d->has_latest = false;
+	d->next_sample = 0.0;
+	smoother_init(&d->smoother, d->conf.smooth_secs, 3, true, d->conf.smooth_up_secs);
+}
+
 static void daemon_tick(struct daemon_state *d, double now, bool check_holds)
 {
 	if (!is_enabled(&d->conf)) {
 		daemon_pause(d, "off");
+		source_suspend(d->source);
+		daemon_reset_sensor_state(d);
 		daemon_write_status(d, now, false, 0.0);
 		return;
 	}
@@ -1770,12 +2182,19 @@ static void daemon_tick(struct daemon_state *d, double now, bool check_holds)
 	}
 	if (hold || now < d->settle_until) {
 		daemon_pause(d, "hold");
+		if (hold) {
+			source_suspend(d->source);
+			daemon_reset_sensor_state(d);
+		}
 		daemon_write_status(d, now, true, 0.0);
 		return;
 	}
 	int raw = 0;
-	if (!backlight_read(&d->backlight, &raw))
+	if (!backlight_read(&d->backlight, &raw)) {
+		d->backlight_err = true;
 		return;
+	}
+	d->backlight_err = false;
 	if (d->has_last_written && abs(raw - d->last_written) > daemon_tolerance(d)) {
 		d->override_until = now + d->conf.override_secs;
 		log_msg("brightness changed by hand (%.0f -> %.0f %%): paused for %.0f s",
@@ -1824,8 +2243,65 @@ static void daemon_tick(struct daemon_state *d, double now, bool check_holds)
 	daemon_write_status(d, now, true, 0.0);
 }
 
+static double daemon_next_wait(const struct daemon_state *d, double now,
+			       bool has_seconds, double end)
+{
+	double wait = IDLE_TICK_SECS;
+
+	if (d->held || d->backlight_err) {
+		wait = IDLE_TICK_SECS;
+	} else if (d->has_goal_raw) {
+		wait = RAMP_TICK_SECS;
+	} else if (now < d->settle_until) {
+		double rem = d->settle_until - now;
+		if (rem < wait)
+			wait = rem;
+	} else if (now < d->override_until) {
+		double rem = d->override_until - now;
+		if (rem < wait)
+			wait = rem;
+	} else if (d->source->kind == SRC_IIO) {
+		double rem = d->source->due - now;
+		if (rem < 0.0)
+			rem = 0.0;
+		if (rem < wait)
+			wait = rem;
+	} else {
+		if (d->source->kind == SRC_PROXY && d->source->proc_pid <= 0 &&
+		    now < d->source->retry_at) {
+			double rem = d->source->retry_at - now;
+			if (rem < wait)
+				wait = rem;
+		}
+		if (d->has_latest) {
+			double scaled = d->latest * d->conf.lux_scale;
+			double max_iv = d->conf.min_interval > d->conf.min_interval_up
+				? d->conf.min_interval : d->conf.min_interval_up;
+			if (!smoother_is_settled(&d->smoother, scaled) ||
+			    now - d->policy.last_move < max_iv) {
+				double rem = d->next_sample - now;
+				if (rem < 0.0)
+					rem = 0.0;
+				if (rem < wait)
+					wait = rem;
+			}
+		}
+	}
+
+	if (has_seconds) {
+		double rem = end - now;
+		if (rem < 0.0)
+			rem = 0.0;
+		if (rem < wait)
+			wait = rem;
+	}
+	return wait;
+}
+
 static void daemon_run(struct daemon_state *d, bool has_seconds, double seconds)
 {
+	/* Bounded --probe runs must not overwrite or remove a running daemon's status. */
+	d->suppress_status = has_seconds;
 	double end = has_seconds ? (monotonic_now() + seconds) : 0.0;
 	log_msg("source %s, backlight %s (max %d)%s%s",
 		d->source->kind_name, d->backlight.name, d->backlight.max,
@@ -1835,32 +2311,74 @@ static void daemon_run(struct daemon_state *d, bool has_seconds, double seconds)
 	const char *comp_env = getenv("LABWC_PID");
 	pid_t compositor = comp_env ? (pid_t)strtol(comp_env, NULL, 10) : 0;
 
+	struct daemon_watch watch;
+	daemon_watch_init(&watch, compositor);
+
+	bool disabled_status_written = false;
+	bool enabled_primed = false;
+
 	while (!g_stop && (!has_seconds || monotonic_now() < end)) {
 		if (g_reload) {
 			g_reload = 0;
 			load_conf(&d->conf);
 			d->smoother.tau = d->conf.smooth_secs > 0.0 ? d->conf.smooth_secs : 0.0;
 			d->smoother.tau_up = d->conf.smooth_up_secs > 0.0 ? d->conf.smooth_up_secs : 0.0;
+			if (d->source->kind == SRC_IIO) {
+				double hz = d->conf.poll_hz > 0.5 ? d->conf.poll_hz : 0.5;
+				d->source->interval = 1.0 / hz;
+			}
+			disabled_status_written = false;
 		}
-		if (compositor > 0 && kill(compositor, 0) < 0 && errno == ESRCH)
+		if (watch.compositor_exited ||
+		    (compositor > 0 && kill(compositor, 0) < 0 && errno == ESRCH))
 			break;
 		if (!is_enabled(&d->conf)) {
-			daemon_tick(d, monotonic_now(), true);
-			sleep_secs(1.0);
+			enabled_primed = false;
+			if (!disabled_status_written) {
+				daemon_tick(d, monotonic_now(), true);
+				disabled_status_written = true;
+			}
+			double wait = has_seconds ? (end - monotonic_now()) : -1.0;
+			if (has_seconds && wait <= 0.0)
+				break;
+			daemon_watch_poll(&watch, -1, wait, NULL);
 			continue;
 		}
-		double lux = 0.0;
-		if (source_poll(d->source, d->has_goal_raw ? RAMP_TICK_SECS : TICK_SECS, &lux)) {
-			d->latest = lux;
-			d->has_latest = true;
+		disabled_status_written = false;
+		if (!enabled_primed) {
+			enabled_primed = true;
+			daemon_tick(d, monotonic_now(), true);
+			if (g_stop || watch.compositor_exited)
+				break;
+			if (g_reload)
+				continue;
 		}
+		double now = monotonic_now();
+		double wait = daemon_next_wait(d, now, has_seconds, end);
+		if (d->held) {
+			/* While screen is dark/held, keep sensor suspended and wait on events. */
+			daemon_watch_poll(&watch, -1, wait, NULL);
+		} else {
+			double lux = 0.0;
+			if (source_poll(d->source, &watch, wait, &lux)) {
+				d->latest = lux;
+				d->has_latest = true;
+			}
+		}
+		if (g_stop || watch.compositor_exited)
+			break;
+		if (g_reload)
+			continue;
 		daemon_tick(d, monotonic_now(), true);
 	}
 
+	daemon_watch_close(&watch);
 	source_close(d->source);
-	char path[PATH_MAX];
-	get_status_path(path, sizeof(path));
-	unlink(path);
+	if (!d->suppress_status) {
+		char path[PATH_MAX];
+		get_status_path(path, sizeof(path));
+		unlink(path);
+	}
 }
 
 /* --------------------------------------------------------------------------
@@ -1893,13 +2411,36 @@ static pid_t running_pid(void)
 	return (pid_t)pid;
 }
 
+static bool pid_is_auto_brightness(pid_t pid)
+{
+#ifdef __linux__
+	char path[64];
+	snprintf(path, sizeof(path), "/proc/%ld/comm", (long)pid);
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return false;
+	char comm[64];
+	bool match = false;
+	if (fgets(comm, sizeof(comm), f))
+		match = (strncmp(comm, "arch-ipad-auto-", 15) == 0);
+	fclose(f);
+	return match;
+#else
+	(void)pid;
+	return false;
+#endif
+}
+
 static int cmd_switch(const char *action, const struct conf *c)
 {
 	bool now = is_enabled(c);
 	bool want = (strcmp(action, "toggle") == 0) ? !now : (strcmp(action, "on") == 0);
 	set_state_value("auto_brightness", want ? "on" : "off");
 	printf("auto-brightness %s\n", want ? "on" : "off");
-	if (want && !running_pid())
+	pid_t pid = running_pid();
+	if (pid > 0 && pid_is_auto_brightness(pid))
+		kill(pid, SIGHUP);
+	else if (want && !pid)
 		fprintf(stderr, "note: the daemon isn't running (no ambient light sensor, or not logged in yet)\n");
 	return 0;
 }
@@ -2251,6 +2792,7 @@ int main(int argc, char **argv)
 	struct daemon_state d;
 	daemon_init(&d, &c, &src, &bl, dry_run, debug);
 
+	sig_pipe_init();
 	struct sigaction sa_stop, sa_reload;
 	memset(&sa_stop, 0, sizeof(sa_stop));
 	sa_stop.sa_handler = handle_stop;
@@ -2261,5 +2803,6 @@ int main(int argc, char **argv)
 	sigaction(SIGHUP, &sa_reload, NULL);
 
 	daemon_run(&d, has_probe, probe_secs);
+	sig_pipe_close();
 	return 0;
 }
