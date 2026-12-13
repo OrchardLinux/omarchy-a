@@ -728,7 +728,8 @@ static int parse_device_props_dict(sd_bus_message *m, struct dev_props *p)
 	}
 	if (r < 0)
 		return r;
-	return sd_bus_message_exit_container(m);
+	r = sd_bus_message_exit_container(m);
+	return r < 0 ? r : 0;
 }
 
 static int get_device_props(struct session *s, const char *path, struct dev_props *p)
@@ -1209,7 +1210,7 @@ static int on_poll_connected(sd_event_source *src, uint64_t usec, void *userdata
 	if (s->finished)
 		return 0;
 
-	props_ok = get_device_props(s, s->device, &props) == 0;
+	props_ok = get_device_props(s, s->device, &props) >= 0;
 	s->poll_attempts++;
 	res = evaluate_connect_poll(props_ok, &props, s->poll_attempts);
 	if (res == CONNECT_POLL_DONE) {
@@ -1228,14 +1229,54 @@ static int on_poll_connected(sd_event_source *src, uint64_t usec, void *userdata
 	return 0;
 }
 
+static int on_poll_connecting(sd_event_source *src, uint64_t usec, void *userdata)
+{
+	struct session *s = userdata;
+	struct dev_props props;
+
+	(void)src;
+	(void)usec;
+	if (s->finished || s->phase != PHASE_CONNECTING)
+		return 0;
+
+	if (get_device_props(s, s->device, &props) >= 0 &&
+	    props.bonded && props.connected && props.services_resolved) {
+		sd_bus_slot_unref(s->call_slot);
+		s->call_slot = NULL;
+		finish_session(s, 0, NULL);
+		return 0;
+	}
+
+	sd_event_source_unref(s->poll_timer);
+	s->poll_timer = NULL;
+	sd_event_add_time_relative(s->event, &s->poll_timer, CLOCK_MONOTONIC,
+				   500000ULL, 0, on_poll_connecting, s);
+	return 0;
+}
+
 static int on_connect_reply(sd_bus_message *m, void *userdata, sd_bus_error *ret_err)
 {
 	struct session *s = userdata;
+	struct dev_props props;
 
 	(void)ret_err;
+	sd_event_source_unref(s->poll_timer);
+	s->poll_timer = NULL;
 	if (s->finished)
 		return 0;
 	if (sd_bus_message_is_method_error(m, NULL)) {
+		/*
+		 * Multi-profile devices (e.g. A2DP + HFP + vendor UUIDs) can have
+		 * an optional profile fail inside Device1.Connect even while the
+		 * primary link is already bonded and connected.
+		 */
+		if (get_device_props(s, s->device, &props) >= 0 &&
+		    props.bonded && props.connected) {
+			s->phase = PHASE_POLL_CONNECTED;
+			s->poll_attempts = 0;
+			on_poll_connected(NULL, 0, s);
+			return 0;
+		}
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
 		return 0;
 	}
@@ -1260,12 +1301,29 @@ static void start_connect_step(struct session *s)
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
 		return;
 	}
+	if (props.connected) {
+		if (props.services_resolved) {
+			finish_session(s, 0, NULL);
+			return;
+		}
+		emit_msg("progress", "message", "Bond saved. Finishing connection\xe2\x80\xa6");
+		s->phase = PHASE_POLL_CONNECTED;
+		s->poll_attempts = 0;
+		on_poll_connected(NULL, 0, s);
+		return;
+	}
 	emit_msg("progress", "message", "Bond saved. Connecting\xe2\x80\xa6");
 	s->phase = PHASE_CONNECTING;
 	r = bus_call_async(CONN_TIMEOUT_USEC, s->bus, &s->call_slot, s->owner, s->device,
 				     DEVICE_IF, "Connect", on_connect_reply, s, "");
-	if (r < 0)
+	if (r < 0) {
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
+		return;
+	}
+	sd_event_source_unref(s->poll_timer);
+	s->poll_timer = NULL;
+	sd_event_add_time_relative(s->event, &s->poll_timer, CLOCK_MONOTONIC,
+				   500000ULL, 0, on_poll_connecting, s);
 }
 
 static int on_pair_reply(sd_bus_message *m, void *userdata, sd_bus_error *ret_err)
