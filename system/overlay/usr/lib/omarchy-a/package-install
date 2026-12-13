@@ -143,6 +143,12 @@ move_to_edge() {
     grep -qx '\[orchard-edge\]' "$conf" || : >"$state/channel-stable.chosen"
     rm -f "$state/channel-edge.done"
   fi
+  # A tablet on edge whose move came before twins it lacks (channel-edge's
+  # move: 2 brought mesa-dev) moves again, to swap them in.
+  if [[ -e $state/edge-move.done && ! -e $state/channel-stable.chosen &&
+    $(cat "$state/edge-move.done") != 2 ]] && grep -qx '\[orchard-edge\]' "$conf"; then
+    rm -f "$state/edge-move.done"
+  fi
   [[ ! -e $state/edge-move.done && ! -e $state/channel-stable.chosen ]] || return 0
   [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
   ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0

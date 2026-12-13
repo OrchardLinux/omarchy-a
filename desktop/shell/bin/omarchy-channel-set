@@ -7,7 +7,7 @@
 
 # Upstream Omarchy's channels, as pacman repositories. edge is
 # [orchard-edge] (OrchardLinux/packages): the -dev twin of each of Omarchy
-# A's packages, built from its newest main commit. A twin provides and
+# A's packages and of Mesa, built from its newest main commit. A twin provides and
 # conflicts with its package, so swapping is one pacman -S that removes the
 # other (--ask 4 answers that question). edge also puts orchard's dev kernel
 # in place, the one every Omarchy A channel runs. stable takes the repository
@@ -26,7 +26,9 @@ repository=${OMARCHY_CHANNEL_REPOSITORY:-/usr/lib/omarchy-a/channel-repository}
 layer=${OMARCHY_PLATFORM_LAYER:-/usr/lib/orchard/platform.json}
 chosen=${OMARCHY_CHANNEL_STATE:-/var/lib/omarchy-a}/channel-stable.chosen
 # The packages with a twin in [orchard-edge]; omarchy-a is always there.
-packages='omarchy-a omaweb omacam omactivity'
+# A twin the repository does not have (not built yet for this architecture)
+# is left out of the swap.
+packages='omarchy-a omaweb omacam omactivity mesa'
 
 usage() {
   echo 'Usage: omarchy-channel-set stable|edge' >&2
@@ -43,6 +45,10 @@ pacman_run() {
 
 installed() {
   pacman -Qq "$1" >/dev/null 2>&1
+}
+
+available() {
+  pacman -Si "$1" >/dev/null 2>&1
 }
 
 # CONF rewritten for channel $1, as root, only when it changes; the file keeps its owner and mode.
@@ -83,7 +89,7 @@ edge)
   pacman_run -Sy
   swap=
   for name in $packages; do
-    if [ "$name" = omarchy-a ] || installed "$name" || installed "$name-dev"; then
+    if [ "$name" = omarchy-a ] || { { installed "$name" || installed "$name-dev"; } && available "$name-dev"; }; then
       swap="$swap $name-dev"
     fi
   done
