@@ -6,13 +6,13 @@ import sys
 PROJECT = Path(__file__).resolve().parents[1]
 if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
-from release.architecture import validate, machine, podman_arch  # noqa: F401 (podman_arch: callers)
+from release.architecture import validate, machine, podman_arch, runs_natively  # noqa: F401 (machine, podman_arch: callers)
 
 
 def builder(buildenv, architecture, image=None):
     validate(architecture)
     if buildenv.native():
-        if platform.machine() != machine(architecture):
+        if not runs_natively(architecture, platform.machine()):
             raise ValueError('Native compiler architecture differs from ' + architecture)
         return image or 'native:' + architecture
     if image:
