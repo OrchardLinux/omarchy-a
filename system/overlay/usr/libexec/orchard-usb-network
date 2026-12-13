@@ -1,6 +1,8 @@
 #!/bin/sh
-# usb0 is orchard's USB gadget; give it the address unless it has it already.
+# usb0 is orchard's USB gadget; ensure 172.16.42.1/30 and link UP (survives replug).
 set -eu
-ip -4 address show dev usb0 | grep -q 'inet ' && exit 0
-ip address add 172.16.42.1/30 dev usb0
+touch /run/udhcpd.leases
+if ! ip -4 address show dev usb0 | grep -q '172\.16\.42\.1/'; then
+    ip address add 172.16.42.1/30 dev usb0
+fi
 ip link set usb0 up
