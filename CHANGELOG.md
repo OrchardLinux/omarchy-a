@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The kernel's background work runs on the big cores again, and the shell is
+  kept in RAM on boards with less than 1.5 GiB (iPhone 5s, 6 and 6 Plus, iPad
+  Air, iPad mini 2 and 3): the update had installed both programs without
+  permission to run (Dugs).
+
 - The battery percentage goes down smoothly instead of in jumps, as on
   iOS; it follows the battery's real charge (li0nic found why it jumped,
   orchard#482).

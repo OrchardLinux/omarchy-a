@@ -24,6 +24,15 @@ class PackageStagingTests(unittest.TestCase):
         self.assertTrue((target / 'usr/share/feedbackd/themes/apple,t8020.json').is_file())
         self.assertTrue((target / 'usr/lib/udev/rules.d/71-xr-haptics.rules').is_file())
 
+    def test_overlay_programs_stay_executable(self):
+        # A unit's ExecStart fails with "Permission denied" when its program is installed 0644.
+        target = tree()
+        overlay = PROJECT / 'system/overlay'
+        for source in overlay.rglob('*'):
+            name = source.relative_to(overlay).as_posix()
+            if source.is_file() and os.access(source, os.X_OK) and not name.startswith('etc/sudoers.d/'):
+                self.assertEqual(mode(target / name), 0o755, name)
+
     def test_modes_whatever_the_umask(self):
         target = tree()
         skel = target / 'etc/skel'
