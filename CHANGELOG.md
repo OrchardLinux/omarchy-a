@@ -18,6 +18,11 @@ release is checked here and released on by hand.
   on boards under 1.5 GiB, now actually run: their programs were installed
   without the execute bit (omarchy-a#452).
 
+- Settings has a Power page: pick Power saver, Balanced or Performance
+  with a preview, and change a profile's settings one by one (CPU and GPU
+  responsiveness, 30 Hz during hands-off video, accelerometer polling),
+  with exact values behind a switch (grierj, omarchy-a#390).
+
 - The battery percentage goes down smoothly instead of in jumps, as on
   iOS; it follows the battery's real charge (li0nic found why it jumped,
   orchard#482).
@@ -177,6 +182,10 @@ release is checked here and released on by hand.
 
 ### System
 
+- On the edge channel, Mesa comes from its main branch (`mesa-dev`) like
+  Omarchy A and the apps, so merged GPU fixes arrive within minutes; tablets
+  already on edge swap it in at their next update. Stable keeps Mesa's
+  releases.
 - The first boot reaches the login sooner: the package keyring is set up
   alongside it, at idle priority, instead of before it (brkosebay).
 - 32-bit boards with less than 1.5 GB of memory (iPhone 5, iPad 3 class):

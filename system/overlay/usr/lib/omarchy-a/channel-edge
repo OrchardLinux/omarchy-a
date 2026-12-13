@@ -9,10 +9,13 @@ set -euo pipefail
 
 stamp=/var/lib/omarchy-a/edge-move.done
 chosen=/var/lib/omarchy-a/channel-stable.chosen
+# The stamp names the move it records. 2: Mesa joined edge (mesa-dev).
+# package-install moves a tablet on edge again whose stamp names an older one.
+move=2
 
 finish() {
   mkdir -p "${stamp%/*}"
-  : >"$stamp"
+  echo "$move" >"$stamp"
 }
 
 if [[ -e $chosen ]]; then
