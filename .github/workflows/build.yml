@@ -374,6 +374,9 @@ jobs:
         run: |
           tar -xzf out/downloads/boot-inputs.tar.gz -C out
           ci/armv7-container -e VERSION -e OMARCHY_A_VERSION -e HARDWARE_TAG -- bash ci/build-armv7
+          # The container built as root, with private modes: the runner's user uploads the release.
+          sudo chown -R "$(id -u):$(id -g)" out/release-armv7
+          chmod -R u+rwX out/release-armv7
       - uses: actions/upload-artifact@v4
         with:
           name: omarchy-release-armv7
