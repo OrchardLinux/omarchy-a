@@ -1998,7 +1998,10 @@ ShellRoot {
     id: homePress
     property double stamp: 0
     property bool dismissedCenter: false
-    interval: 300
+    // Presses under 300 ms apart are a double, told by their own times. The
+    // wait is longer: each arrives by its own script and IPC call, and on a
+    // loaded board the second can take longer to get here than the first.
+    interval: 420
     onTriggered: {
       if (dismissedCenter || shell.homeLocked()) { stamp = 0; return }
       // Home is the bottom swipe's whole way: the windows into the overview
