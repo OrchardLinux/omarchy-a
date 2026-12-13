@@ -48,6 +48,8 @@
 #define CONN_TIMEOUT_USEC   (30ULL * 1000000ULL)
 #define CALL_TIMEOUT_USEC   (8ULL * 1000000ULL)
 #define SHORT_TIMEOUT_USEC  (3ULL * 1000000ULL)
+#define CONNECT_POLL_USEC   250000ULL
+#define CONNECT_POLL_MAX    48 /* 48 polls (47 x 250 ms = 11.75 s nominal window) */
 
 /*
  * sd_bus_call_method() and its async form wait sd-bus's default 25 s. Every
@@ -1169,24 +1171,52 @@ static const sd_bus_vtable agent_vtable[] = {
 
 /* ---- Asynchronous pairing & connection state machine ---- */
 
+enum connect_poll_result {
+	CONNECT_POLL_RETRY = 0,
+	CONNECT_POLL_DONE = 1,
+	CONNECT_POLL_FAILED = 2,
+};
+
+static enum connect_poll_result evaluate_connect_poll(bool props_ok,
+						      const struct dev_props *props,
+						      int next_attempts)
+{
+	if (props_ok && props->bonded && props->connected && props->services_resolved)
+		return CONNECT_POLL_DONE;
+	if (next_attempts >= CONNECT_POLL_MAX) {
+		/*
+		 * Multi-profile phones (e.g. iOS with 14+ BR/EDR + GATT services)
+		 * can stay Connected with active audio while an optional GATT
+		 * service delays ServicesResolved. Treat a live bonded link as
+		 * connected rather than reporting a false failure.
+		 */
+		if (props_ok && props->bonded && props->connected)
+			return CONNECT_POLL_DONE;
+		return CONNECT_POLL_FAILED;
+	}
+	return CONNECT_POLL_RETRY;
+}
+
 static int on_poll_connected(sd_event_source *src, uint64_t usec, void *userdata)
 {
 	struct session *s = userdata;
 	struct dev_props props;
+	bool props_ok;
+	enum connect_poll_result res;
 
 	(void)src;
 	(void)usec;
 	if (s->finished)
 		return 0;
 
-	if (get_device_props(s, s->device, &props) == 0 &&
-	    props.bonded && props.connected && props.services_resolved) {
+	props_ok = get_device_props(s, s->device, &props) == 0;
+	s->poll_attempts++;
+	res = evaluate_connect_poll(props_ok, &props, s->poll_attempts);
+	if (res == CONNECT_POLL_DONE) {
 		finish_session(s, 0, NULL);
 		return 0;
 	}
-
-	s->poll_attempts++;
-	if (s->poll_attempts >= 20) {
+	if (res == CONNECT_POLL_FAILED) {
 		finish_session(s, 1,
 			       "Bond saved, but the connection did not finish; try Connect again");
 		return 0;
@@ -1194,7 +1224,7 @@ static int on_poll_connected(sd_event_source *src, uint64_t usec, void *userdata
 	sd_event_source_unref(s->poll_timer);
 	s->poll_timer = NULL;
 	sd_event_add_time_relative(s->event, &s->poll_timer, CLOCK_MONOTONIC,
-				   250000ULL, 0, on_poll_connected, s);
+				   CONNECT_POLL_USEC, 0, on_poll_connected, s);
 	return 0;
 }
 

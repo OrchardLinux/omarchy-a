@@ -178,6 +178,41 @@ static void test_device_names_escape_every_utf8_width(void)
 	emit_msg("device", "name", "cut \xf0\x9f\x8e");
 }
 
+static void test_connect_poll_window_and_connected_fallback(void)
+{
+	struct dev_props p;
+
+	memset(&p, 0, sizeof(p));
+	p.bonded = true;
+	p.connected = true;
+	p.services_resolved = true;
+	assert(evaluate_connect_poll(true, &p, 1) == CONNECT_POLL_DONE);
+
+	/* Slow multi-profile SDP: still retries past the old 20-attempt (5 s) cap. */
+	p.services_resolved = false;
+	assert(evaluate_connect_poll(true, &p, 20) == CONNECT_POLL_RETRY);
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX - 1) == CONNECT_POLL_RETRY);
+
+	/* Resolves before deadline -> done immediately. */
+	p.services_resolved = true;
+	assert(evaluate_connect_poll(true, &p, 35) == CONNECT_POLL_DONE);
+
+	/* Still bonded + connected at deadline without full GATT resolve -> done. */
+	p.services_resolved = false;
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX) == CONNECT_POLL_DONE);
+
+	/* Not connected at deadline -> failure. */
+	p.connected = false;
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX) == CONNECT_POLL_FAILED);
+
+	/* Unbonded or failed property read at deadline -> failure. */
+	p.connected = true;
+	p.bonded = false;
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX) == CONNECT_POLL_FAILED);
+	p.bonded = true;
+	assert(evaluate_connect_poll(false, &p, CONNECT_POLL_MAX) == CONNECT_POLL_FAILED);
+}
+
 int main(void)
 {
 	test_passkey_and_pin_validation();
@@ -187,6 +222,7 @@ int main(void)
 	test_prompt_broker_confirmation_and_stale_reply();
 	test_prompt_broker_rejection_and_cancel();
 	test_invalid_passkey_can_be_corrected_without_leaking();
+	test_connect_poll_window_and_connected_fallback();
 	return 0;
 }
 '''
