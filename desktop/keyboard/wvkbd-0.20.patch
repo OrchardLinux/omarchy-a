@@ -740,7 +740,7 @@ diff -rU0 a/main.c b/main.c
 @@ -807 +1247 @@
 -        hide();
 +        request_hide();
-@@ -854,0 +1295,28 @@
+@@ -854,0 +1295,54 @@
 +/* Orchard: the notch moved (the output was turned, or the keyboard changed
 + * output). Build the keyboard again if it is up; otherwise the flag waits for
 + * the next configure, or for the next show, which lays out afresh. */
@@ -769,7 +769,33 @@ diff -rU0 a/main.c b/main.c
 +        orchard_request_relayout();
 +}
 +
-@@ -1022,0 +1491,21 @@
++/* Orchard: poll() and the Wayland read as one step. wl_display_dispatch() goes
++ * on to poll the display's socket alone, with no timeout, when what it read
++ * holds nothing to dispatch (events for destroyed objects, part of one), and
++ * SIGUSR1 and SIGUSR2 (hide and show) are blocked for the signalfd, so they
++ * would wait there until the compositor happened to send something. Reading
++ * what poll() saw never waits. fds[0] is the display's. Nothing may dispatch
++ * or roundtrip between the prepare and the read: it would wait for itself. */
++static void orchard_poll(struct pollfd *fds, nfds_t count, int timeout)
++{
++    while (wl_display_prepare_read(display) != 0) {
++        if (wl_display_dispatch_pending(display) == -1) {
++            die("Wayland dispatch failed.\n");
++        }
++        /* What it did may want the next frame: come round again. */
++        timeout = 0;
++    }
++    fds[0].events = POLLIN;
++    /* A full socket: wake when it takes the rest, too. */
++    if (wl_display_flush(display) == -1 && errno == EAGAIN)
++        fds[0].events |= POLLOUT;
++    if (poll(fds, count, timeout) > 0 && (fds[0].revents & POLLIN))
++        wl_display_read_events(display);
++    else
++        wl_display_cancel_read(display);
++}
++
+@@ -1022,0 +1517,21 @@
 +        } else if (!strcmp(argv[i], "--notch-depth")) {
 +            if (i >= argc - 1) {
 +                usage(argv[0]);
@@ -791,27 +817,32 @@ diff -rU0 a/main.c b/main.c
 +            else
 +                corner_panel_short = value;
 +            i++;
-@@ -1157 +1646 @@
+@@ -1157 +1672 @@
 -    struct pollfd fds[2];
 +    struct pollfd fds[3];
-@@ -1159,0 +1649 @@
+@@ -1159,0 +1675 @@
 +    int LINGER_FD = 2;
-@@ -1161,0 +1652,4 @@
+@@ -1161,0 +1678,4 @@
 +    fds[LINGER_FD].events = POLLIN;
 +    /* Without it (poll skips -1), bubbles clear when the finger lifts. */
 +    popup_linger_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
 +    fds[LINGER_FD].fd = popup_linger_fd;
-@@ -1185 +1679,4 @@
+@@ -1184,2 +1704,4 @@
+-        wl_display_flush(display);
 -        poll(fds, 2, -1);
-+        poll(fds, 3, (animating || pending_source != DRAG_NONE) ? 16 : -1);
++        orchard_poll(fds, 3, (animating || pending_source != DRAG_NONE) ? 16 : -1);
 +        animation_tick();
 +        if (pending_source != DRAG_NONE && monotonic_ms() - pending_started >= 300)
 +            pending_commit();
-@@ -1195,0 +1693,3 @@
+@@ -1187,2 +1709 @@
+-        if (fds[WAYLAND_FD].revents & POLLIN)
+-            wl_display_dispatch(display);
++        wl_display_dispatch_pending(display);
+@@ -1195,0 +1717,3 @@
 +        if (fds[LINGER_FD].revents & POLLIN)
 +            popup_linger_expired();
 +
-@@ -1202 +1702 @@
+@@ -1202 +1726 @@
 -                hide();
 +                request_hide();
 diff -rU0 a/orchard-corner.h b/orchard-corner.h
