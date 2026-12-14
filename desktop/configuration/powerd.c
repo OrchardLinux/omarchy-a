@@ -83,6 +83,15 @@
 /* Once the shell said "ok": how long until the compositor confirms the lock,
  * before it is asked again. */
 #define LOCK_SECURE_SECONDS         8.0
+/* A shell that has run this long and cannot take the lock for
+ * LOCK_RECOVER_SECONDS is broken (hung, its GPU lost), not starting: the
+ * screen would stay dark for good, a tablet that looks dead. The desktop
+ * session starts again, as after boot: the new one starts locked, its lock
+ * holds and the screen lights. With no shell at all, the same after
+ * LOCK_SHELL_STARTED_SECONDS. At most once per LOCK_RESTART_GAP_SECONDS. */
+#define LOCK_SHELL_STARTED_SECONDS  60.0
+#define LOCK_RECOVER_SECONDS        10.0
+#define LOCK_RESTART_GAP_SECONDS    90.0
 /* No input for this long while lit: idle (dark, then the lock after the
  * grace). The session's shell sends the user's own value (idle.lock, 0 when
  * Stay Awake is on) and holds it off while an idle inhibitor is active
@@ -1890,6 +1899,9 @@ struct daemon {
 	double fade_seconds;
 	double idle_grace_seconds;
 	double lock_fast_retry_seconds;
+	double lock_shell_started_seconds;
+	double lock_recover_seconds;
+	const char *greetd_run;
 	double scan_seconds;
 	const char *sys_input;
 	const char *dev_input;
@@ -2026,6 +2038,10 @@ static void daemon_init(struct daemon *d)
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
 	d->idle_grace_seconds = env_double("OMARCHY_POWERD_IDLE_GRACE_SECONDS", DEFAULT_IDLE_GRACE_SECONDS);
 	d->lock_fast_retry_seconds = env_double("OMARCHY_POWERD_LOCK_FAST_RETRY_SECONDS", DEFAULT_LOCK_FAST_RETRY_SECONDS);
+	d->lock_shell_started_seconds = env_double("OMARCHY_POWERD_LOCK_SHELL_STARTED_SECONDS",
+						   LOCK_SHELL_STARTED_SECONDS);
+	d->lock_recover_seconds = env_double("OMARCHY_POWERD_LOCK_RECOVER_SECONDS", LOCK_RECOVER_SECONDS);
+	d->greetd_run = env_str("OMARCHY_POWERD_GREETD_RUN", "/run/greetd.run");
 	d->scan_seconds = env_double("OMARCHY_POWERD_SCAN_SECONDS", 5.0);
 	d->sys_input = env_str("OMARCHY_POWERD_SYS_INPUT", "/sys/class/input");
 	d->dev_input = env_str("OMARCHY_POWERD_DEV_INPUT", "/dev/input");
@@ -2754,6 +2770,44 @@ static bool lock_secure(struct daemon *d, const struct user_info *u)
 	return false;
 }
 
+/* Seconds since the session's shell started (its newest display socket,
+ * made at its start, as notify_osd() finds it), or -1 with no shell. */
+static double shell_age(const struct daemon *d, const struct user_info *u)
+{
+	char pattern[PATH_MAX];
+	snprintf(pattern, sizeof(pattern), "%s/%lu/omarchy-shell-display-wayland-*.sock",
+		 d->user_runtime, (unsigned long)u->uid);
+	glob_t g;
+	if (glob(pattern, 0, NULL, &g) != 0)
+		return -1.0;
+	time_t newest = 0;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		struct stat st;
+		if (stat(g.gl_pathv[i], &st) == 0 && S_ISSOCK(st.st_mode) && st.st_mtime > newest)
+			newest = st.st_mtime;
+	}
+	globfree(&g);
+	return newest ? difftime(time(NULL), newest) : -1.0;
+}
+
+/* The desktop session again, as after boot (greetd runs its autologin once
+ * per boot, marked by /run/greetd.run): a plain restart of greetd would leave
+ * the old compositor and shell running without a session. Those two are
+ * killed first: a hung shell may never handle the session's SIGTERM (its
+ * event loop stuck), and while it or its compositor holds on, the new
+ * session's shell does not start. */
+static void restart_session(const struct daemon *d, const struct user_info *u)
+{
+	char uid[16];
+	snprintf(uid, sizeof(uid), "%lu", (unsigned long)u->uid);
+	char *argv[] = { "/bin/sh", "-c",
+			 "pkill -KILL -u \"$2\" -x quickshell; pkill -KILL -u \"$2\" -x labwc; "
+			 "rm -f \"$1\"; systemctl restart greetd",
+			 "sh", (char *)d->greetd_run, uid, NULL };
+	if (run_cmd(argv, NULL, NULL, 30.0, NULL, NULL) != 0)
+		log_msg("lock: restarting the desktop session failed");
+}
+
 /* The shell's answer is its last line: anything a library printed before it
  * (a Qt locale warning, say) is not part of the answer. */
 static const char *last_line(const char *s)
@@ -2769,8 +2823,10 @@ static const char *last_line(const char *s)
  * (none, still starting: "not ready", "Target not found." before its lock
  * has loaded; hung; too busy to answer in time) or that answers otherwise
  * ("missing-pam", "failed") is asked again, at once after a press. Asking
- * twice is harmless: a lock already taken answers "ok". False only when the
- * daemon stops. */
+ * twice is harmless: a lock already taken answers "ok". A shell that has run
+ * for a while and still cannot take it is broken: the desktop session starts
+ * again (LOCK_SHELL_STARTED_SECONDS), and the new shell's lock holds. False
+ * only when the daemon stops. */
 static bool lock_session(struct daemon *d, const struct user_info *u)
 {
 	char *a1[] = { "omarchy-shell", "lock", "lock", NULL };
@@ -2802,6 +2858,22 @@ static bool lock_session(struct daemon *d, const struct user_info *u)
 			log_msg("lock: still waiting for the session lock after %.0f s (%d tries)",
 				now - began, tries);
 			next_report = now + 60.0;
+		}
+		/* A broken shell: the session again (LOCK_SHELL_STARTED_SECONDS) */
+		static double last_restart = -1e9;
+		const double age = shell_age(d, u);
+		if (now - began >= d->lock_recover_seconds &&
+		    (age >= d->lock_shell_started_seconds ||
+		     (age < 0 && now - began >= d->lock_shell_started_seconds)) &&
+		    now - last_restart >= LOCK_RESTART_GAP_SECONDS) {
+			if (age < 0)
+				log_msg("lock: no shell after %.0f s: restarting the desktop session",
+					now - began);
+			else
+				log_msg("lock: the shell (up %.0f s) has not taken the lock in %.0f s: "
+					"restarting the desktop session", age, now - began);
+			last_restart = now;
+			restart_session(d, u);
 		}
 		lock_wait(d, now - began < d->lock_fast_retry_seconds ? LOCK_RETRY_FAST_SECONDS
 			  : LOCK_RETRY_SLOW_SECONDS);
