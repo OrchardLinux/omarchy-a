@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Pairing a Bluetooth phone with many profiles (an iPhone, say) no longer
+  ends with "Bond saved, but the connection did not finish" when it did
+  connect: the pairing waits long enough for the phone's services (tlconde,
+  omarchy-a#456).
+
 - Every release and dev build carries a 32-bit Omarchy A system for the
   A5 and A6 iPads and iPhones beside the 64-bit one, so the installer no
   longer stops on them with "this release has no system for the 32-bit
