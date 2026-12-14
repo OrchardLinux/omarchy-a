@@ -39,6 +39,26 @@ class MemoryHygiene(unittest.TestCase):
         launcher = (ROOT / 'desktop/shell/bin/omarchy-launch-shell').read_text(encoding='utf-8')
         self.assertNotIn('OMARCHY_WALLPAPER_SCALE', launcher)
 
+    def test_desktop_surfaces_shrink_behind_covering_window(self):
+        # A covered Home and wallpaper surface is one pixel, so its buffers are
+        # freed; what is in it keeps the full size and is not laid out again.
+        shell = ROOT / 'desktop/shell/shell'
+        self.assertIn('singleton DesktopCover 1.0 DesktopCover.qml', (shell / 'Commons/qmldir').read_text(encoding='utf-8'))
+        cover = (shell / 'Commons/DesktopCover.qml').read_text(encoding='utf-8')
+        self.assertIn('window.minimized || !(window.maximized || window.fullscreen)', cover)
+        self.assertIn('return settled && !overview', cover)
+        for name in ('plugins/background/Background.qml', 'plugins/home/Home.qml'):
+            text = (shell / name).read_text(encoding='utf-8')
+            self.assertIn('readonly property bool shrunk: DesktopCover.covers(modelData)', text, name)
+            self.assertIn('anchors { top: true; bottom: !shrunk; left: true; right: !shrunk }', text, name)
+            self.assertIn('if (!shrunk && width > 1 && height > 1) fullSize = Qt.size(width, height)', text, name)
+        home = (shell / 'plugins/home/Home.qml').read_text(encoding='utf-8')
+        self.assertIn('width: home.fullSize.width', home)
+        self.assertLess(home.index('DesktopCover.reveal()'), home.index('"labwc", "--home"'))
+        # The overview shows the desktop behind its cards: the shell hears of it first.
+        hook = (ROOT / 'desktop/shell/bin/omarchy-overview-changed').read_text(encoding='utf-8')
+        self.assertLess(hook.index('omarchy.overview opened'), hook.index('omarchy.dock closeApps'))
+
 
 class WallpaperCopy(unittest.TestCase):
     """Commons/wallpaper-copy.sh, with libvips mocked: one cached copy per image and box."""

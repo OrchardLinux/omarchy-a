@@ -34,6 +34,7 @@ const opened = [];
 const Quickshell = { execDetached: (args) => opened.push(args[1] + '@' + now) };
 const center = () => ({ opened: false, close() {} });
 const shell = { homeLocked: () => false, controlCenter: center(), notificationCenter: center() };
+const DesktopCover = { reveal() {} };
 const homePress = { stamp: 0, dismissedCenter: false,
   get running() { return due !== null },
   restart() { due = now + %d }, stop() { due = null } };

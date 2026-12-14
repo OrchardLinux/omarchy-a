@@ -248,6 +248,7 @@ Item {
       var open = Object.keys(s.openPanelIds || {})
       for (var p = 0; p < open.length; p++) s.hide(open[p])
     }
+    DesktopCover.reveal()
     // The windows go as with Home: through the overview, out of the way.
     Quickshell.execDetached(["labwc", "--home"])
     root.homeRequested()
@@ -267,6 +268,7 @@ Item {
     function toggleSearch(): string {
       if (!root.active) return "inactive"
       if (search.opened) { search.close(); return "ok" }
+      DesktopCover.reveal()
       Quickshell.execDetached(["labwc", "--home"])
       search.open(true)
       return "ok"
@@ -314,7 +316,7 @@ Item {
       readonly property bool phone: LauncherModel.isPhone(modelData.width, modelData.height)
       readonly property int iconSize: root.iconSizeOn(modelData)
       readonly property int sideMargin: LauncherModel.sideMargin(modelData.width, modelData.height, Style)
-      readonly property real cellWidth: Math.floor((width - 2 * sideMargin) / columns)
+      readonly property real cellWidth: Math.floor((canvas.width - 2 * sideMargin) / columns)
       readonly property int cellHeight: iconSize + Style.space(34)
       // Where the search field waits: centred in the row above the first row
       // of icons (Search.qml pulls it down from there with them).
@@ -344,7 +346,18 @@ Item {
 
       screen: modelData
       color: "transparent"
-      anchors { top: true; bottom: true; left: true; right: true }
+      // Behind a maximized or fullscreen window the surface is one pixel, so
+      // its two screen-sized buffers are freed (Commons/DesktopCover.qml).
+      readonly property bool shrunk: DesktopCover.covers(modelData)
+      property size fullSize: Qt.size(0, 0)
+      function noteFullSize() {
+        if (!shrunk && width > 1 && height > 1) fullSize = Qt.size(width, height)
+      }
+      onWidthChanged: noteFullSize()
+      onHeightChanged: noteFullSize()
+      anchors { top: true; bottom: !shrunk; left: true; right: !shrunk }
+      implicitWidth: 1
+      implicitHeight: 1
       // Ignores every exclusive zone and leaves room for the (top) bar itself:
       // respecting zones also obeyed the on-screen keyboard's, so the dock
       // jumped up with it and the full-screen surface was resized each time.
@@ -374,307 +387,315 @@ Item {
       // finger down, and letting go far enough opens it; less, and they
       // spring back. Not on Today, where a pull scrolls its cards.
       property real pull: 0
-      // One gesture per drag: a diagonal drag opened search and also turned
-      // the page under it. The one that starts first has the finger: while
-      // the pages move, no pull; a pull holds the pages on their page.
-      DragHandler {
-        id: pullDown
-        enabled: !(root.hasToday && pages.currentIndex === 0) && !appMenu.open && dock.dragId === ""
-                 && (active || (!pages.dragging && !pages.flicking))
-        target: null
-        xAxis.enabled: false
-        // A small threshold, counted off the pull, so the column follows the
-        // finger from the start instead of jumping when the drag begins.
-        dragThreshold: Style.space(6)
-        // The column follows the finger one to one: fully in when the field
-        // has come all the way down.
-        readonly property real full: Math.max(Style.space(80), search.travel)
-        onTranslationChanged: if (active) {
-          home.pull = Math.max(0, translation.y - dragThreshold)
-          search.follow(home.pull / full)
-        }
-        onActiveChanged: {
-          if (active) {
-            pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
-            return
+      // Everything on the home screen, at the surface's full size also while
+      // the surface is shrunk: nothing in it is laid out again.
+      Item {
+        id: canvas
+        width: home.fullSize.width
+        height: home.fullSize.height
+
+        // One gesture per drag: a diagonal drag opened search and also turned
+        // the page under it. The one that starts first has the finger: while
+        // the pages move, no pull; a pull holds the pages on their page.
+        DragHandler {
+          id: pullDown
+          enabled: !(root.hasToday && pages.currentIndex === 0) && !appMenu.open && dock.dragId === ""
+                   && (active || (!pages.dragging && !pages.flicking))
+          target: null
+          xAxis.enabled: false
+          // A small threshold, counted off the pull, so the column follows the
+          // finger from the start instead of jumping when the drag begins.
+          dragThreshold: Style.space(6)
+          // The column follows the finger one to one: fully in when the field
+          // has come all the way down.
+          readonly property real full: Math.max(Style.space(80), search.travel)
+          onTranslationChanged: if (active) {
+            home.pull = Math.max(0, translation.y - dragThreshold)
+            search.follow(home.pull / full)
           }
-          search.followEnd(home.pull > full * 0.4)
-          home.pull = 0
-        }
-      }
-
-      ListView {
-        id: pages
-        // The pages go with the search, not the finger: down and fading as
-        // it comes in, staying behind it while it is open, back as it goes.
-        transform: Translate { y: search.pagesProgress * search.travel }
-        opacity: 1 - search.iconsFade
-        anchors.top: parent.top
-        anchors.topMargin: home.topInset
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        orientation: ListView.Horizontal
-        // Today's cards come in above the fading dock and dots; on the app
-        // pages the dock stays on top, where it is tapped.
-        z: home.todayAmount > 0 ? 1 : 0
-        // A finger that opened an app's menu moves within the menu, not the pages.
-        interactive: !appMenu.open && dock.dragId === "" && !pullDown.active
-        snapMode: ListView.SnapOneItem
-        highlightRangeMode: ListView.StrictlyEnforceRange
-        boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: 250
-        // Every page kept built, so a swipe follows the finger from its
-        // first frame: built as they came into view, the next page's icons
-        // (images, shadowed labels) were made at the start of each swipe.
-        cacheBuffer: Math.max(0, width * (pageCount - 1))
-        clip: true
-        // An int property, so a recount that comes to the same number is no
-        // change: a new model value resets the view to the first page.
-        property int pageCount: HomeModel.pageCount(root.hasToday, home.appPages.length)
-        model: pageCount
-        onCurrentIndexChanged: root.todayShown = root.hasToday && currentIndex === 0
-        function goHome() {
-          pages.currentIndex = root.homeIndex
-          pages.positionViewAtIndex(root.homeIndex, ListView.Beginning)
-        }
-        Connections {
-          target: root
-          function onHomeRequested() { pages.currentIndex = root.homeIndex }
-          // Today came or went: the home page moved with it.
-          function onHomeIndexChanged() { pages.goHome() }
-        }
-        // Start on the home page, not Today, once the view has its pages
-        // (it has no size until the surface is configured).
-        Timer {
-          running: true
-          interval: 300
-          onTriggered: pages.goHome()
+          onActiveChanged: {
+            if (active) {
+              pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
+              return
+            }
+            search.followEnd(home.pull > full * 0.4)
+            home.pull = 0
+          }
         }
 
-        delegate: Item {
-          id: page
-          required property int index
-          readonly property bool today: root.hasToday && index === 0
-          // The home page is the first page of apps.
-          readonly property int appPage: index - root.homeIndex
-          width: pages.width
-          height: pages.height
-
-          // The home page is the desktop: a double tap there picks a
-          // wallpaper, as it does on the bare background.
-          TapHandler {
-            enabled: page.index === root.homeIndex
-            onDoubleTapped: root.openWallpapers()
+        ListView {
+          id: pages
+          // The pages go with the search, not the finger: down and fading as
+          // it comes in, staying behind it while it is open, back as it goes.
+          transform: Translate { y: search.pagesProgress * search.travel }
+          opacity: 1 - search.iconsFade
+          anchors.top: parent.top
+          anchors.topMargin: home.topInset
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          orientation: ListView.Horizontal
+          // Today's cards come in above the fading dock and dots; on the app
+          // pages the dock stays on top, where it is tapped.
+          z: home.todayAmount > 0 ? 1 : 0
+          // A finger that opened an app's menu moves within the menu, not the pages.
+          interactive: !appMenu.open && dock.dragId === "" && !pullDown.active
+          snapMode: ListView.SnapOneItem
+          highlightRangeMode: ListView.StrictlyEnforceRange
+          boundsBehavior: Flickable.StopAtBounds
+          highlightMoveDuration: 250
+          // Every page kept built, so a swipe follows the finger from its
+          // first frame: built as they came into view, the next page's icons
+          // (images, shadowed labels) were made at the start of each swipe.
+          cacheBuffer: Math.max(0, width * (pageCount - 1))
+          clip: true
+          // An int property, so a recount that comes to the same number is no
+          // change: a new model value resets the view to the first page.
+          property int pageCount: HomeModel.pageCount(root.hasToday, home.appPages.length)
+          model: pageCount
+          onCurrentIndexChanged: root.todayShown = root.hasToday && currentIndex === 0
+          function goHome() {
+            pages.currentIndex = root.homeIndex
+            pages.positionViewAtIndex(root.homeIndex, ListView.Beginning)
+          }
+          Connections {
+            target: root
+            function onHomeRequested() { pages.currentIndex = root.homeIndex }
+            // Today came or went: the home page moved with it.
+            function onHomeIndexChanged() { pages.goHome() }
+          }
+          // Start on the home page, not Today, once the view has its pages
+          // (it has no size until the surface is configured).
+          Timer {
+            running: true
+            interval: 300
+            onTriggered: pages.goHome()
           }
 
-          // Today: a scrolling stack of cards, each its panel's pageContent
-          // and as tall as its content, in home.today's order.
-          Flickable {
-            visible: page.today
-            // Fades in as Today comes in, as the dock and dots fade out.
-            opacity: home.todayFade
-            anchors.fill: parent
-            anchors.margins: 10
-            // Clear of the bottom edge, where labwc's swipe starts.
-            anchors.bottomMargin: 18
-            contentHeight: todayColumn.height
-            boundsBehavior: Flickable.StopAtBounds
-            clip: true
-            // A phone's cards are full width, one under another; a tablet's
-            // half, two side by side.
-            Flow {
-              id: todayColumn
-              width: parent.width
-              spacing: 12
-              readonly property real cardWidth: home.phone ? width : (width - spacing) / 2
-              Repeater {
-                model: page.today ? root.todayIds : []
-                delegate: Rectangle {
-                  id: todayCard
-                  required property string modelData
-                  readonly property var content: root.todayContents[modelData] || null
-                  width: todayColumn.cardWidth
-                  height: cardContent.item ? Math.min(cardContent.item.implicitHeight + 16, pages.height - 28) : 60
-                  radius: Style.cornerRadius
-                  color: Commons.Color.popups.background
-                  border.color: Commons.Color.popups.border
-                  border.width: 2
-                  clip: true
-                  Loader {
-                    id: cardContent
-                    anchors.fill: parent
-                    anchors.margins: 8
-                    active: !!todayCard.content
-                    sourceComponent: todayCard.content
+          delegate: Item {
+            id: page
+            required property int index
+            readonly property bool today: root.hasToday && index === 0
+            // The home page is the first page of apps.
+            readonly property int appPage: index - root.homeIndex
+            width: pages.width
+            height: pages.height
+
+            // The home page is the desktop: a double tap there picks a
+            // wallpaper, as it does on the bare background.
+            TapHandler {
+              enabled: page.index === root.homeIndex
+              onDoubleTapped: root.openWallpapers()
+            }
+
+            // Today: a scrolling stack of cards, each its panel's pageContent
+            // and as tall as its content, in home.today's order.
+            Flickable {
+              visible: page.today
+              // Fades in as Today comes in, as the dock and dots fade out.
+              opacity: home.todayFade
+              anchors.fill: parent
+              anchors.margins: 10
+              // Clear of the bottom edge, where labwc's swipe starts.
+              anchors.bottomMargin: 18
+              contentHeight: todayColumn.height
+              boundsBehavior: Flickable.StopAtBounds
+              clip: true
+              // A phone's cards are full width, one under another; a tablet's
+              // half, two side by side.
+              Flow {
+                id: todayColumn
+                width: parent.width
+                spacing: 12
+                readonly property real cardWidth: home.phone ? width : (width - spacing) / 2
+                Repeater {
+                  model: page.today ? root.todayIds : []
+                  delegate: Rectangle {
+                    id: todayCard
+                    required property string modelData
+                    readonly property var content: root.todayContents[modelData] || null
+                    width: todayColumn.cardWidth
+                    height: cardContent.item ? Math.min(cardContent.item.implicitHeight + 16, pages.height - 28) : 60
+                    radius: Style.cornerRadius
+                    color: Commons.Color.popups.background
+                    border.color: Commons.Color.popups.border
+                    border.width: 2
+                    clip: true
+                    Loader {
+                      id: cardContent
+                      anchors.fill: parent
+                      anchors.margins: 8
+                      active: !!todayCard.content
+                      sourceComponent: todayCard.content
+                    }
                   }
                 }
               }
             }
+
+            Grid {
+              visible: page.appPage >= 0 && !page.today
+              x: home.sideMargin
+              y: root.pageTopMargin
+              columns: home.columns
+              rowSpacing: root.rowSpacing
+              Repeater {
+                model: page.appPage >= 0 && page.appPage < home.appPages.length ? home.appPages[page.appPage] : []
+                delegate: AppIcon {
+                  required property var modelData
+                  entry: modelData
+                  width: home.cellWidth
+                  height: home.cellHeight
+                  iconSize: home.iconSize
+                  menuHost: appMenu
+                  showLabel: true
+                }
+              }
+            }
+          }
+        }
+
+        Row {
+          id: dots
+          visible: pages.count > 1 && opacity > 0
+          opacity: 1 - home.todayAmount
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.bottom: dock.top
+          anchors.bottomMargin: 10
+          height: Style.space(6)
+          spacing: Style.space(6)
+          // The page you are on is a short accent pill, the others dots.
+          Repeater {
+            model: pages.count
+            delegate: Rectangle {
+              required property int index
+              readonly property bool current: index === pages.currentIndex
+              width: current ? Style.space(18) : Style.space(6)
+              height: Style.space(6)
+              radius: height / 2
+              color: current ? Commons.Color.accent : Commons.Color.muted
+            }
+          }
+        }
+
+        Rectangle {
+          id: dock
+          visible: root.dockEntries.length > 0 && opacity > 0
+          opacity: 1 - home.todayAmount
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          anchors.leftMargin: 10
+          anchors.rightMargin: 10
+          // Clear of the bottom edge, where labwc's swipe starts.
+          anchors.bottomMargin: 18
+          // Its room is kept while it fades out on Today: the app pages are
+          // sized above it.
+          height: root.dockEntries.length > 0 ? home.iconSize + Style.space(24) : 0
+          // No bar behind it: the home screen sits on the wallpaper as it is.
+          color: "transparent"
+
+          // Reordering: a long press opens the app's menu; moving the finger
+          // then closes it and lifts the icon, which follows the finger along
+          // the dock while the others make room. Letting go keeps the order
+          // (omarchy-home-dock). Until the config comes back with it, the new
+          // order is held here, so nothing jumps back.
+          readonly property real slotWidth: home.phone
+            ? (dock.width - 8) / Math.max(home.columns, root.dockEntries.length)
+            : Math.min((dock.width - 8) / Math.max(1, root.dockEntries.length), Math.round(home.iconSize * 1.5))
+          property string dragId: ""
+          property real dragX: 0
+          property real grabOffset: 0
+          property var dragOrder: []
+          property var pendingOrder: null
+          readonly property var order: dragId !== "" ? dragOrder : (pendingOrder || root.dockIds)
+          Connections {
+            target: root
+            function onDockIdsChanged() { dock.pendingOrder = null }
+          }
+          function startDrag(id, fingerX) {
+            dock.dragOrder = dock.order.slice()
+            dock.grabOffset = fingerX - dock.dragOrder.indexOf(id) * dock.slotWidth
+            dock.dragX = fingerX - dock.grabOffset
+            dock.dragId = id
+          }
+          function moveDrag(fingerX) {
+            var count = dock.dragOrder.length
+            dock.dragX = Math.max(0, Math.min((count - 1) * dock.slotWidth, fingerX - dock.grabOffset))
+            var target = Math.round(dock.dragX / dock.slotWidth)
+            var from = dock.dragOrder.indexOf(dock.dragId)
+            if (target === from) return
+            var next = dock.dragOrder.slice()
+            next.splice(from, 1)
+            next.splice(target, 0, dock.dragId)
+            dock.dragOrder = next
+          }
+          function endDrag() {
+            var changed = dock.dragOrder.join(" ") !== root.dockIds.join(" ")
+            if (changed) {
+              dock.pendingOrder = dock.dragOrder
+              Quickshell.execDetached(["omarchy-home-dock"].concat(dock.dragOrder))
+            }
+            dock.dragId = ""
           }
 
-          Grid {
-            visible: page.appPage >= 0 && !page.today
-            x: home.sideMargin
-            y: root.pageTopMargin
-            columns: home.columns
-            rowSpacing: root.rowSpacing
+          Item {
+            id: dockRow
+            anchors.centerIn: parent
+            width: dock.slotWidth * root.dockEntries.length
+            height: dock.height
             Repeater {
-              model: page.appPage >= 0 && page.appPage < home.appPages.length ? home.appPages[page.appPage] : []
+              model: root.dockEntries
               delegate: AppIcon {
+                id: dockIcon
                 required property var modelData
+                readonly property string key: HomeModel.normalizeId(modelData.id)
+                readonly property bool lifted: dock.dragId === key
                 entry: modelData
-                width: home.cellWidth
-                height: home.cellHeight
+                width: dock.slotWidth
+                height: dock.height
                 iconSize: home.iconSize
                 menuHost: appMenu
-                showLabel: true
+                showLabel: false
+                reorderable: true
+                z: lifted ? 1 : 0
+                x: lifted ? dock.dragX : Math.max(0, dock.order.indexOf(key)) * dock.slotWidth
+                // A new icon (an app just added) appears in its place; only icons
+                // already there slide, as the others make room or close up.
+                property bool placed: false
+                Component.onCompleted: Qt.callLater(function() { dockIcon.placed = true })
+                Behavior on x {
+                  enabled: dockIcon.placed && !dockIcon.lifted
+                  NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
+                }
+                onDragStarted: function(fingerX) { dock.startDrag(dockIcon.key, fingerX) }
+                onDragMoved: function(fingerX) { dock.moveDrag(fingerX) }
+                onDragEnded: dock.endDrag()
               }
             }
           }
         }
-      }
 
-      Row {
-        id: dots
-        visible: pages.count > 1 && opacity > 0
-        opacity: 1 - home.todayAmount
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: dock.top
-        anchors.bottomMargin: 10
-        height: Style.space(6)
-        spacing: Style.space(6)
-        // The page you are on is a short accent pill, the others dots.
-        Repeater {
-          model: pages.count
-          delegate: Rectangle {
-            required property int index
-            readonly property bool current: index === pages.currentIndex
-            width: current ? Style.space(18) : Style.space(6)
-            height: Style.space(6)
-            radius: height / 2
-            color: current ? Commons.Color.accent : Commons.Color.muted
+        // An app's long-press menu (AppMenu.qml), without the launcher's dark
+        // layer: the home screen has none.
+        AppMenu {
+          id: appMenu
+          anchors.fill: parent
+          z: 100
+          shell: root.shell
+          appLibrary: root.appLibrary
+          scrim: false
+          dock: homeDock
+          below: true
+          // Every app's uninstall answer up front, so menus open at once.
+          Component.onCompleted: prefetchAll()
+          function prefetchAll() {
+            prefetch(root.dockEntries.concat(root.looseEntries).map(function(e) { return String(e.id || "") }))
           }
-        }
-      }
-
-      Rectangle {
-        id: dock
-        visible: root.dockEntries.length > 0 && opacity > 0
-        opacity: 1 - home.todayAmount
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 10
-        anchors.rightMargin: 10
-        // Clear of the bottom edge, where labwc's swipe starts.
-        anchors.bottomMargin: 18
-        // Its room is kept while it fades out on Today: the app pages are
-        // sized above it.
-        height: root.dockEntries.length > 0 ? home.iconSize + Style.space(24) : 0
-        // No bar behind it: the home screen sits on the wallpaper as it is.
-        color: "transparent"
-
-        // Reordering: a long press opens the app's menu; moving the finger
-        // then closes it and lifts the icon, which follows the finger along
-        // the dock while the others make room. Letting go keeps the order
-        // (omarchy-home-dock). Until the config comes back with it, the new
-        // order is held here, so nothing jumps back.
-        readonly property real slotWidth: home.phone
-          ? (dock.width - 8) / Math.max(home.columns, root.dockEntries.length)
-          : Math.min((dock.width - 8) / Math.max(1, root.dockEntries.length), Math.round(home.iconSize * 1.5))
-        property string dragId: ""
-        property real dragX: 0
-        property real grabOffset: 0
-        property var dragOrder: []
-        property var pendingOrder: null
-        readonly property var order: dragId !== "" ? dragOrder : (pendingOrder || root.dockIds)
-        Connections {
-          target: root
-          function onDockIdsChanged() { dock.pendingOrder = null }
-        }
-        function startDrag(id, fingerX) {
-          dock.dragOrder = dock.order.slice()
-          dock.grabOffset = fingerX - dock.dragOrder.indexOf(id) * dock.slotWidth
-          dock.dragX = fingerX - dock.grabOffset
-          dock.dragId = id
-        }
-        function moveDrag(fingerX) {
-          var count = dock.dragOrder.length
-          dock.dragX = Math.max(0, Math.min((count - 1) * dock.slotWidth, fingerX - dock.grabOffset))
-          var target = Math.round(dock.dragX / dock.slotWidth)
-          var from = dock.dragOrder.indexOf(dock.dragId)
-          if (target === from) return
-          var next = dock.dragOrder.slice()
-          next.splice(from, 1)
-          next.splice(target, 0, dock.dragId)
-          dock.dragOrder = next
-        }
-        function endDrag() {
-          var changed = dock.dragOrder.join(" ") !== root.dockIds.join(" ")
-          if (changed) {
-            dock.pendingOrder = dock.dragOrder
-            Quickshell.execDetached(["omarchy-home-dock"].concat(dock.dragOrder))
+          Connections {
+            target: root
+            function onLooseEntriesChanged() { appMenu.prefetchAll() }
           }
-          dock.dragId = ""
-        }
-
-        Item {
-          id: dockRow
-          anchors.centerIn: parent
-          width: dock.slotWidth * root.dockEntries.length
-          height: dock.height
-          Repeater {
-            model: root.dockEntries
-            delegate: AppIcon {
-              id: dockIcon
-              required property var modelData
-              readonly property string key: HomeModel.normalizeId(modelData.id)
-              readonly property bool lifted: dock.dragId === key
-              entry: modelData
-              width: dock.slotWidth
-              height: dock.height
-              iconSize: home.iconSize
-              menuHost: appMenu
-              showLabel: false
-              reorderable: true
-              z: lifted ? 1 : 0
-              x: lifted ? dock.dragX : Math.max(0, dock.order.indexOf(key)) * dock.slotWidth
-              // A new icon (an app just added) appears in its place; only icons
-              // already there slide, as the others make room or close up.
-              property bool placed: false
-              Component.onCompleted: Qt.callLater(function() { dockIcon.placed = true })
-              Behavior on x {
-                enabled: dockIcon.placed && !dockIcon.lifted
-                NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
-              }
-              onDragStarted: function(fingerX) { dock.startDrag(dockIcon.key, fingerX) }
-              onDragMoved: function(fingerX) { dock.moveDrag(fingerX) }
-              onDragEnded: dock.endDrag()
-            }
-          }
-        }
-      }
-
-      // An app's long-press menu (AppMenu.qml), without the launcher's dark
-      // layer: the home screen has none.
-      AppMenu {
-        id: appMenu
-        anchors.fill: parent
-        z: 100
-        shell: root.shell
-        appLibrary: root.appLibrary
-        scrim: false
-        dock: homeDock
-        below: true
-        // Every app's uninstall answer up front, so menus open at once.
-        Component.onCompleted: prefetchAll()
-        function prefetchAll() {
-          prefetch(root.dockEntries.concat(root.looseEntries).map(function(e) { return String(e.id || "") }))
-        }
-        Connections {
-          target: root
-          function onLooseEntriesChanged() { appMenu.prefetchAll() }
         }
       }
     }

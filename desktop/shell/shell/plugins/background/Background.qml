@@ -410,7 +410,20 @@ Item {
 
       screen: modelData
       visible: !root.suspended
-      anchors { top: true; bottom: true; left: true; right: true }
+      // Behind a maximized or fullscreen window the surface is one pixel, so
+      // its two screen-sized buffers are freed (Commons/DesktopCover.qml).
+      readonly property bool shrunk: DesktopCover.covers(modelData)
+      // The surface's size when it is not shrunk: what the wallpaper is
+      // decoded for, so shrinking decodes nothing again.
+      property size fullSize: Qt.size(0, 0)
+      function noteFullSize() {
+        if (!shrunk && width > 1 && height > 1) fullSize = Qt.size(width, height)
+      }
+      onWidthChanged: noteFullSize()
+      onHeightChanged: noteFullSize()
+      anchors { top: true; bottom: !shrunk; left: true; right: !shrunk }
+      implicitWidth: 1
+      implicitHeight: 1
 
       color: "transparent"
       // Keep render updates enabled. The background layer has been observed to
@@ -456,18 +469,18 @@ Item {
       // the window's size and the wallpaper's native size so nothing is ever
       // decoded at native size first, and a wallpaper smaller than the screen
       // is decoded at its own size rather than scaled up to cover the screen.
-      readonly property bool sized: width > 0 && height > 0
+      readonly property bool sized: fullSize.width > 0 && fullSize.height > 0
       // On a tablet, swapping width/height must not clear and asynchronously
       // decode the wallpaper again. Keep one orientation-independent decode.
       // A high-water mark also ignores intermediate geometry during rotation.
       readonly property bool tabletRotation: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
-      readonly property int requestedDecodeEdge: sized ? Math.ceil(Math.max(width, height) * screen.devicePixelRatio) : 0
+      readonly property int requestedDecodeEdge: sized ? Math.ceil(Math.max(fullSize.width, fullSize.height) * screen.devicePixelRatio) : 0
       property int stableDecodeEdge: 0
       onRequestedDecodeEdgeChanged: {
         if (requestedDecodeEdge > stableDecodeEdge) stableDecodeEdge = requestedDecodeEdge
       }
-      readonly property int decodeWidth: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(width * screen.devicePixelRatio)) : 0
-      readonly property int decodeHeight: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(height * screen.devicePixelRatio)) : 0
+      readonly property int decodeWidth: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(fullSize.width * screen.devicePixelRatio)) : 0
+      readonly property int decodeHeight: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(fullSize.height * screen.devicePixelRatio)) : 0
 
       function decodeSize(path) {
         if (!sized || !path) return Qt.size(0, 0)

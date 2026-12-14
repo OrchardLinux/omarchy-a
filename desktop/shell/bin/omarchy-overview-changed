@@ -10,12 +10,13 @@ state="${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-overview-open"
 case ${1:-} in
 opened)
   : >"$state"
+  # First, as the desktop behind the cards waits for it (DesktopCover). With
+  # no window in the overview, the shell takes it on to the home screen.
+  omarchy-shell -q omarchy.overview opened
   # It would lie over it. The keyboard stays: labwc draws it into the card
   # of the window it types into and tells the keyboard service itself when
   # the overview opens and closes.
   omarchy-shell -q omarchy.dock closeApps
-  # With no window in it, the shell takes it on to the home screen.
-  omarchy-shell -q omarchy.overview opened
   ;;
 closed)
   rm -f "$state"

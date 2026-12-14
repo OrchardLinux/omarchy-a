@@ -38,10 +38,10 @@ ShellRoot {
   // opens its search; the overview opening puts the search away.
   ShellIpc {
     target: "omarchy.dock"
-    function apps(): void { Quickshell.execDetached(["labwc", "--home"]) }
+    function apps(): void { DesktopCover.reveal(); Quickshell.execDetached(["labwc", "--home"]) }
     function search(): void { Quickshell.execDetached(["omarchy-shell", "omarchy.home", "toggleSearch"]) }
     function closeApps(): void { Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.home", "closeSearch"]) }
-    function openApps(): void { Quickshell.execDetached(["labwc", "--home"]) }
+    function openApps(): void { DesktopCover.reveal(); Quickshell.execDetached(["labwc", "--home"]) }
   }
 
   // The overview (labwc's) with no window left to pick goes on to the home
@@ -60,10 +60,12 @@ ShellRoot {
   ShellIpc {
     target: "omarchy.overview"
     function opened(): void {
+      DesktopCover.overview = true
       shell.overviewOpen = true
       if (shell.openWindowCount === 0) overviewEmpty.restart()
     }
     function closed(): void {
+      DesktopCover.overview = false
       shell.overviewOpen = false
       overviewEmpty.stop()
     }
@@ -2014,6 +2016,8 @@ ShellRoot {
 
     function home(overview: string, timestamp: string): void {
       if (shell.homeLocked()) { homePress.stop(); homePress.stamp = 0; return }
+      // Home shows the desktop, by the home screen or the overview.
+      DesktopCover.reveal()
       var dismissed = shell.controlCenter.opened || shell.notificationCenter.opened
       shell.controlCenter.close()
       shell.notificationCenter.close()
