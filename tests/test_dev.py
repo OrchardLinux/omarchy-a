@@ -140,7 +140,7 @@ class Workflow(unittest.TestCase):
     def test_only_a_dev_build_run_on_main_publishes_and_the_pointer_installs_it(self):
         publish = self.job('dev')
         self.assertIn("    if: needs.orchard.outputs.dev == 'true' && github.ref == 'refs/heads/main'\n", publish)
-        self.assertIn('needs: [orchard, test, userspace]', publish)
+        self.assertIn('needs: [orchard, test, userspace, userspace-armv7, publication]', publish)
         self.assertIn('sha256sum --check --strict SHA256SUMS', publish)
         self.assertIn('cp assets/dev.json pointer/latest.json', publish)
         self.assertIn('cp assets/install.sh pointer/', publish)

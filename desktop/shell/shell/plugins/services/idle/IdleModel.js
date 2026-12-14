@@ -90,12 +90,14 @@ function selectIdleRefreshPlan(outputsOrJson) {
 
     var supported = lowest !== null && highest !== null && (highest.refresh - lowest.refresh) > 1.0
     if (!supported) continue
+    var mediaSupported = mediaLowest !== null && highest !== null && (highest.refresh - mediaLowest.refresh) > 1.0
     var canLowerIdle = (current.refresh - lowest.refresh) > 1.0
     var canLowerMedia = mediaLowest !== null && (current.refresh - mediaLowest.refresh) > 1.0
     return {
       valid: true,
       hasEnabledInternal: true,
       supported: true,
+      mediaSupported: mediaSupported,
       output: String(out.name),
       activeMode: formatMode(current.width, current.height, current.refresh),
       idleMode: canLowerIdle ? formatMode(lowest.width, lowest.height, lowest.refresh) : "",
@@ -109,6 +111,7 @@ function selectIdleRefreshPlan(outputsOrJson) {
     valid: true,
     hasEnabledInternal: hasEnabledInternal,
     supported: false,
+    mediaSupported: false,
     output: "",
     activeMode: "",
     idleMode: "",

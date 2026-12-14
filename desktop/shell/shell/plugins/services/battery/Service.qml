@@ -18,6 +18,8 @@ Item {
   // shell started, so a one-off read on startup, on a power source change and
   // after omarchy-powerprofiles-set (which asks for it over IPC) recovers.
   property string activePowerProfile: ""
+  property var mediaRefreshProfiles: ["power-saver"]
+  readonly property bool activeProfileMediaRefresh30Hz: mediaRefreshProfiles.indexOf(activePowerProfile) >= 0
   property bool powerProfileReadPending: false
   property int powerProfileSignals: 0
   property int powerProfileReadSignals: 0
@@ -95,15 +97,15 @@ Item {
 
   Process {
     id: powerProfileReadProcess
-    // Read the property straight from the daemon rather than via
-    // `powerprofilesctl get`. That is a PyGObject script, and spawning a Python
-    // interpreter for it trips a CPython 3.14 shutdown race
-    // (python/cpython#124619): the GLib D-Bus worker thread re-enters the
-    // interpreter after finalization and the process dies with SIGSEGV.
-    command: ["busctl", "--json=short", "get-property", "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles", "ActiveProfile"]
+    // One snapshot for the session. Only Settings needs the full hardware probe.
+    command: ["busctl", "--json=short", "call", "org.freedesktop.UPower.PowerProfiles", "/org/omarchy/PowerProfiles", "org.omarchy.PowerProfiles", "GetProfileState"]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.activePowerProfile = BatteryModel.profileAfterRead(root.activePowerProfile, text, root.powerProfileReadSignals, root.powerProfileSignals)
+      onStreamFinished: {
+        var state = BatteryModel.profileAfterRead(root.activePowerProfile, text, root.powerProfileReadSignals, root.powerProfileSignals)
+        root.mediaRefreshProfiles = state.media
+        root.activePowerProfile = state.active
+      }
     }
     onExited: {
       // Deferred: the process still reports running while it signals exit.

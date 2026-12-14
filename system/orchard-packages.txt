@@ -31,8 +31,15 @@ yay
 mesa
 libva-v4l2-request aarch64
 libqmi
+# Qt Quick (the shell, Omaweb's and the other apps' interfaces) with touch flicks as on a tablet:
+# no flick speed limit, a short coast, flicks in a row build speed, an edge that stretches and
+# springs back; touches that reach a hung window seconds late are dropped, not replayed.
+qt6-declarative
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omacalc armv7h
 # The Network Speed Test's client (/usr/lib/omarchy/speedtest), which ARMv7's omarchy-a
 # depends on: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omarchy-speedtest armv7h
+# qtengine, the Qt platform theme the session sets (QT_QPA_PLATFORMTHEME): upstream Omarchy
+# publishes it for aarch64 only; the Orchard repository has ARMv7's.
+qtengine armv7h

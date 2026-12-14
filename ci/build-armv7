@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The 32-bit (armv7h) release of this commit, in the 32-bit container
+# (ci/armv7-container): the same steps as the build workflow's 64-bit
+# userspace job, with the ARMv7 package, root and static tools. A 32-bit
+# release has no logo; the splash goes into the root as on 64-bit.
+#
+#   ci/build-armv7   (VERSION, OMARCHY_A_VERSION, HARDWARE_TAG set; the boot
+#                     artwork unpacked in out/boot)
+#
+# Output: out/release-armv7, one release directory for release.publish.
+set -euo pipefail
+: "${VERSION:?}" "${OMARCHY_A_VERSION:?}" "${HARDWARE_TAG:?}"
+export OMARCHY_A_VERSION HARDWARE_TAG
+# pacman takes the target from its configuration, not from the machine, which
+# says armv8l in a 64-bit kernel's 32-bit mode.
+sed -i 's/^#\?Architecture *=.*/Architecture = armv7h/' /etc/pacman.conf
+bash desktop/install-toolchain
+bash system/install-toolchain
+# The root image's own tools (orchard's boot/root-image recipe, run natively here).
+pacman-download -S --noconfirm --needed e2fsprogs zstd
+pacman -S --noconfirm --needed e2fsprogs zstd
+# orchard's producers and its static tools for the root (BusyBox, dropbear).
+bash ci/dependencies
+export PATH="$PWD/.venv/bin:$PATH"
+export ORCHARD_BUILD_NATIVE=1 ORCHARD_CHECKOUT="$PWD/.orchard"
+# orchard's snapshot in .orchard is its published source archive and no
+# repository: git must not take this checkout around it for orchard's.
+export GIT_CEILING_DIRECTORIES="$PWD"
+pin=$(python3 -c 'import json; print(json.load(open("system/armv7/bootstrap.json"))["sha256"][:16])')
+ORCHARD_BUILD_ENV_ID="archlinuxarm-armv7-$pin-desktop-and-system" \
+  python -m release.package --output out/package-armv7 --architecture armv7h
+ORCHARD_BUILD_ENV_ID="archlinuxarm-armv7-$pin-desktop-and-system" \
+  bash system/build-rootfs --package out/package-armv7 --release "$VERSION" --architecture armv7h --output out/base-armv7
+tools=out/orchard-tools/components/boot-arm
+ORCHARD_BUILD_ENV_ID="archlinuxarm-armv7-$pin-root-image" \
+  python -m release.build --release "$VERSION" --architecture armv7h \
+    --base out/base-armv7/rootfs.tar.gz --base-receipt out/base-armv7/rootfs.tar.gz.json \
+    --splash out/boot/artwork/splash --logo out/boot/artwork/logo.bin \
+    --busybox "$tools/busybox" --dropbear "$tools/dropbear" --dropbearkey "$tools/dropbearkey" \
+    --output out/release-armv7
+python -m release.audit out/release-armv7/release.toml

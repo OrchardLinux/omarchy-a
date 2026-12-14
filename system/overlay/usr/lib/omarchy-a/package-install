@@ -84,6 +84,20 @@ enable_big_cores() {
   fi
 }
 
+# Tablets installed before the image enabled fstrim.timer never trim their
+# storage. Once (the stamp), so an owner who disables it keeps that choice.
+enable_fstrim() {
+  local stamp=/var/lib/omarchy-a/fstrim.enabled
+  [[ ! -e $stamp ]] || return 0
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  if systemctl enable --now fstrim.timer; then
+    { mkdir -p "${stamp%/*}" && : >"$stamp"; } 2>/dev/null || true
+  else
+    echo "omarchy-a: enable fstrim.timer by hand" >&2
+  fi
+}
+
 post_install() {
   # A tablet installed before this package had the desktop copied into the
   # tablet user's home, its commands linked from /usr/local/bin and its helpers
@@ -110,6 +124,7 @@ post_install() {
   enable_oomd
   enable_powerprofilesd
   enable_big_cores
+  enable_fstrim
   move_to_edge
 }
 
@@ -143,6 +158,12 @@ move_to_edge() {
     grep -qx '\[orchard-edge\]' "$conf" || : >"$state/channel-stable.chosen"
     rm -f "$state/channel-edge.done"
   fi
+  # A tablet on edge whose move came before twins it lacks (channel-edge's
+  # move: 2 brought mesa-dev) moves again, to swap them in.
+  if [[ -e $state/edge-move.done && ! -e $state/channel-stable.chosen &&
+    $(cat "$state/edge-move.done") != 2 ]] && grep -qx '\[orchard-edge\]' "$conf"; then
+    rm -f "$state/edge-move.done"
+  fi
   [[ ! -e $state/edge-move.done && ! -e $state/channel-stable.chosen ]] || return 0
   [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
   ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
@@ -162,6 +183,7 @@ post_upgrade() {
   fi
   enable_powerprofilesd
   enable_big_cores
+  enable_fstrim
   move_to_edge
 }
 

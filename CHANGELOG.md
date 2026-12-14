@@ -14,6 +14,30 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Every release and dev build carries a 32-bit Omarchy A system for the
+  A5 and A6 iPads and iPhones beside the 64-bit one, so the installer no
+  longer stops on them with "this release has no system for the 32-bit
+  boards" (omarchy-a#461).
+
+- Video plays with hardware HEVC decoding on the iPhone 8, 8 Plus and X
+  (BLTs-Ice, linux#430).
+
+- Installed systems trim their storage weekly, so A7/A8 iPads no longer
+  stall for minutes on the first write after boot (cDurham, linux#437).
+
+- Moving the kernel's work to the big cores, and keeping the shell in RAM
+  on boards under 1.5 GiB, now actually run: their programs were installed
+  without the execute bit (omarchy-a#452).
+
+- Settings has a Power page: pick Power saver, Balanced or Performance
+  with a preview, and change a profile's settings one by one (CPU and GPU
+  responsiveness, 30 Hz during hands-off video, accelerometer polling),
+  with exact values behind a switch (grierj, omarchy-a#390).
+
+- Auto-brightness uses less power: it stays completely idle when turned off,
+  stops reading the light sensor when off or when the screen is dark, and
+  wakes less often when enabled.
+
 - The battery percentage goes down smoothly instead of in jumps, as on
   iOS; it follows the battery's real charge (li0nic found why it jumped,
   orchard#482).
@@ -173,6 +197,10 @@ release is checked here and released on by hand.
 
 ### System
 
+- On the edge channel, Mesa comes from its main branch (`mesa-dev`) like
+  Omarchy A and the apps, so merged GPU fixes arrive within minutes; tablets
+  already on edge swap it in at their next update. Stable keeps Mesa's
+  releases.
 - The first boot reaches the login sooner: the package keyring is set up
   alongside it, at idle priority, instead of before it (brkosebay).
 - 32-bit boards with less than 1.5 GB of memory (iPhone 5, iPad 3 class):

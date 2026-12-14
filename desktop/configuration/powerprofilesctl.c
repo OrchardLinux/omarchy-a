@@ -10,7 +10,9 @@
 #define _DEFAULT_SOURCE
 
 #include <errno.h>
+#include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +21,9 @@
 #define UPOWER_BUS   "org.freedesktop.UPower.PowerProfiles"
 #define UPOWER_PATH  "/org/freedesktop/UPower/PowerProfiles"
 #define UPOWER_IFACE "org.freedesktop.UPower.PowerProfiles"
+
+#define OMARCHY_PATH  "/org/omarchy/PowerProfiles"
+#define OMARCHY_IFACE "org.omarchy.PowerProfiles"
 
 #define MAX_PROFILES 16
 
@@ -197,9 +202,133 @@ fail:
 	return 1;
 }
 
+static int cmd_config(sd_bus *bus)
+{
+	sd_bus_error err = SD_BUS_ERROR_NULL;
+	sd_bus_message *reply = NULL;
+	const char *json = NULL;
+
+	int r = sd_bus_call_method(bus, UPOWER_BUS, OMARCHY_PATH, OMARCHY_IFACE,
+				   "GetConfig", &err, &reply, "");
+	if (r < 0)
+		goto fail;
+	r = sd_bus_message_read(reply, "s", &json);
+	if (r < 0)
+		goto fail;
+	printf("%s\n", json ? json : "{}");
+	sd_bus_message_unref(reply);
+	sd_bus_error_free(&err);
+	return 0;
+
+fail:
+	fprintf(stderr, "powerprofilesctl: %s\n",
+		err.message ? err.message : strerror(-r));
+	sd_bus_message_unref(reply);
+	sd_bus_error_free(&err);
+	return 1;
+}
+
+static int cmd_set_knob(sd_bus *bus, const char *profile, const char *key, const char *value)
+{
+	sd_bus_error err = SD_BUS_ERROR_NULL;
+	sd_bus_message *reply = NULL;
+
+	int r = sd_bus_call_method(bus, UPOWER_BUS, OMARCHY_PATH, OMARCHY_IFACE,
+				   "SetKnob", &err, &reply, "sss", profile, key, value);
+	if (r < 0) {
+		fprintf(stderr, "powerprofilesctl: %s\n",
+			err.message ? err.message : strerror(-r));
+		sd_bus_error_free(&err);
+		return 1;
+	}
+	sd_bus_message_unref(reply);
+	sd_bus_error_free(&err);
+	return 0;
+}
+
+static int cmd_reset(sd_bus *bus, const char *profile)
+{
+	sd_bus_error err = SD_BUS_ERROR_NULL;
+	sd_bus_message *reply = NULL;
+
+	int r = sd_bus_call_method(bus, UPOWER_BUS, OMARCHY_PATH, OMARCHY_IFACE,
+				   "ResetProfile", &err, &reply, "s", profile);
+	if (r < 0) {
+		fprintf(stderr, "powerprofilesctl: %s\n",
+			err.message ? err.message : strerror(-r));
+		sd_bus_error_free(&err);
+		return 1;
+	}
+	sd_bus_message_unref(reply);
+	sd_bus_error_free(&err);
+	return 0;
+}
+
+static volatile sig_atomic_t watch_stop = 0;
+
+static void on_watch_signal(int sig)
+{
+	(void)sig;
+	watch_stop = 1;
+}
+
+static int on_config_changed(sd_bus_message *m, void *userdata, sd_bus_error *err)
+{
+	(void)m;
+	(void)userdata;
+	(void)err;
+	if (printf("changed\n") < 0 || fflush(stdout) != 0)
+		watch_stop = 1;
+	return 0;
+}
+
+static int cmd_watch(sd_bus *bus)
+{
+	sd_bus_slot *slot = NULL;
+	struct sigaction sa;
+	int r;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_watch_signal;
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	signal(SIGPIPE, SIG_IGN);
+
+	r = sd_bus_add_match(bus, &slot,
+			     "type='signal',interface='" OMARCHY_IFACE "',"
+			     "path='" OMARCHY_PATH "',member='ConfigChanged'",
+			     on_config_changed, NULL);
+	if (r < 0) {
+		fprintf(stderr, "powerprofilesctl: watch failed: %s\n", strerror(-r));
+		return 1;
+	}
+
+	while (!watch_stop) {
+		r = sd_bus_process(bus, NULL);
+		if (r < 0) {
+			if (r == -EINTR)
+				continue;
+			sd_bus_slot_unref(slot);
+			return 1;
+		}
+		if (r > 0)
+			continue;
+		r = sd_bus_wait(bus, UINT64_MAX);
+		if (r < 0 && r != -EINTR) {
+			sd_bus_slot_unref(slot);
+			return 1;
+		}
+	}
+
+	sd_bus_slot_unref(slot);
+	return 0;
+}
+
 static void usage(void)
 {
-	fprintf(stderr, "Usage: powerprofilesctl [--session] [get|set PROFILE|list|version]\n");
+	fprintf(stderr,
+		"Usage: powerprofilesctl [--session] "
+		"[get|set PROFILE|list|version|config|set-knob PROFILE KEY VALUE|reset PROFILE|watch]\n");
 }
 
 int main(int argc, char **argv)
@@ -237,6 +366,14 @@ int main(int argc, char **argv)
 		rc = cmd_version(bus);
 	} else if (strcmp(cmd, "set") == 0 && argi + 2 == argc) {
 		rc = cmd_set(bus, argv[argi + 1]);
+	} else if (strcmp(cmd, "config") == 0 && argi + 1 >= argc) {
+		rc = cmd_config(bus);
+	} else if (strcmp(cmd, "set-knob") == 0 && argi + 4 == argc) {
+		rc = cmd_set_knob(bus, argv[argi + 1], argv[argi + 2], argv[argi + 3]);
+	} else if (strcmp(cmd, "reset") == 0 && argi + 2 == argc) {
+		rc = cmd_reset(bus, argv[argi + 1]);
+	} else if (strcmp(cmd, "watch") == 0 && argi + 1 >= argc) {
+		rc = cmd_watch(bus);
 	} else {
 		usage();
 		rc = 2;
