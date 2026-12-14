@@ -21,6 +21,10 @@ release is checked here and released on by hand.
   device, iPhones included; existing systems get the new lines with their
   next update.
 
+- The agents panel checks usage two providers at a time and uses the
+  efficiency cores where available. This keeps its periodic refresh from
+  occupying all the fast cores while the desktop is idle.
+
 ## [0.6.2] - 2026-12-14
 
 - The touch keyboard that Orchard's kernel package now starts on the console
