@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Swiping in from the left screen edge goes back, from the right edge
+  forward, in browsers and other apps (packages#88).
+
 - Every iPad, iPhone and iPod touch that orchard's screen data describes
   starts at the scale iOS gives its screen, including models that Omarchy A's
   own list of panels missed. The scale now comes from Apple's data in
