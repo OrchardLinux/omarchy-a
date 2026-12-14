@@ -38,9 +38,10 @@ hardware is absent, or there is evidence that it breaks that board.
   using the tablet would notice (desktop, system or install behaviour), not
   per commit, refactor or CI change. Kernel, driver and device changes belong
   in orchard's changelog.
-- When you finish such a unit, propose the entry under Unreleased: what
-  changed, described by its effect. Add it only after the user explicitly
-  approves it, and never edit the changelog without that approval.
+- Every meaningful change lands with its entry, without asking anyone: add
+  it under Unreleased in the same pull request, described by its effect.
+  A pull request that should have an entry and lacks one is not finished;
+  whoever reviews or lands it adds the missing entry.
 
 ## Installed tablets
 
