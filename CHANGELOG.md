@@ -17,6 +17,10 @@ release is checked here and released on by hand.
 - Swiping in from the left screen edge goes back, from the right edge
   forward, in browsers and other apps (packages#88).
 
+- The screen scale is orchard's as it gives it, whole or not: the iPhone
+  Plus models start at the 2.5 that orchard's screen data now carries for
+  them, instead of a rounding of their own in Omarchy A.
+
 - Every iPad, iPhone and iPod touch that orchard's screen data describes
   starts at the scale iOS gives its screen, including models that Omarchy A's
   own list of panels missed. The scale now comes from Apple's data in

@@ -13,11 +13,8 @@
 # iPhone X's screen today (1125x2346). A board or mode orchard has no entry
 # for (a VM, an external monitor) prints nothing and fails: callers leave
 # such a screen alone.
-# The iPhone Plus panels: iOS draws them at 3x and shrinks the picture to the
-# panel, orchard's pixels_per_point (2.6087). Omarchy A's one rule of its own:
-# such a ratio becomes the largest scale at or under it that splits the panel
-# into whole logical pixels in the compositor's 1/120 steps (2.5 there), so
-# a screen never shows less than under iOS.
+# orchard's scale is the one to start at, whole or not: the iPhone Plus panels
+# take 2.5 there (iOS draws them at 3x and shrinks the picture to 2.61).
 set -euo pipefail
 [[ ${1:-} =~ ^([0-9]+)x([0-9]+)$ ]] || { echo "Usage: omarchy-panel-scale WIDTHxHEIGHT" >&2; exit 2; }
 w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]}
@@ -26,28 +23,17 @@ screens=${OMARCHY_SCREENS_FILE:-/usr/lib/orchard/screens.json}
 compatibles=${OMARCHY_COMPATIBLE_FILE:-/sys/firmware/devicetree/base/compatible}
 [[ -r $screens && -r $compatibles ]] || exit 1
 
-# scale, pixels_per_point, width, height and notch depth of the board's entry.
+# scale, width, height and notch depth of the board's entry.
 entry=$(tr '\0' '\n' < "$compatibles" | jq -Rrs --slurpfile data "$screens" '
   ($data[0].screens // []) as $screens
   | [split("\n")[] | select(. != "") as $c | $screens[] | select(.compatible == $c)][0]
   // empty
-  | [.scale, .pixels_per_point // 0, .width // 0, .height // 0, .notch.bottom // 0] | @tsv' 2>/dev/null) || exit 1
+  | [.scale, .width // 0, .height // 0, .notch.bottom // 0] | @tsv' 2>/dev/null) || exit 1
 [[ -n $entry ]] || exit 1
-IFS=$'\t' read -r scale ratio pw ph notch <<< "$entry"
-[[ $scale =~ ^[0-9]+$ && $pw =~ ^[0-9]+$ && $ph =~ ^[0-9]+$ && $notch =~ ^[0-9]+$ ]] || exit 1
+IFS=$'\t' read -r scale pw ph notch <<< "$entry"
+[[ $scale =~ ^[0-9]+(\.[0-9]+)?$ && $pw =~ ^[0-9]+$ && $ph =~ ^[0-9]+$ && $notch =~ ^[0-9]+$ ]] || exit 1
 if (( pw > 0 && ph > 0 )); then
   (( pw <= ph )) || { t=$pw; pw=$ph; ph=$t; }
   (( w == pw && h <= ph && h >= ph - notch )) || exit 1
 fi
-if [[ $ratio != 0 ]] && (( pw > 0 && ph > 0 )); then
-  awk -v ratio="$ratio" -v width="$pw" -v height="$ph" '
-    function gcd(a, b, t) { while (b) { t = a % b; a = b; b = t } return a }
-    BEGIN {
-      g = gcd(width * 120, height * 120)
-      k = int(ratio * 120)
-      while (k > 120 && g % k != 0) k--
-      printf "%g\n", k / 120
-    }'
-else
-  echo "$scale"
-fi
+echo "$scale"
