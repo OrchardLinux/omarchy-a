@@ -6,6 +6,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+import fake_screens
+
 PROJECT = Path(__file__).resolve().parents[1]
 BIN = PROJECT / 'desktop/shell/bin'
 
@@ -17,14 +19,17 @@ class MenuToggleTests(unittest.TestCase):
         self.home = Path(self.temp.name)
         # An iPad's panel unless a test says otherwise (the host's own is not asked).
         self.drm = self.home / 'drm'
-        self.panel('1536x2048')
+        screens = fake_screens.write(self.home / 'screens.json', fake_screens.ENTRIES + fake_screens.SQUARE)
+        self.panel('1536x2048', fake_screens.IPAD_6)
         self.env = {**os.environ, 'HOME': str(self.home), 'OMARCHY_DRM_ROOT': str(self.drm),
-                    'PATH': f'{BIN}:{os.environ["PATH"]}'}
+                    'PATH': f'{BIN}:{os.environ["PATH"]}', 'OMARCHY_SCREENS_FILE': str(screens),
+                    'OMARCHY_COMPATIBLE_FILE': str(self.home / 'compatible')}
 
-    def panel(self, mode):
+    def panel(self, mode, board):
         modes = self.drm / 'card0-DSI-1/modes'
         modes.parent.mkdir(parents=True, exist_ok=True)
         modes.write_text(mode + '\n')
+        fake_screens.compatible(self.home / 'compatible', board)
 
     def run_bin(self, name, *args, **env):
         return subprocess.run(['bash', str(BIN / name), *args], env={**self.env, **env},
@@ -87,7 +92,7 @@ class MenuToggleTests(unittest.TestCase):
 
     def test_on_a_phone_about_and_omacalc_fill_the_screen_too(self):
         rules = self.home / '.local/state/omarchy/xdg-config/labwc/rc.xml'
-        self.panel('750x1334')   # the iPhone 7: 375 wide at scale 2
+        self.panel('750x1334', fake_screens.IPHONE_7)   # the iPhone 7: 375 wide at scale 2
         result = self.run_bin('omarchy-toggle-maximize-windows', '--apply')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_maximizes(rules, phone=True)
@@ -101,7 +106,7 @@ class MenuToggleTests(unittest.TestCase):
     def test_a_3x_iphone_is_a_phone_at_its_own_scale(self):
         # 1125 wide is a tablet at 2, but the iPhone X starts at 3: 375.
         rules = self.home / '.local/state/omarchy/xdg-config/labwc/rc.xml'
-        self.panel('1125x2436')
+        self.panel('1125x2436', fake_screens.XS)
         result = self.run_bin('omarchy-toggle-maximize-windows', '--apply')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_maximizes(rules, phone=True)

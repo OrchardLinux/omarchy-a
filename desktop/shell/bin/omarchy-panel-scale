@@ -1,33 +1,53 @@
 #!/bin/bash
 
-# omarchy:summary=Print the scale an Apple panel starts at, by its mode
+# omarchy:summary=Print the scale an Apple panel starts at, from orchard's screen data
 # omarchy:args=WIDTHxHEIGHT
 # omarchy:hidden=true
 
-# The built-in panels of the iPads, iPhones and iPod touches, each with the
-# scale iOS gives it (its points), so a screen starts at the size it has
-# under iOS. Either orientation. An unknown mode (a VM, an external monitor)
-# prints nothing and fails: callers leave such a screen alone.
+# The scale iOS gives this board's built-in panel (its points), so a screen
+# starts at the size it has under iOS. It comes from orchard's screen data,
+# /usr/lib/orchard/screens.json (Apple's: the device tree's artwork scale and
+# Xcode's panel sizes), for the first of the board's device tree compatibles
+# it describes. WIDTHxHEIGHT is the output's mode, either orientation: it must
+# be that panel, or the panel short of its notch's rows, as Linux finds the
+# iPhone X's screen today (1125x2346). A board or mode orchard has no entry
+# for (a VM, an external monitor) prints nothing and fails: callers leave
+# such a screen alone.
 # The iPhone Plus panels: iOS draws them at 3x and shrinks the picture to the
-# panel, about 2.61 here; 2.5 is the nearest scale that splits the panel into
-# whole pixels.
+# panel, orchard's pixels_per_point (2.6087). Omarchy A's one rule of its own:
+# such a ratio becomes the largest scale at or under it that splits the panel
+# into whole logical pixels in the compositor's 1/120 steps (2.5 there), so
+# a screen never shows less than under iOS.
 set -euo pipefail
 [[ ${1:-} =~ ^([0-9]+)x([0-9]+)$ ]] || { echo "Usage: omarchy-panel-scale WIDTHxHEIGHT" >&2; exit 2; }
 w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]}
 (( w <= h )) || { t=$w; w=$h; h=$t; }
-case ${w}x$h in
-  # iPad 2, iPad mini.
-  768x1024) echo 1 ;;
-  # iPads: 9.7" and 7.9", 10.2", 10.5", 11", 12.9", 10.9", 8.3", 11" and 13" (M4).
-  1536x2048 | 1620x2160 | 1668x2224 | 1668x2388 | 2048x2732 | 1640x2360 | 1488x2266 | 1668x2420 | 2064x2752) echo 2 ;;
-  # iPhone 4s; iPhone 5 to SE and iPod touch 5 to 7; iPhone 6 to 8 and SE 2/3; iPhone XR and 11.
-  640x960 | 640x1136 | 750x1334 | 828x1792) echo 2 ;;
-  # iPhone 6 Plus to 8 Plus.
-  1080x1920) echo 2.5 ;;
-  # iPhone X to 16 and their Max, Pro and mini models.
-  1125x2436 | 1242x2688 | 1080x2340 | 1170x2532 | 1284x2778 | 1179x2556 | 1290x2796 | 1206x2622 | 1320x2868) echo 3 ;;
-  # The iPhone X's screen as Linux finds it today: 90 rows short of its panel,
-  # the depth of the notch (wlr-randr on a d221, 2026-12-02).
-  1125x2346) echo 3 ;;
-  *) exit 1 ;;
-esac
+screens=${OMARCHY_SCREENS_FILE:-/usr/lib/orchard/screens.json}
+compatibles=${OMARCHY_COMPATIBLE_FILE:-/sys/firmware/devicetree/base/compatible}
+[[ -r $screens && -r $compatibles ]] || exit 1
+
+# scale, pixels_per_point, width, height and notch depth of the board's entry.
+entry=$(tr '\0' '\n' < "$compatibles" | jq -Rrs --slurpfile data "$screens" '
+  ($data[0].screens // []) as $screens
+  | [split("\n")[] | select(. != "") as $c | $screens[] | select(.compatible == $c)][0]
+  // empty
+  | [.scale, .pixels_per_point // 0, .width // 0, .height // 0, .notch.bottom // 0] | @tsv' 2>/dev/null) || exit 1
+[[ -n $entry ]] || exit 1
+IFS=$'\t' read -r scale ratio pw ph notch <<< "$entry"
+[[ $scale =~ ^[0-9]+$ && $pw =~ ^[0-9]+$ && $ph =~ ^[0-9]+$ && $notch =~ ^[0-9]+$ ]] || exit 1
+if (( pw > 0 && ph > 0 )); then
+  (( pw <= ph )) || { t=$pw; pw=$ph; ph=$t; }
+  (( w == pw && h <= ph && h >= ph - notch )) || exit 1
+fi
+if [[ $ratio != 0 ]] && (( pw > 0 && ph > 0 )); then
+  awk -v ratio="$ratio" -v width="$pw" -v height="$ph" '
+    function gcd(a, b, t) { while (b) { t = a % b; a = b; b = t } return a }
+    BEGIN {
+      g = gcd(width * 120, height * 120)
+      k = int(ratio * 120)
+      while (k > 120 && g % k != 0) k--
+      printf "%g\n", k / 120
+    }'
+else
+  echo "$scale"
+fi

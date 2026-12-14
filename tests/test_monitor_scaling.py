@@ -8,6 +8,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+import fake_screens
+
 
 PROJECT = Path(__file__).resolve().parents[1]
 BIN = PROJECT / 'desktop/shell/bin'
@@ -144,11 +146,54 @@ class Scaling(unittest.TestCase):
         self.assertEqual(len(self.settings()), 2)
 
 
-@unittest.skipUnless(BASH and bash_major() >= 4, 'bash 4+ is needed')
+BOARD_OF_PANEL = {'1536x2048': fake_screens.IPAD_6, '2160x1620': fake_screens.IPAD_7}
+
+
+@unittest.skipUnless(BASH and shutil.which('jq') and bash_major() >= 4, 'bash 4+ and jq are needed')
+class PanelScale(unittest.TestCase):
+    """omarchy-panel-scale: the board's scale from orchard's screens.json, for its own panel only."""
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.screens = fake_screens.write(self.root / 'screens.json', fake_screens.ENTRIES + fake_screens.SQUARE)
+
+    def scale(self, board, mode, screens=None):
+        env = {**os.environ, 'OMARCHY_SCREENS_FILE': str(screens or self.screens),
+               'OMARCHY_COMPATIBLE_FILE': str(fake_screens.compatible(self.root / 'compatible', board))}
+        result = subprocess.run([BASH, str(BIN / 'omarchy-panel-scale'), mode], env=env, capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def test_every_board_starts_at_the_scale_orchard_gives_its_panel(self):
+        for board, mode, scale in ((fake_screens.IPAD_6, '1536x2048', '2'), (fake_screens.IPAD_6, '2048x1536', '2'),
+                                   (fake_screens.IPAD_PRO_12, '2048x2732', '2'), (fake_screens.IPOD_6, '640x1136', '2'),
+                                   (fake_screens.XR, '828x1792', '2'), (fake_screens.XS, '1125x2436', '3'),
+                                   (fake_screens.IPAD_AIR, '1536x2048', '2')):
+            self.assertEqual(self.scale(board, mode), scale, (board['compatible'], mode))
+
+    def test_a_plus_panel_takes_the_largest_clean_scale_under_its_real_ratio(self):
+        # 2.6087 pixels per point: 2.5 splits 1080x1920 into 432x768 whole pixels.
+        self.assertEqual(self.scale(fake_screens.IPHONE_8_PLUS, '1080x1920'), '2.5')
+
+    def test_the_iphone_x_short_of_its_notch_is_still_its_panel(self):
+        self.assertEqual(self.scale(fake_screens.IPHONE_X, '1125x2346'), '3')
+        self.assertIsNone(self.scale(fake_screens.IPHONE_X, '1125x2300'))
+
+    def test_another_mode_or_an_undescribed_board_prints_nothing(self):
+        self.assertIsNone(self.scale(fake_screens.IPAD_6, '1920x1080'))     # an external monitor
+        self.assertIsNone(self.scale(fake_screens.IPAD_6, '1536x2048', screens=self.root / 'missing.json'))
+        other = fake_screens.write(self.root / 'other.json', [fake_screens.XR])
+        self.assertIsNone(self.scale(fake_screens.IPAD_6, '1536x2048', screens=other))
+        self.assertIsNone(self.scale(fake_screens.IPAD_6, 'none'))
+
+
+@unittest.skipUnless(BASH and shutil.which('jq') and bash_major() >= 4, 'bash 4+ and jq are needed')
 class ScaleOutput(unittest.TestCase):
-    def run_script(self, mode='1536x2048', settings=None):
+    def run_script(self, mode='1536x2048', settings=None, board=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            screens = fake_screens.write(root / 'screens.json', fake_screens.ENTRIES + fake_screens.SQUARE)
+            compatible = fake_screens.compatible(root / 'compatible', board or BOARD_OF_PANEL.get(mode, fake_screens.IPAD_6))
             stubs = root / 'stubs'
             stubs.mkdir()
             (stubs / 'wlr-randr').write_text(RANDR)
@@ -162,7 +207,8 @@ class ScaleOutput(unittest.TestCase):
                 (state / 'omarchy/monitors/settings').write_text(settings)
             log = root / 'randr.log'
             env = {**os.environ, 'PATH': f'{stubs}:{BIN}:{os.environ["PATH"]}', 'XDG_STATE_HOME': str(state),
-                   'RANDR_LOG': str(log), 'RANDR_TEXT': str(text)}
+                   'RANDR_LOG': str(log), 'RANDR_TEXT': str(text),
+                   'OMARCHY_SCREENS_FILE': str(screens), 'OMARCHY_COMPATIBLE_FILE': str(compatible)}
             subprocess.run([BASH, str(SCALE_OUTPUT)], env=env, check=True, capture_output=True)
             return log.read_text().splitlines() if log.exists() else []
 
@@ -171,10 +217,9 @@ class ScaleOutput(unittest.TestCase):
         self.assertEqual(self.run_script(settings='\t\t1.6\t\tDP-1\n'), ['--output Unknown-1 --scale 2'])
 
     def test_every_apple_panel_starts_at_its_ios_scale(self):
-        # The iPod touch 6 (640x1136) was missing and stayed at 1.
-        for mode, scale in (('640x1136', '2'), ('1136x640', '2'), ('640x960', '2'), ('2224x1668', '2'),
-                            ('2048x2732', '2'), ('768x1024', '1'), ('1080x1920', '2.5'), ('1125x2436', '3')):
-            self.assertEqual(self.run_script(mode=mode), [f'--output Unknown-1 --scale {scale}'], mode)
+        for board, mode, scale in ((fake_screens.IPOD_6, '1136x640', '2'), (fake_screens.IPAD_PRO_12, '2048x2732', '2'),
+                                   (fake_screens.IPHONE_8_PLUS, '1080x1920', '2.5'), (fake_screens.XS, '1125x2436', '3')):
+            self.assertEqual(self.run_script(mode=mode, board=board), [f'--output Unknown-1 --scale {scale}'], mode)
 
     def test_the_saved_scale_for_the_panel_wins(self):
         self.assertEqual(self.run_script(mode='2160x1620', settings='\t\t1.66667\t\tUnknown-1\n'),
