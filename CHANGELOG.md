@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.6.1] - 2026-12-14
+
 - Every iPad, iPhone and iPod touch that orchard's screen data describes
   starts at the scale iOS gives its screen, including models that Omarchy A's
   own list of panels missed. The scale now comes from Apple's data in
