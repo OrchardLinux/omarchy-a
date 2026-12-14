@@ -14,6 +14,7 @@ HARNESS = r'''
 #include "bluetooth-pair.c"
 
 #include <assert.h>
+#include <sys/socket.h>
 
 static void test_passkey_and_pin_validation(void)
 {
@@ -178,6 +179,79 @@ static void test_device_names_escape_every_utf8_width(void)
 	emit_msg("device", "name", "cut \xf0\x9f\x8e");
 }
 
+static void test_connect_poll_window_and_connected_fallback(void)
+{
+	struct dev_props p;
+
+	memset(&p, 0, sizeof(p));
+	p.bonded = true;
+	p.connected = true;
+	p.services_resolved = true;
+	assert(evaluate_connect_poll(true, &p, 1) == CONNECT_POLL_DONE);
+
+	/* Slow multi-profile SDP: still retries past the old 20-attempt (5 s) cap. */
+	p.services_resolved = false;
+	assert(evaluate_connect_poll(true, &p, 20) == CONNECT_POLL_RETRY);
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX - 1) == CONNECT_POLL_RETRY);
+
+	/* Resolves before deadline -> done immediately. */
+	p.services_resolved = true;
+	assert(evaluate_connect_poll(true, &p, 35) == CONNECT_POLL_DONE);
+
+	/* Still bonded + connected at deadline without full GATT resolve -> done. */
+	p.services_resolved = false;
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX) == CONNECT_POLL_DONE);
+
+	/* Not connected at deadline -> failure. */
+	p.connected = false;
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX) == CONNECT_POLL_FAILED);
+
+	/* Unbonded or failed property read at deadline -> failure. */
+	p.connected = true;
+	p.bonded = false;
+	assert(evaluate_connect_poll(true, &p, CONNECT_POLL_MAX) == CONNECT_POLL_FAILED);
+	p.bonded = true;
+	assert(evaluate_connect_poll(false, &p, CONNECT_POLL_MAX) == CONNECT_POLL_FAILED);
+}
+
+static void test_parse_device_props_returns_zero_on_success(void)
+{
+	int fds[2];
+	sd_bus *bus = NULL;
+	sd_bus_message *m = NULL;
+	struct dev_props p;
+	int r;
+
+	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+	assert(sd_bus_new(&bus) >= 0);
+	assert(sd_bus_set_fd(bus, fds[0], fds[0]) >= 0);
+	assert(sd_bus_start(bus) >= 0);
+	assert(sd_bus_message_new_signal(bus, &m, "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+					 "org.bluez.Device1", "Test") >= 0);
+	assert(sd_bus_message_open_container(m, 'a', "{sv}") >= 0);
+	assert(sd_bus_message_append(m, "{sv}", "Bonded", "b", 1) >= 0);
+	assert(sd_bus_message_append(m, "{sv}", "Connected", "b", 1) >= 0);
+	assert(sd_bus_message_append(m, "{sv}", "ServicesResolved", "b", 1) >= 0);
+	assert(sd_bus_message_close_container(m) >= 0);
+	assert(sd_bus_message_seal(m, 1, 0) >= 0);
+	assert(sd_bus_message_rewind(m, 1) >= 0);
+
+	/*
+	 * sd_bus_message_exit_container() returns +1 on success in libsystemd;
+	 * parse_device_props_dict() must normalize success to 0 so callers
+	 * checking == 0 or >= 0 never treat a valid GetAll reply as an error.
+	 */
+	r = parse_device_props_dict(m, &p);
+	assert(r == 0);
+	assert(p.bonded);
+	assert(p.connected);
+	assert(p.services_resolved);
+
+	sd_bus_message_unref(m);
+	sd_bus_unref(bus);
+	close(fds[1]);
+}
+
 int main(void)
 {
 	test_passkey_and_pin_validation();
@@ -187,6 +261,8 @@ int main(void)
 	test_prompt_broker_confirmation_and_stale_reply();
 	test_prompt_broker_rejection_and_cancel();
 	test_invalid_passkey_can_be_corrected_without_leaking();
+	test_connect_poll_window_and_connected_fallback();
+	test_parse_device_props_returns_zero_on_success();
 	return 0;
 }
 '''
