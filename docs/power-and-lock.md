@@ -182,7 +182,7 @@ the last lit level.
 | `ON` | lit or fading in | running | `inflight` may still be true right after a wake. |
 | `GRACE` | fading out, then dark | running | Idle only; no lock or suspend requested until the eight-second grace expires. |
 | `SETTLING` | dark | running | Lock requested; settle timer armed or expired. Nothing suspended yet. Input blocked until the lock holds. |
-| `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a block inhibitor, or a board that cannot suspend. |
+| `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a block inhibitor, a USB host, or a board that cannot suspend. |
 | `SUSPENDING` | dark | entering, asleep, or leaving sleep | Entered only from `SETTLING` with the lock confirmed, or from a logind signal. `inflight` is true. |
 
 **Can screen-off and sleep conflict? No.** Every non-`ON` state targets dark;
@@ -240,6 +240,29 @@ prints the whole graph and then each change as it happens; it asks logind
 again every 10 s. If pw-dump ends (no session, PipeWire restarting), it
 starts again 10 s later, and only the inhibitor counts meanwhile. Test
 without audio: `systemd-inhibit --what=sleep sleep 60`.
+
+A **USB host** counts as playing too: while any gadget in `/sys/class/udc`
+is configured by an active host (`state` reads `configured` and
+`gadget/suspended` does not read `1`, the bus is not suspended: a computer
+the tablet is plugged into has set it up and talks to it), powerd starts no
+suspend. `state` can stay `configured` after a move to a charger, so a
+suspended bus does not count; without a `suspended` file, `state` alone
+counts. With the gadget's wakeup enabled, every packet the
+host sends would wake the tablet again within seconds, over and over. The
+screen still goes dark and locks; the hold is checked with the inhibitors,
+every 10 s while dark, and again just before a suspend is asked for. It is
+logged once as it starts (`usb-host: NAME configured by an active host`) and once as
+it ends. Someone else's suspend (logind's `PrepareForSleep`) is not held.
+
+The USB host holds only while no battery drains: a computer's port may give
+less than the tablet uses awake (500 mA, and an iPhone 6s Plus drained up to
+345 mA more on it), and held awake for hours it would run flat. A battery
+(`type` `Battery` under `/sys/class/power_supply`) drains when `current_now`
+is below 0, or, without `current_now`, when `status` reads `Discharging`;
+`status` alone is not trusted next to `current_now`, it can read `Charging`
+while the battery drains. No battery, or nothing readable: the hold stays.
+Dropped for a draining battery (logged with the current in mA), it is taken
+again only after two checks in a row that it no longer drains.
 
 During `GRACE`, activity (input on any input device, read by the daemon
 itself, or `omarchy-powerctl input`) wakes without requesting a lock; the grace

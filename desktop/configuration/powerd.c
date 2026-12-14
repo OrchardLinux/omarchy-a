@@ -130,6 +130,7 @@
 #define DEFAULT_BACKLIGHTS    "/sys/class/backlight"
 #define DEFAULT_BRIGHTNESS    "/var/lib/omarchy-powerd/brightness"
 #define DEFAULT_USB_DEVICES   "/sys/bus/usb/devices"
+#define DEFAULT_UDC_DIR       "/sys/class/udc"
 #define DEFAULT_POWER_SUPPLIES "/sys/class/power_supply"
 #define DEFAULT_WPCTL         "/usr/bin/wpctl"
 #define DEFAULT_USER_RUNTIME  "/run/user"
@@ -728,6 +729,45 @@ static bool battery_empty(const char *supplies_dir)
 	}
 	closedir(d);
 	return empty;
+}
+
+/* Whether a battery drains: current_now below 0 (µA; positive while
+ * charging), or, without current_now, status Discharging. status alone is
+ * not trusted when current_now is there: the iPhone 6s Plus once read
+ * Charging at -345 mA. *ma is the current of the draining battery, or
+ * INT_MIN when only its status said so. No battery, or nothing readable:
+ * not draining. */
+static bool battery_draining(const char *supplies_dir, int *ma)
+{
+	DIR *d = opendir(supplies_dir);
+	if (!d)
+		return false;
+	struct dirent *de;
+	bool draining = false;
+	while (!draining && (de = readdir(d)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char p[PATH_MAX];
+		char buf[64];
+		if (snprintf(p, sizeof(p), "%s/%s/type", supplies_dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "Battery") != 0)
+			continue;
+		int ua = 0;
+		if (snprintf(p, sizeof(p), "%s/%s/current_now", supplies_dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (read_int_file(p, &ua)) {
+			draining = ua < 0;
+			*ma = ua / 1000;
+			continue;
+		}
+		if (snprintf(p, sizeof(p), "%s/%s/status", supplies_dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		draining = read_text_file(p, buf, sizeof(buf)) && strcmp(trim_ws(buf), "Discharging") == 0;
+		*ma = INT_MIN;
+	}
+	closedir(d);
+	return draining;
 }
 
 static bool parse_supply_uevent(const char *msg, size_t len,
@@ -1894,6 +1934,7 @@ struct daemon {
 	const char *backlights_dir;
 	const char *brightness_path;
 	const char *usb_devices_dir;
+	const char *udc_dir;
 	const char *power_supplies_dir;
 	double settle_seconds;
 	double fade_seconds;
@@ -2003,6 +2044,10 @@ struct daemon {
 	bool cancel_flag;
 	bool inflight_shared;
 	bool playing_shared;
+	/* Under lock: the last USB host check (query_sleep_held). */
+	bool udc_host;
+	bool udc_held;
+	int udc_charging;
 	bool kernel_attempted_shared;
 	pid_t playback_pid;
 	int sleep_record_shared;
@@ -2033,6 +2078,7 @@ static void daemon_init(struct daemon *d)
 	d->backlights_dir = env_str("OMARCHY_POWERD_BACKLIGHTS", DEFAULT_BACKLIGHTS);
 	d->brightness_path = env_str("OMARCHY_POWERD_BRIGHTNESS", DEFAULT_BRIGHTNESS);
 	d->usb_devices_dir = env_str("OMARCHY_POWERD_USB_DEVICES", DEFAULT_USB_DEVICES);
+	d->udc_dir = env_str("OMARCHY_POWERD_UDC_DIR", DEFAULT_UDC_DIR);
 	d->power_supplies_dir = env_str("OMARCHY_POWERD_POWER_SUPPLIES", DEFAULT_POWER_SUPPLIES);
 	d->settle_seconds = env_double("OMARCHY_POWERD_SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS);
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
@@ -2619,6 +2665,84 @@ static bool query_block_inhibited(const struct daemon *d)
 	return blocked;
 }
 
+/* A gadget configured by an active USB host (a computer the tablet is
+ * plugged into, bus not suspended) holds suspend off like a block inhibitor:
+ * with the gadget's wakeup enabled, every packet the host sends wakes the
+ * tablet again within seconds, and the endless suspend and resume kills Wi-Fi
+ * firmware (seen on the iPhone 6s Plus, omarchy-powerd waking 182 times in
+ * one boot). `state` can stay "configured" after a move to a charger, so a
+ * gadget whose bus is suspended (gadget/suspended reads 1) does not count; a
+ * kernel without that file counts on `state` alone. Not a board quirk: any
+ * device with a UDC that an active host configured.
+ * The hold lasts only while no battery drains: a computer's port gives
+ * 500 mA, less than the iPhone 6s Plus uses awake, and held awake for hours
+ * it would run flat. Dropped for a draining battery, it is taken again only
+ * after two checks in a row (10 s apart while dark) that it no longer
+ * drains, so a current around 0 does not flap. */
+static bool udc_configured(const char *dir, char *name, size_t cap)
+{
+	DIR *dh = opendir(dir);
+	if (!dh)
+		return false;
+	struct dirent *de;
+	bool configured = false;
+	while (!configured && (de = readdir(dh)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char p[PATH_MAX];
+		char buf[64];
+		if (snprintf(p, sizeof(p), "%s/%s/state", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "configured") != 0)
+			continue;
+		if (snprintf(p, sizeof(p), "%s/%s/gadget/suspended", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "1") != 0) {
+			configured = true;
+			snprintf(name, cap, "%s", de->d_name);
+		}
+	}
+	closedir(dh);
+	return configured;
+}
+
+/* Sleep is held: by a block inhibitor, or by a USB host (above). */
+static bool query_sleep_held(struct daemon *d)
+{
+	char udc[256] = "";
+	int ma = INT_MIN;
+	bool host = udc_configured(d->udc_dir, udc, sizeof(udc));
+	bool draining = host && battery_draining(d->power_supplies_dir, &ma);
+	pthread_mutex_lock(&d->lock);
+	bool was_host = d->udc_host, was_held = d->udc_held;
+	bool held = false;
+	if (host && !draining) {
+		d->udc_charging++;
+		held = was_held || !was_host || d->udc_charging >= 2;
+	} else {
+		d->udc_charging = 0;
+	}
+	d->udc_host = host;
+	d->udc_held = held;
+	pthread_mutex_unlock(&d->lock);
+
+	char drain[32] = "status Discharging";
+	if (ma != INT_MIN)
+		snprintf(drain, sizeof(drain), "%d mA", ma);
+	if (!host && was_host)
+		log_msg("usb-host: no gadget configured by an active host any more: suspend again");
+	else if (host && !was_host && held)
+		log_msg("usb-host: %s configured by an active host: no suspend while it lasts", udc);
+	else if (host && !was_host)
+		log_msg("usb-host: %s configured by an active host, but the battery drains (%s): "
+			"suspend as usual", udc, drain);
+	else if (was_held && !held)
+		log_msg("usb-host: the battery drains (%s) on %s: suspend again", drain, udc);
+	else if (!was_held && held)
+		log_msg("usb-host: the battery no longer drains on %s: no suspend while it lasts", udc);
+	return held || query_block_inhibited(d);
+}
+
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
@@ -2685,7 +2809,7 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_SUSPEND_REFUSED);
 		return NULL;
 	}
-	if (query_block_inhibited(d)) {
+	if (query_sleep_held(d)) {
 		daemon_post_event(d, EV_SUSPEND_BLOCKED);
 		return NULL;
 	}
@@ -3365,7 +3489,7 @@ static void *playback_worker_thread(void *arg)
 
 			double now = monotonic_now();
 			if (now >= next_inhibit) {
-				blocked = query_block_inhibited(d);
+				blocked = query_sleep_held(d);
 				next_inhibit = now + PLAYBACK_RECHECK_SECONDS;
 			}
 			if (w.pid < 0 && now >= next_watch) {
