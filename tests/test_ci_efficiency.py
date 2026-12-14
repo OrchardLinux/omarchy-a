@@ -18,14 +18,17 @@ class CIEfficiency(unittest.TestCase):
         self.workflow = (ROOT / '.github/workflows/build.yml').read_text()
 
     def test_builds_start_beside_the_tests_and_only_publishing_waits_for_them(self):
-        for name in ('artwork-check', 'artwork', 'userspace'):
+        for name in ('artwork-check', 'artwork', 'userspace', 'userspace-armv7'):
             needs = re.search(r'^    needs: (.*)$', job(self.workflow, name), re.M)
             self.assertNotIn('test', needs.group(1) if needs else '', name)
         # The userspace job builds and assembles; it waits for the boot artwork only.
         self.assertIn('    needs: [orchard, artwork-check, artwork]\n', job(self.workflow, 'userspace'))
+        self.assertIn('    needs: [orchard, artwork-check, artwork]\n', job(self.workflow, 'userspace-armv7'))
+        # Both roots are published together, as one release.
+        self.assertIn('    needs: [orchard, userspace, userspace-armv7]\n', job(self.workflow, 'publication'))
         # Every job that publishes waits for the tests, and the release for every job before it.
-        self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace]', job(self.workflow, 'release'))
-        self.assertIn('needs: [orchard, test, userspace]', job(self.workflow, 'dev'))
+        self.assertIn('needs: [orchard, test, artwork-check, artwork, userspace, userspace-armv7, publication]', job(self.workflow, 'release'))
+        self.assertIn('needs: [orchard, test, userspace, userspace-armv7, publication]', job(self.workflow, 'dev'))
 
     def test_nothing_here_starts_another_repositorys_build_or_releases_on_orchards(self):
         # No cross-repository token: the package repository's schedule follows releases,

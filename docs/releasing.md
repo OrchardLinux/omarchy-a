@@ -6,9 +6,11 @@ its map and (arm64) its logo. The installer takes everything else (kernels,
 modules, DTBs, initrd, install tools, board data, Pongo, m1n1, the 32-bit
 boards' loaders) from the Orchard build the user chooses, a dev build or a
 release. The arm64 and the 32-bit (armv7h) release are two releases of the
-same shape; the 32-bit one is not published by the workflow below yet.
-`release.publish` takes one `--release-dir` per root and pins the 32-bit one
-as `[releases.armv7]` in the hosted index.
+same shape, built side by side by the workflow below (the 32-bit one in Arch
+Linux ARM's 32-bit environment on an arm64 runner: `ci/armv7-container`,
+`ci/build-armv7`) and published together: `release.publish` takes one
+`--release-dir` per root and pins the 32-bit one as `[releases.armv7]` in the
+hosted index.
 
 ## Releases
 
