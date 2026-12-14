@@ -163,7 +163,10 @@ jobs:
           ORCHARD_REF: main
       # powerd talks to logind through sd-bus; its tests build it with
       # libsystemd as the package does and run it against a private bus.
-      - run: pkg-config --exists libsystemd || { sudo apt-get update && sudo apt-get install -y libsystemd-dev; }
+      # apt-get update fails as a whole when any source the runner image lists fails (its
+      # Microsoft repository answered 403 on 2026-12-14); Ubuntu's own lists still update, and
+      # the install says so plainly if libsystemd-dev cannot be had.
+      - run: pkg-config --exists libsystemd || { sudo apt-get update || true; sudo apt-get install -y libsystemd-dev; }
       - run: .venv/bin/python -m unittest discover -s tests -v
         env:
           OMARCHY_TEST_REQUIRE_SD_BUS: '1'
