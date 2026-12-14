@@ -223,6 +223,22 @@ class AutoBrightness(unittest.TestCase):
         self.env['IPAD_ALS_COMPATIBLE_FILE'] = str(compatible)
         self.env['IPAD_ALS_PROFILE_DIR'] = str(profiles)
 
+    def test_the_ipad_2_takes_its_profile_and_no_other_board_does(self):
+        profile = PROJECT / 'desktop/configuration/auto-brightness/ipad-2.conf'
+        self.with_board('apple,k93ap', 'apple,s5l8940x', 'apple,arm-platform')
+        self.assertEqual(self.run_harness('profile')[0], f'VAL {profile}')
+        # No per-board curve: the generic curve applies (15% at 0 lux, 58% at 80 lux).
+        goals = [float(v.split()[1]) for v in self.run_harness('goal 0', 'goal 80', 'goal 100000')]
+        for got, want in zip(goals, (15.0, 58.0, 100.0)):
+            self.assertAlmostEqual(got, want, delta=0.01)
+        # The Apple DT 3.0% floor (12/400 nits) clamps a dimmer user curve when user sets no min_pct.
+        config = self.root / 'config/omarchy'
+        config.mkdir(parents=True)
+        (config / 'als-brightness.conf').write_text('curve = 0:1.0, 100:50.0\n')
+        self.assertAlmostEqual(float(self.run_harness('goal 0')[0].split()[1]), 3.0, delta=0.01)
+        self.with_board('apple,n41ap', 'apple,s5l8950x', 'apple,arm-platform')
+        self.assertNotEqual(self.run_harness('profile')[0], f'VAL {profile}')
+
     def test_the_iphone_5_takes_its_profile_on_both_models(self):
         profile = PROJECT / 'desktop/configuration/auto-brightness/iphone-5.conf'
         for board in ('apple,n41ap', 'apple,n42ap'):

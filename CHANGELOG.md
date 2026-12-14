@@ -31,6 +31,10 @@ release is checked here and released on by hand.
 - Video plays with hardware HEVC decoding on the iPhone 8, 8 Plus and X
   (BLTs-Ice, linux#430).
 
+- Auto-brightness on the iPad 2 (Wi-Fi, K93) never turns the screen
+  darker than the panel's 3 % floor from Apple's device tree (tlconde,
+  omarchy-a#463).
+
 - Installed systems trim their storage weekly, so A7/A8 iPads no longer
   stall for minutes on the first write after boot (cDurham, linux#437).
 
