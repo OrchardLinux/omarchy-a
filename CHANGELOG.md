@@ -19,6 +19,11 @@ release is checked here and released on by hand.
   the five built-in microphones are one "Internal Microphone" input. Based
   on Paul Praschl's A12Z port (linux#446, packages#102).
 
+- A tablet whose shell broke (hung, or its graphics lost after another app
+  hung the GPU) no longer stays black and unwakeable after locking: when
+  the shell has not taken the lock within 10 seconds, the desktop session
+  starts again by itself, locked, and the screen lights as usual.
+
 - Settings → Power has a Battery section: stop charging at 80 %, top up to
   100 % once, or run from the power adapter without charging (orchard#830).
 

@@ -102,7 +102,7 @@ Put the device in DFU mode and run `orchard launch`. m1n1 reads the boot entries
 - **The kernel is orchard's, the rest is an ordinary Arch system.** Kernel updates come from orchard as a new platform layer; packages update through pacman. Omarchy A's own files are a package too (`omarchy-a`, each release published in `[orchard]`), so `omarchy-update` or `pacman -Syu` updates the desktop like everything else ([BUILD.md](../BUILD.md#packages)).
 - **Private inputs remain separate from public releases.** The same published artifacts can be used while preparing the device-specific firmware locally.
 
-The minimal Alpine-based [example image](https://github.com/OrchardLinux/minimal-linux) exercises the same boundaries without Omarchy A's desktop or systemd policy.
+The minimal Alpine-based [example image](https://github.com/OrchardLinux/distributions) exercises the same boundaries without Omarchy A's desktop or systemd policy.
 
 ## Failures
 

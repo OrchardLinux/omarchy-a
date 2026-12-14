@@ -1681,6 +1681,67 @@ class InstantLock(InstantLockFixture):
         self.assertEqual(self.state_tuple()['state'], ON)
         self.assertIn('release fake-touch', self.evdev())
 
+    def _shell_socket(self, age):
+        """The shell's display socket, made AGE seconds ago (its start)."""
+        runtime = self.work / 'runtime/1000'
+        runtime.mkdir(parents=True, exist_ok=True)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(sock.close)
+        path = runtime / 'omarchy-shell-display-wayland-1.sock'
+        sock.bind(str(path))
+        then = time.time() - age
+        os.utime(path, (then, then))
+        return runtime.parent
+
+    def _recovering(self, age, started=2.0):
+        # pkill as a fake: the test must kill nothing on the machine running it
+        (self.bin_dir / 'pkill').write_text(f'#!/bin/sh\necho "pkill $*" >> "{self.req_log}"\n')
+        (self.bin_dir / 'pkill').chmod(0o755)
+        self.greetd_run = self.work / 'greetd.run'
+        self.greetd_run.touch()
+        self.start(OMARCHY_POWERD_USER_RUNTIME=str(self._shell_socket(age)) if age is not None
+                   else str(self.work / 'runtime'),
+                   OMARCHY_POWERD_LOCK_SHELL_STARTED_SECONDS=str(started),
+                   OMARCHY_POWERD_LOCK_RECOVER_SECONDS='0.5',
+                   OMARCHY_POWERD_GREETD_RUN=str(self.greetd_run))
+
+    def test_a_broken_shell_gets_a_new_desktop_session_and_the_screen_lights(self):
+        # A shell that has run for a while and never takes the lock (hung, its
+        # GPU lost): the tablet would stay dark for good. The desktop session
+        # starts again, as after boot, and the new shell's lock holds.
+        self.shell_up.unlink()
+        self._recovering(age=120)
+        self.press()
+        self.wait(lambda: 'systemctl restart greetd' in self.requests())
+        self.assertFalse(self.greetd_run.exists())
+        # The old shell and compositor are killed first: a hung one may never end.
+        self.assertIn('pkill -KILL -u 1000 -x quickshell', self.requests())
+        self.assertIn('pkill -KILL -u 1000 -x labwc', self.requests())
+        self.assertLess(self.requests().index('pkill -KILL -u 1000 -x labwc'),
+                        self.requests().index('systemctl restart greetd'))
+        self.assertEqual(self.brightness(), '0')
+        self.assertTrue(self.blocked())
+        self.assertEqual(self.requests().count('systemctl restart greetd'), 1)
+        self.shell_up.touch()
+        self.press()
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertFalse(self.blocked())
+
+    def test_no_shell_at_all_gets_a_new_desktop_session_too(self):
+        self.shell_up.unlink()
+        self._recovering(age=None, started=1.0)
+        self.press()
+        self.wait(lambda: 'systemctl restart greetd' in self.requests())
+
+    def test_a_starting_shell_is_waited_for(self):
+        # After boot the shell takes tens of seconds to start: no restart then.
+        self.shell_up.unlink()
+        self._recovering(age=0, started=30.0)
+        self.press()
+        self.wait(lambda: sum(line.startswith('lock lock') for line in self.shell_calls()) >= 4)
+        time.sleep(1.0)
+        self.assertNotIn('systemctl restart greetd', self.requests())
+
     def test_the_idle_lock_is_the_daemons_own(self):
         self.start()
         self.assertEqual(self.ask('idle-config 2'), 'ok')

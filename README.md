@@ -41,7 +41,7 @@ An iPad cannot boot a Linux installer like a PC boots an ISO. [How Omarchy A get
 
 - **Desktop:** improve touch interaction, the shell, applications, and Omarchy integration here.
 - **Hardware and host tooling:** contribute kernel patches, device trees, firmware recipes, runtime support, device adapters, boot transports and installation workflows to [orchard](https://github.com/OrchardLinux/orchard).
-- **Create your own remix:** customize the desktop, root filesystem, and image policy using the same release format; [minimal-linux](https://github.com/OrchardLinux/minimal-linux) provides a smaller, Alpine-based example.
+- **Create your own remix:** customize the desktop, root filesystem, and image policy using the same release format; Minimal Alpine in [distributions](https://github.com/OrchardLinux/distributions) provides a smaller, Alpine-based example.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for bring-up guidance and [BUILD.md](BUILD.md) for image assembly and validation.
 
