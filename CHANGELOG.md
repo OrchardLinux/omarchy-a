@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- On the 2020 iPad Pros (A12Z), video plays with hardware decoding
+  (H.264, HEVC and VP9, so YouTube in Firefox can send VP9 there too), and
+  the five built-in microphones are one "Internal Microphone" input. Based
+  on Paul Praschl's A12Z port (linux#446, packages#102).
+
 - Settings → Power has a Battery section: stop charging at 80 %, top up to
   100 % once, or run from the power adapter without charging (orchard#830).
 

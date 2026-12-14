@@ -50,7 +50,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|GST_|QSG_RHI_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|GST_|QSG_RHI_|OMARCHY_HW_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {}),
                    **({'NODES_LATE': str(nodes_late)} if nodes_late else {}), **overrides}
@@ -276,6 +276,24 @@ class Session(unittest.TestCase):
         for name in ('LIBVA_DRIVER_NAME', 'GST_PLUGIN_FEATURE_RANK', 'MOZ_DISABLE_RDD_SANDBOX'):
             self.assertNotIn(name, env)
 
+    def test_avd_decoder_takes_vp9_too(self):
+        # Asahi's AVD (the A12X and A12Z; driver avd) decodes H.264, HEVC and VP9: GStreamer prefers all three
+        # elements and keeps AV1 off the CPU, and Firefox is told VP9 is in hardware.
+        avd = {'video4linux/video0': ('soc/video-codec', 'avd')}
+        env = self.run_session(avd)
+        self.assertEqual((env['LIBVA_DRIVER_NAME'], env['OMARCHY_HW_VP9']), ('v4l2_request', '1'))
+        self.assertEqual(env['GST_PLUGIN_FEATURE_RANK'],
+                         'v4l2slh264dec:MAX,v4l2slh265dec:MAX,v4l2slvp9dec:MAX,dav1ddec:NONE,av1dec:NONE')
+        self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
+        env = self.run_session({**self.GPU, **avd})
+        self.assertEqual((env['MOZ_DISABLE_RDD_SANDBOX'], env['OMARCHY_HW_VP9']), ('1', '1'))
+        self.assertEqual(self.run_session(avd, OMARCHY_ALLOW_SW_VP9_AV1='1')['GST_PLUGIN_FEATURE_RANK'],
+                         'v4l2slh264dec:MAX,v4l2slh265dec:MAX,v4l2slvp9dec:MAX')
+        self.assertEqual(self.run_session(avd, GST_PLUGIN_FEATURE_RANK='')['GST_PLUGIN_FEATURE_RANK'], '')
+        # The other decoders take no VP9.
+        for driver in ('apple-vxd', 'apple-avd'):
+            self.assertNotIn('OMARCHY_HW_VP9', self.run_session({**self.GPU, 'video4linux/video0': ('soc/video-codec', driver)}))
+
     def test_firefox_defaults_follow_the_session(self):
         config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
         self.assertTrue(config.startswith('//'))  # AutoConfig skips the first line
@@ -288,18 +306,18 @@ class Session(unittest.TestCase):
         self.assertIn('defaultPref("media.ffmpeg.vaapi.enabled", true);', block)
         self.assertIn('defaultPref("media.hardware-video-decoding.force-enabled", true);', block)
 
-    def test_firefox_never_offers_av1_or_vp9(self):
-        # No board has an AV1 or VP9 decoder: adaptive players get H.264 on every
-        # board, whatever the session found. Plain lines in omarchy-a.cfg, so they
-        # hold however and whenever Firefox was installed; no session probe.
+    def test_firefox_offers_vp9_only_with_a_vp9_decoder(self):
+        # AV1 is never offered (no board decodes it in hardware); VP9 only where the session found a VP9
+        # decoder and Firefox decodes through VA-API. Elsewhere adaptive players get H.264.
         config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
-        for line in ('defaultPref("media.av1.enabled", false);',
-                     'defaultPref("media.mediasource.vp9.enabled", false);'):
-            self.assertIn('\n' + line + '\n', config)
+        self.assertIn('\ndefaultPref("media.av1.enabled", false);\n', config)
+        condition = ('if (!(getenv("MOZ_DISABLE_RDD_SANDBOX") == "1" && getenv("LIBVA_DRIVER_NAME") == "v4l2_request"\n'
+                     '      && getenv("OMARCHY_HW_VP9") == "1")) {\n'
+                     '  defaultPref("media.mediasource.vp9.enabled", false);\n}\n')
+        self.assertIn(condition, config)
+        self.assertEqual(config.count('media.mediasource.vp9.enabled'), 1)
         session = (PROJECT / 'desktop/configuration/login-session').read_text()
         self.assertNotIn('OMARCHY_HW_VIDEO', session)
-        self.assertNotIn('OMARCHY_HW_VIDEO', config)
-
 
     def test_firefox_offers_webgpu_and_gpu_webrender_on_a_gpu_desktop_with_a_vulkan_driver_only(self):
         # Firefox keeps WebGPU off on drivers it does not know. firefox.cfg turns it on where the

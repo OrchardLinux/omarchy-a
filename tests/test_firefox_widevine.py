@@ -155,7 +155,7 @@ const sandbox = {
   Ci,
   Cu: { reportError(e) { errors.push(String(e)); } },
   Services,
-  getenv() { return ''; },
+  getenv(name) { return (scenario.env || {})[name] || ''; },
   defaultPref(name, value) { defaultPrefs[name] = value; },
 };
 sandbox.globalThis = sandbox;
@@ -274,6 +274,17 @@ class FirefoxWidevineConfig(unittest.TestCase):
         self.assertEqual(out['defaultPrefs'], CODEC_PREFS)
         self.assertEqual(out['observerCounts'], {})
         self.assertEqual(out['errors'], [])
+
+    def test_vp9_offered_with_a_hardware_vp9_decoder(self):
+        # The login session found Asahi's AVD on a GPU desktop: VA-API on, VP9 left to Firefox's default.
+        vaapi = {'MOZ_DISABLE_RDD_SANDBOX': '1', 'LIBVA_DRIVER_NAME': 'v4l2_request'}
+        out = self.run_cfg({'files': [], 'env': {**vaapi, 'OMARCHY_HW_VP9': '1'}})
+        expected = {key: value for key, value in CODEC_PREFS.items() if key != 'media.mediasource.vp9.enabled'}
+        self.assertEqual(out['defaultPrefs'], {**expected, 'media.ffmpeg.vaapi.enabled': True,
+                                               'media.hardware-video-decoding.force-enabled': True})
+        # A decoder without VP9, or VP9 hardware Firefox can't reach (software desktop): no VP9.
+        for env in (vaapi, {'OMARCHY_HW_VP9': '1'}):
+            self.assertFalse(self.run_cfg({'files': [], 'env': env})['defaultPrefs']['media.mediasource.vp9.enabled'])
 
     def test_activates_for_either_widevine_path(self):
         for path in (
