@@ -24,6 +24,18 @@ class Handoff(unittest.TestCase):
         self.assertIn("'usr/lib/systemd/system/orchard-buttons.service.d/omarchy.conf' not in hashes",
                       (PROJECT / 'release/audit.py').read_text())
 
+    def test_orchards_console_keyboard_never_runs_under_the_desktop(self):
+        """orchard's platform layer enables its console touch keyboard on every system; Omarchy A's
+        drop-in keeps it from starting, with the same condition as the buttons'."""
+        from package_tree import system_files
+        name = 'usr/lib/systemd/system/orchard-keyboard.service.d/omarchy.conf'
+        self.assertIn(name, system_files())
+        dropin = (PROJECT / 'system/overlay' / name).read_text().splitlines()
+        self.assertIn('[Unit]', dropin)
+        self.assertIn('ConditionPathExists=!/usr/libexec/omarchy-powerd', dropin)
+        self.assertIn("'usr/lib/systemd/system/orchard-keyboard.service.d/omarchy.conf' not in hashes",
+                      (PROJECT / 'release/audit.py').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()
