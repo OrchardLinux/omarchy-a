@@ -155,6 +155,8 @@ def audit(manifest, orchard=None):
             (True, '/usr/lib/systemd/system/omarchy-powerd.service') or
             'usr/lib/systemd/system/omarchy-powerd.service' not in hashes):
         raise ValueError('Power, lock and sleep have no owner: omarchy-powerd is not enabled')
+    if 'usr/lib/systemd/system/orchard-buttons.service.d/omarchy.conf' not in hashes:
+        raise ValueError('Two owners of the buttons: orchard-buttons would start beside omarchy-powerd')
     if (links.get('etc/systemd/system/multi-user.target.wants/omarchy-powerprofilesd.service') !=
             (True, '/usr/lib/systemd/system/omarchy-powerprofilesd.service') or
             'usr/lib/systemd/system/omarchy-powerprofilesd.service' not in hashes):
