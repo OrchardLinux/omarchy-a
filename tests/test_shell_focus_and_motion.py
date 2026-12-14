@@ -12,6 +12,7 @@ import unittest
 SHELL = Path(__file__).resolve().parents[1] / 'desktop/shell/shell'
 NETWORK = SHELL / 'plugins/panels/network/Panel.qml'
 WEATHER = SHELL / 'plugins/panels/weather/Panel.qml'
+AGENTS = SHELL / 'plugins/agents/Panel.qml'
 CONTROL_CENTER = SHELL / 'controlcenter/ControlCenter.qml'
 HOME = SHELL / 'plugins/home/Home.qml'
 SEARCH = SHELL / 'plugins/home/Search.qml'
@@ -60,6 +61,39 @@ class WeatherKeyboardStaysAway(unittest.TestCase):
     def test_the_search_field_is_off_once_editing_ends(self):
         body = field(WEATHER.read_text(), 'locationField')
         self.assertIn('enabled: root.editingLocation && !root.savingLocation', body)
+
+
+class TodayFieldsGetTheKeyboard(unittest.TestCase):
+    def test_home_takes_the_keyboard_only_while_typing_on_today(self):
+        # Exclusive is never taken away from the home screen by a window, so
+        # each of these has to let it go.
+        text = HOME.read_text()
+        start = text.index('readonly property bool typing:')
+        body = text[start:text.index('WlrLayershell.keyboardFocus:', start)]
+        for need in ('root.hasToday && pages.currentIndex === 0',
+                     'focusItem.cursorPosition !== undefined && !focusItem.readOnly',
+                     '!ToplevelManager.toplevels.values.some(function(window) { return !window.minimized })'):
+            self.assertIn(need, body)
+        # PanelWindow has no activeFocusItem of its own.
+        self.assertIn('focusItem: pages.Window.activeFocusItem', text)
+        self.assertIn('WlrLayershell.keyboardFocus: typing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None', text)
+
+
+class AgentFieldsKeepTheirKeys(unittest.TestCase):
+    def test_the_panel_leaves_keys_to_its_fields(self):
+        text = AGENTS.read_text()
+        start = text.index('blocked: root.renaming')
+        body = text[start:text.index('onActivateRequested', start)]
+        for name in ('addNameField', 'pasteField'):
+            self.assertIn('(%s.visible && %s.activeFocus)' % (name, name), body)
+
+    def test_the_return_that_starts_an_add_stays_with_the_field(self):
+        self.assertIn('onAccepted: Qt.callLater(root.startAdd, text.trim())',
+                      field(AGENTS.read_text(), 'addNameField'))
+
+    def test_the_return_that_finishes_a_rename_stays_with_the_field(self):
+        self.assertIn('onAccepted: Qt.callLater(head.finishRename, true)',
+                      field(AGENTS.read_text(), 'nameField'))
 
 
 class ControlCenterTilesStay(unittest.TestCase):
