@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Run a command in a 32-bit Arch Linux ARM container on an arm64 Linux host
+# with Docker (GitHub's ubuntu-24.04-arm runners): the build of the 32-bit
+# root (ci/build-armv7).
+#
+#   ci/armv7-container [-e NAME]... -- COMMAND...
+#
+# The image is Arch Linux ARM's root archive of one dated build, pinned in
+# system/armv7/bootstrap.json (its signature was checked when it was pinned;
+# system/build-armv7-builder checks it again for a local compiler), imported
+# once per host. The checkout is mounted at its own path and is the working
+# directory; each -e NAME passes that variable on.
+#
+# 32-bit code runs in the 64-bit kernel's 32-bit mode where the CPU has one
+# (linux32: `uname -m` then says armv8l, which the build takes for ARMv7),
+# else under qemu-arm: some of GitHub's arm64 runners have no AArch32.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+project=$(cd "$here/.." && pwd)
+pass=()
+while (($#)) && [[ $1 != -- ]]; do
+  case "$1" in
+    -e) pass+=(-e "$2"); shift 2 ;;
+    *) echo "ci/armv7-container: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+[[ ${1:-} == -- ]] && shift
+(($#)) || { echo 'Usage: ci/armv7-container [-e NAME]... -- COMMAND...' >&2; exit 2; }
+pin() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d[sys.argv[2]] if sys.argv[2] != "url" else d["urls"][0])' "$project/system/armv7/bootstrap.json" "$1"; }
+sha256=$(pin sha256)
+image=localhost/omarchy-a-armv7-bootstrap:${sha256:0:16}
+platform=linux/arm/v7
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  archive=$(mktemp)
+  trap 'rm -f -- "$archive"' EXIT
+  curl -fL --retry 4 --retry-all-errors --retry-delay 5 --max-time 900 -o "$archive" "$(pin url)"
+  echo "$sha256  $archive" | sha256sum --check --strict -
+  docker import --platform "$platform" "$archive" "$image" >/dev/null
+  rm -f -- "$archive"
+fi
+# Can this CPU run 32-bit code itself? Else hand 32-bit ARM executables to
+# qemu-arm (binfmt_misc, F flag: it serves containers too).
+wrap=(linux32)
+if ! machine=$(docker run --rm --platform "$platform" "$image" uname -m 2>&1); then
+  [[ $machine == *[Ee]"xec format error"* ]] || { echo "$machine" >&2; exit 1; }
+  echo "ci/armv7-container: this CPU runs no 32-bit code; running under qemu-arm" >&2
+  [[ -x /usr/bin/qemu-arm-static ]] || {
+    sudo apt-get -qq update >/dev/null
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends qemu-user-static >/dev/null
+  }
+  [[ -e /proc/sys/fs/binfmt_misc/register ]] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+  [[ ! -e /proc/sys/fs/binfmt_misc/qemu-arm ]] || echo -1 | sudo tee /proc/sys/fs/binfmt_misc/qemu-arm >/dev/null
+  # qemu's own magic and mask for 32-bit little-endian ARM executables (qemu-binfmt-conf.sh).
+  printf '%s' ':qemu-arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-arm-static:F' |
+    sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null
+  machine=$(docker run --rm --platform "$platform" "$image" uname -m)
+fi
+# Under qemu-arm the process already says armv7l, and linux32 has nothing to set.
+[[ ${machine##*$'\n'} != armv7l ]] || wrap=()
+exec docker run --rm --platform "$platform" -v "$project:$project" -w "$project" ${pass[@]+"${pass[@]}"} \
+  "$image" ${wrap[@]+"${wrap[@]}"} "$@"

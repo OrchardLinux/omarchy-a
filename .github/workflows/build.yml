@@ -63,6 +63,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.release.outputs.release }}
       kind: ${{ steps.release.outputs.kind }}
+      build_version: ${{ steps.stamp.outputs.version }}
+      build_tag: ${{ steps.stamp.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,6 +129,17 @@ jobs:
           ci/dev plan --event "$EVENT" --wanted "$WANTED" --commit "$GITHUB_SHA" \
             --input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" \
             --previous previous/latest.json | tee -a "$GITHUB_OUTPUT"
+      # The version the roots carry and the tag their files are published
+      # under: a release's, a dev build's own name, else a preview of this run.
+      - id: stamp
+        env:
+          RELEASE: ${{ steps.release.outputs.release }}
+          DEV: ${{ steps.plan.outputs.name }}
+        run: |
+          VERSION="preview-$GITHUB_RUN_ID"
+          TAG="v$VERSION"
+          if [[ -n "$RELEASE" ]]; then TAG="$RELEASE"; VERSION="${TAG#v}"; elif [[ -n "$DEV" ]]; then TAG="$DEV"; VERSION="$DEV"; fi
+          printf '%s\n' "version=$VERSION" "tag=$TAG" | tee -a "$GITHUB_OUTPUT"
   test:
     # Not on a scheduled check without a dev build: nothing changed since these last ran.
     # They do not depend on the orchard a build would use: a failure to resolve it leaves them running.
@@ -150,7 +163,10 @@ jobs:
           ORCHARD_REF: main
       # powerd talks to logind through sd-bus; its tests build it with
       # libsystemd as the package does and run it against a private bus.
-      - run: pkg-config --exists libsystemd || { sudo apt-get update && sudo apt-get install -y libsystemd-dev; }
+      # apt-get update fails as a whole when any source the runner image lists fails (its
+      # Microsoft repository answered 403 on 2026-12-14); Ubuntu's own lists still update, and
+      # the install says so plainly if libsystemd-dev cannot be had.
+      - run: pkg-config --exists libsystemd || { sudo apt-get update || true; sudo apt-get install -y libsystemd-dev; }
       - run: .venv/bin/python -m unittest discover -s tests -v
         env:
           OMARCHY_TEST_REQUIRE_SD_BUS: '1'
@@ -240,25 +256,18 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   userspace:
-    # This commit's omarchy-a package and, for an image, the root built from it,
-    # assembled, audited, attested and staged as the hosted assets, all in this
-    # one job: the root (gigabytes) never travels between runners as an
-    # artifact. For a dev build (every push to main), a release or a dispatch.
-    # It waits for the boot artwork (seconds when its kept result is used).
-    # The tests run beside it: what publishes (release, dev build)
-    # waits for them.
+    # This commit's omarchy-a package and the 64-bit root built from it,
+    # assembled and audited as one release directory, for the publication job.
+    # For a dev build (every push to main), a release or a dispatch. It waits
+    # for the boot artwork (seconds when its kept result is used). The tests
+    # and the 32-bit root (userspace-armv7) build beside it: what publishes
+    # (release, dev build) waits for them.
     if: >-
       ${{ !cancelled() && needs.orchard.result == 'success' && needs.artwork.result == 'success'
       && (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.dev == 'true') }}
     needs: [orchard, artwork-check, artwork]
     runs-on: ubuntu-24.04-arm
     container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-      attestations: write
-      artifact-metadata: write
     timeout-minutes: 90
     defaults:
       run:
@@ -300,41 +309,24 @@ jobs:
           python -m release.package --output out/package --architecture aarch64
       - name: Build the signed Arch root filesystem
         env:
-          RELEASE: ${{ needs.orchard.outputs.release }}
-          RUN_ID: ${{ github.run_id }}
-          DEV: ${{ needs.orchard.outputs.name }}
+          VERSION: ${{ needs.orchard.outputs.build_version }}
         run: |
-          VERSION="preview-$RUN_ID"
-          if [[ -n "$RELEASE" ]]; then VERSION="${RELEASE#v}"; elif [[ -n "$DEV" ]]; then VERSION="$DEV"; fi
           bash system/build-rootfs --package out/package --release "$VERSION" --output out/base
       # The boot artwork (the artwork job's, a small artifact), beside the root.
       - uses: actions/download-artifact@v4
         with:
           name: omarchy-boot-inputs
           path: out/downloads
-      # This commit's source for its archive: the first checkout came without
-      # git (the container had none yet), so it has no repository to archive.
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          path: source
-      - name: Assemble, audit and stage hosted assets
+      - name: Assemble and audit the 64-bit release
         env:
           # The root image keeps its owners: as root, directly in this container.
           ORCHARD_BUILD_ENV_ID: archlinuxarm-1db43d1-root-image
-          RELEASE: ${{ needs.orchard.outputs.release }}
-          RUN_ID: ${{ github.run_id }}
-          DEV: ${{ needs.orchard.outputs.name }}
+          VERSION: ${{ needs.orchard.outputs.build_version }}
         run: |
           # orchard's snapshot in .orchard is its published source archive and no
           # repository: git must not take this checkout around it for orchard's.
           export GIT_CEILING_DIRECTORIES="$GITHUB_WORKSPACE"
           tar -xzf out/downloads/boot-inputs.tar.gz -C out
-          VERSION="preview-$RUN_ID"
-          TAG="v$VERSION"
-          if [[ -n "$RELEASE" ]]; then TAG="$RELEASE"; VERSION="${TAG#v}"; fi
-          # A dev build is its own pre-release: its files are published under its name.
-          if [[ -z "$RELEASE" && -n "$DEV" ]]; then TAG="$DEV"; VERSION="$DEV"; fi
           # The release is the root alone; it carries orchard's static BusyBox and
           # dropbear (ci/dependencies) for SSH and the USB network of every boot.
           tools=out/orchard-tools/components/boot
@@ -344,7 +336,96 @@ jobs:
             --busybox "$tools/busybox" --dropbear "$tools/dropbear" --dropbearkey "$tools/dropbearkey" \
             --output out/release
           python -m release.audit out/release/release.toml
-          python -m release.publish --tag "$TAG" --release-dir out/release --output out/publication
+      # What release.publish takes from a release directory, nothing else.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omarchy-release-aarch64
+          path: |
+            out/release/index.toml
+            out/release/release.toml
+            out/release/root.blocks.zst
+            out/release/root.map.json
+            out/release/logo.bin
+            out/release/build-receipt.json
+            out/release/rootfs.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+  userspace-armv7:
+    # The 32-bit (armv7h) root of the same commit, for the 32-bit boards: built
+    # in Arch Linux ARM's 32-bit environment on an arm64 runner (ci/armv7-container,
+    # ci/build-armv7), beside the 64-bit one.
+    if: >-
+      ${{ !cancelled() && needs.orchard.result == 'success' && needs.artwork.result == 'success'
+      && (needs.orchard.outputs.release != '' || github.event_name == 'workflow_dispatch' || needs.orchard.outputs.dev == 'true') }}
+    needs: [orchard, artwork-check, artwork]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: omarchy-boot-inputs
+          path: out/downloads
+      - name: Build the 32-bit release
+        env:
+          VERSION: ${{ needs.orchard.outputs.build_version }}
+          OMARCHY_A_VERSION: ${{ needs.orchard.outputs.version }}
+          HARDWARE_TAG: ${{ needs.orchard.outputs.tag }}
+        run: |
+          tar -xzf out/downloads/boot-inputs.tar.gz -C out
+          ci/armv7-container -e VERSION -e OMARCHY_A_VERSION -e HARDWARE_TAG -- bash ci/build-armv7
+          # The container built as root, with private modes: the runner's user uploads the release.
+          sudo chown -R "$(id -u):$(id -g)" out/release-armv7
+          chmod -R u+rwX out/release-armv7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omarchy-release-armv7
+          path: |
+            out/release-armv7/index.toml
+            out/release-armv7/release.toml
+            out/release-armv7/root.blocks.zst
+            out/release-armv7/root.map.json
+            out/release-armv7/build-receipt.json
+            out/release-armv7/rootfs.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+  publication:
+    # Both roots staged as one hosted release (release.publish: the 64-bit
+    # root as [release], the 32-bit one as [releases.armv7]), with install.sh,
+    # the source archive, checksums and the build attestation.
+    if: ${{ !cancelled() && needs.userspace.result == 'success' && needs.userspace-armv7.result == 'success' }}
+    needs: [orchard, userspace, userspace-armv7]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: omarchy-release-aarch64
+          path: out/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: omarchy-release-armv7
+          path: out/release-armv7
+      - name: Stage hosted assets
+        env:
+          RELEASE: ${{ needs.orchard.outputs.release }}
+          DEV: ${{ needs.orchard.outputs.name }}
+          TAG: ${{ needs.orchard.outputs.build_tag }}
+        run: |
+          python3 -m release.publish --tag "$TAG" --release-dir out/release --release-dir out/release-armv7 --output out/publication
           # install.sh: tools' script for a distribution, for Omarchy A. It installs
           # the Orchard app with Omarchy A chosen (--cli: in this terminal); a
           # dev build's offers Omarchy A's dev channel. Nothing is stamped.
@@ -357,8 +438,9 @@ jobs:
           grep -q '^SYSTEM=omarchy-a$' out/publication/install.sh
           sh -n out/publication/install.sh
           cp out/release/rootfs.json out/release/build-receipt.json out/publication/
-          git config --global --add safe.directory "$GITHUB_WORKSPACE/source"
-          git -C source archive --format=tar.gz -o "$GITHUB_WORKSPACE/out/publication/omarchy-linux-source.tar.gz" HEAD
+          cp out/release-armv7/rootfs.json out/publication/rootfs-armv7.json
+          cp out/release-armv7/build-receipt.json out/publication/build-receipt-armv7.json
+          git archive --format=tar.gz -o out/publication/omarchy-linux-source.tar.gz HEAD
           (cd out/publication && sha256sum ./* > ../SHA256SUMS && mv ../SHA256SUMS .)
       - name: Attest public build
         if: toJSON(github.event.repository.private) == 'false'
@@ -386,7 +468,7 @@ jobs:
     # nothing partial is published (gh uploads every file to a draft first
     # and publishes it only once all are there).
     if: ${{ !cancelled() && needs.orchard.outputs.release != '' }}
-    needs: [orchard, test, artwork-check, artwork, userspace]
+    needs: [orchard, test, artwork-check, artwork, userspace, userspace-armv7, publication]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -453,7 +535,7 @@ jobs:
     # go, the newest always stays. GitHub's
     # "latest" release (the README's install command) never is a pre-release.
     if: needs.orchard.outputs.dev == 'true' && github.ref == 'refs/heads/main'
-    needs: [orchard, test, userspace]
+    needs: [orchard, test, userspace, userspace-armv7, publication]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
