@@ -38,6 +38,9 @@ release is checked here and released on by hand.
   on boards under 1.5 GiB, now actually run: their programs were installed
   without the execute bit (omarchy-a#452).
 
+- SSH answers right after boot, and the USB network comes back after the
+  cable is unplugged and plugged in again (olekkut, omarchy-a#469).
+
 - Settings has a Power page: pick Power saver, Balanced or Performance
   with a preview, and change a profile's settings one by one (CPU and GPU
   responsiveness, 30 Hz during hands-off video, accelerometer polling),
