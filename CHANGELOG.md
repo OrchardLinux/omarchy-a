@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-14
+
 - On the 2020 iPad Pros (A12Z), video plays with hardware decoding
   (H.264, HEVC and VP9, so YouTube in Firefox can send VP9 there too), and
   the five built-in microphones are one "Internal Microphone" input. Based
