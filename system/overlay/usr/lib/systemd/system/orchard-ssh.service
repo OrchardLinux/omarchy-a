@@ -1,7 +1,6 @@
 [Unit]
 Description=SSH on every interface; keys only (the installer imports the computer's)
 After=local-fs.target
-Wants=orchard-usb-network.service
 StartLimitIntervalSec=0
 
 [Service]
