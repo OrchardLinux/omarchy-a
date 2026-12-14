@@ -30,6 +30,9 @@ yay
 # the hardware video decoders. The GPU parts and the bridge sit unused on a board without that hardware.
 mesa
 libva-v4l2-request aarch64
+# The firmware of Asahi's AVD video decoder (the A12X and A12Z iPad Pros' and the M chips'),
+# which the kernel's avd driver loads; unused on a board without that decoder.
+avd-fw aarch64
 libqmi
 # Qt Quick (the shell, Omaweb's and the other apps' interfaces) with touch flicks as on a tablet:
 # no flick speed limit, a short coast, flicks in a row build speed, an edge that stretches and

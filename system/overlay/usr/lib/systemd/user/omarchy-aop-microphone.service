@@ -1,0 +1,11 @@
+[Unit]
+Description=Internal Microphone from the AOP microphones
+# The card of the kernel's apple-aop-mic driver (the A12X and A12Z iPad Pros).
+ConditionPathExists=/proc/asound/AOPMic
+After=pipewire.service
+PartOf=pipewire.service wireplumber.service
+
+[Service]
+ExecStart=/usr/bin/pipewire -c /usr/share/omarchy/aop-microphone.conf
+Restart=on-failure
+RestartSec=2

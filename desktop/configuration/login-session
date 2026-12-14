@@ -185,7 +185,8 @@ for card in /sys/class/drm/card*; do
   fi
 done
 # A hardware video decoder (kernel driver apple-vxd for H.264 up to the A10,
-# apple-avd for HEVC on the A11): VA-API applications reach it through
+# apple-avd for HEVC on the A11, Asahi's avd for H.264, HEVC and VP9 on the
+# A12X and A12Z, firmware from avd-fw): VA-API applications reach it through
 # libva-v4l2-request. Firefox uses it only when it draws on the GPU, and only
 # with its media decoding sandbox off, which does not let the driver's device
 # files through; /usr/lib/firefox/omarchy-a.cfg sets its preferences to match.
@@ -204,6 +205,15 @@ for video in /sys/class/video4linux/video*; do
     apple-avd)
       # HEVC only: other codecs stay with the software decoders.
       if [[ -z ${GST_PLUGIN_FEATURE_RANK+x} ]]; then export GST_PLUGIN_FEATURE_RANK=v4l2slh265dec:MAX; fi
+      ;;
+    avd)
+      # VP9 too, so Firefox offers it to web players (OMARCHY_HW_VP9, omarchy-a.cfg); AV1 stays in
+      # software, which costs far more than either.
+      if [[ -z ${GST_PLUGIN_FEATURE_RANK+x} ]]; then
+        export GST_PLUGIN_FEATURE_RANK=v4l2slh264dec:MAX,v4l2slh265dec:MAX,v4l2slvp9dec:MAX
+        if [[ ${OMARCHY_ALLOW_SW_VP9_AV1:-0} != 1 ]]; then GST_PLUGIN_FEATURE_RANK+=,dav1ddec:NONE,av1dec:NONE; fi
+      fi
+      export OMARCHY_HW_VP9=1
       ;;
     *) continue ;;
   esac
