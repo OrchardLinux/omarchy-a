@@ -9,7 +9,7 @@
 # agents panel watches them. Adding an agent is adding a collector — the
 # panel picks up any record that appears here.
 #
-# Upstream's, with the collectors run a few at a time on a small device.
+# Upstream's, with the collectors run a few at a time.
 
 USAGE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage"
 mkdir -p "$USAGE_DIR"
@@ -70,11 +70,37 @@ fi
 # EPOCHREALTIME uses the locale's decimal separator, a comma in many.
 export OMARCHY_AGENT_USAGE_REFRESH_AT=${EPOCHREALTIME/,/.}
 
-# Upstream starts every collector at once. Each is a Python process, and on a
-# device with under 2 GB (the iPhone has 1) some 25 starting together leave it
-# next to no memory, so there they run two at a time. Elsewhere, as upstream.
-max_jobs=$(awk '/^MemTotal:/ { print ($2 < 2 * 1024 * 1024) ? 2 : 0 }' /proc/meminfo 2>/dev/null)
-max_jobs=${OMARCHY_AGENT_USAGE_JOBS:-${max_jobs:-0}}
+# Starting every Python collector together can exhaust memory on small
+# devices and saturate all six cores of a 3 GB iPhone 8 Plus on each
+# refresh. Keep two in flight by default. An explicit zero removes the cap.
+max_jobs=${OMARCHY_AGENT_USAGE_JOBS:-2}
+
+# Even two collectors can heat up the fast cores while the desktop is
+# idle. On asymmetric CPUs keep this refresh and its children on the
+# smallest cores already available to it. Leave explicit overrides alone.
+if [[ -z ${OMARCHY_AGENT_USAGE_JOBS:-} ]] && command -v taskset >/dev/null; then
+  cores=$(awk '
+    /^Cpus_allowed_list:/ {
+      n = split($2, ranges, ",")
+      for (i = 1; i <= n; i++) {
+        ends = split(ranges[i], span, "-")
+        for (cpu = span[1] + 0; cpu <= span[ends]; cpu++) {
+          file = "/sys/devices/system/cpu/cpu" cpu "/cpu_capacity"
+          if ((getline cap < file) != 1 || cap !~ /^[1-9][0-9]*$/) exit
+          close(file)
+          if (!low || cap < low) { low = cap; list = "" }
+          if (cap > high) high = cap
+          if (cap == low) list = list (length(list) ? "," : "") cpu
+        }
+      }
+      if (low < high) print list
+      exit
+    }' /proc/self/status 2>/dev/null)
+  # A CPU may have gone offline since the check. Keep collecting either way.
+  if [[ -n $cores ]]; then
+    taskset -pc "$cores" "$$" >/dev/null 2>&1 || :
+  fi
+fi
 
 status=0
 running=0
