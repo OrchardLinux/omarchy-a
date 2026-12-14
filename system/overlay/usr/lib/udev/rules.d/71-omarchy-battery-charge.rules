@@ -1,0 +1,14 @@
+# Set the battery charge choice from Settings (omarchy-battery-charge.service)
+# again once a battery with charge controls is there: at boot, or when its
+# driver loads. The charger driver may add the controls to the battery after
+# the battery appeared, hence change events too; systemd starts the service
+# once, when the battery's device unit first becomes active.
+SUBSYSTEM!="power_supply", GOTO="omarchy_battery_charge_end"
+ACTION!="add|change", GOTO="omarchy_battery_charge_end"
+ATTR{type}!="Battery", GOTO="omarchy_battery_charge_end"
+TEST=="charge_control_end_threshold", GOTO="omarchy_battery_charge"
+TEST=="charge_behaviour", GOTO="omarchy_battery_charge"
+GOTO="omarchy_battery_charge_end"
+LABEL="omarchy_battery_charge"
+TAG+="systemd", ENV{SYSTEMD_WANTS}+="omarchy-battery-charge.service"
+LABEL="omarchy_battery_charge_end"

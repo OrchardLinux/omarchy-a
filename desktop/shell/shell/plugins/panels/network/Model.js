@@ -457,6 +457,59 @@ var enterpriseConnectScript =
   " && nmcli connection up uuid \"$u\"" +
   " || { nmcli connection delete uuid \"$u\" >/dev/null 2>&1; false; }"
 
+// Joins a network that does not show its name (Settings > Wi-Fi > Other…):
+// $1 the name, $2 the key management (none, wpa-psk or sae), the passphrase
+// on stdin, saved into the profile through `nmcli connection edit`, never in
+// argv. A failed join leaves no profile behind.
+var hiddenConnectScript =
+  "u=$(uuidgen); IFS= read -r pw;" +
+  " if [ \"$2\" = none ]; then" +
+  "   nmcli connection add type wifi con-name \"$1\" ssid \"$1\" connection.uuid \"$u\" 802-11-wireless.hidden yes >/dev/null;" +
+  " else" +
+  "   nmcli connection add type wifi con-name \"$1\" ssid \"$1\" connection.uuid \"$u\" 802-11-wireless.hidden yes" +
+  "     wifi-sec.key-mgmt \"$2\" >/dev/null" +
+  "   && printf 'set 802-11-wireless-security.psk %s\\nsave\\nquit\\n' \"$pw\" | nmcli connection edit uuid \"$u\" >/dev/null;" +
+  " fi" +
+  " && nmcli -w 30 connection up uuid \"$u\" >/dev/null" +
+  " || { nmcli connection delete uuid \"$u\" >/dev/null 2>&1; false; }"
+
+// Whether the Wi-Fi chip can join a WPA3 (SAE) network, from `iw phy`: SAE
+// in the host (mac80211 drivers: "SAE with AUTHENTICATE command"), in the
+// firmware (the SAE_OFFLOAD extended feature) or the SAE AKM (00-0f-ac:8) in
+// its suites. Broadcom FullMAC chips without SAE firmware list none of them.
+// NetworkManager's WirelessCapabilities has no SAE bit to ask instead.
+function canJoinSae(iwPhy) {
+  var text = String(iwPhy || "")
+  return /SAE with AUTHENTICATE command/.test(text) || /\[ SAE_OFFLOAD \]/.test(text) || /00-0f-ac:8\b/.test(text)
+}
+
+// The networks that take only WPA3 (SAE): from `nmcli -t -f SSID,WPA-FLAGS,RSN-FLAGS
+// device wifi list --rescan no`. A name counts only when every access point
+// with it offers SAE without a WPA2 passphrase (WPA3 transition networks
+// take both), so a chip without SAE can join none of them.
+function wpa3OnlySsids(nmcliTerse) {
+  var joinable = {}, sae = {}
+  String(nmcliTerse || "").split("\n").forEach(function(line) {
+    if (!line) return
+    // Terse fields are split on unescaped ':'; '\:' and '\\' are escapes.
+    var fields = [], cur = ""
+    for (var i = 0; i < line.length; i++) {
+      var c = line[i]
+      if (c === "\\" && i + 1 < line.length) { cur += line[++i]; continue }
+      if (c === ":") { fields.push(cur); cur = ""; continue }
+      cur += c
+    }
+    fields.push(cur)
+    if (fields.length < 3 || !fields[0]) return
+    var ssid = fields[0], wpa = fields[1].split(" "), rsn = fields[2].split(" ")
+    var saeOnly = rsn.indexOf("sae") >= 0 && rsn.indexOf("psk") < 0 && wpa.indexOf("psk") < 0
+                  && rsn.indexOf("802.1X") < 0 && wpa.indexOf("802.1X") < 0
+    if (saeOnly) sae[ssid] = true
+    else joinable[ssid] = true
+  })
+  return Object.keys(sae).filter(function(ssid) { return !joinable[ssid] }).sort()
+}
+
 function networkFailureReason(reason, needsCredentials, reasons, tr) {
   var t = typeof tr === "function" ? tr : function(key, english) { return english }
   var r = reasons || {}
@@ -514,6 +567,9 @@ if (typeof module !== "undefined") {
     requiresCredentials: requiresCredentials,
     canForgetNetwork: canForgetNetwork,
     enterpriseConnectScript: enterpriseConnectScript,
+    hiddenConnectScript: hiddenConnectScript,
+    canJoinSae: canJoinSae,
+    wpa3OnlySsids: wpa3OnlySsids,
     cancelConnectScript: cancelConnectScript,
     networkFailureReason: networkFailureReason,
     shouldRepromptPassphrase: shouldRepromptPassphrase

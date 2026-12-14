@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Settings → Power has a Battery section: stop charging at 80 %, top up to
+  100 % once, or run from the power adapter without charging (orchard#830).
+
+- Settings → Wi-Fi can join hidden networks (Other…), and marks WPA3-only
+  networks the Wi-Fi chip can't join (olekkut, omarchy-a#468).
+
 - Pairing a Bluetooth phone with many profiles (an iPhone, say) no longer
   ends with "Bond saved, but the connection did not finish" when it did
   connect: the pairing waits long enough for the phone's services (tlconde,

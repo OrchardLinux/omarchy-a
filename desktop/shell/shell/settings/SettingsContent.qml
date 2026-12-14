@@ -770,7 +770,7 @@ Item {
               width: parent.width
               readonly property string pageFile: ({
                 theme: "Theme", background: "Background", icons: "Icons", about: "About",
-                wifi: "Wifi", wifinetwork: "WifiNetwork", bluetooth: "Bluetooth", sound: "Sound",
+                wifi: "Wifi", wifinetwork: "WifiNetwork", wifiother: "WifiOther", bluetooth: "Bluetooth", sound: "Sound",
                 power: "Power", display: "Display", datetime: "DateTime", timezone: "Timezone",
                 shortcuts: "Shortcuts"
               })[win.nativePage] || ""

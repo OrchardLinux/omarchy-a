@@ -1,0 +1,10 @@
+// The local active tablet session may choose how the battery charges
+// (Settings > Power > Battery: charge limit, top-up, power adapter only), as a
+// phone lets its owner without a password. Only the helper the action names
+// runs, with its own fixed commands; remote or inactive sessions and other
+// users keep the default policy.
+polkit.addRule(function(action, subject) {
+  if (action.id === "org.omarchy.battery-charge" &&
+      subject.user === "tablet" && subject.local && subject.active)
+    return polkit.Result.YES;
+});

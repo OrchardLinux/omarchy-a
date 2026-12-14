@@ -38,10 +38,57 @@ Item {
   readonly property bool hasGpuSection: !!avail.gpu_poll_ms || avail.gpu_autosuspend_max_ms > 0
   readonly property bool hasHardwareSection: !!avail.accel_hz
 
+  // The battery's charge controls and what they do now, from
+  // omarchy-battery-limit (upstream Omarchy's command, here on the kernel's
+  // charge_control_end_threshold and charge_behaviour). Read on entry, after a
+  // switch and when the charger or the battery's state changes while the page
+  // shows; nothing runs otherwise.
+  readonly property var batteryNone: Model.parseBatteryStatus("")
+  property var battery: batteryNone
+  property bool batteryReadPending: false
+  function readBattery() {
+    if (batteryReader.running) { page.batteryReadPending = true; return }
+    page.batteryReadPending = false
+    batteryReader.running = true
+  }
+  Process {
+    id: batteryReader
+    command: ["omarchy-battery-limit", "status", "--shell"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: page.battery = Model.parseBatteryStatus(text)
+    }
+    onExited: if (page.batteryReadPending) Qt.callLater(page.readBattery)
+  }
+  function setBattery(key, on) {
+    var argv = Model.batteryCommand(key, on)
+    if (!argv || batteryWriter.running) return
+    // Shown at once; the read after the command shows what took.
+    var next = Object.assign({}, page.battery)
+    next[key] = on
+    if (key === "limit") next.topUp = false
+    page.battery = next
+    batteryWriter.command = argv
+    batteryWriter.running = true
+  }
+  Process {
+    id: batteryWriter
+    onExited: page.readBattery()
+  }
+  Connections {
+    target: UPower
+    function onOnBatteryChanged() { page.readBattery() }
+  }
+  Connections {
+    target: page.battery.limitSupported || page.battery.adapterSupported ? UPower.displayDevice : null
+    function onStateChanged() { page.readBattery() }
+  }
+
   // Read on entry, after edits and on native profile changes. No polling or helper left running.
   Component.onCompleted: {
     refreshConfig()
     idleProbe.running = true
+    readBattery()
   }
 
   function refreshConfig() {
@@ -195,6 +242,61 @@ Item {
     id: column
     width: page.width
     spacing: Style.space(14)
+
+    // ---------- Battery ----------
+    // The kernel's charge controls, where the board has them: a charge limit
+    // (charge_control_end_threshold, through upstream Omarchy's
+    // omarchy-battery-limit, with its "Top up to 100% once") and power-adapter-only
+    // (charge_behaviour inhibit-charge). Each row shows only where the battery
+    // has its control; the box only where it has one of them.
+    SettingsBox {
+      settings: page.settings
+      width: parent.width
+      title: Commons.I18n.t("power.battery", "Battery")
+      visible: page.battery.limitSupported || page.battery.adapterSupported
+
+      SettingsItem {
+        visible: page.battery.limitSupported
+        settings: page.settings
+        first: true
+        glyph: "󰂊"
+        label: Commons.I18n.t("power.chargeLimit", "Charge limit")
+        detail: page.battery.holding && page.battery.limit && !page.battery.adapterOnly
+          ? Commons.I18n.t("power.holdingAt", "Holding at %1").arg(page.battery.end + "%")
+          : Commons.I18n.t("settings.powerChargeLimitDetail", "Stop charging at %1").arg(page.battery.end + "%")
+        isSwitch: true
+        switchOn: page.battery.limit
+        usable: !page.battery.adapterOnly
+        onActivated: page.setBattery("limit", !page.battery.limit)
+      }
+      SettingsItem {
+        visible: page.battery.limitSupported && (page.battery.limit || page.battery.topUp)
+        settings: page.settings
+        glyph: "󰁝"
+        label: Commons.I18n.t("power.topUpOnce", "Top up to 100% once")
+        detail: page.battery.topUp
+          ? (page.battery.plugged ? Commons.I18n.t("power.toppingUpOnce", "Charging to 100% once")
+                                  : Commons.I18n.t("power.toppingUpNext", "Next charge goes to 100%"))
+          : ""
+        isSwitch: true
+        switchOn: page.battery.topUp
+        usable: !page.battery.adapterOnly
+        onActivated: page.setBattery("topUp", !page.battery.topUp)
+      }
+      SettingsItem {
+        visible: page.battery.adapterSupported
+        settings: page.settings
+        first: !page.battery.limitSupported
+        glyph: "󰚥"
+        label: Commons.I18n.t("settings.powerAdapterOnly", "Power adapter only")
+        detail: page.battery.adapterOnly && page.battery.plugged
+          ? Commons.I18n.t("settings.powerAdapterOnlyActive", "Running on the power adapter")
+          : Commons.I18n.t("settings.powerAdapterOnlyDetail", "Don't charge the battery")
+        isSwitch: true
+        switchOn: page.battery.adapterOnly
+        onActivated: page.setBattery("adapterOnly", !page.battery.adapterOnly)
+      }
+    }
 
     Text {
       visible: page.ready && !page.cur

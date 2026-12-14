@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Settings > Power > Battery: the charge limit, a top-up and power adapter
+     only (omarchy-battery-limit runs the helper through pkexec). The tablet's
+     own session may without a password: rules.d/60-omarchy-tablet-battery.rules. -->
+<policyconfig>
+  <action id="org.omarchy.battery-charge">
+    <description>Change how the battery charges</description>
+    <message>Authentication is required to change how the battery charges</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/omarchy-a/battery-charge</annotate>
+  </action>
+</policyconfig>

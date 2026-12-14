@@ -1,0 +1,9 @@
+[Unit]
+Description=Set the battery charge limit and power adapter only chosen in Settings
+# Started by 71-omarchy-battery-charge.rules when a battery with charge
+# controls appears; nothing to set before a choice was saved.
+ConditionPathExists=/var/lib/omarchy-a/battery-charge
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omarchy-a/battery-charge apply

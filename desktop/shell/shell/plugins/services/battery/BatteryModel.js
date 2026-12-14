@@ -33,11 +33,26 @@ function profileAfterRead(current, replyText, signalsAtStart, signalsNow) {
   }
 }
 
+// A top-up to 100 % once (omarchy-battery-limit once) ends, and the charge
+// limit holds again, once the battery is full or the charger is unplugged, as
+// upstream Omarchy's does. saved: the text of /var/lib/omarchy-a/battery-charge.
+function topUpOn(saved) {
+  return /^top-up=on$/m.test(String(saved || "")) && /^limit=on$/m.test(String(saved || ""))
+}
+
+function shouldEndTopUp(topUp, device, onBattery, fullyChargedState) {
+  if (!topUp) return false
+  if (onBattery) return true
+  return !!(device && device.isPresent && (device.state === fullyChargedState || Number(device.percentage || 0) >= 1))
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     batteryPercentage: batteryPercentage,
     isDischarging: isDischarging,
     shouldWarnLowBattery: shouldWarnLowBattery,
-    profileAfterRead: profileAfterRead
+    profileAfterRead: profileAfterRead,
+    topUpOn: topUpOn,
+    shouldEndTopUp: shouldEndTopUp
   }
 }
