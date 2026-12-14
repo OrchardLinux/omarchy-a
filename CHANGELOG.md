@@ -19,6 +19,10 @@ release is checked here and released on by hand.
   longer stops on them with "this release has no system for the 32-bit
   boards" (omarchy-a#461).
 
+- The on-screen keyboard shows and hides at once again on slower boards
+  such as the iPad 2, instead of hanging until the next screen event
+  (tlconde, omarchy-a#462).
+
 - Video plays with hardware HEVC decoding on the iPhone 8, 8 Plus and X
   (BLTs-Ice, linux#430).
 
