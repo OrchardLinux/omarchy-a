@@ -1,0 +1,142 @@
+#!/bin/sh
+# The battery's charge controls, as Settings > Power > Battery and
+# omarchy-battery-limit set them: a charge limit at 80 %, a top-up to 100 %
+# once, and power adapter only (the system runs from the charger and the
+# battery is neither charged nor drained). Through the kernel's standard
+# attributes on the battery's power supply, where its driver has them:
+# charge_control_end_threshold (the start follows 5 % below the end) and
+# charge_behaviour inhibit-charge. UPower does not drive these on the tablets:
+# it takes a battery's limits from its hwdb, which matches laptops by DMI.
+#
+#   battery-charge status                  what the battery can do and does now
+#   battery-charge set limit|top-up|adapter-only on|off   (root: pkexec)
+#   battery-charge apply                   (root: at boot, and when a battery
+#                                          with the controls appears)
+#
+# The choice is saved in /var/lib/omarchy-a/battery-charge, so the oneshot
+# omarchy-battery-charge.service sets it again after a restart; nothing stays
+# running. The shell ends a top-up (omarchy-battery-limit on) once the
+# battery is full or the charger is unplugged, as upstream Omarchy's does.
+set -eu
+PATH=/usr/bin:/bin
+sys=${SYS:-/sys}
+state=${STATE:-/var/lib/omarchy-a/battery-charge}
+limit=80
+
+batteries() {
+    for supply in "$sys"/class/power_supply/*; do
+        [ "$(cat "$supply/type" 2>/dev/null)" = Battery ] && printf '%s\n' "$supply"
+    done
+    return 0
+}
+
+# A control counts only where the driver answers for it: a battery whose
+# board has no charge register lists the attribute and refuses to read it.
+has_limit() { cat "$1/charge_control_end_threshold" >/dev/null 2>&1; }
+has_adapter_only() { grep -q 'inhibit-charge' "$1/charge_behaviour" 2>/dev/null; }
+
+plugged() {
+    for supply in "$sys"/class/power_supply/*; do
+        [ "$(cat "$supply/type" 2>/dev/null)" = Battery ] && continue
+        [ "$(cat "$supply/online" 2>/dev/null)" = 1 ] && return 0
+    done
+    return 1
+}
+
+saved() {
+    value=$(sed -n "s/^$1=//p" "$state" 2>/dev/null | tail -n 1)
+    [ "$value" = on ] && echo on || echo off
+}
+
+save() {
+    mkdir -p "${state%/*}"
+    printf 'limit=%s\ntop-up=%s\nadapter-only=%s\n' "$1" "$2" "$3" >"$state.new"
+    mv -f "$state.new" "$state"
+}
+
+write() {
+    [ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 0
+    printf '%s\n' "$2" >"$1"
+}
+
+apply() {
+    end=100
+    [ "$(saved limit)" = on ] && [ "$(saved top-up)" = off ] && end=$limit
+    behaviour=auto
+    [ "$(saved adapter-only)" = on ] && behaviour=inhibit-charge
+    status=0
+    for battery in $(batteries); do
+        if has_limit "$battery"; then write "$battery/charge_control_end_threshold" "$end" || status=1; fi
+        # charge_behaviour reads "[auto] inhibit-charge"; it takes one word.
+        if has_adapter_only "$battery"; then
+            grep -q "\[$behaviour\]" "$battery/charge_behaviour" ||
+                printf '%s\n' "$behaviour" >"$battery/charge_behaviour" || status=1
+        fi
+    done
+    return "$status"
+}
+
+status() {
+    limit_supported=0 adapter_supported=0 capacity= battery_status= start=
+    for battery in $(batteries); do
+        if has_limit "$battery"; then
+            limit_supported=1
+            start=${start:-$(cat "$battery/charge_control_start_threshold" 2>/dev/null || true)}
+        fi
+        has_adapter_only "$battery" && adapter_supported=1
+        capacity=${capacity:-$(cat "$battery/capacity" 2>/dev/null || true)}
+        battery_status=${battery_status:-$(cat "$battery/status" 2>/dev/null || true)}
+    done
+    on_charger=0
+    plugged && on_charger=1
+    # Holding: the limit keeps the charge where it is, on the charger and at
+    # or above where charging starts again.
+    holding=0
+    if [ "$limit_supported" = 1 ] && [ "$(saved limit)" = on ] && [ "$(saved top-up)" = off ] &&
+        [ "$on_charger" = 1 ] && [ "$battery_status" != Charging ] &&
+        [ -n "$capacity" ] && [ "$capacity" -ge "${start:-$((limit - 5))}" ] 2>/dev/null; then
+        holding=1
+    fi
+    printf 'limit-supported\t%s\n' "$limit_supported"
+    printf 'adapter-only-supported\t%s\n' "$adapter_supported"
+    printf 'limit\t%s\n' "$(saved limit)"
+    printf 'end\t%s\n' "$limit"
+    printf 'start\t%s\n' "${start:-$((limit - 5))}"
+    printf 'top-up\t%s\n' "$(saved top-up)"
+    printf 'adapter-only\t%s\n' "$(saved adapter-only)"
+    printf 'plugged\t%s\n' "$on_charger"
+    printf 'holding\t%s\n' "$holding"
+    printf 'capacity\t%s\n' "$capacity"
+    printf 'status\t%s\n' "$battery_status"
+}
+
+usage() {
+    echo "Usage: battery-charge status | set limit|top-up|adapter-only on|off | apply" >&2
+    exit 2
+}
+
+case "${1:-}" in
+status)
+    [ $# -eq 1 ] || usage
+    status
+    ;;
+apply)
+    [ $# -eq 1 ] || usage
+    apply
+    ;;
+set)
+    [ $# -eq 3 ] || usage
+    case "$3" in on | off) ;; *) usage ;; esac
+    l=$(saved limit) t=$(saved top-up) a=$(saved adapter-only)
+    case "$2" in
+    # Turning the limit on or off ends a top-up, as upstream's on and off do.
+    limit) l=$3 t=off ;;
+    top-up) t=$3 ;;
+    adapter-only) a=$3 ;;
+    *) usage ;;
+    esac
+    save "$l" "$t" "$a"
+    apply
+    ;;
+*) usage ;;
+esac

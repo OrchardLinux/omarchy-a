@@ -24,6 +24,53 @@ Item {
   property int powerProfileSignals: 0
   property int powerProfileReadSignals: 0
 
+  // A top-up to 100 % once (Settings > Power > Battery): ended here once the
+  // battery is full or the charger is unplugged (BatteryModel.shouldEndTopUp).
+  // The saved choice is read at start and when omarchy-battery-limit changes
+  // it (refreshChargeLimit); only while a top-up runs does anything follow it.
+  FileView {
+    id: chargeChoice
+    path: "/var/lib/omarchy-a/battery-charge"
+    printErrors: false
+    onLoaded: root.chargeChoiceText = text()
+    onLoadFailed: root.chargeChoiceText = ""
+  }
+  property string chargeChoiceText: ""
+  readonly property bool topUp: BatteryModel.topUpOn(chargeChoiceText)
+  onTopUpChanged: checkTopUp()
+
+  function refreshChargeLimit() {
+    chargeChoice.reload()
+  }
+
+  function checkTopUp() {
+    if (!BatteryModel.shouldEndTopUp(topUp, UPower.displayDevice, UPower.onBattery, UPowerDeviceState.FullyCharged)) return
+    // An unplug may be a moment's glitch while the charger renegotiates.
+    if (UPower.onBattery) topUpEndDebounce.restart()
+    else endTopUp()
+  }
+
+  function endTopUp() {
+    if (topUpEndProcess.running || !topUp) return
+    topUpEndProcess.running = true
+  }
+
+  // No exit handler: a successful omarchy-battery-limit refreshes the shell
+  // itself, and checking again after a failed one would retry it in a loop.
+  Process { id: topUpEndProcess; command: ["omarchy-battery-limit", "on"] }
+
+  Timer {
+    id: topUpEndDebounce
+    interval: 2000
+    onTriggered: if (root.topUp && UPower.onBattery) root.endTopUp()
+  }
+
+  Connections {
+    target: root.topUp ? UPower.displayDevice : null
+    function onPercentageChanged() { root.checkTopUp() }
+    function onStateChanged() { root.checkTopUp() }
+  }
+
   PersistentProperties {
     id: persisted
     reloadableId: "omarchy-battery"
@@ -125,6 +172,7 @@ Item {
     target: "battery"
 
     function refreshPowerProfile(): void { root.refreshPowerProfile() }
+    function refreshChargeLimit(): void { root.refreshChargeLimit() }
   }
 
   Timer {
@@ -139,6 +187,7 @@ Item {
     target: UPower
     function onOnBatteryChanged() {
       root.checkBattery()
+      root.checkTopUp()
       root.applyPowerProfile()
       root.refreshPowerProfile()
     }

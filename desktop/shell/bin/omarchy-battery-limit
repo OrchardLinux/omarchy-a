@@ -1,0 +1,98 @@
+#!/bin/bash
+
+# omarchy:summary=Manage the battery charge limit (80% cap, 100% once, or full) and power adapter only
+# omarchy:subcommand=status [--shell] — Show the current battery charge limit state
+# omarchy:subcommand=on — Enable the hardware battery charge limit
+# omarchy:subcommand=off — Disable the charge limit and allow full charging
+# omarchy:subcommand=once — Charge to 100% once, then re-enable the limit automatically
+# omarchy:subcommand=toggle — Toggle the battery charge limit on or off
+# omarchy:subcommand=adapter-only on|off — Run from the power adapter without charging the battery
+
+# Upstream Omarchy's command, its subcommands and output, on the kernel's
+# charge controls instead of UPower's: UPower takes a battery's limits from
+# its hwdb, which knows laptops by DMI and no tablet. The system half,
+# /usr/lib/omarchy-a/battery-charge, writes them as root through pkexec (the
+# tablet's session may, without a password: polkit rule
+# 60-omarchy-tablet-battery.rules) and keeps the choice across restarts.
+# adapter-only is Omarchy A's: charge_behaviour inhibit-charge.
+
+set -euo pipefail
+
+# The path the polkit action names (pkexec asks for an admin password for
+# any other); tests point it at the source.
+helper=${OMARCHY_BATTERY_CHARGE:-/usr/lib/omarchy-a/battery-charge}
+
+usage() {
+  echo "Usage: omarchy-battery-limit [status [--shell]|on|off|once|toggle|adapter-only on|off]" >&2
+  exit 2
+}
+
+action="${1:-status}"
+shell_output=false
+if [[ $action == "status" && ${2:-} == "--shell" ]]; then
+  shell_output=true
+elif [[ $action == "adapter-only" ]]; then
+  [[ $# == 2 && ($2 == on || $2 == off) ]] || usage
+elif (( $# > 1 )); then
+  usage
+fi
+
+declare -A st=()
+while IFS=$'\t' read -r key value; do
+  [[ -n $key ]] && st[$key]=$value
+done < <("$helper" status)
+
+effective_state() {
+  if [[ ${st[limit-supported]:-0} != 1 ]]; then
+    echo unsupported
+  elif [[ ${st[top-up]:-off} == on ]]; then
+    echo once
+  elif [[ ${st[limit]:-off} == on ]]; then
+    echo on
+  else
+    echo off
+  fi
+}
+
+set_root() {
+  if [[ ${st[limit-supported]:-0} != 1 && $1 != adapter-only ]] ||
+     [[ $1 == adapter-only && ${st[adapter-only-supported]:-0} != 1 ]]; then
+    echo "Battery charge control is not supported on this machine." >&2
+    exit 1
+  fi
+  if (( EUID == 0 )); then
+    "$helper" set "$@"
+  else
+    pkexec "$helper" set "$@"
+  fi
+  omarchy-shell -q battery refreshChargeLimit >/dev/null 2>&1 || true
+}
+
+case "$action" in
+  status)
+    cur=$(effective_state)
+    if [[ $shell_output == "true" ]]; then
+      printf 'state\t%s\n' "$cur"
+      if [[ $cur != unsupported ]]; then
+        printf 'supported\t1\nmode\tthreshold\nend\t%s\nstart\t%s\n' "${st[end]}" "${st[start]}"
+      else
+        printf 'supported\t0\n'
+      fi
+      printf 'adapter_supported\t%s\n' "${st[adapter-only-supported]:-0}"
+      printf 'adapter_only\t%s\n' "${st[adapter-only]:-off}"
+      printf 'plugged\t%s\n' "${st[plugged]:-0}"
+      printf 'holding\t%s\n' "${st[holding]:-0}"
+    else
+      printf '%s\n' "$cur"
+    fi
+    ;;
+  on) set_root limit on ;;
+  off) set_root limit off ;;
+  once) set_root top-up on ;;
+  toggle)
+    cur=$(effective_state)
+    if [[ $cur == "on" || $cur == "once" ]]; then set_root limit off; else set_root limit on; fi
+    ;;
+  adapter-only) set_root adapter-only "$2" ;;
+  *) usage ;;
+esac

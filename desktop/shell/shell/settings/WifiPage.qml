@@ -26,6 +26,46 @@ Item {
   readonly property bool wifiOn: status.wifiEnabled
   readonly property bool hasWifi: !!status.wifiDevice
 
+  // Whether the chip can join a WPA3-only network (SAE), from `iw phy` once
+  // the page opens (NetModel.canJoinSae says what counts). Until it answers,
+  // every network counts as joinable.
+  property bool canSae: true
+  Process {
+    id: saeProbe
+    command: ["iw", "phy"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: page.canSae = NetModel.canJoinSae(text)
+    }
+  }
+
+  // The networks that take only WPA3, asked of NetworkManager only where the
+  // chip cannot join them (Quickshell reports WPA3 transition networks as
+  // WPA3 as well): after the probe and when a scan changes the list.
+  property var wpa3Only: []
+  property bool wpa3ReadPending: false
+  function readWpa3Only() {
+    if (page.canSae) return
+    if (wpa3Reader.running) { page.wpa3ReadPending = true; return }
+    page.wpa3ReadPending = false
+    wpa3Reader.running = true
+  }
+  Process {
+    id: wpa3Reader
+    command: ["nmcli", "-t", "-f", "SSID,WPA-FLAGS,RSN-FLAGS", "device", "wifi", "list", "--rescan", "no"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      // Set only when it changed: the rows it marks are rebuilt from it, and
+      // a rebuild asks again.
+      onStreamFinished: {
+        var names = NetModel.wpa3OnlySsids(text)
+        if (names.join("\n") !== page.wpa3Only.join("\n")) page.wpa3Only = names
+      }
+    }
+    onExited: if (page.wpa3ReadPending) Qt.callLater(page.readWpa3Only)
+  }
+  onCanSaeChanged: readWpa3Only()
+
   // Scanning while the page shows.
   property var scanner: null
   function scan(on) {
@@ -39,11 +79,13 @@ Item {
     ListSync.sync(knownModel, plain(known), "ssid")
     ListSync.sync(otherModel, plain(others), "ssid")
     scan(true)
+    saeProbe.running = true
   }
   Component.onDestruction: scan(false)
   Connections {
     target: status
     function onWifiDeviceChanged() { page.scan(true) }
+    function onWifiNetworkObjectsChanged() { page.readWpa3Only() }
   }
 
   readonly property var rows: {
@@ -53,6 +95,7 @@ Item {
       var row = NetModel.wifiRow(list[i])
       if (!row || !row.ssid) continue
       row.changing = !!list[i].stateChanging
+      row.wpa3Only = !row.known && page.wpa3Only.indexOf(row.ssid) >= 0
       nets.push(row)
     }
     return NetModel.sortWifiRows(nets, null)
@@ -75,7 +118,9 @@ Item {
   function plain(rows) {
     return rows.map(function(r) {
       return { ssid: r.ssid, connected: r.connected, known: r.known, changing: !!r.changing, signal: r.signal,
-               security: r.security === undefined || r.security === null ? -1 : Number(r.security) }
+               security: r.security === undefined || r.security === null ? -1 : Number(r.security),
+               // WPA3 only (SAE without PSK in the access point's RSN flags).
+               wpa3Only: !!r.wpa3Only }
     })
   }
   ListModel { id: knownModel }
@@ -220,6 +265,7 @@ Item {
     NetworkBox {
       title: Commons.I18n.t("network.otherNetworks")
       entries: otherModel
+      withOther: true
       visible: page.wifiOn && page.hasWifi
     }
   }
@@ -229,6 +275,7 @@ Item {
   component NetworkBox: SettingsBox {
     id: groupBox
     property var entries: null
+    property bool withOther: false
     settings: page.settings
     width: column.width
     SettingsItem {
@@ -251,7 +298,10 @@ Item {
           glyph: NetModel.wifiIconFor(entry.model.signal)
           accent: entry.model.connected
           label: entry.model.ssid
-          value: page.stateOf(entry.model)
+          // A WPA3-only network the radio cannot join: dimmed, says why, no tap.
+          readonly property bool unjoinable: entry.model.wpa3Only && !page.canSae
+          usable: !unjoinable
+          value: unjoinable ? Commons.I18n.t("settings.wifiWpa3Only", "WPA3 only") : page.stateOf(entry.model)
           trailingGlyph: !entry.model.known && page.needsPassword(entry.model) ? "󰌾" : ""
           // A known network's page behind its info button; the one in
           // use opens it with a tap anywhere.
@@ -265,6 +315,14 @@ Item {
           withIdentity: page.enterprise(entry.model)
         }
       }
+    }
+    // A network that does not show its name: its own page asks for it.
+    SettingsItem {
+      visible: groupBox.withOther
+      settings: page.settings
+      label: Commons.I18n.t("settings.wifiOther", "Other…")
+      opens: true
+      onActivated: if (page.settings) page.settings.push({ kind: "native", page: "wifiother", title: Commons.I18n.t("settings.wifiOtherTitle", "Other Network"), canSae: page.canSae })
     }
   }
 
@@ -321,36 +379,8 @@ Item {
     }
   }
 
-  component Field: Rectangle {
-    id: field
-    property alias text: input.text
-    property string placeholder: ""
-    property bool secret: false
-    signal accepted()
-    function focusInput() { input.forceActiveFocus() }
-    width: parent ? parent.width : 0
-    height: Style.space(38)
-    color: "transparent"
-    border.width: 1
-    border.color: input.activeFocus && page.settings ? Util.alpha(page.settings.accent, 0.7) : (page.settings ? page.settings.line : "gray")
-    TextInput {
-      id: input
-      x: Style.space(10)
-      width: parent.width - 2 * x
-      anchors.verticalCenter: parent.verticalCenter
-      color: page.settings ? page.settings.text : "white"
-      echoMode: field.secret ? TextInput.Password : TextInput.Normal
-      font.family: Style.font.family
-      font.pixelSize: Style.font.subtitle
-      clip: true
-      onAccepted: field.accepted()
-      Keys.onEscapePressed: function(event) { page.askingSsid = ""; event.accepted = true }
-      Text {
-        visible: input.text === ""
-        text: field.placeholder
-        color: page.settings ? page.settings.faint : "gray"
-        font: input.font
-      }
-    }
+  component Field: SettingsField {
+    settings: page.settings
+    onEscaped: page.askingSsid = ""
   }
 }
