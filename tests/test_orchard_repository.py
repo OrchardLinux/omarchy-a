@@ -30,7 +30,7 @@ Include = /etc/pacman.d/mirrorlist
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'wgpu-native', 'omacam', 'yay', 'mesa',
                        'libva-v4l2-request', 'libqmi', 'qt6-declarative'],
            'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'omacam', 'yay', 'mesa', 'libqmi', 'qt6-declarative', 'omacalc',
-                      'omarchy-speedtest']}
+                      'omarchy-speedtest', 'qtengine']}
 
 
 def section(start, end):
@@ -168,7 +168,7 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
         wanted = ('base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit omacam yay mesa libqmi qt6-declarative omacalc '
-                  'omarchy-speedtest omarchy-a')
+                  'omarchy-speedtest qtengine omarchy-a')
         self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
                                      f'-S --noconfirm {wanted}', 'repositories', '-Dk'])
         self.assertIn('/r/usr/lib/libgbm.so.1 /r/usr/lib/orchard/gpu-probe', calls[5])

@@ -38,6 +38,15 @@ class DesktopArchitecture(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'architecture differs'):
                 builder(FakeBuildenv(True), 'armv7h')
 
+    def test_a_64_bit_kernels_32_bit_mode_builds_armv7_natively(self):
+        # linux32 on an arm64 runner says armv8l; it runs ARMv7 code itself.
+        for current in ('armv7l', 'armv8l'):
+            with patch('target.platform.machine', return_value=current):
+                self.assertEqual(builder(FakeBuildenv(True), 'armv7h'), 'native:armv7h')
+        with patch('target.platform.machine', return_value='armv8l'):
+            with self.assertRaisesRegex(ValueError, 'architecture differs'):
+                builder(FakeBuildenv(True), 'aarch64')
+
     def test_armv7_container_requires_an_explicit_target_builder(self):
         environment = FakeBuildenv()
         with self.assertRaisesRegex(ValueError, '--builder-image'):
