@@ -1,14 +1,18 @@
 """Ported ALS policy and power-daemon cooperation, tested against the C99 binary."""
 import atexit
 import functools
+import json
 import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -273,6 +277,159 @@ class AutoBrightness(unittest.TestCase):
         self.assertIn('put "$build/arch-ipad-auto-brightness" "$root/usr/libexec/arch-ipad-auto-brightness" 755', install)
         self.assertIn('exec /usr/libexec/arch-ipad-auto-brightness', (PROJECT / 'desktop/shell/bin/omarchy-auto-brightness').read_text())
         self.assertIn('/usr/libexec/arch-ipad-auto-brightness', (PROJECT / 'desktop/shell/default/labwc/autostart').read_text())
+
+    def make_fake_monitor(self, pidfile, startsfile):
+        script = self.root / 'fake-monitor-sensor'
+        script.write_text(
+            '#!/bin/sh\n'
+            f'echo $$ > "{pidfile}"\n'
+            f'echo start >> "{startsfile}"\n'
+            'echo "    Light changed: 100 (lux)"\n'
+            'trap "exit 0" TERM INT\n'
+            'while :; do sleep 10 & wait $!; done\n'
+        )
+        script.chmod(0o755)
+        return script
+
+    def wait_for(self, predicate, timeout=3.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            val = predicate()
+            if val:
+                return val
+            time.sleep(0.02)
+        return predicate()
+
+    @unittest.skipUnless(sys.platform == 'linux', 'inotify and pidfd are Linux-only')
+    def test_disabled_daemon_sleeps_without_rewriting_status_or_starting_proxy(self):
+        pidfile = self.root / 'monitor.pid'
+        startsfile = self.root / 'monitor.starts'
+        script = self.make_fake_monitor(pidfile, startsfile)
+        status_file = self.root / 'omarchy-auto-brightness.json'
+        env = {**self.env, 'IPAD_ALS_MONITOR_CMD': str(script)}
+        proc = subprocess.Popen(
+            [str(compiled_binary()), '--source', 'proxy'],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertTrue(self.wait_for(lambda: status_file.exists()))
+            first_mtime = status_file.stat().st_mtime_ns
+            first_data = json.loads(status_file.read_text())
+            self.assertFalse(first_data['enabled'])
+            time.sleep(1.3)
+            self.assertEqual(status_file.stat().st_mtime_ns, first_mtime)
+            self.assertFalse(startsfile.exists())
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'inotify and pidfd are Linux-only')
+    def test_toggle_off_and_powerd_hold_stop_monitor_sensor_and_inotify_wakes(self):
+        pidfile = self.root / 'monitor.pid'
+        startsfile = self.root / 'monitor.starts'
+        script = self.make_fake_monitor(pidfile, startsfile)
+        status_file = self.root / 'omarchy-auto-brightness.json'
+        srv = MockPowerd(self.sock_path, reply='lit')
+        env = {**self.env, 'IPAD_ALS_MONITOR_CMD': str(script)}
+        proc = subprocess.Popen(
+            [str(compiled_binary()), '--source', 'proxy'],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertTrue(self.wait_for(lambda: status_file.exists()))
+            # Turn on directly via state file (no SIGHUP) to verify inotify wakeup.
+            state_dir = self.root / 'state/omarchy'
+            state_dir.mkdir(parents=True)
+            (state_dir / 'display').write_text('auto_brightness=on\n')
+            self.assertTrue(self.wait_for(lambda: pidfile.exists()))
+            mon_pid = int(pidfile.read_text().strip())
+
+            # Switch to dark hold: monitor-sensor must be stopped.
+            srv.reply = 'dark'
+            def pid_dead(p):
+                try:
+                    os.kill(p, 0)
+                    return False
+                except ProcessLookupError:
+                    return True
+            self.assertTrue(self.wait_for(lambda: pid_dead(mon_pid), timeout=3.0))
+
+            # Back to lit + settle, then CLI off: monitor-sensor restarts and stops on off.
+            pidfile.unlink()
+            srv.reply = 'lit'
+            self.assertTrue(self.wait_for(lambda: pidfile.exists(), timeout=4.0))
+            mon_pid2 = int(pidfile.read_text().strip())
+            self.assertEqual(self.run_cli('off').returncode, 0)
+            self.assertTrue(self.wait_for(lambda: pid_dead(mon_pid2), timeout=3.0))
+            self.assertTrue(self.wait_for(
+                lambda: not json.loads(status_file.read_text())['enabled'],
+                timeout=3.0,
+            ))
+        finally:
+            srv.close()
+            proc.terminate()
+            proc.communicate(timeout=5)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'inotify and pidfd are Linux-only')
+    def test_disabled_daemon_exits_promptly_when_compositor_exits(self):
+        status_file = self.root / 'omarchy-auto-brightness.json'
+        comp = subprocess.Popen(['sleep', '30'])
+        try:
+            env = {**self.env, 'LABWC_PID': str(comp.pid)}
+            proc = subprocess.Popen(
+                [str(compiled_binary()), '--source', 'proxy'],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                self.assertTrue(self.wait_for(lambda: status_file.exists()))
+                t0 = time.monotonic()
+                comp.terminate()
+                comp.wait(timeout=5)
+                rc = proc.wait(timeout=2.0)
+                self.assertEqual(rc, 0)
+                self.assertLess(time.monotonic() - t0, 1.5)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                proc.communicate(timeout=5)
+        finally:
+            if comp.poll() is None:
+                comp.terminate()
+                comp.wait(timeout=5)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'inotify and pidfd are Linux-only')
+    def test_probe_does_not_overwrite_or_unlink_running_daemon_status(self):
+        status_file = self.root / 'omarchy-auto-brightness.json'
+        mock_file = self.root / 'lux.txt'
+        mock_file.write_text('50\n')
+        proc = subprocess.Popen(
+            [str(compiled_binary()), '--source', 'proxy'],
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertTrue(self.wait_for(lambda: status_file.exists()))
+            before = json.loads(status_file.read_text())
+            probe = self.run_cli('--mock', str(mock_file), '--probe', '0.2')
+            self.assertEqual(probe.returncode, 0)
+            self.assertTrue(status_file.exists())
+            after = json.loads(status_file.read_text())
+            self.assertEqual(after['pid'], before['pid'])
+            self.assertFalse(after['enabled'])
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
 
 
 if __name__ == '__main__':

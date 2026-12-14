@@ -4,12 +4,12 @@
 ARMv7 `omarchy-a` package of the checkout (the keyboard and cursor helper
 compiled for ARMv7) in the ARMv7 builder. The image installs it, and `wlroots0.20`, `labwc`,
 `omafox`, `omactivity`, `folio-touch` (Files), `omacalc`, `omarchy-speedtest` (the Network Speed Test's
-client) and `mesa` from the ARMv7 channel of the
+client), `qtengine` (the Qt platform theme) and `mesa` from the ARMv7 channel of the
 [Orchard package repository](https://github.com/OrchardLinux/packages)
 (`repo-armv7h`), listed before Arch Linux ARM's repositories. Upstream Omarchy
 publishes no ARMv7 packages, so an ARMv7 image has no `[omarchy]` repository
-and Omacalc and the speed test client are the Orchard repository's builds of
-upstream's pinned sources.
+and Omacalc, the speed test client and qtengine are the Orchard repository's
+builds of upstream's pinned sources.
 Mesa is the Orchard repository's too: OrchardLinux's fork with the SGX543's
 OpenGL ES 2 driver (the A5 and A6) and software OpenGL, in the place of Arch
 Linux ARM's.
