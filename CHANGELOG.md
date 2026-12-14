@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.6.2] - 2026-12-14
+
+- The touch keyboard that Orchard's kernel package now starts on the console
+  of every system (orchard 0.4.3) never runs under Omarchy A: the desktop
+  keeps the screen and its own keyboard, as before.
+
 ## [0.6.1] - 2026-12-14
 
 - Packages from the Orchard repositories are checked against their
