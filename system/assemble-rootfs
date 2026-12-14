@@ -17,7 +17,8 @@ for value in "$root" "$output" "$package" "$release"; do
 done
 case "$architecture" in
   aarch64) expected_machine=aarch64;;
-  armv7h) expected_machine=armv7l;;
+  # armv8l: a 64-bit ARM kernel's 32-bit mode (linux32), which runs ARMv7 code.
+  armv7h) expected_machine=armv7l; [[ $(uname -m) != armv8l ]] || expected_machine=armv8l;;
   *) echo "Unsupported userspace architecture: $architecture" >&2; exit 2;;
 esac
 [[ $(uname -m) == "$expected_machine" && $EUID == 0 ]] || { echo "Requires an $expected_machine Arch Linux ARM build environment as root" >&2; exit 1; }

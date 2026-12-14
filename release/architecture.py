@@ -8,6 +8,10 @@ TARGETS = {
     'aarch64': {'orchard': 'arm64', 'machine': 'aarch64', 'class': 2, 'elf_machine': 183},
     'armv7h': {'orchard': 'arm', 'machine': 'armv7l', 'class': 1, 'elf_machine': 40},
 }
+# The machines (uname -m) that run each target's code natively: a 64-bit ARM
+# kernel runs ARMv7 code in its 32-bit mode, where linux32 reports armv8l
+# (GitHub's arm64 runners, which build the 32-bit root).
+MACHINES = {'aarch64': ('aarch64',), 'armv7h': ('armv7l', 'armv8l')}
 
 
 def validate(architecture):
@@ -22,6 +26,11 @@ def orchard_arch(architecture):
 
 def machine(architecture):
     return TARGETS[validate(architecture)]['machine']
+
+
+def runs_natively(architecture, current):
+    """Whether the machine CURRENT (uname -m) runs ARCHITECTURE's code itself."""
+    return current in MACHINES[validate(architecture)]
 
 
 def podman_arch(architecture):

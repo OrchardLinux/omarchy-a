@@ -40,3 +40,6 @@ omacalc armv7h
 # The Network Speed Test's client (/usr/lib/omarchy/speedtest), which ARMv7's omarchy-a
 # depends on: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.
 omarchy-speedtest armv7h
+# qtengine, the Qt platform theme the session sets (QT_QPA_PLATFORMTHEME): upstream Omarchy
+# publishes it for aarch64 only; the Orchard repository has ARMv7's.
+qtengine armv7h

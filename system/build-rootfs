@@ -24,7 +24,8 @@ if [[ -z "$output" || -z "$release" || ! -f "$package/package.json" || -e "$outp
 fi
 case "$architecture" in
   aarch64) expected_machine=aarch64; container_args=(--arch arm64);;
-  armv7h) expected_machine=armv7l; container_args=(--platform linux/arm/v7);;
+  # armv8l: a 64-bit ARM kernel's 32-bit mode (linux32), which runs ARMv7 code.
+  armv7h) expected_machine=armv7l; [[ $(uname -m) != armv8l ]] || expected_machine=armv8l; container_args=(--platform linux/arm/v7);;
   *) echo "Unsupported userspace architecture: $architecture" >&2; exit 2;;
 esac
 podman=$(command -v podman || true)
