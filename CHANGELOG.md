@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- New arm64 installations include the Intel cellular service. It stays
+  disabled until the owner configures and enables it.
+
 ## [0.6.2] - 2026-12-14
 
 - The touch keyboard that Orchard's kernel package now starts on the console
