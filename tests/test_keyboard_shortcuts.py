@@ -73,7 +73,7 @@ class KeyboardShortcutTests(unittest.TestCase):
         self.assertIn('source "${OMARCHY_PATH:?}/bin/omarchy-shell" shell home', home)
         self.assertIn('omarchy-overview-open', home)
         self.assertIn('Quickshell.execDetached(["labwc", "--overview"])', shell)
-        self.assertIn('interval: 420', shell)
+        self.assertIn('interval: 300', shell)
         # One press: on a touch screen the bottom swipe's whole way to the home
         # screen (labwc --home), also from the overview; else the launcher.
         self.assertIn('if (dismissedCenter || shell.homeLocked()) { stamp = 0; return }', shell)

@@ -1,4 +1,4 @@
-"""Two presses of Home open the overview even when the second is slow to arrive.
+"""Two presses of Home open the overview, also when the second is slow to arrive.
 
 Runs shell.qml's own home() and homePress under node, on a clock of the test's.
 """
@@ -55,9 +55,16 @@ class HomePressTests(unittest.TestCase):
         result = subprocess.run(['node', '-e', harness(presses)], capture_output=True, text=True, check=True)
         return [entry.split('@')[0] for entry in result.stdout.split()]
 
+    def test_a_double_press_opens_the_overview(self):
+        self.assertEqual(self.opened((0, 100), (200, 300)), ['--overview'])
+
     def test_a_double_press_with_a_slow_second_call_opens_the_overview(self):
-        # Pressed 200 ms apart; the second takes 150 ms longer to get here.
-        self.assertEqual(self.opened((0, 100), (200, 450)), ['--overview'])
+        # Pressed 200 ms apart; the second gets here after the wait has gone
+        # home, and still counts as the double by the presses' own times.
+        self.assertEqual(self.opened((0, 100), (200, 450)), ['--home', '--overview'])
+
+    def test_a_third_press_after_a_double_is_a_new_press(self):
+        self.assertEqual(self.opened((0, 100), (200, 450), (350, 500)), ['--home', '--overview', '--home'])
 
     def test_presses_further_apart_than_a_double_never_open_the_overview(self):
         for gap in (300, 320, 600):
