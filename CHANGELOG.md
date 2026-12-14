@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Installed systems trim their storage weekly, so A7/A8 iPads no longer
+  stall for minutes on the first write after boot (cDurham, linux#437).
+
 - Moving the kernel's work to the big cores, and keeping the shell in RAM
   on boards under 1.5 GiB, now actually run: their programs were installed
   without the execute bit (omarchy-a#452).

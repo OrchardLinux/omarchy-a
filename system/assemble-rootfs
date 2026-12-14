@@ -187,7 +187,10 @@ done
 # keys: [orchard] and Arch Linux ARM use their own keyrings. The image's
 # own `pacman -Syu` keeps working without the refresh.
 ln -s /dev/null "$root/etc/systemd/system/archlinux-keyring-wkd-sync.timer"
-systemctl --root="$root" enable greetd.service NetworkManager.service bluetooth.service seatd.service systemd-timesyncd.service systemd-oomd.service \
+# fstrim.timer (util-linux's, as upstream Omarchy and Arch ship it) trims the
+# storage weekly: the A7/A8 NAND otherwise stalls for minutes on the first
+# write after boot while it reclaims blocks nobody told it were free.
+systemctl --root="$root" enable greetd.service NetworkManager.service bluetooth.service seatd.service systemd-timesyncd.service systemd-oomd.service fstrim.timer \
   omarchy-channel-edge.service
 : > "$root/etc/machine-id"
 # Without a static name, NetworkManager adopts the network's reverse DNS
