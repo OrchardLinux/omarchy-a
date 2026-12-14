@@ -62,13 +62,14 @@ mkdir -p "$root/var/lib/pacman" "$root/var/cache/pacman/pkg" "$root/etc"
 # build uses its own copies of pacman.conf and the keyring, so a native build
 # host keeps its own.
 #
-# SIGNING: [orchard] is not signed yet, so pacman trusts what GitHub serves
-# over HTTPS (SigLevel = Optional TrustAll, as the packages repository's README
-# says). When its key exists (OrchardLinux/packages docs/signing.md), this
-# becomes `SigLevel = Required DatabaseOptional`, the build adds and locally
-# signs the key below like Omarchy's (system/omarchy-pkgs.asc), and the image
-# gets it from the repository's keyring package.
-orchard_siglevel='Optional TrustAll'
+# SIGNING: [orchard] is its signed copy (orchard-$arch; OrchardLinux/packages
+# docs/signing.md), `SigLevel = Required DatabaseOptional`. The build adds and
+# locally signs its key below like Omarchy's (system/orchard-packages.asc, a
+# copy of the package orchard-keyring's orchard.gpg); the image gets the key
+# from orchard-keyring, which omarchy-a depends on and omarchy-pacman-init
+# populates at the first boot.
+orchard_siglevel='Required DatabaseOptional'
+orchard_key=3487317EC3E52603C54B6743B2E8B9F67D52036B
 repositories() { # SOURCE TARGET: SOURCE with [orchard], and [omarchy] on 64-bit, before [core]
   local name
   for name in orchard omarchy; do
@@ -78,7 +79,7 @@ repositories() { # SOURCE TARGET: SOURCE with [orchard], and [omarchy] on 64-bit
   awk -v siglevel="$orchard_siglevel" -v omarchy="$([[ $architecture == aarch64 ]] && echo 1)" '
     $0 == "[core]" {
       print "[orchard]"; print "SigLevel = " siglevel
-      print "Server = https://github.com/OrchardLinux/packages/releases/download/repo-$arch"; print ""
+      print "Server = https://github.com/OrchardLinux/packages/releases/download/orchard-$arch"; print ""
       if (omarchy) { print "[omarchy]"; print "Server = https://pkgs.omarchy.org/stable/$arch"; print "" }
     }
     { print }' "$1" > "$2.new" && mv "$2.new" "$2"
@@ -113,6 +114,8 @@ awk -v server="file://$build_pacman/omarchy-a-build" '
 # $arch in the Server lines is the image's, whatever kernel runs this build.
 sed -i "s/^#\?Architecture *=.*/Architecture = $architecture/" "$config"
 cp -a /etc/pacman.d/gnupg "$gpgdir"
+pacman-key --gpgdir "$gpgdir" --add "$project/system/orchard-packages.asc"
+pacman-key --gpgdir "$gpgdir" --lsign-key "$orchard_key"
 if [[ $architecture == aarch64 ]]; then
   pacman-key --gpgdir "$gpgdir" --add "$project/system/omarchy-pkgs.asc"
   pacman-key --gpgdir "$gpgdir" --lsign-key 40DFB630FF42BCFFB047046CF0134EE680CAC571

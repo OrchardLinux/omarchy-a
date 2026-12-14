@@ -5,7 +5,7 @@
 #
 #   channel-repository edge|stable FILE
 #
-# edge lists [orchard-edge] (OrchardLinux/packages' repo-edge-$arch release:
+# edge lists [orchard-edge] (OrchardLinux/packages' orchard-edge-$arch release:
 # the -dev twins of Omarchy A's packages, built from main) right after
 # [orchard], once. stable takes it out. Both take out [omarchy-a-nightly], the
 # retired nightly channel's repository. A section runs to the next one.
@@ -22,13 +22,26 @@ stable) add=0 ;;
 *) echo 'Usage: channel-repository edge|stable FILE' >&2; exit 2 ;;
 esac
 
-# Unsigned, as [orchard] is (system/assemble-rootfs): pacman trusts what
-# GitHub serves over HTTPS.
+# Signed as [orchard] is: on the signed copy (orchard-edge-$arch, `SigLevel =
+# Required DatabaseOptional`) where [orchard] is on its own (orchard-$arch),
+# else on the unsigned release, as [orchard] then still is (signed-repositories
+# moves both once pacman trusts orchard-keyring's key).
 exec awk -v add="$add" '
+  NR == FNR {
+    if (/^\[/) in_orchard = ($0 == "[orchard]")
+    if (in_orchard && /^[[:space:]]*Server[[:space:]]*=.*\/releases\/download\/orchard-/) signed = 1
+    next
+  }
   function edge() {
     if (last != "") print ""
-    print "[orchard-edge]"; print "SigLevel = Optional TrustAll"
-    print "Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch"
+    print "[orchard-edge]"
+    if (signed) {
+      print "SigLevel = Required DatabaseOptional"
+      print "Server = https://github.com/OrchardLinux/packages/releases/download/orchard-edge-$arch"
+    } else {
+      print "SigLevel = Optional TrustAll"
+      print "Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch"
+    }
     print ""; last = ""; done = 1
   }
   /^\[/ {
@@ -37,4 +50,4 @@ exec awk -v add="$add" '
     drop = ($0 == "[omarchy-a-nightly]" || $0 == "[orchard-edge]")
   }
   !drop { print; last = $0 }
-  END { if (add && after && !done) edge() }' "$file"
+  END { if (add && after && !done) edge() }' "$file" "$file"
