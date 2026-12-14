@@ -240,8 +240,21 @@ jobs:
         if: inputs.reuse_run_id == '' && steps.kept.outputs.cache-hit != 'true'
         with:
           python-version: '3.14'
-      - run: brew install imagemagick librsvg
+      # Homebrew has no Intel-Mac bottles any more (since September 2026):
+      # `brew install imagemagick librsvg` builds them and their dependencies
+      # from source, for hours. Take conda-forge's prebuilt osx-64 builds; only
+      # magick and rsvg-convert go on PATH, so setup-python's python stays.
+      - name: Install ImageMagick and librsvg (conda-forge)
         if: inputs.reuse_run_id == '' && steps.kept.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/art" \
+            -c conda-forge imagemagick librsvg
+          mkdir -p "$RUNNER_TEMP/art-bin"
+          ln -s "$RUNNER_TEMP/art/bin/magick" "$RUNNER_TEMP/art/bin/rsvg-convert" "$RUNNER_TEMP/art-bin/"
+          echo "$RUNNER_TEMP/art-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/art-bin/magick" -version
+          "$RUNNER_TEMP/art-bin/rsvg-convert" --version
       - name: Generate the boot artwork, data for orchard's m1n1
         if: inputs.reuse_run_id == '' && steps.kept.outputs.cache-hit != 'true'
         run: |
