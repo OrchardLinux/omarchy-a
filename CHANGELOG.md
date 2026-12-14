@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.6.1] - 2026-12-14
+
 - Packages from the Orchard repositories are checked against their
   signatures now. The update that brings this version installs the
   repositories' key (`orchard-keyring`) and moves `[orchard]` and
