@@ -260,6 +260,22 @@ class Session(unittest.TestCase):
         for rank in ('', 'v4l2slh264dec:NONE'):
             self.assertEqual(self.run_session(self.DECODER, GST_PLUGIN_FEATURE_RANK=rank)['GST_PLUGIN_FEATURE_RANK'], rank)
 
+    def test_a11_hevc_decoder(self):
+        # The A11's decoder (apple-avd) decodes HEVC only: VA-API on, GStreamer prefers its HEVC element and
+        # keeps the software decoders for everything else.
+        a11_decoder = {'video4linux/video0': ('soc/video-codec', 'apple-avd')}
+        env = self.run_session(a11_decoder)
+        self.assertEqual(env['LIBVA_DRIVER_NAME'], 'v4l2_request')
+        self.assertEqual(env['GST_PLUGIN_FEATURE_RANK'], 'v4l2slh265dec:MAX')
+        self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
+        env = self.run_session({**self.GPU, **a11_decoder})
+        self.assertEqual((env['LIBVA_DRIVER_NAME'], env['MOZ_DISABLE_RDD_SANDBOX']), ('v4l2_request', '1'))
+        self.assertEqual(self.run_session(a11_decoder, GST_PLUGIN_FEATURE_RANK='')['GST_PLUGIN_FEATURE_RANK'], '')
+        # Another V4L2 device (a camera) turns nothing on.
+        env = self.run_session({'video4linux/video0': ('soc/camera', 'uvcvideo')})
+        for name in ('LIBVA_DRIVER_NAME', 'GST_PLUGIN_FEATURE_RANK', 'MOZ_DISABLE_RDD_SANDBOX'):
+            self.assertNotIn(name, env)
+
     def test_firefox_defaults_follow_the_session(self):
         config = (PROJECT / 'desktop/configuration/firefox.cfg').read_text()
         self.assertTrue(config.startswith('//'))  # AutoConfig skips the first line

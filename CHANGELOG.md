@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Video plays with hardware HEVC decoding on the iPhone 8, 8 Plus and X
+  (BLTs-Ice, linux#430).
+
 - Installed systems trim their storage weekly, so A7/A8 iPads no longer
   stall for minutes on the first write after boot (cDurham, linux#437).
 
