@@ -580,6 +580,15 @@ jobs:
           (cd assets && sha256sum --check --strict SHA256SUMS)
           # A public build is attested (the userspace job); its bundle is among the assets.
           if [[ -f assets/omarchy-a-build.sigstore.jsonl ]]; then gh attestation verify assets/SHA256SUMS --repo "$GH_REPO"; fi
+          # GitHub refuses this job's token a new tag on a commit whose workflows
+          # differ from main's (HTTP 403): main moved on with a workflow change
+          # while this run built. The newer commit's run publishes the newer build.
+          moved=$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...main" \
+            --jq '[.files[]?.filename | select(startswith(".github/workflows/"))] | length')
+          if [[ $moved != 0 ]]; then
+            echo "::notice::$NAME is not published: main has changed its workflows since $GITHUB_SHA; the newer commit's run publishes the newer dev build."
+            exit 0
+          fi
           source/ci/dev record --name "$NAME" --commit "$GITHUB_SHA" --run-id "$RUN_ID" \
             --input "orchard=$ORCHARD_TAG" --input "packages=$PACKAGES" > assets/dev.json
           base="https://github.com/$GH_REPO/releases/download"

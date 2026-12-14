@@ -146,6 +146,12 @@ class Workflow(unittest.TestCase):
         self.assertIn('cp assets/install.sh pointer/', publish)
         self.assertEqual(publish.count('--prerelease --verify-tag --latest=false'), 2)
         self.assertIn('for pointer in dev nightly; do', publish)
+        # A run whose commit's workflows main has since changed cannot tag it (HTTP 403):
+        # it publishes nothing, before any tag, and leaves the build to the newer run.
+        superseded = publish.index('compare/$GITHUB_SHA...main')
+        self.assertIn('select(startswith(".github/workflows/"))', publish)
+        self.assertLess(superseded, publish.index('ci/dev record'))
+        self.assertLess(superseded, publish.index('gh release delete'))
         self.assertEqual(self.text.count('contents: write'), 2)
         self.assertIn("    if: ${{ !cancelled() && needs.orchard.outputs.release != '' }}\n", self.job('release'))
 
