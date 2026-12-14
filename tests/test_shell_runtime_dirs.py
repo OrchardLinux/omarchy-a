@@ -69,6 +69,54 @@ class DeadInstances(unittest.TestCase):
         self.assertLess(text.index('  prune_dead_instances\n'), start)
 
 
+@unittest.skipUnless(shutil.which('bash'), 'the launcher is bash')
+class DeviceLost(unittest.TestCase):
+    """A shell that lost its GPU is killed, so the launcher starts a new one."""
+
+    def setUp(self):
+        self.runtime = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.runtime)
+        self.log = self.runtime / 'omarchy-shell.log'
+        # an older shell's loss, before this one started: not this shell's
+        self.log.write_text('MESA: error: pvr: device lost: job=render\n')
+        bin_dir = self.runtime / 'bin'
+        bin_dir.mkdir()
+        (bin_dir / 'logger').write_text('#!/bin/sh\nexit 0\n')
+        (bin_dir / 'logger').chmod(0o755)
+        self.shell = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(self.shell.kill)
+        script = (f'log={self.log}\n' + function_text(LAUNCHER, 'watch_device_loss') +
+                  f'\nwatch_device_loss {self.shell.pid}\n')
+        self.watcher = subprocess.Popen(
+            ['bash', '-c', script],
+            env=dict(os.environ, PATH=f'{bin_dir}:{os.environ.get("PATH", "/usr/bin:/bin")}'))
+        self.addCleanup(self.watcher.kill)
+
+    def append(self, text):
+        with self.log.open('a') as f:
+            f.write(text)
+
+    def test_a_reported_loss_kills_the_shell(self):
+        time.sleep(2.5)
+        self.assertIsNone(self.shell.poll())  # the loss already in the log is not this shell's
+        self.append('  WARN: something else\nMESA: error: ZINK: vkQueueSubmit failed (VK_ERROR_DEVICE_LOST)\n')
+        self.assertEqual(self.shell.wait(timeout=8), -9)
+        self.assertEqual(self.watcher.wait(timeout=5), 0)
+
+    def test_other_output_leaves_it_and_the_watch_ends_with_the_shell(self):
+        self.append('  WARN: Binding loop detected\n')
+        time.sleep(4.5)
+        self.assertIsNone(self.shell.poll())
+        self.shell.terminate()
+        self.shell.wait(timeout=5)
+        self.assertEqual(self.watcher.wait(timeout=5), 0)
+
+    def test_the_launcher_watches_each_shell_it_starts(self):
+        text = LAUNCHER.read_text(encoding='utf-8')
+        start = text.index('shell_pid=$!\n')
+        self.assertLess(start, text.index('watch_device_loss "$shell_pid" &', start))
+
+
 class HungShell(unittest.TestCase):
     def test_a_shell_that_outlives_the_launchers_term_is_killed(self):
         text = RESTART.read_text(encoding='utf-8')

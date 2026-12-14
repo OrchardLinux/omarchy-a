@@ -71,6 +71,33 @@ prune_dead_instances() {
   return 0
 }
 
+# A shell whose GPU was lost (Mesa: "device lost", Zink: VK_ERROR_DEVICE_LOST,
+# after another process hung the GPU and its reset took the shell's work with
+# it) neither recovers nor exits: Qt waits on a render thread that never
+# finishes, the tablet has no bar, Home or lock screen, and after a lock its
+# screen stays black (omarchy-powerd, which then starts a new desktop session,
+# is the last resort). Watch what this shell writes to its log and kill it
+# when it reports the loss: the loop below starts a new one, with a new GPU
+# context. SIGKILL: a hung shell does not handle SIGTERM. Ends with the shell.
+watch_device_loss() {
+  local pid=$1 from now
+  from=$(wc -c < "$log" 2>/dev/null || echo 0)
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 2
+    now=$(wc -c < "$log" 2>/dev/null || echo 0)
+    (( now < from )) && from=0
+    if (( now > from )) &&
+      tail -c +"$((from + 1))" "$log" 2>/dev/null | head -c "$((now - from))" |
+        grep -qE 'device lost|VK_ERROR_DEVICE_LOST'; then
+      logger -t omarchy-shell "the shell lost its GPU; starting it again"
+      kill -KILL "$pid" 2>/dev/null
+      return 0
+    fi
+    from=$now
+  done
+  return 0
+}
+
 terminating=0
 restarting=0
 shell_pid=""
@@ -108,6 +135,7 @@ while true; do
   OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 \
     quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
   shell_pid=$!
+  watch_device_loss "$shell_pid" &
   # bash runs the trap only once wait returns; wait again while the shell lives.
   while true; do
     wait "$shell_pid"

@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- A shell that lost its GPU (after another app hung the GPU and its reset
+  took the shell's work with it) is started again within seconds, instead
+  of leaving the tablet without bar, Home and lock screen.
+
 ## [0.6.0] - 2026-12-14
 
 - On the 2020 iPad Pros (A12Z), video plays with hardware decoding
