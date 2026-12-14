@@ -171,9 +171,16 @@ class PanelScale(unittest.TestCase):
                                    (fake_screens.IPAD_AIR, '1536x2048', '2')):
             self.assertEqual(self.scale(board, mode), scale, (board['compatible'], mode))
 
-    def test_a_plus_panel_takes_the_largest_clean_scale_under_its_real_ratio(self):
-        # 2.6087 pixels per point: 2.5 splits 1080x1920 into 432x768 whole pixels.
+    def test_the_scale_is_orchards_as_given_whole_or_not(self):
+        # The Plus phones: orchard gives 2.5 (artwork 3, 2.6087 pixels per point).
         self.assertEqual(self.scale(fake_screens.IPHONE_8_PLUS, '1080x1920'), '2.5')
+        self.assertEqual(self.scale(fake_screens.IPHONE_7, '750x1334'), '2')
+        odd = fake_screens.write(self.root / 'odd.json', [{**fake_screens.IPHONE_7, 'scale': 2.25, 'pixels_per_point': 2.6087}])
+        self.assertEqual(self.scale(fake_screens.IPHONE_7, '750x1334', screens=odd), '2.25')
+        for scale in ('-2', 'null'):
+            bad = self.root / 'bad.json'
+            bad.write_text(fake_screens.text([fake_screens.IPHONE_7]).replace('"scale": 2', f'"scale": {scale}'))
+            self.assertIsNone(self.scale(fake_screens.IPHONE_7, '750x1334', screens=bad), scale)
 
     def test_the_iphone_x_short_of_its_notch_is_still_its_panel(self):
         self.assertEqual(self.scale(fake_screens.IPHONE_X, '1125x2346'), '3')
