@@ -52,6 +52,10 @@ class WifiSettingsPasswordHold(unittest.TestCase):
         body = block(SETTINGS.read_text(), 'Component.onCompleted:')
         self.assertIn('page.shownRows = page.rows', body)
 
+    def test_network_box_does_not_shadow_settings_box_rows(self):
+        body = block(SETTINGS.read_text(), 'component NetworkBox: SettingsBox')
+        self.assertNotRegex(body, re.compile(r'\bproperty\s+var\s+rows\b'))
+
 
 if __name__ == '__main__':
     unittest.main()
