@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Every iPad, iPhone and iPod touch that orchard's screen data describes
+  starts at the scale iOS gives its screen, including models that Omarchy A's
+  own list of panels missed. The scale now comes from Apple's data in
+  orchard (`/usr/lib/orchard/screens.json`); the list is gone. The iPhone
+  Plus models stay at 2.5, the nearest clean scale under their real 2.61.
+
 - A shell that lost its GPU (after another app hung the GPU and its reset
   took the shell's work with it) is started again within seconds, instead
   of leaving the tablet without bar, Home and lock screen.
