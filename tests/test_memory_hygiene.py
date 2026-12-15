@@ -37,6 +37,10 @@ class MemoryHygiene(unittest.TestCase):
             self.assertIn('Wallpaper.decodeSize(', text, name)
             self.assertIn('Wallpaper.display(', text, name)
             self.assertIn('grabbed: ', text, name)
+        # The lock's copy is looked up before it locks: a lookup begun with the
+        # lock leaves its first frame without a wallpaper.
+        service = (shell / 'plugins/lock/Service.qml').read_text(encoding='utf-8')
+        self.assertIn('Wallpaper.display(lockWallpaperPath)', service)
         launcher = (ROOT / 'desktop/shell/bin/omarchy-launch-shell').read_text(encoding='utf-8')
         self.assertNotIn('OMARCHY_WALLPAPER_SCALE', launcher)
 
