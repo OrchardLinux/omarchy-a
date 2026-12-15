@@ -25,6 +25,12 @@ release is checked here and released on by hand.
   efficiency cores where available. This keeps its periodic refresh from
   occupying all the fast cores while the desktop is idle.
 
+- When memory runs out, the system now closes the app using it instead of
+  sound, the portals and D-Bus. On a 512 MB iPad 2 a heavy Firefox page
+  made it end those small services 39 times over while systemd restarted
+  them, freezing the tablet for over a minute until the session fell apart.
+  Takes effect after the next restart.
+
 ## [0.6.2] - 2026-12-14
 
 - The touch keyboard that Orchard's kernel package now starts on the console
