@@ -223,6 +223,7 @@ Item {
       // lock, so the first frame has the wallpaper.
       cached: true
       constrainDecode: true
+      grabbed: root.gpu
       asynchronous: false
       decodeSize: Wallpaper.decodeSize(root.nativeWallpaperSize, Math.ceil(width * Screen.devicePixelRatio),
                                        Math.ceil(height * Screen.devicePixelRatio))
