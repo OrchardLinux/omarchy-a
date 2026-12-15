@@ -81,7 +81,7 @@ class OomScores(unittest.TestCase):
 
     def test_an_app_raises_its_own_score_before_either_launch_path(self):
         script = (PROJECT / 'desktop/shell/bin/uwsm-app').read_text()
-        raise_score = script.index('echo 200 2>/dev/null >/proc/self/oom_score_adj || :')
+        raise_score = script.index('(( oom_score < 200 ))')
         self.assertLess(raise_score, script.index('exec /usr/libexec/omarchy-uwsm-app'))
         self.assertLess(raise_score, script.index('systemd-run --user --scope'))
 
