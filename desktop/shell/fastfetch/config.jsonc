@@ -70,19 +70,13 @@
       "type": "command",
       "key": "\ue900 OS",
       "keyColor": "blue",
-      "text": "printf 'Omarchy for iPad · Community Preview'"
-    },
-    {
-      "type": "command",
-      "key": "│ ├󰘬",
-      "keyColor": "blue",
-      "text": "printf 'iPad hardware demo'"
+      "text": "version=$(omarchy-version) && echo \"Omarchy A $version\""
     },
     {
       "type": "command",
       "key": "│ ├󰔫",
       "keyColor": "blue",
-      "text": "omarchy-version"
+      "text": "omarchy-channel-current"
     },
     {
       "type": "kernel",

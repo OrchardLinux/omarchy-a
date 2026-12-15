@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- About (fastfetch) names the system "Omarchy A" with its version, and
+  shows the update channel (stable or edge) below it, as upstream Omarchy
+  shows its version and channel. It no longer says "Omarchy for iPad ·
+  Community Preview" or "iPad hardware demo", which it showed on every
+  device, iPhones included; existing systems get the new lines with their
+  next update.
+
 ## [0.6.2] - 2026-12-14
 
 - The touch keyboard that Orchard's kernel package now starts on the console
