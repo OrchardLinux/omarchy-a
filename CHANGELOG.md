@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The side switch on silent no longer keeps the processor busy. The switch
+  holds its Mute key down for as long as it is on silent, and the compositor
+  repeated the key's binding, starting a program about 20 times a second for
+  all that time. On an iPad mini 1 that took about 15% of the processor
+  from an idle desktop; existing tablets get the fix with their next update
+  and login.
+
 - About (fastfetch) names the system "Omarchy A" with its version, and
   shows the update channel (stable or edge) below it, as upstream Omarchy
   shows its version and channel. It no longer says "Omarchy for iPad ·
