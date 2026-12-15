@@ -21,15 +21,11 @@
 
 #include <errno.h>
 #include <math.h>
-#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/prctl.h>
-#include <unistd.h>
 
 #define KELVIN_MIN 1000
 #define KELVIN_MAX 10000
@@ -92,6 +88,11 @@ static bool parse_kelvin(const char *arg, int *kelvin)
 
 #ifndef NIGHTLIGHT_TEST
 
+/* Linux only, so the ramps above also build and run in the tests on a Mac. */
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <unistd.h>
 #include <wayland-client.h>
 #include "wlr-gamma-control-unstable-v1-client-protocol.h"
 
