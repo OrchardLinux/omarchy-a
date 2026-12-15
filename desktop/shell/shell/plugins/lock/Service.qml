@@ -777,6 +777,8 @@ Item {
   readonly property var backgroundService: shell ? shell.firstPartyServiceFor("omarchy.background") : null
   readonly property var lockWallpaperSize: backgroundService && backgroundService.nativeSizes
     ? backgroundService.nativeSizes[lockWallpaperPath] : null
+  // Looks the screen-sized copy up before the lock asks for it, so its first frame has the wallpaper.
+  readonly property string lockWallpaperFile: Wallpaper.display(lockWallpaperPath)
 
   Timer {
     id: fingerprintRetryTimer
