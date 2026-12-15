@@ -37,6 +37,9 @@ release is checked here and released on by hand.
   table, such as the A7 iPads' new one; elsewhere the tile is greyed out and
   Settings has no Night Light row.
 
+- The Focus switch in Settings follows Focus turned on or off in the control
+  center; it kept showing the old state.
+
 ## [0.6.2] - 2026-12-14
 
 - The touch keyboard that Orchard's kernel package now starts on the console
