@@ -32,3 +32,11 @@ assert.notEqual(root.checkedResults, checked)
 """
         subprocess.run(['node', '-e', functions + script], check=True)
 
+
+    def test_focus_switched_from_the_control_center_asks_the_guards_again(self):
+        # The control center's Focus tile sets Do Not Disturb on the service; without this the
+        # Settings row kept the old state.
+        menu = MENU.read_text()
+        watch = menu[menu.index('shell.firstPartyServiceFor("omarchy.notifications")'):]
+        watch = watch[:watch.index('\n  }\n')]
+        self.assertIn('function onDoNotDisturbChanged() { guardInputsChanged.restart() }', watch)

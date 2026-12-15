@@ -1317,6 +1317,13 @@ Item {
     target: ShellFacts
     function onUpdated() { guardInputsChanged.restart() }
   }
+  // Focus's entries ask the notifications service, which the control center
+  // also switches.
+  Connections {
+    target: root.shell ? root.shell.firstPartyServiceFor("omarchy.notifications") : null
+    ignoreUnknownSignals: true
+    function onDoNotDisturbChanged() { guardInputsChanged.restart() }
+  }
   function scheduleGuards() {
     if (Startup.ready || opened) evaluateGuards()
     else guardsDeferred = true
