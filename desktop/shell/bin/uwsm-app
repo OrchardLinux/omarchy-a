@@ -17,6 +17,17 @@
 # Unlike UWSM's, this takes commands only, not desktop entry ids, and returns
 # once the app has started instead of becoming it.
 
+# When memory runs out, the OOM killer ends an app before the session: the
+# shell, Labwc and the session's services stay at 0 (user@.service.d), and an
+# app starts at 200, what systemd gives a user service by default. Raising
+# one's own score needs no privilege; the app and its children inherit it.
+# Only ever raised: an app started from one with a higher score keeps it.
+{ oom_score=$(</proc/self/oom_score_adj); } 2>/dev/null
+if [[ $oom_score =~ ^-?[0-9]+$ ]] && (( oom_score < 200 )); then
+  echo 200 2>/dev/null >/proc/self/oom_score_adj || :
+fi
+unset oom_score
+
 # Start the app while its scope is registered by default. Set to 0 for the
 # serial systemd-run path when diagnosing scope membership.
 if [[ ${OMARCHY_UWSM_FAST:-1} != 0 && -x /usr/libexec/omarchy-uwsm-app ]]; then

@@ -1,4 +1,5 @@
 """systemd-oomd closes an app when memory runs out, never the login session."""
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -65,6 +66,32 @@ class Oomd(unittest.TestCase):
             with self.subTest(old=old):
                 result = subprocess.run(['bash', '-c', f'{vercmp}\n{function}\noomd_never_enabled "$1"', '-', old])
                 self.assertEqual(result.returncode == 0, due)
+
+
+class OomScores(unittest.TestCase):
+    """The OOM killer ends an app before the session's daemons (omarchy-a#494)."""
+
+    def test_the_user_manager_and_its_services_start_at_the_sessions_score(self):
+        # systemd gives the user manager 100 and its services 200: a few-MB
+        # PipeWire outranked a browser of hundreds of MB.
+        unit = (OVERLAY / 'user@.service.d/20-omarchy-a-oom-score.conf').read_text()
+        self.assertIn('[Service]\nOOMScoreAdjust=0\n', unit)
+        manager = (OVERLAY.parent / 'user.conf.d/20-omarchy-a-oom-score.conf').read_text()
+        self.assertIn('[Manager]\nDefaultOOMScoreAdjust=0\n', manager)
+
+    def test_an_app_raises_its_own_score_before_either_launch_path(self):
+        script = (PROJECT / 'desktop/shell/bin/uwsm-app').read_text()
+        raise_score = script.index('(( oom_score < 200 ))')
+        self.assertLess(raise_score, script.index('exec /usr/libexec/omarchy-uwsm-app'))
+        self.assertLess(raise_score, script.index('systemd-run --user --scope'))
+
+    @unittest.skipUnless(Path('/proc/self/oom_score_adj').exists(), 'needs Linux /proc')
+    def test_the_raised_score_reaches_the_app(self):
+        env = dict(os.environ, OMARCHY_UWSM_FAST='0', XDG_RUNTIME_DIR='')
+        result = subprocess.run(['bash', str(PROJECT / 'desktop/shell/bin/uwsm-app'), '--',
+                                 'cat', '/proc/self/oom_score_adj'],
+                                env=env, capture_output=True, text=True, timeout=10, check=True)
+        self.assertEqual(result.stdout.strip(), str(max(200, int(Path('/proc/self/oom_score_adj').read_text()))))
 
 
 if __name__ == '__main__':
