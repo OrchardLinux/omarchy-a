@@ -14,6 +14,44 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The side switch on silent no longer keeps the processor busy. The switch
+  holds its Mute key down for as long as it is on silent, and the compositor
+  repeated the key's binding, starting a program about 20 times a second for
+  all that time. On an iPad mini 1 that took about 15% of the processor
+  from an idle desktop; existing tablets get the fix with their next update
+  and login.
+
+- A pen on the screen (an Apple Pencil or a Logitech Crayon, where the
+  kernel reports it as a pen device) now follows the screen when it
+  rotates, like touch: in landscape its taps and strokes land under the
+  tip instead of off to the side.
+
+- About (fastfetch) names the system "Omarchy A" with its version, and
+  shows the update channel (stable or edge) below it, as upstream Omarchy
+  shows its version and channel. It no longer says "Omarchy for iPad ·
+  Community Preview" or "iPad hardware demo", which it showed on every
+  device, iPhones included; existing systems get the new lines with their
+  next update.
+
+- The agents panel checks usage two providers at a time and uses the
+  efficiency cores where available. This keeps its periodic refresh from
+  occupying all the fast cores while the desktop is idle.
+
+- When memory runs out, the system now closes the app using it instead of
+  sound, the portals and D-Bus. On a 512 MB iPad 2 a heavy Firefox page
+  made it end those small services 39 times over while systemd restarted
+  them, freezing the tablet for over a minute until the session fell apart.
+  Takes effect after the next restart.
+
+- The Night tile in the control center works: night light warms the screen
+  through the display's gamma table, so nothing is drawn over it and
+  screenshots keep their colours. It needs a display driver with a gamma
+  table, such as the A7 iPads' new one; elsewhere the tile is greyed out and
+  Settings has no Night Light row.
+
+- The Focus switch in Settings follows Focus turned on or off in the control
+  center; it kept showing the old state.
+
 - New arm64 installations include the Intel cellular service. It stays
   disabled until the owner configures and enables it.
 

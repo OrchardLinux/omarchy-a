@@ -773,35 +773,12 @@ Item {
     }
   }
 
-  // The lock only starts decoding its wallpaper once locked, and a machine
-  // suspending right after locking froze that decode partway: waking showed
-  // the password field on a bare background, then the wallpaper popped in.
-  // Keep each screen's lock wallpaper decoded in the image cache ahead of
-  // time, as the lock view requests it (same URL, the screen's physical size,
-  // PreserveAspectCrop), so the lock draws it on its first frame.
   readonly property string lockWallpaperPath: videoBackground ? videoPosterPath : backgroundPath
   readonly property var backgroundService: shell ? shell.firstPartyServiceFor("omarchy.background") : null
   readonly property var lockWallpaperSize: backgroundService && backgroundService.nativeSizes
     ? backgroundService.nativeSizes[lockWallpaperPath] : null
+  // Looks the screen-sized copy up before the lock asks for it, so its first frame has the wallpaper.
   readonly property string lockWallpaperFile: Wallpaper.display(lockWallpaperPath)
-  readonly property string lockWallpaperUrl: lockWallpaperFile && !Util.isVideoPath(lockWallpaperFile)
-    ? Util.fileUrl(lockWallpaperFile) + (Wallpaper.revision ? "?v=" + Wallpaper.revision : "")
-    : ""
-
-  Variants {
-    model: !root.startLocked || root.startupLifted ? Quickshell.screens : []
-
-    Image {
-      required property var modelData
-      visible: false
-      source: root.lockWallpaperUrl
-      sourceSize: Wallpaper.decodeSize(root.lockWallpaperSize, Math.ceil(modelData.width * modelData.devicePixelRatio),
-                                       Math.ceil(modelData.height * modelData.devicePixelRatio))
-      fillMode: Image.PreserveAspectCrop
-      asynchronous: true
-      cache: true
-    }
-  }
 
   Timer {
     id: fingerprintRetryTimer

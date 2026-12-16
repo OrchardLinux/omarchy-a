@@ -1297,6 +1297,14 @@ Item {
     function onBarConfigChanged() { guardInputsChanged.restart() }
     function onScreenRecordingChanged() { guardInputsChanged.restart() }
   }
+  // The night light's entries ask its service, which the control center and
+  // the bar also switch.
+  Connections {
+    target: root.shell ? root.shell.firstPartyServiceFor("omarchy.nightlight") : null
+    ignoreUnknownSignals: true
+    function onEnabledChanged() { guardInputsChanged.restart() }
+    function onAvailableChanged() { guardInputsChanged.restart() }
+  }
   FileView {
     path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/mimeapps.list"
     preload: false
@@ -1308,6 +1316,13 @@ Item {
   Connections {
     target: ShellFacts
     function onUpdated() { guardInputsChanged.restart() }
+  }
+  // Focus's entries ask the notifications service, which the control center
+  // also switches.
+  Connections {
+    target: root.shell ? root.shell.firstPartyServiceFor("omarchy.notifications") : null
+    ignoreUnknownSignals: true
+    function onDoNotDisturbChanged() { guardInputsChanged.restart() }
   }
   function scheduleGuards() {
     if (Startup.ready || opened) evaluateGuards()

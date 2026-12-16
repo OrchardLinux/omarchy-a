@@ -57,7 +57,12 @@
     <keybind key="XF86AudioLowerVolume" allowWhenLocked="yes">
       <action name="Execute" command="/usr/bin/true" />
     </keybind>
-    <keybind key="XF86AudioMute" allowWhenLocked="yes">
+    <!-- The side switch holds its Mute key down for as long as it is on
+         silent. labwc repeats a held binding, which ran /usr/bin/true about
+         20 times a second for all that time, so this one acts on the
+         release: the press is still kept from the app, and nothing runs
+         while the key is down. -->
+    <keybind key="XF86AudioMute" allowWhenLocked="yes" onRelease="yes">
       <action name="Execute" command="/usr/bin/true" />
     </keybind>
     <!-- Power is omarchy-powerd's: it reads the key itself (docs/power-and-lock.md). -->

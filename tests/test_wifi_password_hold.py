@@ -32,6 +32,11 @@ class WifiPasswordHold(unittest.TestCase):
         body = block(PANEL.read_text(), 'onPasswordSsidChanged:')
         self.assertRegex(body, re.compile(r'if \(passwordSsid === ""\) rebuildWifiRows\(\)'))
 
+    def test_a_scan_replaces_the_list_once_not_per_network(self):
+        text = PANEL.read_text()
+        self.assertIn('onWifiNetworkObjectsChanged: listChanged.start()', text)
+        self.assertIn('onWifiStateKeyChanged: listChanged.start()', text)
+
 
 class WifiSettingsPasswordHold(unittest.TestCase):
     """Settings → Wi-Fi: the same hold as the control center's (#273)."""
