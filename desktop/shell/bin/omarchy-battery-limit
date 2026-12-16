@@ -1,11 +1,12 @@
 #!/bin/bash
 
-# omarchy:summary=Manage the battery charge limit (80% cap, 100% once, or full) and power adapter only
+# omarchy:summary=Manage the battery charge limit (a 10-100% cap, 80% unless set; 100% once, or full) and power adapter only
 # omarchy:subcommand=status [--shell] — Show the current battery charge limit state
 # omarchy:subcommand=on — Enable the hardware battery charge limit
 # omarchy:subcommand=off — Disable the charge limit and allow full charging
 # omarchy:subcommand=once — Charge to 100% once, then re-enable the limit automatically
 # omarchy:subcommand=toggle — Toggle the battery charge limit on or off
+# omarchy:subcommand=set PERCENT — Stop charging at PERCENT (10-100) and enable the limit
 # omarchy:subcommand=adapter-only on|off — Run from the power adapter without charging the battery
 
 # Upstream Omarchy's command, its subcommands and output, on the kernel's
@@ -14,7 +15,8 @@
 # /usr/lib/omarchy-a/battery-charge, writes them as root through pkexec (the
 # tablet's session may, without a password: polkit rule
 # 60-omarchy-tablet-battery.rules) and keeps the choice across restarts.
-# adapter-only is Omarchy A's: charge_behaviour inhibit-charge.
+# set PERCENT and adapter-only are Omarchy A's: the limit's percentage
+# (charge_control_end_threshold) and charge_behaviour inhibit-charge.
 
 set -euo pipefail
 
@@ -23,7 +25,7 @@ set -euo pipefail
 helper=${OMARCHY_BATTERY_CHARGE:-/usr/lib/omarchy-a/battery-charge}
 
 usage() {
-  echo "Usage: omarchy-battery-limit [status [--shell]|on|off|once|toggle|adapter-only on|off]" >&2
+  echo "Usage: omarchy-battery-limit [status [--shell]|on|off|once|toggle|set 10..100|adapter-only on|off]" >&2
   exit 2
 }
 
@@ -33,6 +35,8 @@ if [[ $action == "status" && ${2:-} == "--shell" ]]; then
   shell_output=true
 elif [[ $action == "adapter-only" ]]; then
   [[ $# == 2 && ($2 == on || $2 == off) ]] || usage
+elif [[ $action == "set" ]]; then
+  [[ $# == 2 && $2 =~ ^[1-9][0-9]{1,2}$ ]] && (( $2 >= 10 && $2 <= 100 )) || usage
 elif (( $# > 1 )); then
   usage
 fi
@@ -93,6 +97,7 @@ case "$action" in
     cur=$(effective_state)
     if [[ $cur == "on" || $cur == "once" ]]; then set_root limit off; else set_root limit on; fi
     ;;
+  set) set_root end "$2" ;;
   adapter-only) set_root adapter-only "$2" ;;
   *) usage ;;
 esac

@@ -88,6 +88,47 @@ class Helper(unittest.TestCase):
         self.run_helper('set', 'limit', 'off')
         self.assertEqual(self.sys.read('charge_control_end_threshold'), '100')
 
+    def test_the_limit_stops_where_it_is_set(self):
+        # Settings' slider (orchard#830): any percentage from 10 to 100, kept
+        # across turning the limit off and on, a top-up and a restart.
+        self.run_helper('set', 'end', '55')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '55')
+        self.assertIn('limit=on', self.state.read_text())
+        self.assertIn('end=55', self.state.read_text())
+        self.assertEqual((self.status()['end'], self.status()['limit']), ('55', 'on'))
+        self.run_helper('set', 'limit', 'off')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '100')
+        self.run_helper('set', 'limit', 'on')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '55')
+        self.run_helper('set', 'top-up', 'on')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '100')
+        # Setting a percentage ends a top-up, as turning the limit on does.
+        self.run_helper('set', 'end', '10')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '10')
+        self.assertIn('top-up=off', self.state.read_text())
+        self.sys.battery.joinpath('charge_control_end_threshold').write_text('100\n')
+        self.run_helper('apply')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '10')
+        self.run_helper('set', 'end', '100')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '100')
+
+    def test_holding_follows_the_chosen_limit(self):
+        self.run_helper('set', 'end', '60')
+        # A driver without a start threshold: holding from 5 % below the end.
+        self.sys.battery.joinpath('charge_control_start_threshold').unlink()
+        self.sys.battery.joinpath('capacity').write_text('56\n')
+        self.assertEqual((self.status()['start'], self.status()['holding']), ('55', '1'))
+        self.sys.battery.joinpath('capacity').write_text('54\n')
+        self.assertEqual(self.status()['holding'], '0')
+
+    def test_a_state_file_from_before_keeps_80(self):
+        self.state.parent.mkdir(parents=True)
+        self.state.write_text('limit=on\ntop-up=off\nadapter-only=off\n')
+        self.run_helper('apply')
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '80')
+        self.run_helper('set', 'adapter-only', 'on')
+        self.assertIn('end=80', self.state.read_text())
+
     def test_adapter_only_inhibits_charging(self):
         self.run_helper('set', 'adapter-only', 'on')
         self.assertEqual(self.sys.read('charge_behaviour'), 'inhibit-charge')
@@ -114,7 +155,9 @@ class Helper(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.sys.battery.iterdir()), ['capacity', 'status', 'type'])
 
     def test_only_its_own_commands_run(self):
-        for args in (('set', 'limit', '70'), ('set', 'end', 'on'), ('rm',), ('status', 'x')):
+        for args in (('set', 'limit', '70'), ('set', 'end', 'on'), ('set', 'end', '9'), ('set', 'end', '101'),
+                     ('set', 'end', '060'), ('set', 'end', '-5'), ('set', 'end', '1000'), ('set', 'end', ''),
+                     ('rm',), ('status', 'x')):
             with self.subTest(args=args):
                 self.assertEqual(self.run_helper(*args, check=False).returncode, 2)
         self.assertFalse(self.state.exists())
@@ -159,6 +202,18 @@ class Command(unittest.TestCase):
         out = dict(line.split('\t', 1) for line in self.run_cmd('status', '--shell').splitlines())
         self.assertEqual((out['state'], out['supported'], out['end'], out['adapter_supported'], out['adapter_only'],
                           out['plugged']), ('on', '1', '80', '1', 'on', '1'))
+
+    def test_set_chooses_the_percentage(self):
+        self.run_cmd('set', '45')
+        self.assertIn('set end 45', (self.tmp / 'pkexec.log').read_text())
+        out = dict(line.split('\t', 1) for line in self.run_cmd('status', '--shell').splitlines())
+        self.assertEqual((out['state'], out['end']), ('on', '45'))
+        self.assertEqual(self.sys.read('charge_control_end_threshold'), '45')
+        for bad in (('set',), ('set', '5'), ('set', '105'), ('set', '50%'), ('set', '50', 'x')):
+            with self.subTest(args=bad):
+                result = subprocess.run(['bash', str(COMMAND), *bad], capture_output=True, text=True, timeout=10,
+                                        env=self.env)
+                self.assertEqual(result.returncode, 2)
 
 
 class Privilege(unittest.TestCase):
@@ -217,9 +272,9 @@ console.log(JSON.stringify([
   m.parseBatteryStatus("state\\tonce\\nsupported\\t1\\nend\\t80\\n"),
   m.parseBatteryStatus("state\\tunsupported\\nsupported\\t0\\nadapter_supported\\t0\\n"),
   m.batteryCommand("limit", false), m.batteryCommand("topUp", true), m.batteryCommand("topUp", false),
-  m.batteryCommand("adapterOnly", true)]))''', POWER_MODEL)
+  m.batteryCommand("adapterOnly", true), m.batteryCommand("end", 60)]))''', POWER_MODEL)
         import json
-        on, once, none, off, topup, untop, adapter = json.loads(out)
+        on, once, none, off, topup, untop, adapter, end = json.loads(out)
         self.assertEqual(on, {'limitSupported': True, 'adapterSupported': True, 'limit': True, 'topUp': False,
                               'end': 80, 'adapterOnly': False, 'plugged': True, 'holding': True})
         self.assertEqual((once['limit'], once['topUp']), (True, True))
@@ -228,12 +283,29 @@ console.log(JSON.stringify([
         self.assertEqual(topup, ['omarchy-battery-limit', 'once'])
         self.assertEqual(untop, ['omarchy-battery-limit', 'on'])
         self.assertEqual(adapter, ['omarchy-battery-limit', 'adapter-only', 'on'])
+        self.assertEqual(end, ['omarchy-battery-limit', 'set', '60'])
+
+    def test_the_slider_runs_from_10_to_100_in_steps_of_5(self):
+        out = node('''const m = require(process.argv[1]);
+console.log(JSON.stringify([m.chargeEndAt(0), m.chargeEndAt(1), m.chargeEndAt(0.44), m.chargeEndAt(0.5),
+  m.chargeEndAt(-1), m.chargeEndAt(2), m.chargeEndLevel(10), m.chargeEndLevel(100), m.chargeEndLevel(55),
+  m.chargeEndLow(25), m.chargeEndLow(30), m.chargeEndLow(80)]))''', POWER_MODEL)
+        import json
+        self.assertEqual(json.loads(out), [10, 100, 50, 55, 10, 100, 0, 1, 0.5, True, False, False])
+
+    def test_the_page_has_the_slider_and_the_warning(self):
+        page = (SETTINGS / 'PowerPage.qml').read_text()
+        self.assertIn('SettingsSlider {\n        visible: page.battery.limitSupported && page.battery.limit', page)
+        self.assertIn('Model.chargeEndLow(page.battery.end)', page)
+        strings = (PROJECT / 'desktop/shell/default/i18n/en/shell.json').read_text()
+        self.assertIn('"settings.powerChargeLimitLow": "A low limit leaves little charge if the power goes out."',
+                      strings)
 
     def test_a_top_up_ends_when_full_or_unplugged(self):
         out = node('''const m = require(process.argv[1]);
 const dev = (p, s) => ({isPresent: true, percentage: p, state: s});
 console.log(JSON.stringify([
-  m.topUpOn("limit=on\\ntop-up=on\\nadapter-only=off\\n"), m.topUpOn("limit=on\\ntop-up=off\\n"), m.topUpOn(""),
+  m.topUpOn("limit=on\\ntop-up=on\\nadapter-only=off\\nend=60\\n"), m.topUpOn("limit=on\\ntop-up=off\\n"), m.topUpOn(""),
   m.shouldEndTopUp(true, dev(0.9, 1), false, 4), m.shouldEndTopUp(true, dev(0.9, 1), true, 4),
   m.shouldEndTopUp(true, dev(1, 1), false, 4), m.shouldEndTopUp(true, dev(0.99, 4), false, 4),
   m.shouldEndTopUp(false, dev(1, 4), true, 4)]))''', BATTERY_MODEL)

@@ -28,6 +28,13 @@ release is checked here and released on by hand.
   from an idle desktop; existing tablets get the fix with their next update
   and login.
 
+- The battery's charge limit can be set: with Charge limit on in Settings →
+  Power → Battery, a slider under it chooses where charging stops, from
+  10 % to 100 % in steps of 5 % (80 % stays the default, and the choice is
+  kept across restarts). Below 30 % a line under it warns that a low limit
+  leaves little charge if the power goes out. `omarchy-battery-limit set 60`
+  does the same from a terminal. On every device that shows Charge limit.
+
 - A pen on the screen (an Apple Pencil or a Logitech Crayon, where the
   kernel reports it as a pen device) now follows the screen when it
   rotates, like touch: in landscape its taps and strokes land under the

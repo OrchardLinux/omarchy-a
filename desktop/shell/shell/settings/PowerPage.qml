@@ -56,7 +56,12 @@ Item {
     command: ["omarchy-battery-limit", "status", "--shell"]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: page.battery = Model.parseBatteryStatus(text)
+      onStreamFinished: {
+        var read = Model.parseBatteryStatus(text)
+        // A percentage the slider has not saved yet stays shown.
+        if (page.chargeEndPending >= 0) read.end = page.chargeEndPending
+        page.battery = read
+      }
     }
     onExited: if (page.batteryReadPending) Qt.callLater(page.readBattery)
   }
@@ -74,6 +79,30 @@ Item {
   Process {
     id: batteryWriter
     onExited: page.readBattery()
+  }
+  // The charge limit's slider: shown at once while it moves, saved (one
+  // omarchy-battery-limit set) once it rests for a moment.
+  property int chargeEndPending: -1
+  function setChargeEnd(end) {
+    if (end === page.battery.end) return
+    var next = Object.assign({}, page.battery)
+    next.end = end
+    next.topUp = false
+    page.battery = next
+    page.chargeEndPending = end
+    chargeEndSave.restart()
+  }
+  function saveChargeEnd() {
+    if (page.chargeEndPending < 0) return
+    if (batteryWriter.running) { chargeEndSave.restart(); return }
+    batteryWriter.command = Model.batteryCommand("end", page.chargeEndPending)
+    page.chargeEndPending = -1
+    batteryWriter.running = true
+  }
+  Timer {
+    id: chargeEndSave
+    interval: 400
+    onTriggered: page.saveChargeEnd()
   }
   Connections {
     target: UPower
@@ -126,6 +155,8 @@ Item {
   }
 
   Component.onDestruction: {
+    if (page.chargeEndPending >= 0)
+      Quickshell.execDetached(Model.batteryCommand("end", page.chargeEndPending))
     var toFlush = []
     if (page.activeCommand && commandRunner.running) {
       toFlush.push(page.activeCommand)
@@ -246,7 +277,8 @@ Item {
     // ---------- Battery ----------
     // The kernel's charge controls, where the board has them: a charge limit
     // (charge_control_end_threshold, through upstream Omarchy's
-    // omarchy-battery-limit, with its "Top up to 100% once") and power-adapter-only
+    // omarchy-battery-limit, with its "Top up to 100% once"; its percentage,
+    // 10 to 100 %, on the slider under it) and power-adapter-only
     // (charge_behaviour inhibit-charge). Each row shows only where the battery
     // has its control; the box only where it has one of them.
     SettingsBox {
@@ -268,6 +300,26 @@ Item {
         switchOn: page.battery.limit
         usable: !page.battery.adapterOnly
         onActivated: page.setBattery("limit", !page.battery.limit)
+      }
+      SettingsSlider {
+        visible: page.battery.limitSupported && page.battery.limit
+        settings: page.settings
+        glyph: "󰁹"
+        level: Model.chargeEndLevel(page.battery.end)
+        usable: !page.battery.adapterOnly
+        onMoved: function(v) { page.setChargeEnd(Model.chargeEndAt(v)) }
+      }
+      Text {
+        visible: page.battery.limitSupported && page.battery.limit && Model.chargeEndLow(page.battery.end)
+        width: parent.width
+        leftPadding: Style.space(48)
+        rightPadding: Style.space(16)
+        bottomPadding: Style.space(10)
+        text: Commons.I18n.t("settings.powerChargeLimitLow", "A low limit leaves little charge if the power goes out.")
+        color: page.settings ? page.settings.faint : "gray"
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
       }
       SettingsItem {
         visible: page.battery.limitSupported && (page.battery.limit || page.battery.topUp)
