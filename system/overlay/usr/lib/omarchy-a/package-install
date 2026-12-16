@@ -180,16 +180,12 @@ move_to_edge() {
 # releases, which keep every package, and the next update tries again: never
 # a pacman.conf that asks for signatures pacman cannot check.
 sign_repositories() {
-  local conf=/etc/pacman.conf trusted=/usr/share/pacman/keyrings/orchard-trusted fingerprint validity new
+  local conf=/etc/pacman.conf trusted=/usr/share/pacman/keyrings/orchard-trusted fingerprint new
   [[ -f $conf ]] && grep -q '/OrchardLinux/packages/releases/download/repo-' "$conf" || return 0
   [[ -s $trusted ]] || { echo "omarchy-a: orchard-keyring is not installed; [orchard] stays unsigned" >&2; return 0; }
-  while IFS=: read -r fingerprint _; do
-    [[ -n $fingerprint && $fingerprint != '#'* ]] || continue
-    validity=$(gpg --homedir /etc/pacman.d/gnupg --batch --no-auto-check-trustdb --list-keys --with-colons \
-      "$fingerprint" 2>/dev/null | awk -F: '$1 == "pub" { print $2; exit }') || true
-    [[ $validity == [fu] ]] ||
-      { echo "omarchy-a: pacman does not trust the key $fingerprint yet; [orchard] stays unsigned" >&2; return 0; }
-  done < "$trusted"
+  # The check every pacman transaction of the desktop makes first (pacman-keyring ready).
+  fingerprint=$(/usr/lib/omarchy-a/pacman-keyring trusted) ||
+    { echo "omarchy-a: pacman does not trust the key $fingerprint yet; [orchard] stays unsigned" >&2; return 0; }
   new=$(mktemp)
   if /usr/lib/omarchy-a/signed-repositories "$conf" >"$new" && cat "$new" >"$conf"; then
     # cat keeps the file's owner and mode.

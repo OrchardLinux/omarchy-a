@@ -12,6 +12,9 @@ from test_channel import BIN, CONF, EDGE_CONF, NIGHTLY_CONF, REPOSITORY, fake_bi
 APPLY = BIN / 'omarchy-apply-pacman'
 REFRESH = BIN / 'omarchy-refresh-pacman'
 REINSTALL = BIN / 'omarchy-reinstall-pkgs'
+UPDATE = BIN / 'omarchy-update-pacman'
+PKG_ADD, PKG_AUR_ADD = BIN / 'omarchy-pkg-add', BIN / 'omarchy-pkg-aur-add'
+PKG_INSTALL, PKG_AUR_INSTALL = BIN / 'omarchy-pkg-install', BIN / 'omarchy-pkg-aur-install'
 
 
 class PacmanCommands(unittest.TestCase):
@@ -28,14 +31,16 @@ class PacmanCommands(unittest.TestCase):
         self.env = {**os.environ, 'PATH': f'{bin}:{BIN}:{os.environ["PATH"]}', 'OMARCHY_PACMAN_CONF': str(self.conf),
                     'OMARCHY_CHANNEL_REPOSITORY': str(REPOSITORY), 'INSTALLED': 'omarchy-a',
                     # No platform layer: the kernel is test_channel's.
-                    'OMARCHY_PLATFORM_LAYER': str(self.root / 'none'), 'OMARCHY_CHANNEL_STATE': str(self.root / 'state')}
+                    'OMARCHY_PLATFORM_LAYER': str(self.root / 'none'), 'OMARCHY_CHANNEL_STATE': str(self.root / 'state'),
+                    'OMARCHY_PACMAN_KEYRING': str(bin / 'pacman-keyring')}
 
     def run_command(self, script, *args, **env):
         self.calls.write_text('')
         result = subprocess.run(['sh', str(script), *args], env={**self.env, **env},
                                 capture_output=True, text=True, timeout=30)
         return result.returncode, [c for c in self.calls.read_text().splitlines()
-                                   if not c.startswith(('pacman -Qq', 'pacman -Si', 'sudo env', 'sudo cp', 'sudo rm'))], result
+                                   if not c.startswith(('pacman -Qq', 'pacman -Si', 'sudo env', 'sudo cp', 'sudo rm', 'keyring '))
+                                   and 'pacman-keyring' not in c], result
 
     def test_apply_sets_the_channel_in_a_target_and_keeps_a_backup(self):
         code, calls, result = self.run_command(APPLY, 'edge', str(self.root / 'target'))
@@ -95,6 +100,51 @@ class PacmanCommands(unittest.TestCase):
         code, calls, _ = self.run_command(REINSTALL, INSTALLED='omarchy-a-dev')
         self.assertEqual((code, self.conf.read_text()), (0, EDGE_CONF))
         self.assertEqual(calls[-1], 'update -S --noconfirm omarchy-a-dev')
+
+    def run_bash(self, script, *args, **env):
+        self.calls.write_text('')
+        result = subprocess.run(['bash', str(script), *args], env={**self.env, **env},
+                                capture_output=True, text=True, timeout=30)
+        return result, self.calls.read_text().splitlines()
+
+    def test_the_update_transaction_waits_for_the_keyring(self):
+        # omarchy-update, Reinstall, the channel switch: every update's pacman goes through omarchy-update-pacman.
+        # Where systemd runs (a Linux host), pacman goes into a scope of PID 1's: here it runs as it is.
+        systemd_run = Path(self.env['OMARCHY_PACMAN_KEYRING']).parent / 'systemd-run'
+        systemd_run.write_text('#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n')
+        systemd_run.chmod(0o755)
+        result, calls = self.run_bash(UPDATE, '-Syu', '--noconfirm')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        keyring = self.env['OMARCHY_PACMAN_KEYRING']
+        self.assertEqual(calls[:2], [f'sudo {keyring} ready', 'keyring ready'])
+        self.assertEqual(calls[-1], 'pacman -Syu --noconfirm')
+        # Not set up and not to be set up: no pacman.
+        Path(keyring).write_text('#!/bin/sh\nexit 1\n')
+        result, calls = self.run_bash(UPDATE, '-Syu')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse([c for c in calls if c.startswith('pacman')])
+
+    def test_installs_from_the_menu_wait_for_the_keyring(self):
+        # Install > Package / AUR, Update Firmware and every app the menu installs (omarchy-pkg-add, omarchy-pkg-aur-add).
+        bin = Path(self.env['OMARCHY_PACMAN_KEYRING']).parent
+        for name, body in (('omarchy-pkg-missing', 'exit 0'), ('yay', f'echo "yay $*" >> "{self.calls}"'),
+                           ('fzf', 'echo fwupd'), ('omarchy-show-done', ':'), ('omarchy-sudo-keepalive', ':'),
+                           ('xargs', 'read -r words; exec "$@" $words'), ('updatedb', ':')):
+            (bin / name).write_text(f'#!/bin/sh\n{body}\n')
+            (bin / name).chmod(0o755)
+        keyring = self.env['OMARCHY_PACMAN_KEYRING']
+        for script, installer in ((PKG_ADD, 'pacman -S'), (PKG_AUR_ADD, 'yay -S'),
+                                  (PKG_INSTALL, 'pacman -S'), (PKG_AUR_INSTALL, 'yay -S')):
+            with self.subTest(script=script.name):
+                result, calls = self.run_bash(script, 'fwupd')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # As root (omarchy-pkg-add run by root) without sudo; the rest through sudo.
+                self.assertIn(f'sudo {keyring} ready', calls if os.geteuid() or script != PKG_ADD else [f'sudo {keyring} ready'])
+                calls = [c for c in calls if not c.startswith(('pacman -Q', 'pacman -Sl', 'yay -Sl', 'sudo '))]
+                self.assertEqual(calls[0], 'keyring ready')
+                self.assertTrue(calls[1].startswith(installer), calls)
+                text = script.read_text()
+                self.assertIn("# Upstream Omarchy's (at desktop/upstream.lock's pin), except", text)
 
     def test_commands_of_upstreams_kind(self):
         for script in (APPLY, REFRESH, REINSTALL):

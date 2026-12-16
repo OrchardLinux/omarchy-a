@@ -15,9 +15,11 @@ Before=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# Low priority, but never the idle CPU policy: SCHED_IDLE runs only when no
+# other task wants the CPU, so under desktop load it can starve, and every
+# pacman waiting on it (pacman-keyring ready, omarchy-channel-edge) with it.
 Nice=19
 IOSchedulingClass=idle
-CPUSchedulingPolicy=idle
 ExecStart=/usr/bin/pacman-key --init
 # Every installed keyring: Arch Linux ARM, and Omarchy on 64-bit images.
 ExecStart=/usr/bin/pacman-key --populate

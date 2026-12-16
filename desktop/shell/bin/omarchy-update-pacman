@@ -22,4 +22,8 @@ if [[ -n ${LC_ALL:-} ]]; then
   env_args+=(LC_ALL="$LC_ALL")
 fi
 
+# pacman's keyring first: set up (the first boot's omarchy-pacman-init may
+# still be running) and orchard's key trusted, or [orchard] is refused.
+sudo "${OMARCHY_PACMAN_KEYRING:-/usr/lib/omarchy-a/pacman-keyring}" ready || exit
+
 exec sudo env "${env_args[@]}" "${scope[@]}" pacman "$@"

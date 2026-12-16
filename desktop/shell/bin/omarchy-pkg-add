@@ -1,0 +1,31 @@
+#!/bin/bash
+
+# omarchy:summary=Install Arch packages if they are missing
+# omarchy:args=<packages...>
+# omarchy:examples=omarchy pkg add jq ripgrep
+# omarchy:requires-sudo=true
+
+# Upstream Omarchy's (at desktop/upstream.lock's pin), except that pacman's
+# keyring is made ready first (pacman-keyring ready): at the first boot
+# omarchy-pacman-init may still be setting it up, and pacman then refuses
+# the signed [orchard].
+
+if omarchy-pkg-missing "$@"; then
+  if (( EUID == 0 )); then
+    "${OMARCHY_PACMAN_KEYRING:-/usr/lib/omarchy-a/pacman-keyring}" ready || exit 1
+    pacman -S --noconfirm --needed -- "$@" || exit 1
+  else
+    sudo "${OMARCHY_PACMAN_KEYRING:-/usr/lib/omarchy-a/pacman-keyring}" ready || exit 1
+    sudo pacman -S --noconfirm --needed -- "$@" || exit 1
+  fi
+fi
+
+for pkg in "$@"; do
+  # Secondary check to handle states where pacman doesn't actually register an error
+  if ! pacman -Q -- "$pkg" &>/dev/null; then
+    echo -e "\033[31mError: Package '$pkg' did not install\033[0m" >&2
+    exit 1
+  fi
+done
+
+exit 0

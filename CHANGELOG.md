@@ -14,6 +14,16 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Updates and package installs right after a fresh install no longer fail
+  with `signature from "OrchardLinux packages" is unknown trust`. The
+  first-boot setup of the package keyring could still be running when the
+  automatic move to the edge channel, Update, Update Firmware or an install
+  from the menu started pacman. Each now waits for that setup to finish
+  first, and the setup no longer runs only when the processor is otherwise
+  idle, so a busy desktop cannot hold it back. Should the Orchard package
+  key be left untrusted all the same, the next update or install trusts it
+  again before pacman runs.
+
 - iPad Pro 2 (10.5- and 12.9-inch): stereo on the four speakers follows the
   screen again. With current PipeWire the speaker routing was skipped: sound
   came from two speakers only, unturned. The speakers now appear as one
