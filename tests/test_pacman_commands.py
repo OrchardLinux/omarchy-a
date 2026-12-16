@@ -109,6 +109,10 @@ class PacmanCommands(unittest.TestCase):
 
     def test_the_update_transaction_waits_for_the_keyring(self):
         # omarchy-update, Reinstall, the channel switch: every update's pacman goes through omarchy-update-pacman.
+        # Where systemd runs (a Linux host), pacman goes into a scope of PID 1's: here it runs as it is.
+        systemd_run = Path(self.env['OMARCHY_PACMAN_KEYRING']).parent / 'systemd-run'
+        systemd_run.write_text('#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n')
+        systemd_run.chmod(0o755)
         result, calls = self.run_bash(UPDATE, '-Syu', '--noconfirm')
         self.assertEqual(result.returncode, 0, result.stderr)
         keyring = self.env['OMARCHY_PACMAN_KEYRING']
