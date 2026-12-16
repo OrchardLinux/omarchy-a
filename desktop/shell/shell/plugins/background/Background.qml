@@ -501,6 +501,7 @@ Item {
         version: Wallpaper.revision
         cached: true
         constrainDecode: true
+        grabbed: Quickshell.env("QT_QUICK_BACKEND") !== "software"
         decodeSize: panel.decodeSize(root.displayedBackground)
         onFailedChanged: {
           if (!failed) return

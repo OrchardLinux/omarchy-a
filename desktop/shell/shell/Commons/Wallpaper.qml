@@ -4,7 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Desktop, lock and lock preload share one decode only when they ask for the same size.
+// Desktop and lock share one decode only when they ask for the same size.
 Singleton {
   id: wallpaper
 

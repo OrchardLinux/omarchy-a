@@ -446,8 +446,14 @@ Panel {
     syncWifiNetworks()
   }
 
-  onWifiNetworkObjectsChanged: syncWifiNetworks()
-  onWifiStateKeyChanged: Qt.callLater(rebuildWifiRows)
+  // A scan adds and drops networks one by one, and each new list rebuilds every row.
+  onWifiNetworkObjectsChanged: listChanged.start()
+  onWifiStateKeyChanged: listChanged.start()
+  Timer {
+    id: listChanged
+    interval: 100
+    onTriggered: root.syncWifiNetworks()
+  }
 
   function selectByDelta(delta) {
     if (wifiNetworks.length === 0) { selectedIndex = -1; return }

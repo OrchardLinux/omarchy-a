@@ -21,6 +21,11 @@ release is checked here and released on by hand.
   from an idle desktop; existing tablets get the fix with their next update
   and login.
 
+- A pen on the screen (an Apple Pencil or a Logitech Crayon, where the
+  kernel reports it as a pen device) now follows the screen when it
+  rotates, like touch: in landscape its taps and strokes land under the
+  tip instead of off to the side.
+
 - About (fastfetch) names the system "Omarchy A" with its version, and
   shows the update channel (stable or edge) below it, as upstream Omarchy
   shows its version and channel. It no longer says "Omarchy for iPad ·

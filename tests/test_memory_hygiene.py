@@ -25,17 +25,22 @@ class MemoryHygiene(unittest.TestCase):
         self.assertIn('MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_', text)
 
     def test_wallpaper_decoded_once_from_screen_sized_copy(self):
-        # Desktop, lock and preload share one decode only if all take the size
-        # and the file (the screen-sized copy) from Wallpaper.
+        # Desktop and lock share one decode only if both take the size and the
+        # file (the screen-sized copy) from Wallpaper.
         shell = ROOT / 'desktop/shell/shell'
         wallpaper = (shell / 'Commons/Wallpaper.qml').read_text(encoding='utf-8')
         self.assertIn('if (tablet) width = height = Math.max(width, height)', wallpaper)
         self.assertIn('"/Commons/wallpaper-copy.sh"', wallpaper)
         self.assertIn('known[path] = copy || path', wallpaper)
-        for name in ('plugins/background/Background.qml', 'plugins/lock/LockView.qml', 'plugins/lock/Service.qml'):
+        for name in ('plugins/background/Background.qml', 'plugins/lock/LockView.qml'):
             text = (shell / name).read_text(encoding='utf-8')
             self.assertIn('Wallpaper.decodeSize(', text, name)
             self.assertIn('Wallpaper.display(', text, name)
+            self.assertIn('grabbed: ', text, name)
+        # The lock's copy is looked up before it locks: a lookup begun with the
+        # lock leaves its first frame without a wallpaper.
+        service = (shell / 'plugins/lock/Service.qml').read_text(encoding='utf-8')
+        self.assertIn('Wallpaper.display(lockWallpaperPath)', service)
         launcher = (ROOT / 'desktop/shell/bin/omarchy-launch-shell').read_text(encoding='utf-8')
         self.assertNotIn('OMARCHY_WALLPAPER_SCALE', launcher)
 

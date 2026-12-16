@@ -1,11 +1,14 @@
 """desktop/configuration/touch-output: touchscreens mapped to the connected panel."""
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'desktop/configuration/touch-output'
+# capabilities/key words are a C long, as `getconf LONG_BIT` in the script.
+LONG_64 = struct.calcsize('l') == 8
 
 
 class TouchOutput(unittest.TestCase):
@@ -24,11 +27,14 @@ class TouchOutput(unittest.TestCase):
                 (device / 'driver').symlink_to(target)
                 (sys_root / 'class/drm' / card).mkdir(parents=True, exist_ok=True)
                 (sys_root / 'class/drm' / card / 'device').symlink_to(device)
-            for i, (name, props) in enumerate(inputs):
+            for i, (name, props, *key) in enumerate(inputs):
                 d = sys_root / f'class/input/input{i}'
                 d.mkdir(parents=True)
                 (d / 'name').write_text(name + '\n')
                 (d / 'properties').write_text(props + '\n')
+                if key:
+                    (d / 'capabilities').mkdir()
+                    (d / 'capabilities/key').write_text(key[0] + '\n')
             out = Path(tmp) / 'config/labwc/rc.xml'
             base = {k: v for k, v in os.environ.items() if k != 'WLR_DRM_DEVICES'}
             subprocess.run(['bash', str(SCRIPT), str(out)],
@@ -63,6 +69,25 @@ class TouchOutput(unittest.TestCase):
         xml = self.run_script({'card0-Unknown-1': 'connected'}, [('Touch', '2')],
                               {'card0': 'simple-framebuffer'})
         self.assertIn('mapToOutput="Unknown-1"', xml)
+
+    @unittest.skipUnless(LONG_64, 'the key bitmaps below are in 64-bit words')
+    def test_a_pen_maps_the_tablet_to_the_panel(self):
+        # The iPad 8's apple_z2 devices as sysfs shows them: the touchscreen
+        # has BTN_TOUCH (330), its Pencil device BTN_TOOL_PEN (320) as well.
+        xml = self.run_script({'card0-DSI-1': 'connected'},
+                              [('iPad 8 Touchscreen', '2', '400 0 0 0 0 0'),
+                               ('iPad 8 Touchscreen Pen', '2', '401 0 0 0 0 0'),
+                               ('Logitech Rugged Combo 3', '0', '140 0 0 0 40000000000000 0')])
+        self.assertEqual(xml, '<?xml version="1.0"?>\n<labwc_config>\n'
+                              '  <touch deviceName="iPad 8 Touchscreen" mapToOutput="DSI-1" '
+                              'mouseEmulation="no" />\n'
+                              '  <tablet mapToOutput="DSI-1" />\n</labwc_config>\n')
+
+    @unittest.skipUnless(LONG_64, 'the key bitmaps below are in 64-bit words')
+    def test_a_pen_alone_still_maps_the_tablet(self):
+        xml = self.run_script({'card0-eDP-1': 'connected'}, [('Pen', '2', '401 0 0 0 0 0')])
+        self.assertEqual(xml, '<?xml version="1.0"?>\n<labwc_config>\n'
+                              '  <tablet mapToOutput="eDP-1" />\n</labwc_config>\n')
 
     def test_nothing_without_a_panel_or_a_touchscreen(self):
         self.assertIsNone(self.run_script({'card0-eDP-1': 'disconnected'}, [('Touch', '2')]))
