@@ -1,0 +1,40 @@
+#!/bin/sh
+# Play the iPad Pro 2's speaker PCM at full volume. Applications play to the
+# routing sink in front of it (/usr/share/omarchy/j120-speakers.conf), which
+# carries the volume; the PCM is internal (61-omarchy-a-j120-speakers.conf),
+# so nothing else sets its volume, and WirePlumber would keep it at a level
+# stored or defaulted for it (50%), capping the routing sink below.
+#
+#   omarchy-j120-speaker-volume [--wait SECONDS]
+set -u
+
+sink=alsa_output.platform-sound-speaker-transport.HiFi__Speaker__sink
+wait=0
+case "${1-}" in
+  --wait) wait=${2:-3} ;;
+  '') ;;
+  *) echo "usage: omarchy-j120-speaker-volume [--wait SECONDS]" >&2; exit 2 ;;
+esac
+case $wait in
+  ''|*[!0-9]*) echo "omarchy-j120-speaker-volume: --wait takes whole seconds" >&2; exit 2 ;;
+esac
+
+# The node's id, from `pw-cli ls Node`: "id N, type ..." lines, each followed
+# by the node's properties ("node.name = "...").
+find_sink() {
+  timeout 2 pw-cli ls Node 2>/dev/null | awk -v name="\"$sink\"" '
+    $1 == "id" { id = $2; sub(/,$/, "", id) }
+    $1 == "node.name" && $3 == name { print id; exit }'
+}
+
+end=$(( $(date +%s) + wait ))
+while :; do
+  id=$(find_sink)
+  if [ -n "$id" ]; then
+    exec timeout 2 wpctl set-volume "$id" 1.0
+  fi
+  [ "$(date +%s)" -lt "$end" ] || break
+  sleep 0.25
+done
+echo "omarchy-j120-speaker-volume: $sink is unavailable" >&2
+exit 1

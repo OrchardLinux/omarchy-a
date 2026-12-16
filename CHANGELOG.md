@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad Pro 2 (10.5- and 12.9-inch): stereo on the four speakers follows the
+  screen again. With current PipeWire the speaker routing was skipped: sound
+  came from two speakers only, unturned. The speakers now appear as one
+  output, "Speakers", whose volume starts at 50% once after the update.
+  Settings' Sound page also leaves out the outputs and inputs a platform's
+  audio hints replace, as the control center already did.
+
 - The side switch on silent no longer keeps the processor busy. The switch
   holds its Mute key down for as long as it is on silent, and the compositor
   repeated the key's binding, starting a program about 20 times a second for
