@@ -52,6 +52,9 @@ release is checked here and released on by hand.
 - The Focus switch in Settings follows Focus turned on or off in the control
   center; it kept showing the old state.
 
+- New arm64 installations include the Intel cellular service. It stays
+  disabled until the owner configures and enables it.
+
 ## [0.6.2] - 2026-12-14
 
 - The touch keyboard that Orchard's kernel package now starts on the console
