@@ -752,6 +752,7 @@
   "settings.powerActiveModified": "Active · Modified",
   "settings.powerUseProfile": "Use this profile now",
   "settings.powerChargeLimitDetail": "Stop charging at %1",
+  "settings.powerChargeLimitLow": "A low limit leaves little charge if the power goes out.",
   "settings.powerAdapterOnly": "Power adapter only",
   "settings.powerAdapterOnlyDetail": "Don't charge the battery",
   "settings.powerAdapterOnlyActive": "Running on the power adapter",

@@ -234,8 +234,28 @@ function parseBatteryStatus(text) {
   }
 }
 
-// The omarchy-battery-limit command a switch runs.
+// The charge limit's slider: 10 to 100 % in steps of 5. Below 30 % the page
+// warns that little charge is left if the power goes out.
+var CHARGE_END_MIN = 10
+var CHARGE_END_MAX = 100
+var CHARGE_END_STEP = 5
+var CHARGE_END_LOW = 30
+
+function chargeEndLevel(end) {
+  return intToSlider(end, CHARGE_END_MIN, CHARGE_END_MAX)
+}
+
+function chargeEndAt(level) {
+  return sliderToInt(level, CHARGE_END_MIN, CHARGE_END_MAX, CHARGE_END_STEP)
+}
+
+function chargeEndLow(end) {
+  return Number(end) < CHARGE_END_LOW
+}
+
+// The omarchy-battery-limit command a switch (or, for "end", the slider) runs.
 function batteryCommand(key, on) {
+  if (key === "end") return ["omarchy-battery-limit", "set", String(on)]
   if (key === "limit") return ["omarchy-battery-limit", on ? "on" : "off"]
   if (key === "topUp") return ["omarchy-battery-limit", on ? "once" : "on"]
   if (key === "adapterOnly") return ["omarchy-battery-limit", "adapter-only", on ? "on" : "off"]
@@ -267,6 +287,9 @@ if (typeof module !== "undefined") {
     deriveConfig: deriveConfig,
     enqueueCommand: enqueueCommand,
     parseBatteryStatus: parseBatteryStatus,
+    chargeEndLevel: chargeEndLevel,
+    chargeEndAt: chargeEndAt,
+    chargeEndLow: chargeEndLow,
     batteryCommand: batteryCommand
   }
 }

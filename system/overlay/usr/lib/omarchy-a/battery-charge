@@ -1,15 +1,17 @@
 #!/bin/sh
 # The battery's charge controls, as Settings > Power > Battery and
-# omarchy-battery-limit set them: a charge limit at 80 %, a top-up to 100 %
-# once, and power adapter only (the system runs from the charger and the
+# omarchy-battery-limit set them: a charge limit (80 % unless chosen, from
+# 10 to 100 %), a top-up to 100 % once, and power adapter only (the system runs from the charger and the
 # battery is neither charged nor drained). Through the kernel's standard
 # attributes on the battery's power supply, where its driver has them:
-# charge_control_end_threshold (the start follows 5 % below the end) and
-# charge_behaviour inhibit-charge. UPower does not drive these on the tablets:
+# charge_control_end_threshold, which takes any percentage (the driver starts
+# charging again 5 % below it), and charge_behaviour inhibit-charge. UPower does not drive these on the tablets:
 # it takes a battery's limits from its hwdb, which matches laptops by DMI.
 #
 #   battery-charge status                  what the battery can do and does now
 #   battery-charge set limit|top-up|adapter-only on|off   (root: pkexec)
+#   battery-charge set end 10..100         where the limit stops charging; turns
+#                                          the limit on and ends a top-up
 #   battery-charge apply                   (root: at boot, and when a battery
 #                                          with the controls appears)
 #
@@ -21,7 +23,9 @@ set -eu
 PATH=/usr/bin:/bin
 sys=${SYS:-/sys}
 state=${STATE:-/var/lib/omarchy-a/battery-charge}
-limit=80
+# The limit when none was chosen, and the range Settings offers.
+default_end=80
+min_end=10
 
 batteries() {
     for supply in "$sys"/class/power_supply/*; do
@@ -48,9 +52,20 @@ saved() {
     [ "$value" = on ] && echo on || echo off
 }
 
+# Where the limit stops charging: the saved percentage, else the default.
+saved_end() {
+    value=$(sed -n 's/^end=//p' "$state" 2>/dev/null | tail -n 1)
+    if valid_end "$value"; then echo "$value"; else echo "$default_end"; fi
+}
+
+valid_end() {
+    case "$1" in '' | 0* | *[!0-9]*) return 1 ;; esac
+    [ "${#1}" -le 3 ] && [ "$1" -ge "$min_end" ] && [ "$1" -le 100 ]
+}
+
 save() {
     mkdir -p "${state%/*}"
-    printf 'limit=%s\ntop-up=%s\nadapter-only=%s\n' "$1" "$2" "$3" >"$state.new"
+    printf 'limit=%s\ntop-up=%s\nadapter-only=%s\nend=%s\n' "$1" "$2" "$3" "$4" >"$state.new"
     mv -f "$state.new" "$state"
 }
 
@@ -61,7 +76,7 @@ write() {
 
 apply() {
     end=100
-    [ "$(saved limit)" = on ] && [ "$(saved top-up)" = off ] && end=$limit
+    [ "$(saved limit)" = on ] && [ "$(saved top-up)" = off ] && end=$(saved_end)
     behaviour=auto
     [ "$(saved adapter-only)" = on ] && behaviour=inhibit-charge
     status=0
@@ -91,17 +106,18 @@ status() {
     plugged && on_charger=1
     # Holding: the limit keeps the charge where it is, on the charger and at
     # or above where charging starts again.
+    end=$(saved_end)
     holding=0
     if [ "$limit_supported" = 1 ] && [ "$(saved limit)" = on ] && [ "$(saved top-up)" = off ] &&
         [ "$on_charger" = 1 ] && [ "$battery_status" != Charging ] &&
-        [ -n "$capacity" ] && [ "$capacity" -ge "${start:-$((limit - 5))}" ] 2>/dev/null; then
+        [ -n "$capacity" ] && [ "$capacity" -ge "${start:-$((end - 5))}" ] 2>/dev/null; then
         holding=1
     fi
     printf 'limit-supported\t%s\n' "$limit_supported"
     printf 'adapter-only-supported\t%s\n' "$adapter_supported"
     printf 'limit\t%s\n' "$(saved limit)"
-    printf 'end\t%s\n' "$limit"
-    printf 'start\t%s\n' "${start:-$((limit - 5))}"
+    printf 'end\t%s\n' "$end"
+    printf 'start\t%s\n' "${start:-$((end - 5))}"
     printf 'top-up\t%s\n' "$(saved top-up)"
     printf 'adapter-only\t%s\n' "$(saved adapter-only)"
     printf 'plugged\t%s\n' "$on_charger"
@@ -111,7 +127,7 @@ status() {
 }
 
 usage() {
-    echo "Usage: battery-charge status | set limit|top-up|adapter-only on|off | apply" >&2
+    echo "Usage: battery-charge status | set limit|top-up|adapter-only on|off | set end 10..100 | apply" >&2
     exit 2
 }
 
@@ -126,16 +142,22 @@ apply)
     ;;
 set)
     [ $# -eq 3 ] || usage
-    case "$3" in on | off) ;; *) usage ;; esac
-    l=$(saved limit) t=$(saved top-up) a=$(saved adapter-only)
+    l=$(saved limit) t=$(saved top-up) a=$(saved adapter-only) e=$(saved_end)
+    if [ "$2" = end ]; then
+        valid_end "$3" || usage
+        l=on t=off e=$3
+    else
+        case "$3" in on | off) ;; *) usage ;; esac
+    fi
     case "$2" in
+    end) ;;
     # Turning the limit on or off ends a top-up, as upstream's on and off do.
     limit) l=$3 t=off ;;
     top-up) t=$3 ;;
     adapter-only) a=$3 ;;
     *) usage ;;
     esac
-    save "$l" "$t" "$a"
+    save "$l" "$t" "$a" "$e"
     apply
     ;;
 *) usage ;;
