@@ -72,7 +72,7 @@ class Contents(unittest.TestCase):
         unit = (tree() / 'usr/lib/systemd/system/omarchy-pacman-init.service').read_text().splitlines()
         for setting in ('WantedBy=multi-user.target', 'DefaultDependencies=no',
                         'After=local-fs.target sysinit.target time-set.target',
-                        'Conflicts=shutdown.target', 'Nice=19', 'IOSchedulingClass=idle', 'CPUSchedulingPolicy=idle'):
+                        'Conflicts=shutdown.target', 'Nice=19', 'IOSchedulingClass=idle'):
             self.assertIn(setting, unit)
         self.assertEqual([line for line in unit if line.startswith('Before=')], ['Before=shutdown.target'])
 

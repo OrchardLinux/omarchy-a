@@ -3,6 +3,11 @@ Description=Move the tablet to the edge channel and orchard's dev kernel
 ConditionPathExists=!/var/lib/omarchy-a/edge-move.done
 Wants=network-online.target
 After=network-online.target
+# Its pacman needs the keyring the first boot sets up: run in parallel, it
+# found orchard's key not yet trusted ("unknown trust") and the signed
+# [orchard] refused. A finished keyring (its marker) makes that one a no-op.
+Wants=omarchy-pacman-init.service
+After=omarchy-pacman-init.service
 
 [Service]
 Type=oneshot

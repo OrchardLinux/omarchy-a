@@ -1,0 +1,65 @@
+#!/bin/bash
+# pacman's keyring, as root, for every pacman transaction of the desktop and
+# the package's install script.
+#
+#   pacman-keyring ready     before pacman: the keyring set up, orchard's key trusted
+#   pacman-keyring trusted   whether pacman trusts every key orchard-keyring lists
+#
+# ready: at the first boot omarchy-pacman-init.service sets the keyring up,
+# at idle priority, while the desktop is already in use. A pacman that runs
+# before it has finished (between "Appending keys from orchard.gpg" and
+# "Locally signed") finds orchard's key without trust and refuses the signed
+# [orchard] ("signature ... is unknown trust", invalid databases). So until
+# its marker is there, ready starts the service and waits for it (a oneshot:
+# start returns once it has finished, joining a run already going). A tablet
+# left with orchard's key present but untrusted then gets it trusted again
+# (pacman-key --populate orchard), so its next update works without a hand.
+set -euo pipefail
+
+gnupg=/etc/pacman.d/gnupg
+marker=$gnupg/.omarchy-populated
+trusted_keys=/usr/share/pacman/keyrings/orchard-trusted
+
+# Every fingerprint orchard-trusted lists has full or ultimate validity in
+# pacman's keyring. The first one that has not is printed.
+trusted() {
+  local fingerprint validity
+  while IFS=: read -r fingerprint _; do
+    [[ -n $fingerprint && $fingerprint != '#'* ]] || continue
+    validity=$(gpg --homedir "$gnupg" --batch --no-auto-check-trustdb --list-keys --with-colons \
+      "$fingerprint" 2>/dev/null | awk -F: '$1 == "pub" { print $2; exit }') || true
+    [[ $validity == [fu] ]] || { echo "$fingerprint"; return 1; }
+  done < "$trusted_keys"
+}
+
+# Only on a running system: in a chroot or an image build there is no PID 1
+# of its own to start the service.
+running_system() {
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] && ! systemd-detect-virt --quiet --chroot 2>/dev/null
+}
+
+ready() {
+  if [[ ! -e $marker ]] && running_system; then
+    echo "Setting up the package keyring first (once, after the first start)..." >&2
+    systemctl start omarchy-pacman-init.service
+    # Still active from an earlier run whose keyring was removed since
+    # (removing /etc/pacman.d/gnupg resets it): start had nothing to do.
+    [[ -e $marker ]] || systemctl restart omarchy-pacman-init.service
+    [[ -e $marker ]] || { echo "omarchy-a: the package keyring is not set up; see journalctl -u omarchy-pacman-init" >&2; return 1; }
+  fi
+  # A keyring that was never set up (no service to set it up here) is
+  # pacman's to report; orchard-keyring not installed: nothing to trust.
+  [[ -e $marker && -s $trusted_keys ]] || return 0
+  trusted >/dev/null && return 0
+  echo "Trusting the Orchard package key again..." >&2
+  pacman-key --populate orchard >&2
+  # pacman-key leaves a gpg-agent running in the keyring (as the service does).
+  gpgconf --homedir "$gnupg" --kill gpg-agent 2>/dev/null || true
+  trusted >/dev/null || { echo "omarchy-a: pacman still does not trust the Orchard package key" >&2; return 1; }
+}
+
+case "${1:-}" in
+  ready) ready ;;
+  trusted) trusted ;;
+  *) echo "Usage: pacman-keyring ready|trusted" >&2; exit 2 ;;
+esac

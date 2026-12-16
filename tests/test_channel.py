@@ -61,6 +61,8 @@ def fake_bin(root, calls):
                        # Whether a package owns the platform layer: not where the kernel came as loose files.
                        '[ "$1" = -Qqo ] && [ -n "${LOOSE:-}" ] && exit 1; exit 0'),
             ('omarchy-update-pacman', f'echo "update $*" >> "{calls}"'),
+            # pacman-keyring ready: the keyring set up and orchard's key trusted, before any pacman.
+            ('pacman-keyring', f'echo "keyring $*" >> "{calls}"'),
             ('id', 'echo 1000')):
         (bin / name).write_text('#!/bin/sh\n' + body + '\n')
         (bin / name).chmod(0o755)
@@ -79,14 +81,37 @@ class ChannelSet(unittest.TestCase):
         bin = fake_bin(root, self.calls)
         self.env = {**os.environ, 'PATH': f'{bin}:{BIN}:{os.environ["PATH"]}', 'OMARCHY_PACMAN_CONF': str(self.conf),
                     'OMARCHY_CHANNEL_REPOSITORY': str(REPOSITORY), 'INSTALLED': 'omarchy-a',
-                    'OMARCHY_PLATFORM_LAYER': str(self.layer), 'OMARCHY_CHANNEL_STATE': str(root / 'state')}
+                    'OMARCHY_PLATFORM_LAYER': str(self.layer), 'OMARCHY_CHANNEL_STATE': str(root / 'state'),
+                    'OMARCHY_PACMAN_KEYRING': str(bin / 'pacman-keyring')}
 
     def run_command(self, script, *args, **env):
         self.calls.write_text('')
         result = subprocess.run(['sh', str(script), *args], env={**self.env, **env},
                                 capture_output=True, text=True, timeout=30)
-        return result.returncode, [c for c in self.calls.read_text().splitlines()
-                                   if not c.startswith(('pacman -Qq', 'pacman -Si', 'sudo env', 'sudo rm', 'sudo mkdir', 'sudo touch'))], result
+        self.all_calls = self.calls.read_text().splitlines()
+        return result.returncode, [c for c in self.all_calls
+                                   if not c.startswith(('pacman -Qq', 'pacman -Si', 'sudo env', 'sudo rm', 'sudo mkdir', 'sudo touch',
+                                                        'keyring ')) and 'pacman-keyring' not in c], result
+
+    def test_every_pacman_transaction_waits_for_the_keyring(self):
+        # At the first boot omarchy-channel-edge runs this while omarchy-pacman-init may still be
+        # populating the keyring: each pacman comes after pacman-keyring ready, as root.
+        for args in (('edge',), ('stable',)):
+            with self.subTest(args=args):
+                code, _, result = self.run_command(SET, *args, INSTALLED='omarchy-a omarchy-a-dev mesa-dev')
+                self.assertEqual(code, 0, result.stderr)
+                pacman = [i for i, c in enumerate(self.all_calls)
+                          if c.startswith('pacman -S') and not c.startswith('pacman -Si')]
+                self.assertTrue(pacman)
+                for i in pacman:
+                    self.assertEqual(self.all_calls[i - 3:i], [f'sudo {self.env["OMARCHY_PACMAN_KEYRING"]} ready', 'keyring ready',
+                                                               'sudo env OMARCHY_UPDATE_PACMAN=1 ' + self.all_calls[i]])
+
+    def test_a_keyring_that_cannot_be_set_up_stops_before_pacman(self):
+        (Path(self.env['OMARCHY_PACMAN_KEYRING'])).write_text('#!/bin/sh\nexit 1\n')
+        code, _, _ = self.run_command(SET, 'edge')
+        self.assertNotEqual(code, 0)
+        self.assertFalse([c for c in self.all_calls if c.startswith('pacman -S') and not c.startswith('pacman -Si')])
 
     def test_edge_lists_the_repository_after_orchard_and_swaps_in_the_twins(self):
         code, calls, result = self.run_command(SET, 'edge', INSTALLED='omarchy-a omaweb omactivity mesa')
@@ -319,6 +344,10 @@ class EveryTabletMovesToEdge(unittest.TestCase):
         self.assertIn('ConditionPathExists=!/var/lib/omarchy-a/edge-move.done', unit)
         self.assertIn('ExecStart=/usr/lib/omarchy-a/channel-edge', unit)
         self.assertIn('After=network-online.target', unit)
+        # Its pacman waits for the first boot's keyring: run beside it, it found orchard's key untrusted.
+        lines = unit.splitlines()
+        self.assertIn('Wants=omarchy-pacman-init.service', lines)
+        self.assertIn('After=omarchy-pacman-init.service', lines)
         self.assertIn('WantedBy=multi-user.target', unit)
         tree = (PROJECT / 'desktop/install-tree').read_text()
         self.assertIn('usr/lib/omarchy-a/channel-repository|', tree)
@@ -346,6 +375,19 @@ class Repository(unittest.TestCase):
 
 
 SIGNED = LIB / 'signed-repositories'
+KEYRING = LIB / 'pacman-keyring'
+
+
+def keyring_copy(root, **paths):
+    """pacman-keyring with its paths in ROOT: the keyring (gnupg), orchard-keyring's lists (keyrings), systemd's."""
+    script = (KEYRING.read_text()
+              .replace('/etc/pacman.d/gnupg', str(paths.get('gnupg', root / 'gnupg')))
+              .replace('/usr/share/pacman/keyrings', str(paths.get('keyrings', root / 'keyrings')))
+              .replace('/run/systemd/system', str(paths.get('systemd', root / 'no-systemd'))))
+    copy = root / 'pacman-keyring'
+    copy.write_text(script)
+    copy.chmod(0o755)
+    return copy
 KEY = '3487317EC3E52603C54B6743B2E8B9F67D52036B'
 
 
@@ -412,6 +454,7 @@ class SignedRepositories(unittest.TestCase):
                       .replace('/usr/share/pacman/keyrings', str(keyrings))
                       .replace('/var/lib/omarchy-a', str(root / 'state'))
                       .replace('/usr/lib/omarchy-a/signed-repositories', str(SIGNED))
+                      .replace('/usr/lib/omarchy-a/pacman-keyring', str(keyring_copy(root, keyrings=keyrings)))
                       .replace('/usr/lib/omarchy-a/channel-repository', str(REPOSITORY)))
             (root / 'package-install').write_text(script)
             result = subprocess.run(['bash', str(root / 'package-install'), *argv], capture_output=True, text=True,

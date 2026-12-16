@@ -39,7 +39,10 @@ as_root() {
   if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
 }
 
+# pacman's keyring first (pacman-keyring ready, as omarchy-update-pacman):
+# omarchy-channel-edge.service runs this at the first boot.
 pacman_run() {
+  as_root "${OMARCHY_PACMAN_KEYRING:-/usr/lib/omarchy-a/pacman-keyring}" ready || exit 1
   as_root env OMARCHY_UPDATE_PACMAN=1 pacman "$@"
 }
 
