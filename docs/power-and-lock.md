@@ -93,7 +93,9 @@ measured as 3.36 s); the key timestamps can. It:
   starting shell shows no OSD but cannot delay the change. labwc binds the
   keys to nothing (`/usr/bin/true`, `allowWhenLocked`), so the focused app and
   the lock screen do not get them. The side ring/silent switch, also
-  `KEY_MUTE`, is `omarchy-mute-switch`'s (`docs/tablet-sensors.md`);
+  `KEY_MUTE`, is `omarchy-mute-switch`'s (`docs/tablet-sensors.md`): it holds
+  the key down while on silent, so the Mute binding is `onRelease` (labwc
+  repeats a held binding, and would start `/usr/bin/true` at the repeat rate);
 - reads every input device that reports `SW_MACHINE_COVER` (the iPad
   Smart Cover; the kernel names two hall sensors, each its own device). The
   cover is closed while any sensor says so: closing it is a `lock`, opening

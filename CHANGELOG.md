@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The side switch on silent no longer keeps the processor busy. The switch
+  holds its Mute key down for as long as it is on silent, and the compositor
+  repeated the key's binding, starting a program about 20 times a second for
+  all that time. On an iPad mini 1 that took about 15% of the processor
+  from an idle desktop; existing tablets get the fix with their next update
+  and login.
+
 - A pen on the screen (an Apple Pencil or a Logitech Crayon, where the
   kernel reports it as a pen device) now follows the screen when it
   rotates, like touch: in landscape its taps and strokes land under the

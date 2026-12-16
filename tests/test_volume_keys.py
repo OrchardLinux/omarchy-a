@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / 'desktop/shell/bin/omarchy-volume'
@@ -82,8 +83,18 @@ esac
         rc = (PROJECT / 'desktop/shell/labwc-rc.xml').read_text()
         self.assertNotIn('omarchy-volume', rc)
         for key in ('XF86AudioRaiseVolume', 'XF86AudioLowerVolume', 'XF86AudioMute'):
-            block = rc[rc.index(f'<keybind key="{key}" allowWhenLocked="yes">'):]
+            block = rc[rc.index(f'<keybind key="{key}" allowWhenLocked="yes"'):]
             self.assertIn('<action name="Execute" command="/usr/bin/true" />', block[:block.index('</keybind>')])
+
+    def test_the_held_side_switch_runs_nothing(self):
+        # The side switch holds KEY_MUTE down while on silent, and labwc
+        # repeats a held binding: only a binding on the release runs nothing
+        # for as long as the switch stays there.
+        tree = ET.fromstring((PROJECT / 'desktop/shell/labwc-rc.xml').read_bytes())
+        mute = tree.findall("./keyboard/keybind[@key='XF86AudioMute']")
+        self.assertEqual(len(mute), 1)
+        self.assertEqual(mute[0].get('onRelease'), 'yes')
+        self.assertEqual(mute[0].get('allowWhenLocked'), 'yes')
 
     def test_a_new_output_starts_at_fifty_percent(self):
         conf = (PROJECT / 'system/overlay/etc/wireplumber/wireplumber.conf.d/60-omarchy-a-volume.conf').read_text()
@@ -139,6 +150,38 @@ class Migration(unittest.TestCase):
                '    </keybind>\n'
                '</keyboard>\n')
         self.assertEqual(self.migrate(own), own)
+        self.assertIsNone(self.migrate(None))
+
+
+RELEASE_MIGRATION = PROJECT / 'desktop/shell/migrations/1797333327.sh'
+HELD_MUTE = ('    <keybind key="XF86AudioMute" allowWhenLocked="yes">\n'
+             '      <action name="Execute" command="/usr/bin/true" />\n'
+             '    </keybind>\n')
+
+
+class ReleaseMigration(unittest.TestCase):
+    def migrate(self, text):
+        with tempfile.TemporaryDirectory() as home:
+            rc = Path(home) / '.config/labwc/rc.xml'
+            if text is not None:
+                rc.parent.mkdir(parents=True)
+                rc.write_text(text, encoding='utf-8')
+            result = subprocess.run(['bash', '-euo', 'pipefail', str(RELEASE_MIGRATION)], capture_output=True,
+                                    text=True, env=dict(os.environ, HOME=home))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(Path(str(rc) + '.new').exists())
+            return rc.read_text(encoding='utf-8') if rc.exists() else None
+
+    def test_the_shipped_mute_binding_moves_to_the_release(self):
+        volume = HELD_MUTE.replace('XF86AudioMute', 'XF86AudioRaiseVolume')
+        migrated = self.migrate('<keyboard>\n' + volume + HELD_MUTE + '</keyboard>\n')
+        self.assertEqual(migrated, '<keyboard>\n' + volume + HELD_MUTE.replace(
+            'allowWhenLocked="yes">', 'allowWhenLocked="yes" onRelease="yes">') + '</keyboard>\n')
+        self.assertEqual(self.migrate(migrated), migrated)
+
+    def test_a_users_own_mute_binding_is_left_alone(self):
+        own = HELD_MUTE.replace('/usr/bin/true', 'pactl set-sink-mute @DEFAULT_SINK@ toggle')
+        self.assertEqual(self.migrate('<keyboard>\n' + own + '</keyboard>\n'), '<keyboard>\n' + own + '</keyboard>\n')
         self.assertIsNone(self.migrate(None))
 
 
