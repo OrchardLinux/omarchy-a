@@ -21,13 +21,22 @@ Item {
   readonly property var source: Pipewire.defaultAudioSource
   PwObjectTracker { objects: [page.sink, page.source].filter(function(n) { return !!n }) }
 
+  // Every node's name, for the platform's "replaced" hints (AudioNodes.platformHides),
+  // as the control center's audio page passes them.
+  readonly property var nodeNames: {
+    var names = []
+    for (var i = 0; i < page.nodes.length; i++)
+      if (page.nodes[i] && page.nodes[i].name) names.push(String(page.nodes[i].name))
+    return names
+  }
+
   function rows(output) {
     var list = []
     for (var i = 0; i < page.nodes.length; i++) {
       var n = page.nodes[i]
       if (!n || n.isStream) continue
       if (output ? !n.isSink : (n.isSink || !AudioModel.isAudioSource(n))) continue
-      if (output && AudioNodes.platformHides(n.name, [])) continue
+      if (AudioNodes.platformHides(n.name, page.nodeNames)) continue
       list.push({ id: n.id, name: String(n.name || ""), label: AudioModel.nodeLabel(n, Commons.I18n.t),
                   glyph: output ? AudioModel.sinkGlyph(n) : AudioModel.sourceGlyph(n) })
     }
