@@ -1062,6 +1062,11 @@ class EventLoopFixture(unittest.TestCase):
         self.unit_state_file.write_text('activating\n')
         self.spawn_log = self.work / 'spawn.log'
         self.evdev_log = self.work / 'evdev.log'
+        self.proc_dir = self.work / 'proc'
+        self.proc_dir.mkdir()
+        self.logind_run = self.work / 'logind'
+        (self.logind_run / 'sessions').mkdir(parents=True)
+        self.pacman_lock = self.work / 'db.lck'
 
         bin_dir = self.work / 'bin'
         bin_dir.mkdir()
@@ -1096,6 +1101,9 @@ class EventLoopFixture(unittest.TestCase):
             'OMARCHY_POWERD_BRIGHTNESS': str(self.remembered),
             'OMARCHY_POWERD_USB_DEVICES': str(self.work / 'usb'),
             'OMARCHY_POWERD_POWER_SUPPLIES': str(self.work / 'supplies'),
+            'OMARCHY_POWERD_PROC': str(self.proc_dir),
+            'OMARCHY_POWERD_LOGIND_RUN': str(self.logind_run),
+            'OMARCHY_POWERD_PACMAN_LOCK': str(self.pacman_lock),
             'OMARCHY_POWERD_SETTLE_SECONDS': '0.1',
             'OMARCHY_POWERD_FADE_SECONDS': '0',
             'OMARCHY_POWERD_IDLE_GRACE_SECONDS': '0.1',
@@ -2132,6 +2140,261 @@ class LogindOverDbus(EventLoopFixture):
         self.logind = self._start_logind()
         self.wait(lambda: self.logind_lines().count('Inhibit sleep omarchy-powerd delay') > taken)
         self.wait_held(1)
+
+
+def write_fake_proc(proc_root, pid, comm, state='S', ppid=1):
+    d = proc_root / str(pid)
+    d.mkdir(exist_ok=True)
+    (d / 'stat').write_text(f'{pid} ({comm}) {state} {ppid} 1 1 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 100\n')
+    (d / 'comm').write_text(f'{comm}\n')
+
+
+class SleepInhibit(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.proc = self.work / 'proc'
+        self.proc.mkdir()
+        self.logind = self.work / 'logind'
+        (self.logind / 'sessions').mkdir(parents=True)
+        self.lock = self.work / 'db.lck'
+
+    def add_session(self, name, **fields):
+        body = ''.join(f'{k}={v}\n' for k, v in fields.items())
+        (self.logind / 'sessions' / name).write_text(body)
+
+    def check(self):
+        return shared_harness().ask(f'inhibit_check {self.proc}|{self.logind}|{self.lock}')
+
+    def test_empty_system_is_not_inhibited(self):
+        self.assertEqual(self.check(), 'VAL none')
+
+    def test_dropbear_requires_authenticated_child_process(self):
+        write_fake_proc(self.proc, 100, 'dropbear', 'S', ppid=1)
+        self.assertEqual(self.check(), 'VAL none')
+
+        write_fake_proc(self.proc, 200, 'dropbear', 'Z', ppid=100)
+        self.assertEqual(self.check(), 'VAL none')
+
+        # Unauthenticated Dropbear child has no spawned session process yet.
+        write_fake_proc(self.proc, 201, 'dropbear', 'S', ppid=100)
+        self.assertEqual(self.check(), 'VAL none')
+
+        write_fake_proc(self.proc, 300, 'sh', 'Z', ppid=201)
+        self.assertEqual(self.check(), 'VAL none')
+
+        write_fake_proc(self.proc, 301, 'sh', 'S', ppid=201)
+        self.assertEqual(self.check(), 'VAL dropbear')
+
+    def test_dropbear_with_non_dropbear_parent_does_not_inhibit(self):
+        write_fake_proc(self.proc, 100, 'bash', 'S', ppid=1)
+        write_fake_proc(self.proc, 200, 'dropbear', 'S', ppid=100)
+        write_fake_proc(self.proc, 300, 'sh', 'S', ppid=200)
+        self.assertEqual(self.check(), 'VAL none')
+
+    def test_comm_with_spaces_and_parentheses_parses_after_last_paren(self):
+        write_fake_proc(self.proc, 100, 'dropbear', 'S', ppid=1)
+        write_fake_proc(self.proc, 150, 'app (with spaces) (2)', 'S', ppid=100)
+        write_fake_proc(self.proc, 250, 'sh', 'S', ppid=150)
+        write_fake_proc(self.proc, 151, 'dropbear (sub)', 'S', ppid=100)
+        write_fake_proc(self.proc, 251, 'sh', 'S', ppid=151)
+        write_fake_proc(self.proc, 152, 'x) (dropbear', 'S', ppid=100)
+        write_fake_proc(self.proc, 252, 'sh', 'S', ppid=152)
+        self.assertEqual(self.check(), 'VAL none')
+
+        write_fake_proc(self.proc, 200, 'dropbear', 'S', ppid=100)
+        self.assertEqual(self.check(), 'VAL none')
+
+        write_fake_proc(self.proc, 300, 'bash (login)', 'S', ppid=200)
+        self.assertEqual(self.check(), 'VAL dropbear')
+
+    def test_pacman_requires_both_lock_and_live_process(self):
+        self.lock.write_text('')
+        self.assertEqual(self.check(), 'VAL none')
+
+        self.lock.unlink()
+        write_fake_proc(self.proc, 300, 'pacman', 'S', ppid=1)
+        self.assertEqual(self.check(), 'VAL none')
+
+        self.lock.write_text('')
+        self.assertEqual(self.check(), 'VAL pacman')
+
+        write_fake_proc(self.proc, 300, 'pacman', 'Z', ppid=1)
+        self.assertEqual(self.check(), 'VAL none')
+
+    def test_logind_sessions_filter_desktop_manager_closing_and_ref(self):
+        self.add_session('1', CLASS='user', STATE='active', SEAT='seat0', REMOTE='0', TTY='tty1')
+        self.add_session('2', CLASS='manager', STATE='active', REMOTE='1')
+        self.add_session('3', CLASS='user', STATE='closing', REMOTE='1')
+        self.add_session('4.ref', CLASS='user', STATE='active', REMOTE='1')
+        self.assertEqual(self.check(), 'VAL none')
+
+        self.add_session('4', CLASS='user', STATE='active', REMOTE='1')
+        self.assertEqual(self.check(), 'VAL session')
+
+        (self.logind / 'sessions' / '4').unlink()
+        self.add_session('5', CLASS='user', STATE='active', TTY='ttyGS0')
+        self.assertEqual(self.check(), 'VAL session')
+
+        self.add_session('5', CLASS='user', STATE='active', SEAT='', TTY='ttyGS0')
+        self.assertEqual(self.check(), 'VAL session')
+
+    def test_logind_user_early_root_sessions_inhibit(self):
+        self.add_session('1', CLASS='user-early', STATE='active', SEAT='seat0', REMOTE='0', TTY='tty1')
+        self.add_session('2', CLASS='manager-early', STATE='active', TTY='ttyGS0')
+        self.assertEqual(self.check(), 'VAL none')
+
+        self.add_session('3', CLASS='user-early', STATE='active', TTY='ttyGS0')
+        self.assertEqual(self.check(), 'VAL session')
+
+        (self.logind / 'sessions' / '3').unlink()
+        self.add_session('4', CLASS='user-early', STATE='active', REMOTE='1')
+        self.assertEqual(self.check(), 'VAL session')
+
+
+class SleepInhibitionLoop(EventLoopFixture):
+    def setUp(self):
+        self._prepare()
+        self._start_daemon({
+            'OMARCHY_POWERD_SETTLE_SECONDS': '0.15',
+            'OMARCHY_POWERD_PLAYBACK_RECHECK_SECONDS': '1',
+        })
+
+    def _assert_held_then_suspends(self, reason, release):
+        wakeup = self.work / 'wakeup_count'
+        mtime_before = wakeup.stat().st_mtime_ns
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.4)
+        self.assertEqual(self.state_tuple()['state'], DARK)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertEqual(wakeup.stat().st_mtime_ns, mtime_before)
+        lines = self.daemon_log.read_text().splitlines()
+        self.assertEqual(lines.count(f'sleep inhibited: {reason}'), 1)
+
+        release()
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(self.state_tuple()['state'], SUSPENDING)
+
+    def test_dropbear_session_holds_dark_until_disconnect(self):
+        write_fake_proc(self.proc_dir, 100, 'dropbear', 'S', ppid=1)
+        write_fake_proc(self.proc_dir, 200, 'dropbear', 'S', ppid=100)
+        write_fake_proc(self.proc_dir, 300, 'sh', 'S', ppid=200)
+        self._assert_held_then_suspends('dropbear', lambda: shutil.rmtree(self.proc_dir / '300'))
+
+    def test_serial_session_holds_dark_until_logout(self):
+        session = self.logind_run / 'sessions' / '4'
+        session.write_text('CLASS=user\nSTATE=active\nTTY=ttyGS0\n')
+        self._assert_held_then_suspends('session', session.unlink)
+
+    def test_remote_session_holds_dark_until_logout(self):
+        session = self.logind_run / 'sessions' / '5'
+        session.write_text('CLASS=user\nSTATE=active\nREMOTE=1\n')
+        self._assert_held_then_suspends('session', session.unlink)
+
+    def test_pacman_transaction_holds_dark_until_completion(self):
+        write_fake_proc(self.proc_dir, 300, 'pacman', 'S', ppid=1)
+        self.pacman_lock.write_text('')
+        def finish():
+            self.pacman_lock.unlink()
+            shutil.rmtree(self.proc_dir / '300')
+        self._assert_held_then_suspends('pacman', finish)
+
+    def test_late_blocker_before_suspend_blocks_without_arming_wakeup(self):
+        trigger = self.work / 'inject-late-blocker'
+        trigger.write_text('')
+        (self.bin_dir / 'busctl').write_text(
+            '#!/bin/sh\n'
+            f'echo "busctl $*" >> "{self.req_log}"\n'
+            'case "$*" in\n'
+            '  *CanSuspend*)\n'
+            f'    if [ -e "{trigger}" ]; then\n'
+            f'      rm -f "{trigger}"\n'
+            f'      mkdir -p "{self.proc_dir}/300"\n'
+            f'      printf "300 (pacman) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 100\\n" > "{self.proc_dir}/300/stat"\n'
+            f'      printf "pacman\\n" > "{self.proc_dir}/300/comm"\n'
+            f'      : > "{self.pacman_lock}"\n'
+            '    fi\n'
+            '    echo \'s "yes"\';;\n'
+            '  *) echo \'s ""\';;\n'
+            'esac\n'
+        )
+        (self.bin_dir / 'busctl').chmod(0o755)
+
+        wakeup = self.work / 'wakeup_count'
+        mtime_before = wakeup.stat().st_mtime_ns
+        self.press()
+        self.wait(lambda: 'suspend-blocked' in self.daemon_log.read_text())
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.35)
+        self.assertEqual(self.state_tuple()['state'], DARK)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertEqual(wakeup.stat().st_mtime_ns, mtime_before)
+        self.assertIn('sleep inhibited: pacman', self.daemon_log.read_text())
+
+        self.pacman_lock.unlink()
+        shutil.rmtree(self.proc_dir / '300')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(self.state_tuple()['state'], SUSPENDING)
+
+    def test_empty_battery_retry_bypasses_local_inhibitors_until_user_wake(self):
+        def prepare_for_sleep(sleeping):
+            payload = json.dumps({'member': 'PrepareForSleep', 'payload': {'data': [sleeping]}}) + '\n'
+            os.write(self.monitor_write, payload.encode())
+
+        write_fake_proc(self.proc_dir, 100, 'dropbear', 'S', ppid=1)
+        write_fake_proc(self.proc_dir, 200, 'dropbear', 'S', ppid=100)
+        write_fake_proc(self.proc_dir, 300, 'sh', 'S', ppid=200)
+        (self.logind_run / 'sessions' / '4').write_text('CLASS=user-early\nSTATE=active\nTTY=ttyGS0\n')
+        write_fake_proc(self.proc_dir, 400, 'pacman', 'S', ppid=1)
+        self.pacman_lock.write_text('')
+
+        prepare_for_sleep(True)
+        self.wait(lambda: self.state_tuple()['state'] == SUSPENDING and self.state_tuple()['logind_asleep'])
+
+        # Kernel wake without a button press: retry must bypass local inhibitors.
+        self.set_stats(4, 0)
+        prepare_for_sleep(False)
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(self.state_tuple()['state'], SUSPENDING)
+        self.assertNotIn('sleep inhibited:', self.daemon_log.read_text())
+
+        # Real wake clears urgent sleep priority so normal sleep is inhibited again.
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == ON)
+        self.set_stats(5, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: not self.state_tuple()['inflight'])
+
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.35)
+        self.assertEqual(self.state_tuple()['state'], DARK)
+        self.assertEqual(self.requests().count('systemctl suspend'), 1)
+        self.assertIn('sleep inhibited: dropbear', self.daemon_log.read_text())
+
+
+class SleepInhibitionRecheckClamp(EventLoopFixture):
+    def setUp(self):
+        self._prepare()
+        (self.bin_dir / 'busctl').write_text(
+            '#!/bin/sh\n'
+            f'echo "busctl $*" >> "{self.req_log}"\n'
+            'case "$*" in *CanSuspend*) echo \'s "yes"\';; *BlockInhibited*) echo \'s "sleep"\';; *) echo \'s ""\';; esac\n'
+        )
+        (self.bin_dir / 'busctl').chmod(0o755)
+        self._start_daemon({
+            'OMARCHY_POWERD_SETTLE_SECONDS': '0.15',
+            'OMARCHY_POWERD_PLAYBACK_RECHECK_SECONDS': '0',
+        })
+
+    def test_zero_recheck_interval_clamps_to_at_least_one_second(self):
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.45)
+        checks = [r for r in self.requests() if 'BlockInhibited' in r]
+        self.assertEqual(len(checks), 1, checks)
 
 
 class LockedUsb(unittest.TestCase):

@@ -182,7 +182,7 @@ the last lit level.
 | `ON` | lit or fading in | running | `inflight` may still be true right after a wake. |
 | `GRACE` | fading out, then dark | running | Idle only; no lock or suspend requested until the eight-second grace expires. |
 | `SETTLING` | dark | running | Lock requested; settle timer armed or expired. Nothing suspended yet. Input blocked until the lock holds. |
-| `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a block inhibitor, or a board that cannot suspend. |
+| `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a sleep inhibitor (SSH, serial console, `pacman`, or `logind`), or a board that cannot suspend. |
 | `SUSPENDING` | dark | entering, asleep, or leaving sleep | Entered only from `SETTLING` with the lock confirmed, or from a logind signal. `inflight` is true. |
 
 **Can screen-off and sleep conflict? No.** Every non-`ON` state targets dark;
@@ -222,24 +222,40 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 | `settle` | settle timer |
 | `grace-ended` | eight-second idle grace timer |
 | `lock-ok` | the session lock holds (`secure`); asked for until it does, so there is no failed answer |
-| `playing`, `not-playing` | playback watch while dark: PipeWire's changes as they come, logind's inhibitors every 10 s |
+| `playing`, `not-playing` | playback watch while dark: PipeWire's changes as they come, local and `logind` sleep inhibitors every 10 s |
 | `sleep-signal` | logind `PrepareForSleep(true)`, someone else's suspend |
 | `sleep-ended` | logind's `PrepareForSleep(false)`, or `systemd-suspend.service` finished; the kernel's `suspend_stats` say how it went |
 | `sleep-aborted` | as `sleep-ended`, but `suspend_stats` counted only failed kernel attempts |
 | `suspend-refused` | `CanSuspend` is not yes, `na` or `no`: not now, asked again after `RETRY_SECONDS` (60 s) |
 | `suspend-unavailable` | `CanSuspend` is `na` or `no`: this board cannot sleep |
-| `suspend-blocked` | a block inhibitor appeared just before asking |
+| `suspend-blocked` | a sleep inhibitor appeared just before asking |
 | `suspend-busy` | a wakeup event was in progress at the `wakeup_count` handshake, or the request failed |
 | `timeout` | the suspend never began: no `PrepareForSleep(true)`, no kernel attempt, in 30 s awake |
 
-**Playing** means: logind reports a **block** inhibitor for `sleep`
-(`BlockInhibited`; also what a package update or a test takes), or PipeWire
-has a `Stream/Output/*` node in state `running`. While the screen is dark,
-powerd keeps one `pw-dump --monitor` open as the session's user, which
-prints the whole graph and then each change as it happens; it asks logind
-again every 10 s. If pw-dump ends (no session, PipeWire restarting), it
-starts again 10 s later, and only the inhibitor counts meanwhile. Test
-without audio: `systemd-inhibit --what=sleep sleep 60`.
+**Playing** means any of:
+
+- an active SSH session (a live process under a forked `dropbear` child whose
+  parent is `dropbear`, or an active remote `systemd-logind` `user` or
+  `user-early` session with `REMOTE=1`),
+- an active serial console login (an active `systemd-logind` `user` or
+  `user-early` session with a non-empty `TTY` and no `SEAT`, such as `ttyGS0`
+  or a hardware UART),
+- an active `pacman` transaction (`/var/lib/pacman/db.lck` exists and a
+  non-zombie `pacman` process is running),
+- a `logind` **block** inhibitor for `sleep` (`BlockInhibited`), or
+- a PipeWire `Stream/Output/*` node in state `running`.
+
+Local blockers (`dropbear`, `session`, and `pacman`) do not override an
+empty-battery or external (`PrepareForSleep`) sleep, including its retries
+after a kernel wake, until the screen lights again.
+
+While the screen is dark, powerd keeps one `pw-dump --monitor` open as the
+session's user, which prints the whole graph and then each change as it
+happens; it rechecks local blockers and `logind` every 10 s and logs
+`sleep inhibited: <reason>` (`dropbear`, `pacman`, `session`, or `logind`)
+when the active reason changes. If `pw-dump` ends (no session, PipeWire
+restarting), it starts again 10 s later, and only the sleep inhibitors count
+meanwhile. Test without audio: `systemd-inhibit --what=sleep sleep 60`.
 
 During `GRACE`, activity (input on any input device, read by the daemon
 itself, or `omarchy-powerctl input`) wakes without requesting a lock; the grace
