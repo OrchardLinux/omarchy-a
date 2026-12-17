@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- On-screen keyboard keys no longer get stuck repeating after a finger lifts,
+  rolls onto another key, cancels into an edge swipe, or when the keyboard
+  hides or rotates while a key is held. Quick pointer taps on the keyboard and
+  shifted symbol keys on the phone layout now release cleanly too, while
+  intentionally holding a key such as Backspace keeps repeating until release.
+
 - A keyboard's brightness keys (a Bluetooth Magic Keyboard, say) show the
   new brightness on screen, in the same bar the volume keys show. Before,
   the brightness changed without anything shown. Existing tablets get it

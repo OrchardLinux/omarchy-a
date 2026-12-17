@@ -30,7 +30,7 @@ prefix = r'''
 enum { DRAG_NONE, DRAG_TOUCH };
 static void *layer_surface;
 static bool layer_surface_configured, animating, animation_hide, cur_press;
-static int pending_source, drag_source, animation_from, animation_to, drag_offset;
+static int pending_source, drag_source, held_source, animation_from, animation_to, drag_offset;
 static uint32_t height = 270;
 static int64_t animation_started, now;
 static int keyboard, releases, clears, hides;
@@ -38,6 +38,7 @@ static int64_t monotonic_ms(void) { return now; }
 static void pending_preview_clear(void) { clears++; }
 static int linger_clears;
 static void popup_linger_clear(void) { linger_clears++; }
+static void popup_linger_stop(void) {}
 static void kbd_release_key(int *kb, uint32_t time) { (void)kb; (void)time; releases++; }
 static void drag_position(int offset) { drag_offset = offset; }
 static void hide(void) { hides++; animating = false; layer_surface = NULL; }
@@ -74,6 +75,7 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='wvkbd-hide-test-') as tmp:
     root = Path(tmp)
     test = root / 'test.c'
-    test.write_text(prefix + function(source, 'request_hide') + function(source, 'animation_tick') + tests)
+    test.write_text(prefix + function(source, 'release_held_immediately') +
+                    function(source, 'request_hide') + function(source, 'animation_tick') + tests)
     subprocess.run(['cc', '-std=c99', '-Wall', '-Wextra', '-Werror', str(test), '-o', str(root/'test')], check=True)
     subprocess.run([str(root/'test')], check=True)
