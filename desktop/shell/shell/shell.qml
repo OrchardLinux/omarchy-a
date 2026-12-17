@@ -201,6 +201,9 @@ ShellRoot {
       lock: 300,
       blank: 0
     },
+    security: {
+      requirePin: true
+    },
     bar: {
       position: "top",
       background: "opaque",

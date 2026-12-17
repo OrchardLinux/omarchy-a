@@ -26,6 +26,13 @@ Item {
   property bool authenticatingPassword: false
   property bool fingerprintAuthenticating: false
   property bool passwordPamConfigured: false
+  // Security › Require PIN on wake. False is pinless: lock requests are
+  // acknowledged without taking a session lock, so waking lights the desktop
+  // and the lock screen never asks for the PIN. The default is true.
+  readonly property bool requirePin: {
+    var security = shell && shell.shellConfig && shell.shellConfig.security
+    return !(security && security.requirePin === false)
+  }
   // Orchard: greetd logs the tablet in without a prompt and the session starts
   // locked (arch-ipad-login-session sets OMARCHY_START_LOCKED). The lock is
   // taken as soon as its PIN check is known; Labwc's startup cover lifts only
@@ -242,7 +249,7 @@ Item {
   }
 
   function recoverStrandedLock() {
-    if (!strandedLock || currentlyLocked() || !passwordPamConfigured) return
+    if (!strandedLock || currentlyLocked() || !passwordPamConfigured || !root.requirePin) return
 
     strandedLock = false
     logEvent("lock-stranded: recovering")
@@ -353,6 +360,7 @@ Item {
   }
 
   function beginLock() {
+    if (!root.requirePin) return false
     if (!passwordPamConfigured) {
       logEvent("lock-denied: missing-pam")
       return false
@@ -1068,7 +1076,12 @@ Item {
   }
 
   function takeStartLock() {
-    if (!startLocked || startLockTaken || !passwordPamConfigured) return
+    if (!startLocked || startLockTaken) return
+    if (!root.requirePin) {
+      if (!startupLifted) liftStartup()
+      return
+    }
+    if (!passwordPamConfigured) return
     var taken = ""
     try { taken = String(startLockMark.text() || "").trim() } catch (e) { taken = "" }
     if (taken === String(Quickshell.processId)) {
@@ -1117,6 +1130,11 @@ Item {
     target: "lock"
 
     function lock(): string {
+      if (!root.requirePin) {
+        root.lockRequested = false
+        root.logEvent("lock-bypassed: pinless")
+        return "ok"
+      }
       if (!root.passwordPamConfigured) return "missing-pam"
       // omarchy-system-sleep-lock asks for the lock before every suspend.
       if (root.currentlyLocked()) root.noteSleepRequested()
@@ -1149,7 +1167,8 @@ Item {
         requested: root.lockRequested,
         pending: root.pendingSessionLock,
         sessionLocked: sessionLock.locked,
-        secure: sessionLock.secure,
+        secure: root.requirePin ? sessionLock.secure : (sessionLock.secure || !root.currentlyLocked()),
+        requirePin: root.requirePin,
         realScreens: root.realScreenCount(),
         passwordPam: root.passwordPamConfigured,
         fingerprint: root.fingerprintConfigured,

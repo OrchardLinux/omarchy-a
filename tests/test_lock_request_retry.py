@@ -61,7 +61,29 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         status = body(self.text, 'function status(): string')
         self.assertIn('state: root.lockState()', status)
-        self.assertIn('secure: sessionLock.secure', status)
+        self.assertIn('secure: root.requirePin ? sessionLock.secure : (sessionLock.secure || !root.currentlyLocked())', status)
+        self.assertIn('requirePin: root.requirePin', status)
+
+    def test_pinless_wake_is_a_setting_under_security(self):
+        # Security › Lock & PIN › Require PIN on wake: when false a lock
+        # request is acknowledged without a session lock, so powerd's
+        # lock_secure sees "secure" and waking lights the desktop with no PIN.
+        prop = body(self.text, 'readonly property bool requirePin:')
+        self.assertIn('shell.shellConfig.security', prop)
+        self.assertIn('security.requirePin === false', prop)
+        ipc = body(self.text, 'function lock(): string')
+        pinless = ipc[:ipc.index('passwordPamConfigured')]
+        self.assertIn('if (!root.requirePin)', pinless)
+        self.assertIn('root.lockRequested = false', pinless)
+        self.assertIn('return "ok"', pinless)
+        self.assertIn('if (!root.requirePin) return false', body(self.text, 'function beginLock()'))
+        layout = (ROOT / 'desktop/shell/shell/settings/SettingsLayout.js').read_text()
+        self.assertIn('{ page: "lock", label: "settings.lockScreen"', layout)
+        page = (ROOT / 'desktop/shell/shell/settings/LockPage.qml').read_text()
+        self.assertIn('settings.requirePin', page)
+        self.assertIn('settings.lockAfter', page)
+        self.assertIn('Model.setRequirePin', page)
+        self.assertIn('Model.setIdleSeconds(cfg, "lock", next)', page)
 
 
 class PowerdAsksUntilTheLockHolds(unittest.TestCase):
