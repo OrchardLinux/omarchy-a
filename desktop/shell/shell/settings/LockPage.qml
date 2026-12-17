@@ -43,16 +43,16 @@ Item {
     SettingsBox {
       settings: page.settings
       width: parent.width
-      title: Commons.I18n.t("settings.signIn")
+      title: Commons.I18n.t("settings.signIn", "Sign-in")
 
       SettingsItem {
         settings: page.settings
         first: true
         glyph: ""
-        label: Commons.I18n.t("settings.requirePin")
+        label: Commons.I18n.t("settings.requirePin", "Require PIN on wake")
         detail: page.requirePin
-          ? Commons.I18n.t("settings.requirePinOnDetail")
-          : Commons.I18n.t("settings.requirePinOffDetail")
+          ? Commons.I18n.t("settings.requirePinOnDetail", "Ask for the PIN when the screen wakes")
+          : Commons.I18n.t("settings.requirePinOffDetail", "Wake straight to the desktop without a PIN")
         isSwitch: true
         switchOn: page.requirePin
         onActivated: page.setRequirePin(!page.requirePin)
@@ -61,9 +61,9 @@ Item {
       SettingsItem {
         settings: page.settings
         glyph: "󰔚"
-        label: Commons.I18n.t("settings.lockAfter")
-        detail: Commons.I18n.t("settings.lockAfterDetail")
-        value: Model.labelFor(Model.LOCK_OPTIONS, page.lockSeconds, Commons.I18n.t)
+        label: Commons.I18n.t("settings.lockAfter", "Lock after")
+        detail: Commons.I18n.t("settings.lockAfterDetail", "Time without activity before locking")
+        value: Model.labelFor(Model.LOCK_OPTIONS, page.lockSeconds, function(key, fallback) { return Commons.I18n.t(key, fallback) })
         onActivated: page.cycleLock()
       }
     }

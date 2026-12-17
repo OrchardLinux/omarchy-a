@@ -136,6 +136,22 @@ assert.equal(M.route('security/lock', L.SECTIONS, ctx()).page.page, 'lock');
         self.assertIn('settings.lockAfter', lock)
         content = (settings / 'SettingsContent.qml').read_text()
         self.assertIn('lock: "Lock"', content)
+        # The labels are readable even if a catalog lags behind the page, and
+        # the English catalog carries every new Settings string.
+        self.assertIn('Commons.I18n.t("settings.alwaysOnDisplay", "Always on display")', display)
+        self.assertIn('Commons.I18n.t("settings.screenOffAfter", "Screen off after")', display)
+        self.assertIn('Commons.I18n.t("settings.requirePin", "Require PIN on wake")', lock)
+        self.assertIn('Commons.I18n.t("settings.lockAfter", "Lock after")', lock)
+        import json
+        catalog = json.loads((ROOT / 'default/i18n/en/shell.json').read_text())
+        for key in ('settings.lockScreen', 'settings.requirePin', 'settings.requirePinOnDetail',
+                    'settings.requirePinOffDetail', 'settings.lockAfter', 'settings.lockAfterDetail',
+                    'settings.alwaysOnDisplay', 'settings.alwaysOnDisplayDetail',
+                    'settings.screenOffAfter', 'settings.screenOffAfterDetail',
+                    'settings.screenOffAfterAlwaysOn', 'settings.never', 'settings.seconds30',
+                    'settings.minute1', 'settings.minutes2', 'settings.minutes5',
+                    'settings.minutes10', 'settings.minutes30'):
+            self.assertIn(key, catalog)
 
     def test_deep_links_and_state(self):
         self.run_node(r'''

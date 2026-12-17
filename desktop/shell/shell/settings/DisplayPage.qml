@@ -113,14 +113,14 @@ Item {
     SettingsBox {
       settings: page.settings
       width: parent.width
-      title: Commons.I18n.t("settings.display")
+      title: Commons.I18n.t("settings.display", "Display")
 
       SettingsItem {
         settings: page.settings
         first: true
         glyph: "󰍹"
-        label: Commons.I18n.t("settings.alwaysOnDisplay")
-        detail: Commons.I18n.t("settings.alwaysOnDisplayDetail")
+        label: Commons.I18n.t("settings.alwaysOnDisplay", "Always on display")
+        detail: Commons.I18n.t("settings.alwaysOnDisplayDetail", "Keep the display on and prevent idle sleep")
         isSwitch: true
         switchOn: page.alwaysOn
         onActivated: page.toggleAlwaysOn()
@@ -129,11 +129,11 @@ Item {
       SettingsItem {
         settings: page.settings
         glyph: "󰔚"
-        label: Commons.I18n.t("settings.screenOffAfter")
+        label: Commons.I18n.t("settings.screenOffAfter", "Screen off after")
         detail: page.alwaysOn
-          ? Commons.I18n.t("settings.screenOffAfterAlwaysOn")
-          : Commons.I18n.t("settings.screenOffAfterDetail")
-        value: Model.labelFor(Model.SCREEN_OFF_OPTIONS, page.blankSeconds, Commons.I18n.t)
+          ? Commons.I18n.t("settings.screenOffAfterAlwaysOn", "Ignored while Always on display is on")
+          : Commons.I18n.t("settings.screenOffAfterDetail", "Turn the display off without locking; any input wakes it")
+        value: Model.labelFor(Model.SCREEN_OFF_OPTIONS, page.blankSeconds, function(key, fallback) { return Commons.I18n.t(key, fallback) })
         usable: !page.alwaysOn
         onActivated: page.cycleScreenOff()
       }
