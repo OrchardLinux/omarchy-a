@@ -58,6 +58,15 @@ of the desktop is seen before the PIN. Without a PIN check the lock cannot be
 taken and the cover stays. The lock's drawn first frame is also the installer's
 "ready" (`/run/omarchy-session/ready.json`).
 
+**Security › Lock & PIN** holds the PIN-related controls. *Require PIN on wake*
+(`security.requirePin`, default true) off is pinless: lock requests are
+answered `ok` without taking a session lock, the startup lock is skipped and
+the cover lifts, and waking lights the desktop with no PIN. *Lock after*
+(`idle.lock`) sets how long without input before a lock is requested; *Never*
+is `0`. **Display** holds *Always on display* (Stay Awake: no idle lock or
+blank) and *Screen off after* (`idle.blank`), the screen-off-only timeout
+described below.
+
 Logout ends Labwc, and `arch-ipad-login-session` starts it again behind the
 lock, in the same login session; so does a crash. A desktop that ends within
 10 s three times in a row is not restarted: greetd's default session
