@@ -72,10 +72,13 @@ static struct {
 
 struct effect {
 	bool used;
+	bool erased;		/* erased while its play finishes: free it then */
 	struct ff_effect e;
 	/* playback */
 	int repeat;		/* plays left, including the current one */
 	uint64_t start;		/* sample at which the current play starts (after delay) */
+	uint64_t end;		/* stopped: sample at which the play ends, 0 = its length */
+	uint64_t played_ns;	/* CLOCK_MONOTONIC of the client's play */
 };
 
 static struct {
@@ -180,10 +183,12 @@ static double mix_level(void)
 
 		if (!f->used || f->repeat <= 0 || st.now < f->start)
 			continue;
-		l = effect_level(&f->e, st.now - f->start);
+		l = f->end && st.now >= f->end ? -1 : effect_level(&f->e, st.now - f->start);
 		if (l < 0) {
 			if (--f->repeat > 0)
 				f->start = st.now + ms(f->e.replay.delay);
+			else if (f->erased)
+				f->used = f->erased = false;
 			continue;
 		}
 		sum += l;
@@ -527,6 +532,7 @@ static void ff_upload(int id)
 		bool playing = f->used && f->repeat > 0;
 
 		f->used = true;
+		f->erased = false;
 		f->e = up.effect;
 		if (!playing)
 			f->repeat = 0;
@@ -546,8 +552,22 @@ static void ff_erase(int id)
 		return;
 	}
 	er.retval = 0;
-	if (er.effect_id < MAX_EFFECTS)
-		st.fx[er.effect_id].used = false;
+	if (er.effect_id < MAX_EFFECTS) {
+		struct effect *f = &st.fx[er.effect_id];
+
+		/*
+		 * feedbackd stops and erases an effect as soon as its length has
+		 * passed on its own clock. A short tap is then erased before our
+		 * stream, still connecting, has rendered any of it: let a play
+		 * that ff_play() left to finish run out (it never runs longer
+		 * than the client let it), and free it then.
+		 */
+		if (f->used && f->repeat > 0 && f->end > st.now)
+			f->erased = true;
+		else
+			f->used = false;
+		dbg("erase %d%s\n", er.effect_id, f->erased ? " (after its play)" : "");
+	}
 	if (ioctl(st.ufd, UI_END_FF_ERASE, &er) < 0)
 		perror("UI_END_FF_ERASE");
 }
@@ -568,13 +588,35 @@ static void ff_play(int id, int value)
 		 * finite length finish, stop endless ones now, and drop a play
 		 * still waiting out its delay.
 		 */
-		if (f->repeat > 0 && f->e.replay.length && st.now >= f->start)
+		if (f->repeat > 0 && f->e.replay.length && st.now >= f->start) {
+			struct timespec ts;
+			uint64_t ran, len = ms(f->e.replay.length);
+
+			/*
+			 * ... but no longer than the client let it run, so a
+			 * play stopped early still ends early: the stream's
+			 * start-up delay is made up, the length is not stretched.
+			 */
+			clock_gettime(CLOCK_MONOTONIC, &ts);
+			ran = ((uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec - f->played_ns) *
+			      RATE / 1000000000;
 			f->repeat = 1;
-		else
+			f->end = f->start + (ran < len ? ran : len);
+			if (f->end <= st.now)
+				f->repeat = 0;
+		} else {
 			f->repeat = 0;
+		}
 		return;
 	}
 	f->repeat = value;
+	f->end = 0;
+	{
+		struct timespec ts;
+
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		f->played_ns = (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+	}
 	idle_arm(false);
 	stream_start();
 	/* The stream may already be running: start from the next sample. */
