@@ -1,0 +1,180 @@
+#!/bin/bash
+# Protect pacman transactions from OOM kills and refuse low-headroom commits
+# before ALPM mutates files on low-RAM devices.
+#
+#   pacman-memory guard            PreTransaction hook: protect ancestor pacman and check headroom
+#   pacman-memory run -- CMD...    lower oom_score_adj to -500 before exec'ing CMD
+set -euo pipefail
+
+oom_target=-500
+proc=${OMARCHY_PACMAN_MEMORY_PROC:-/proc}
+systemd_dir=${OMARCHY_PACMAN_MEMORY_SYSTEMD_DIR:-/run/systemd/system}
+meminfo=${OMARCHY_PACMAN_MEMORY_MEMINFO:-$proc/meminfo}
+
+# Only on a booted systemd system: image builds and chroot installs must never
+# trip on host memory state or touch host processes.
+running_system() {
+  [[ -d $systemd_dir && ! -L $systemd_dir ]] && ! systemd-detect-virt --quiet --chroot 2>/dev/null
+}
+
+lower_oom_score() {
+  local score_file=$1 current=''
+  { read -r current < "$score_file"; } 2>/dev/null || return 0
+  if [[ $current =~ ^-?[0-9]+$ ]] && (( current > oom_target )); then
+    { printf '%s\n' "$oom_target" > "$score_file"; } 2>/dev/null || true
+  fi
+}
+
+parent_pid_of() {
+  local pid=$1 stat_line='' rest='' key='' val='' candidate=''
+  next_pid=''
+  if [[ -r $proc/$pid/stat ]]; then
+    { stat_line=$(<"$proc/$pid/stat"); } 2>/dev/null || return 1
+    if [[ $stat_line == *')'* ]]; then
+      rest=${stat_line##*)}
+      read -r _ candidate _ <<<"$rest"
+    fi
+  elif [[ -r $proc/$pid/status ]]; then
+    while IFS=$': \t' read -r key val _; do
+      if [[ $key == PPid ]]; then
+        candidate=$val
+        break
+      fi
+    done < "$proc/$pid/status"
+  fi
+  [[ $candidate =~ ^[0-9]+$ && $candidate != "$pid" ]] || return 1
+  next_pid=$candidate
+}
+
+protect_pacman_ancestor() {
+  local pid=${OMARCHY_PACMAN_MEMORY_PPID:-$PPID}
+  local depth comm next_pid=''
+  for (( depth = 0; depth < 4; depth++ )); do
+    if [[ ! $pid =~ ^[0-9]+$ ]] || (( pid <= 1 )); then
+      break
+    fi
+    comm=''
+    { read -r comm < "$proc/$pid/comm"; } 2>/dev/null || break
+    if [[ $comm == pacman ]]; then
+      lower_oom_score "$proc/$pid/oom_score_adj"
+      return 0
+    fi
+    parent_pid_of "$pid" || break
+    pid=$next_pid
+  done
+  return 0
+}
+
+check_memory_headroom() {
+  [[ -r $meminfo ]] || return 0
+  local key val _unit
+  local mem_total_kb='' mem_avail_kb='' swap_total_kb=0 swap_free_kb=0
+  while read -r key val _unit; do
+    case $key in
+      MemTotal:) mem_total_kb=$val ;;
+      MemAvailable:) mem_avail_kb=$val ;;
+      SwapTotal:) swap_total_kb=$val ;;
+      SwapFree:) swap_free_kb=$val ;;
+    esac
+  done < "$meminfo"
+
+  [[ $mem_total_kb =~ ^[0-9]+$ && $mem_avail_kb =~ ^[0-9]+$ ]] || return 0
+  (( mem_total_kb > 0 )) || return 0
+  [[ $swap_total_kb =~ ^[0-9]+$ ]] || swap_total_kb=0
+  [[ $swap_free_kb =~ ^[0-9]+$ ]] || swap_free_kb=0
+
+  local mem_total_mib=$(( mem_total_kb / 1024 ))
+  local mem_avail_mib=$(( mem_avail_kb / 1024 ))
+  local swap_total_mib=$(( swap_total_kb / 1024 ))
+  local swap_free_mib=$(( swap_free_kb / 1024 ))
+
+  local min_avail_mib=$(( mem_total_mib / 8 ))
+  if (( min_avail_mib < 64 )); then
+    min_avail_mib=64
+  elif (( min_avail_mib > 256 )); then
+    min_avail_mib=256
+  fi
+
+  # Without swap/zram, require a proportional RAM floor (35% of MemTotal,
+  # clamped to 128..384 MiB) so healthy 512 MB boards can still install
+  # packages while starved boards abort before mutating files.
+  local min_no_swap_mib=$(( mem_total_mib * 35 / 100 ))
+  if (( min_no_swap_mib < 128 )); then
+    min_no_swap_mib=128
+  elif (( min_no_swap_mib > 384 )); then
+    min_no_swap_mib=384
+  fi
+
+  # Critically exhausted swap (>= 90% full, matching systemd-oomd's default
+  # SwapUsedLimit on -.slice, or >= 80% full with < 64 MiB free) always aborts
+  # before commit rather than being bypassed by extra MemAvailable, so direct
+  # terminal pacman runs cannot be killed by systemd-oomd's ManagedOOMSwap=kill.
+  local reason=''
+  if (( mem_avail_mib < min_avail_mib )); then
+    reason="only ${mem_avail_mib} MiB RAM available (need at least ${min_avail_mib} MiB of ${mem_total_mib} MiB)"
+  elif (( swap_total_kb > 0 )); then
+    local swap_used_pct=$(( (swap_total_kb - swap_free_kb) * 100 / swap_total_kb ))
+    if (( swap_used_pct < 0 )); then
+      swap_used_pct=0
+    elif (( swap_used_pct > 100 )); then
+      swap_used_pct=100
+    fi
+    if (( swap_free_kb * 10 <= swap_total_kb || (swap_free_kb * 5 <= swap_total_kb && swap_free_mib < 64) )); then
+      reason="swap is critically low: ${swap_used_pct}% full (${swap_free_mib}/${swap_total_mib} MiB free)"
+    elif (( swap_free_kb * 5 <= swap_total_kb && mem_avail_mib < min_avail_mib * 2 )); then
+      reason="swap is ${swap_used_pct}% full (${swap_free_mib}/${swap_total_mib} MiB free) with only ${mem_avail_mib} MiB RAM available (need at least $(( min_avail_mib * 2 )) MiB)"
+    fi
+  elif (( mem_avail_mib < min_no_swap_mib )); then
+    reason="no swap is active and only ${mem_avail_mib} MiB RAM is available (need at least ${min_no_swap_mib} MiB)"
+  fi
+
+  if [[ -n $reason ]]; then
+    {
+      echo "omarchy-a: stopping before changing packages: ${reason}."
+      if (( swap_total_kb > 0 )); then
+        echo "  Memory: ${mem_avail_mib}/${mem_total_mib} MiB available; swap: ${swap_free_mib}/${swap_total_mib} MiB free."
+      else
+        echo "  Memory: ${mem_avail_mib}/${mem_total_mib} MiB available; swap: none."
+      fi
+      echo "  Nothing was changed and cached downloads are kept in /var/cache/pacman/pkg/."
+      echo "  Close open apps (such as browsers) and run omarchy-update or retry pacman."
+      echo "  To override this check: OMARCHY_PACMAN_MEMORY_CHECK=0"
+    } >&2
+    return 1
+  fi
+}
+
+guard() {
+  if ! running_system; then
+    return 0
+  fi
+  protect_pacman_ancestor
+  if [[ ${OMARCHY_PACMAN_MEMORY_CHECK:-1} == 0 ]]; then
+    return 0
+  fi
+  check_memory_headroom
+}
+
+run_protected() {
+  if [[ ${1:-} == -- ]]; then
+    shift
+  fi
+  (( $# > 0 )) || { echo "Usage: pacman-memory run -- COMMAND..." >&2; return 2; }
+  lower_oom_score "$proc/self/oom_score_adj"
+  exec "$@"
+}
+
+case "${1:-}" in
+  guard)
+    shift
+    guard "$@"
+    ;;
+  run)
+    shift
+    run_protected "$@"
+    ;;
+  *)
+    echo "Usage: pacman-memory guard | run -- COMMAND..." >&2
+    exit 2
+    ;;
+esac
