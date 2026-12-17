@@ -113,6 +113,17 @@ Item {
       }
     }
 
+    SettingsBox {
+      settings: page.settings
+      width: parent.width
+      title: Commons.I18n.t("settings.microphoneTest", "Microphone Test")
+      visible: page.inputs.length > 0
+      MicrophoneLevel {
+        settings: page.settings
+        first: true
+      }
+    }
+
     Text {
       visible: page.outputs.length === 0 && page.inputs.length === 0
       text: Commons.I18n.t("settings.noAudioDevices")
