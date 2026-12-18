@@ -20,6 +20,12 @@ release is checked here and released on by hand.
   it then stayed off until a restart. While locked, the tablet now still
   takes up devices on ports the kernel knows as hard-wired, and refuses
   plugged ones as before.
+- iPad mini 1: about 24 MB more memory for apps, and the same on any
+  other tablet whose kernel cannot use a USB disk. The session started the
+  program that mounts USB disks (udiskie) and its disk service on every
+  board with a USB host controller. The iPad mini 1's kernel has no driver
+  for a USB disk, so they could mount nothing there. They now start only
+  where the kernel has the driver.
 - The home screen's search works from a keyboard again, as the launcher's
   did: arrows move through the results and recents (the apps as a grid),
   Tab and Shift+Tab walk the field, the results and Cancel, Enter or Space
