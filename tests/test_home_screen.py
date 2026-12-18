@@ -178,6 +178,29 @@ class HomePlugin(unittest.TestCase):
         lock = (SHELL / 'plugins/lock/Service.qml').read_text()
         self.assertRegex(lock, r'Binding \{\s*target: SessionStatus\s*property: "screenLocked"\s*value: root\.locked\s*\}')
 
+    def test_recent_is_the_searchs_store_shown_in_a_held_order(self):
+        home = (HOME / 'Home.qml').read_text()
+        search = (HOME / 'Search.qml').read_text()
+        # One store, the search's, so two never write the same state file.
+        self.assertIn('readonly property alias recentApps: recentAppStamps', search)
+        self.assertEqual(home.count('RecentApps {'), 0)
+        self.assertIn('search.recentApps.rows', home)
+        # Taken when the page comes up or Home is pressed, held while shown.
+        self.assertIn('HomeModel.heldOrder(home.recentHeld, root.recentIds)', home)
+        self.assertIn('function takeRecent()', home)
+        self.assertIn('HomeModel.homeIndex(root.hasToday, root.hasRecent, HomeModel.startPage(root.config))', home)
+
+    def test_an_icon_on_recent_can_be_removed_from_it(self):
+        menu = (HOME / 'AppMenu.qml').read_text()
+        self.assertIn('Commons.I18n.t("home.removeFromRecent")', menu)
+        self.assertIn('root.recent.forget(', menu)
+        self.assertIn('recent: homeRecent', (HOME / 'Home.qml').read_text())
+        strings = json.loads((PROJECT / 'desktop/shell/default/i18n/en/shell.json').read_text())
+        self.assertEqual(strings['home.removeFromRecent'], 'Remove from Recent')
+        self.assertEqual(strings['home.recent'], 'Recent')
+
+    def test_the_default_config_lands_on_recent(self):
+        self.assertEqual(json.loads(CONFIG.read_text())['home']['start'], 'recent')
 
 
 if __name__ == '__main__':

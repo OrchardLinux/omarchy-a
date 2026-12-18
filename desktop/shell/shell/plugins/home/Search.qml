@@ -32,6 +32,9 @@ Item {
   }
 
   RecentApps { id: recentAppStamps }
+  // The one store of when each app was used: the home screen's Recent page
+  // reads it too, so no second one writes the same file.
+  readonly property alias recentApps: recentAppStamps
 
   // ------------------------------------------------------------- geometry
 

@@ -310,6 +310,8 @@
   "dock.removeFromDock": "Remove from Dock",
   "dock.searchApps": "Search apps…",
   "dock.uninstall": "Uninstall",
+  "home.recent": "Recent",
+  "home.removeFromRecent": "Remove from Recent",
   "dropbox.commandFailed": "Dropbox command failed",
   "dropbox.daysAgo": "%1d ago",
   "dropbox.hoursAgo": "%1h ago",

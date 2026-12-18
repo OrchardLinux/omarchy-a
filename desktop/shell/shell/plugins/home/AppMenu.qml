@@ -6,8 +6,8 @@ import qs.Commons as Commons
 import qs.Ui
 
 // An app's long-press menu: the app's own actions, the defaults it can be
-// (Setup › Defaults, with a ✓ for the current one), the dock, and Uninstall
-// where the app may go. The home screen shows it on its icons and its
+// (Setup › Defaults, with a ✓ for the current one), the dock, Remove from
+// Recent on the home screen's Recent page, and Uninstall where the app may go. The home screen shows it on its icons and its
 // search on its tiles and rows. It fills its host and places itself beside
 // the app, or below it.
 Item {
@@ -21,6 +21,10 @@ Item {
   // Keep in Dock / Remove from Dock, where there is a dock: anything with
   // isPinned(id) and setPinned(id, pinned).
   property var dock: null
+  // Remove from Recent, for an app shown from the Recent page: anything with
+  // forget(id). Shown only when show() is told the app is on Recent.
+  property var recent: null
+  property bool fromRecent: false
   // Always below the app (above when there is no room), centred on it, as
   // the home screen has it: a menu beside an icon covers its neighbours.
   property bool below: false
@@ -76,8 +80,9 @@ Item {
     return loader ? loader.item : null
   }
 
-  function show(app, source) {
+  function show(app, source, fromRecent) {
     var id = String(app.id || "")
+    root.fromRecent = !!fromRecent
     root.keys = false
     root.cursor = 0
     root.source = source
@@ -177,6 +182,8 @@ done
       }
     } else if (e.kind === "dock") {
       if (root.dock && app) root.dock.setPinned(String(app.id || ""), !root.dock.isPinned(String(app.id || "")))
+    } else if (e.kind === "recent") {
+      if (root.recent && app) root.recent.forget(String(app.id || ""))
     } else if (e.kind === "uninstall") {
       uninstallConfirm.selectedIndex = 1
       root.uninstallEntry = app
@@ -224,7 +231,8 @@ done
     }
     readonly property var defaults: root.defaultRowsFor(app)
     readonly property bool pinned: !!app && !!root.dock && root.dock.isPinned(String(app.id || ""))
-    // The app's own actions, then the defaults it can be, the dock, Uninstall.
+    // The app's own actions, then the defaults it can be, the dock, Recent,
+    // Uninstall.
     readonly property var entries: {
       var out = []
       for (var i = 0; i < desktopActions.length; i++)
@@ -235,6 +243,8 @@ done
       // Add to Dock only while it has room (a dock holds five).
       if (root.dock && (pinned || typeof root.dock.canAdd !== "function" || root.dock.canAdd()))
         out.push({ kind: "dock", text: pinned ? Commons.I18n.t("dock.removeFromDock") : Commons.I18n.t("dock.addToDock") })
+      if (root.recent && root.fromRecent)
+        out.push({ kind: "recent", text: Commons.I18n.t("home.removeFromRecent") })
       if (root.removable)
         out.push({ kind: "uninstall", text: Commons.I18n.t("dock.uninstall") })
       if (own > 0 && out.length > own) out[own].separatorAbove = true

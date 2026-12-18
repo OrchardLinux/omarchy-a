@@ -33,6 +33,13 @@ release is checked here and released on by hand.
 - Wi-Fi is back sooner after sleep where the tablet has been before: it looks
   on the channels it last used before it searches all of them (about 3 s
   sooner on an iPad Air).
+- Home now opens on Recent: a page of the apps used last, newest first,
+  between Today and the first page of apps. Its order stays put while it
+  is on screen and is taken again the next time Home is pressed or the
+  page comes into view. A long press on one of its apps adds Remove from
+  Recent to the menu. Until an app has been used there is no Recent page
+  and Home opens on the first page of apps, as before; `"start": "apps"`
+  under `home` in shell.json keeps that landing with Recent shown.
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
