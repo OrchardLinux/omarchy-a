@@ -1,0 +1,21 @@
+#!/bin/bash
+
+# omarchy:summary=Say whether this kernel can drive a USB disk
+# omarchy:hidden=true
+
+# Succeeds when the running kernel has a USB storage driver (usb-storage or
+# uas), built in or as a module it can load. The session starts the removable
+# storage mounter only then. The 32-bit kernel (orchard_applearmv7_defconfig)
+# has neither: on an iPad mini 1 the only USB host controller carries the
+# internal Wi-Fi, and a disk has no port.
+
+sysfs=${OMARCHY_USB_DISKS_SYSFS:-/sys}
+modules=${OMARCHY_USB_DISKS_MODULES:-/lib/modules/$(uname -r)}
+
+for driver in usb-storage uas; do
+  [[ -d $sysfs/bus/usb/drivers/$driver ]] && exit 0
+  # modules.dep names a loadable module, modules.builtin one in the kernel
+  # image; both write the file name with the dash or the underscore.
+  grep -qsE "/(${driver}|${driver//-/_})\.ko" "$modules/modules.dep" "$modules/modules.builtin" && exit 0
+done
+exit 1
