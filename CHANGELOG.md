@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- On boards with less than 1.5 GiB of RAM, omarchy-a-lru-min-ttl no longer
+  shows as a failed unit after some boots: it ran again for every early boot
+  job until systemd refused the fifth start, although each run had worked.
+
 - System updates and package installs are protected from OOM kills and
   low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
   `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM
