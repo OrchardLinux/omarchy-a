@@ -2135,14 +2135,16 @@ class LogindOverDbus(EventLoopFixture):
 
 
 class LockedUsb(unittest.TestCase):
-    def test_new_usb_devices_are_off_while_locked_and_on_after_unlock(self):
+    def test_plugged_usb_devices_are_off_while_locked_and_on_after_unlock(self):
+        # 2 is the kernel's "hard-wired ports only": a device plugged in is
+        # refused, the Wi-Fi on an internal port comes back from sleep.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for host in ('usb1', 'usb2'):
                 (root / host).mkdir()
                 (root / host / 'authorized_default').write_text('1')
             shared_harness().ask(f'usb 0 {root}')
-            self.assertEqual({(root / h / 'authorized_default').read_text() for h in ('usb1', 'usb2')}, {'0'})
+            self.assertEqual({(root / h / 'authorized_default').read_text() for h in ('usb1', 'usb2')}, {'2'})
             shared_harness().ask(f'usb 1 {root}')
             self.assertEqual({(root / h / 'authorized_default').read_text() for h in ('usb1', 'usb2')}, {'1'})
 

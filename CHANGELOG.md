@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad mini 1: Wi-Fi no longer disappears after the tablet's first sleep.
+  Its Wi-Fi chip sits on an internal USB port and comes back from sleep as
+  a new device, which the locked screen refused like a device plugged in;
+  it then stayed off until a restart. While locked, the tablet now still
+  takes up devices on ports the kernel knows as hard-wired, and refuses
+  plugged ones as before.
 - iPad mini 1: about 24 MB more memory for apps, and the same on any
   other tablet whose kernel cannot use a USB disk. The session started the
   program that mounts USB disks (udiskie) and its disk service on every
