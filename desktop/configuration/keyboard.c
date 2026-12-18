@@ -3,7 +3,8 @@
  *     omarchy-keyboard show|hide|toggle   what the person asks for (the control center's
  *                                         keyboard tile, a keyboard button)
  *     omarchy-keyboard quiet              the window opening next was not asked for by a tap
- *     omarchy-keyboard hold|release       a shell surface (the control center) is over the app
+ *     omarchy-keyboard hold|release       a shell surface (the control center, the notification
+ *                                         center, a bar panel) is over the app
  *                                         and has its keyboard: its field going off is no reason
  *     omarchy-keyboard listen             the policy: reads the compositor's facts on stdin
  *     omarchy-keyboard restart|run        (re)start the keyboard process itself
@@ -358,7 +359,9 @@ struct policy {
 	 * card, and that window losing focus there does not put it away. */
 	bool overview;
 	bool hardware;
-	bool held;
+	/* Shell surfaces over the app holding it (hold … release): counted, as
+	 * one can open over another. */
+	int holds;
 	int field_at_press;
 	double quiet_until;
 	double field_on_at;
@@ -535,7 +538,7 @@ static void policy_fact(struct policy *p, const char *line)
 		p->field_window = 0;
 		p->kept_away = false;
 		p->field = 0;
-		if (p->opened_here && !p->held && !p->overview) {
+		if (p->opened_here && !p->holds && !p->overview) {
 			p->has_hide_at = true;
 			p->hide_at = now + POLICY_HIDE_DELAY;
 		}
@@ -582,7 +585,7 @@ static void policy_fact(struct policy *p, const char *line)
 			p->tapped_until = 0.0;
 			p->asked_until = 0.0;
 			p->quiet_until = now + POLICY_TOUCH_WINDOW;
-			if (p->opened_here && !p->held && !p->field) {
+			if (p->opened_here && !p->holds && !p->field) {
 				p->has_hide_at = true;
 				p->hide_at = now + POLICY_HIDE_DELAY;
 			}
@@ -649,14 +652,15 @@ static void policy_fact(struct policy *p, const char *line)
 static void policy_person(struct policy *p, const char *action)
 {
 	if (strcmp(action, "hold") == 0) {
-		p->held = true;
+		p->holds++;
 		p->has_hide_at = false;
 		p->hide_asked = false;
 		return;
 	}
 	if (strcmp(action, "release") == 0) {
-		p->held = false;
-		if (p->opened_here && !p->field) {
+		if (p->holds > 0)
+			p->holds--;
+		if (!p->holds && p->opened_here && !p->field) {
 			p->has_hide_at = true;
 			p->hide_at = p->now(p->ctx) + POLICY_HIDE_DELAY;
 		}

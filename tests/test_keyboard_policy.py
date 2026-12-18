@@ -409,6 +409,28 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide'])
 
+    def test_a_second_surface_closing_first_leaves_the_first_one_holding_it(self):
+        self.facts('field on 2', 'press', TAP, 'show')
+        self.policy.person('hold')                 # the control center
+        self.facts('field off')
+        self.policy.person('hold')                 # a bar panel over it
+        self.policy.person('release')              # the panel closes
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])
+        self.policy.person('release')              # the control center closes, no field back
+        self.wait(1)
+        self.assertEqual(self.calls, ['show', 'hide'])
+
+    def test_the_notification_center_over_a_typing_app_keeps_the_keyboard(self):
+        self.facts('window 5', 'field on 2', 'press', TAP, 'show')
+        self.facts('field off')                    # told before its hold
+        self.policy.person('hold')
+        self.wait(1)
+        self.policy.person('release')
+        self.facts('window 5', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show'])     # never hidden, never shown again
+
     # Taps on fields
 
     def test_an_app_asking_during_a_touch_opens_it(self):

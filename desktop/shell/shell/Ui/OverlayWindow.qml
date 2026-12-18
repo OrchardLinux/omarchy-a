@@ -16,6 +16,14 @@ PanelWindow {
   property int shownLayer: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? WlrLayer.Top : WlrLayer.Overlay
   property int shownKeyboardFocus: WlrKeyboardFocus.Exclusive
 
+  // Taking the keyboard focus from the app below: the app's text field going
+  // off is no reason to put the on-screen keyboard away, which stays as the
+  // app left it (omarchy-keyboard hold … release), until this closes.
+  KeyboardSession {
+    action: "hold"
+    active: window.shown && window.shownKeyboardFocus !== WlrKeyboardFocus.None
+  }
+
   property var targetScreen: null
   readonly property bool usingHyprland: !!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
   // Once geometry is ready, the first frame shows the opening content. Waiting
