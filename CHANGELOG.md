@@ -14,6 +14,15 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- A fresh install on the edge channel gets the edge packages (the newest
+  Mesa, Omarchy A, Ladybird and the rest) with its first `pacman -Syu` or
+  update, whenever the tablet has a network. Before, the switch to them was a
+  step of the first boot, which never has Wi-Fi yet: it failed, and the
+  tablet kept the stable packages, so on iPads Ladybird drew on the CPU. That
+  first-boot step is gone; nothing at the first boot needs the network. A
+  stable package installed later on edge (`pacman -S ladybird`) is swapped
+  for its edge version by the next update.
+
 - A Bluetooth mouse or keyboard (a Magic Mouse or Magic Keyboard, say) works
   as soon as it is paired again. Since 0.6.2, pairing ended once the
   accessory's link was up, without connecting it as an input device: a

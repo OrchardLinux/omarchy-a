@@ -78,8 +78,6 @@ class PacmanCommands(unittest.TestCase):
         code, calls, _ = self.run_command(REFRESH)
         self.assertEqual((code, self.conf.read_text()), (0, CONF))
         self.assertEqual(calls, ['pacman -Sy', 'hook pre-refresh-pacman', 'update -Syyuu --noconfirm'])
-        # Restoring stable is not the owner choosing it: the move to edge still comes.
-        self.assertFalse((self.root / 'state/channel-stable.chosen').exists())
 
     def test_refresh_takes_a_named_channel_and_refuses_others_before_any_change(self):
         code, _, _ = self.run_command(REFRESH, 'edge')
