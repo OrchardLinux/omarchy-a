@@ -128,6 +128,34 @@ class SearchClosesOnATapOutside(unittest.TestCase):
         self.assertIn('enabled: root.opened\n        onClicked: root.close()', text)
 
 
+class SearchWorksFromTheKeyboard(unittest.TestCase):
+    """Arrows and Tab move through the home search, as in the launcher."""
+
+    def test_tab_and_arrows_move_the_focus(self):
+        text = SEARCH.read_text()
+        self.assertIn('root.tabStep(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)', text)
+        for move in ('root.moveCursor(-1, 0)', 'root.moveCursor(1, 0)',
+                     'root.moveCursor(0, -1)', 'root.moveCursor(0, 1)'):
+            self.assertIn(move, text)
+
+    def test_tab_visits_the_field_the_results_and_cancel(self):
+        text = SEARCH.read_text()
+        self.assertIn('var out = [{ zone: "search", index: 0 }]', text)
+        self.assertIn('out.push({ zone: "cancel", index: 0 })', text)
+        self.assertIn('selected: root.keyFocus("cancel", 0)', text)
+
+    def test_every_result_and_recent_can_be_focused(self):
+        text = SEARCH.read_text()
+        self.assertIn('cursorIndex: (recentColumn.index === 0 ? 0 : root.recentAppRows.length) + index', text)
+        self.assertIn('cursorIndex: resultGroup.modelData.start + index', text)
+        self.assertEqual(text.count('readonly property bool keyed: root.keyFocus("body", cursorIndex)'), 2)
+
+    def test_enter_runs_the_focused_row_or_the_best_match(self):
+        text = SEARCH.read_text()
+        self.assertIn('root.runRow((root.query.trim() ? root.resultRows : root.recentRows)[root.cursor])', text)
+        self.assertIn('if (root.query.trim()) root.runRow(root.resultRows[root.topIndex])', text)
+
+
 class HomeGesturesLeaveTheKeyboard(unittest.TestCase):
     """The keyboard opens for a tapped text field, not for a swipe or a pull."""
 
