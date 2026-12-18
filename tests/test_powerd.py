@@ -2118,6 +2118,46 @@ class UsbHost(EventLoopFixture):
         self.assertIn('the battery no longer drains on 20c100000.usbdev', self.daemon_log.read_text())
         self.assertEqual(self.requests().count('systemctl suspend'), 1)
 
+    def udc_wake(self, value):
+        wakeup = self.udc / 'device/power/wakeup'
+        wakeup.parent.mkdir(parents=True, exist_ok=True)
+        wakeup.write_text(f'{value}\n')
+        return wakeup
+
+    def test_a_sleep_with_the_host_still_there_turns_its_wake_off_until_it_ends(self):
+        # Seen on the iPhone 6 Plus: each packet from the host woke it, ~13 s
+        # apart, until its 163rd suspend never came back.
+        wakeup = self.udc_wake('enabled')
+        self.battery(-200000)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertIn("usb-host: 20c100000.usbdev: the host's wake is off for this sleep",
+                      self.daemon_log.read_text())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: wakeup.read_text().strip() == 'enabled')
+        self.assertIn("usb-host: the host's wake is on again", self.daemon_log.read_text())
+
+    def test_a_wake_the_kernel_left_off_stays_off(self):
+        wakeup = self.udc_wake('disabled')
+        self.battery(-200000)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: not self.state_tuple()['inflight'])
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
+    def test_without_a_host_the_wake_is_left_alone(self):
+        (self.udc / 'state').write_text('not attached\n')
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'enabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
     def test_without_a_udc_directory_it_suspends_as_before(self):
         shutil.rmtree(self.work / 'udc')
         self.press()

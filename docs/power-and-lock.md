@@ -264,6 +264,19 @@ while the battery drains. No battery, or nothing readable: the hold stays.
 Dropped for a draining battery (logged with the current in mA), it is taken
 again only after two checks in a row that it no longer drains.
 
+A suspend that powerd asks for while the host is still there (the hold was
+dropped for a draining battery) turns the gadget's wake off for that one
+sleep: `/sys/class/udc/NAME/device/power/wakeup` goes from `enabled` to
+`disabled` just before `systemctl suspend`, and back to `enabled` when the
+sleep ends, is not entered, fails to start, or powerd stops. Every A7 to A12
+board describes its USB device controller as a wake source, so that a host
+can wake a retained USB session; with idle suspend that made a loop: an
+iPhone 6 Plus slept and woke every ~13 s for four hours, and never came back
+from its 163rd suspend. The buttons and every other wake source still wake
+it. A wake the kernel left off is not touched, and nothing is turned off
+without an active host. Logged as `usb-host: NAME: the host's wake is off for
+this sleep` and `usb-host: the host's wake is on again`.
+
 During `GRACE`, activity (input on any input device, read by the daemon
 itself, or `omarchy-powerctl input`) wakes without requesting a lock; the grace
 blocks no input. After grace expires, dark-screen taps are ignored (`input` answers
