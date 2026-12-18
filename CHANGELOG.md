@@ -14,6 +14,17 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The on-screen keyboard stays as each window left it. Swiped away in an
+  app, it no longer comes back by itself when that app returns to the front
+  after the control center, the notification center, a dialog, the lock
+  screen or Exposé; a tap on a text field, another field or the keyboard
+  tile brings it back. One that was up when the app went to the back is up
+  again when it returns, and it no longer hides and comes back while the
+  notification center, a bar panel or another shell overlay is open over
+  the app (the control center already kept it). Needs labwc 1:0.20.2-28,
+  which tells which window a field is in; with an older labwc the keyboard
+  works as before.
+
 - A fresh install on the edge channel gets the edge packages (the newest
   Mesa, Omarchy A, Ladybird and the rest) with its first `pacman -Syu` or
   update, whenever the tablet has a network. Before, the switch to them was a

@@ -3,7 +3,8 @@
  *     omarchy-keyboard show|hide|toggle   what the person asks for (the control center's
  *                                         keyboard tile, a keyboard button)
  *     omarchy-keyboard quiet              the window opening next was not asked for by a tap
- *     omarchy-keyboard hold|release       a shell surface (the control center) is over the app
+ *     omarchy-keyboard hold|release       a shell surface (the control center, the notification
+ *                                         center, a bar panel) is over the app
  *                                         and has its keyboard: its field going off is no reason
  *     omarchy-keyboard listen             the policy: reads the compositor's facts on stdin
  *     omarchy-keyboard restart|run        (re)start the keyboard process itself
@@ -16,6 +17,14 @@
  *   visible  shown whenever a field takes focus or asks for it, while enabled;
  *            hidden when that field goes, a physical key is typed, or the tile
  *            turns it off (which also turns enabled off)
+ *
+ * Each window keeps it as it left it. When a window's field loses the focus
+ * (to the control center, a dialog, the lock screen, the overview, another
+ * window), whether the keyboard was up is that window's; when the field comes
+ * back by itself, so does the keyboard, or it stays away. Only the person
+ * changes that: a tap on a field, putting it away, the tile. A window met for
+ * the first time goes by `visible` above. (Labwc tells which window a field is
+ * in; without that, every field is met for the first time.)
  * The
  * compositor only reports facts, one line each on `listen`'s standard input
  * (Labwc: <onScreenKeyboard listener="omarchy-keyboard listen" />, see its
@@ -321,6 +330,14 @@ static void hide_keyboard(void *ctx)
 #define POLICY_TOUCH_WINDOW  0.6
 #define POLICY_SHOW_WAIT     0.5
 #define POLICY_HIDE_DELAY    0.25
+#define POLICY_WINDOWS       32
+
+/* What a window left: whether the keyboard was up as its field went. */
+struct policy_window {
+	unsigned id;
+	bool open;
+	unsigned long used;
+};
 
 struct policy {
 	void (*show)(void *);
@@ -342,12 +359,23 @@ struct policy {
 	 * card, and that window losing focus there does not put it away. */
 	bool overview;
 	bool hardware;
-	bool held;
+	/* Shell surfaces over the app holding it (hold … release): counted, as
+	 * one can open over another. */
+	int holds;
 	int field_at_press;
 	double quiet_until;
 	double field_on_at;
 	bool field_seen;
 	int keyboards;
+	/* Labwc's `window ID`: the window of the next field on, and of the
+	 * field on now (0: not told). */
+	unsigned next_window;
+	unsigned field_window;
+	/* The field's window came back with the keyboard put away: only the
+	 * person brings it up again, not the app asking by itself. */
+	bool kept_away;
+	struct policy_window windows[POLICY_WINDOWS];
+	unsigned long windows_used;
 };
 
 static void policy_init(struct policy *p,
@@ -372,6 +400,7 @@ static void policy_open(struct policy *p)
 	p->asked_until = 0.0;
 	p->has_hide_at = false;
 	p->hide_asked = false;
+	p->kept_away = false;
 	if (p->hardware)
 		return;
 	/* One already up stays whose it is: the person's stays when a field
@@ -388,8 +417,38 @@ static void policy_close(struct policy *p)
 	p->hide_asked = false;
 	if (p->opened_here) {
 		p->opened_here = false;
-		p->hide(p->ctx);
+		/* Not again when the person already put it away (a swipe). */
+		if (p->visible(p->ctx))
+			p->hide(p->ctx);
 	}
+}
+
+static struct policy_window *policy_window_find(struct policy *p, unsigned id)
+{
+	for (int i = 0; id && i < POLICY_WINDOWS; i++) {
+		if (p->windows[i].id == id)
+			return &p->windows[i];
+	}
+	return NULL;
+}
+
+/* The window's field went: it keeps the keyboard as it is now. A window not
+ * kept yet takes the place of the one that left longest ago. */
+static void policy_window_leave(struct policy *p, unsigned id)
+{
+	if (!id)
+		return;
+	struct policy_window *w = policy_window_find(p, id);
+	if (!w) {
+		w = &p->windows[0];
+		for (int i = 1; i < POLICY_WINDOWS; i++) {
+			if (p->windows[i].used < w->used)
+				w = &p->windows[i];
+		}
+		w->id = id;
+	}
+	w->open = p->visible(p->ctx);
+	w->used = ++p->windows_used;
 }
 
 static bool parse_nonneg_int(const char *s, int *out)
@@ -437,23 +496,49 @@ static void policy_fact(struct policy *p, const char *line)
 	}
 
 	int v1 = 0, v2 = 0;
-	if (count == 3 && strcmp(words[0], "field") == 0 &&
+	if (count == 2 && strcmp(words[0], "window") == 0 &&
+	    parse_nonneg_int(words[1], &v1)) {
+		p->next_window = (unsigned)v1;
+	} else if (count == 3 && strcmp(words[0], "field") == 0 &&
 	    strcmp(words[1], "on") == 0 && parse_nonneg_int(words[2], &v1)) {
+		unsigned window = p->next_window;
+		/* Straight from another window's field: that one keeps what it had. */
+		if (p->field && p->field_window && p->field_window != window)
+			policy_window_leave(p, p->field_window);
 		/* Another field after one went: its own, not the last one's. */
 		if (p->field == 0 && p->field_seen)
 			p->field_on_at = now;
 		p->field_seen = true;
 		p->field = v1;
+		p->field_window = window;
 		p->has_hide_at = false;
 		p->hide_asked = false;
+		p->kept_away = false;
+		/* Its window back, the field coming on by itself: the keyboard as
+		 * the window left it. A version 1 field coming on with a tap is the
+		 * person's (it cannot ask); a version 2 one asks (show). */
+		struct policy_window *w = policy_window_find(p, window);
+		if (w && !(v1 < 2 && now < p->touched_until)) {
+			if (w->open) {
+				policy_open(p);
+			} else {
+				p->kept_away = true;
+				policy_close(p);
+			}
+			return;
+		}
 		/* A field taking focus, by a tap or by itself: open while enabled;
 		 * not in a window opened only to read (quiet). */
 		if (now >= p->quiet_until)
 			policy_open(p);
 	} else if (count == 2 && strcmp(words[0], "field") == 0 &&
 		   strcmp(words[1], "off") == 0) {
+		/* Its window keeps the keyboard as it is as the field goes. */
+		policy_window_leave(p, p->field_window);
+		p->field_window = 0;
+		p->kept_away = false;
 		p->field = 0;
-		if (p->opened_here && !p->held && !p->overview) {
+		if (p->opened_here && !p->holds && !p->overview) {
 			p->has_hide_at = true;
 			p->hide_at = now + POLICY_HIDE_DELAY;
 		}
@@ -468,6 +553,10 @@ static void policy_fact(struct policy *p, const char *line)
 		/* Asked by itself as a window comes back (quiet, no touch): the
 		 * app's, not the person's; a keyboard they put away stays away. */
 		if (now < p->quiet_until && now >= p->touched_until)
+			return;
+		/* Its window came back with it put away: the app asking by itself
+		 * is not the person asking. */
+		if (p->kept_away && now >= p->touched_until)
 			return;
 		/* A field asking for it: open while enabled. */
 		policy_open(p);
@@ -496,7 +585,7 @@ static void policy_fact(struct policy *p, const char *line)
 			p->tapped_until = 0.0;
 			p->asked_until = 0.0;
 			p->quiet_until = now + POLICY_TOUCH_WINDOW;
-			if (p->opened_here && !p->held && !p->field) {
+			if (p->opened_here && !p->holds && !p->field) {
 				p->has_hide_at = true;
 				p->hide_at = now + POLICY_HIDE_DELAY;
 			}
@@ -563,14 +652,15 @@ static void policy_fact(struct policy *p, const char *line)
 static void policy_person(struct policy *p, const char *action)
 {
 	if (strcmp(action, "hold") == 0) {
-		p->held = true;
+		p->holds++;
 		p->has_hide_at = false;
 		p->hide_asked = false;
 		return;
 	}
 	if (strcmp(action, "release") == 0) {
-		p->held = false;
-		if (p->opened_here && !p->field) {
+		if (p->holds > 0)
+			p->holds--;
+		if (!p->holds && p->opened_here && !p->field) {
 			p->has_hide_at = true;
 			p->hide_at = p->now(p->ctx) + POLICY_HIDE_DELAY;
 		}

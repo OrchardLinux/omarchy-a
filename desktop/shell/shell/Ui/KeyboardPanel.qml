@@ -156,6 +156,10 @@ PanelWindow {
   // focus when the previously focused application has constrained the pointer.
   // The brief prime covers both cases; OnDemand then releases compositor-wide
   // pointer hit-testing so clicks can reach the dismissal windows below.
+  // While it has the keyboard focus, the on-screen keyboard stays as the app
+  // below left it (omarchy-keyboard hold … release; see OverlayWindow).
+  KeyboardSession { action: "hold"; active: root.open && !root.yielding }
+
   WlrLayershell.keyboardFocus: open && !yielding
     ? (Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? WlrKeyboardFocus.Exclusive
        : (focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive))
