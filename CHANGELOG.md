@@ -14,6 +14,14 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- A Bluetooth mouse or keyboard (a Magic Mouse or Magic Keyboard, say) works
+  as soon as it is paired again. Since 0.6.2, pairing ended once the
+  accessory's link was up, without connecting it as an input device: a
+  mouse needed a second tap in the control center, and a Magic Keyboard
+  dropped the pairing and then refused every connection. Each pairing step
+  is now also written to the system log (`journalctl -t
+  omarchy-bluetooth-pair`).
+
 - Updates and package installs right after a fresh install no longer fail
   with `signature from "OrchardLinux packages" is unknown trust`. The
   first-boot setup of the package keyring could still be running when the

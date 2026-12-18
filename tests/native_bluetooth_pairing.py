@@ -1,6 +1,8 @@
 """Native source validation against a private fake BlueZ bus; never hardware.
 
-Run inside the disposable Arch userspace prepared by desktop/test-input.
+Run inside the disposable Arch userspace prepared by desktop/test-input, or by
+tests/test_bluetooth_pairing.py with OMARCHY_BLUETOOTH_PAIR naming a helper it
+compiled.
 """
 import asyncio
 import json
@@ -17,6 +19,7 @@ from dbus_next.service import ServiceInterface, method
 ADDRESS = 'AA:BB:CC:DD:EE:FF'
 DEVICE = '/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF'
 ADAPTER = '/org/bluez/hci0'
+HELPER = os.environ.get('OMARCHY_BLUETOOTH_PAIR', '/usr/libexec/omarchy-bluetooth-pair')
 
 
 def variants(values):
@@ -109,7 +112,7 @@ class Device(ServiceInterface):
         assert reply.message_type == MessageType.ERROR
         kind = s.scenario
         s.gui_waiting = True
-        if kind in ('confirm', 'cancel', 'eof', 'reject', 'repair', 'unbonded', 'gui'):
+        if kind in ('confirm', 'cancel', 'eof', 'reject', 'repair', 'unbonded', 'gui', 'linkup'):
             reply = await s.agent_call('RequestConfirmation', 'ou', [DEVICE, 123456])
         elif kind == 'passkey':
             reply = await s.agent_call('RequestPasskey', 'o', [DEVICE])
@@ -124,6 +127,11 @@ class Device(ServiceInterface):
         if reply.message_type == MessageType.ERROR:
             raise DBusError('org.bluez.Error.AuthenticationRejected', 'Rejected')
         s.device.update(Paired=True, Bonded=kind != 'unbonded')
+        if kind == 'linkup':
+            # BR/EDR: pairing leaves its link up with services read, but no
+            # profile connected (Magic Mouse, Magic Keyboard). Connect must
+            # still follow, or the accessory never works as an input device.
+            s.device.update(Connected=True, ServicesResolved=True)
 
     @method()
     def CancelPairing(self):
@@ -190,7 +198,7 @@ async def wire_case(server, scenario, root):
     runtime = root / scenario
     runtime.mkdir(mode=0o700)
     env = {**os.environ, 'DBUS_SYSTEM_BUS_ADDRESS': server.address, 'XDG_RUNTIME_DIR': str(runtime)}
-    process = await asyncio.create_subprocess_exec('/usr/libexec/omarchy-bluetooth-pair', ADDRESS,
+    process = await asyncio.create_subprocess_exec(HELPER, ADDRESS,
                   env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     events = []
     async for line in process.stdout:
@@ -293,7 +301,7 @@ async def main():
                 for accept in (True, False):
                     await asyncio.wait_for(gui_case(server, accept, wrapper=True), 25)
             else:
-                for scenario in ('confirm', 'passkey', 'pin', 'display', 'cancel', 'eof', 'reject', 'unbonded', 'repair', 'repair_reject', 'bonded'):
+                for scenario in ('confirm', 'passkey', 'pin', 'display', 'cancel', 'eof', 'reject', 'unbonded', 'repair', 'repair_reject', 'bonded', 'linkup'):
                     await asyncio.wait_for(wire_case(server, scenario, root), 25)
     finally:
         bus.disconnect()
