@@ -27,10 +27,19 @@ for device in "${devices[@]}"; do opened+="${device##*/} "; done
 
 panel='' rank=4
 for status in "$sys"/class/drm/card*-*/status; do
-  [[ -r $status && $(<"$status") == connected ]] || continue
+  [[ -r $status ]] || continue
   connector=${status%/status}
   connector=${connector##*/}
   card=${connector%%-*}
+  # At login apple-sgx's connector can still read "unknown" while simpledrm's
+  # reads "connected": a connector of the card Labwc opens counts unless it is
+  # known to be disconnected, so touch never falls back to simpledrm's screen.
+  state=$(<"$status")
+  if [[ $opened == *" $card "* ]]; then
+    [[ $state != disconnected ]] || continue
+  else
+    [[ $state == connected ]] || continue
+  fi
   driver=$(readlink -f "$sys/class/drm/$card/device/driver" 2>/dev/null || true)
   driver=${driver##*/}
   if [[ $opened == *" $card "* ]]; then
