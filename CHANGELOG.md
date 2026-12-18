@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad mini 1: Wi-Fi no longer disappears after the tablet's first sleep.
+  Its Wi-Fi chip sits on an internal USB port and comes back from sleep as
+  a new device, which the locked screen refused like a device plugged in;
+  it then stayed off until a restart. While locked, the tablet now still
+  takes up devices on ports the kernel knows as hard-wired, and refuses
+  plugged ones as before.
+
 - The on-screen keyboard stays as each window left it. Swiped away in an
   app, it no longer comes back by itself when that app returns to the front
   after the control center, the notification center, a dialog, the lock

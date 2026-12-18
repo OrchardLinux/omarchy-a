@@ -794,6 +794,11 @@ static bool supply_plugged_in(struct supply_map *map, const char *name, bool onl
 	return online;
 }
 
+/* While the screen is locked a device plugged in is not taken up, but one on
+ * a port the kernel knows as hard-wired still is (authorized_default 2). The
+ * iPad mini 1's Wi-Fi sits on such a port and comes back from sleep as a new
+ * device: refused like a plugged one, it stayed off after the unlock too, and
+ * the tablet had no Wi-Fi from its first sleep until a restart. */
 static void usb_new_devices(const char *usb_root, bool allowed)
 {
 	char pattern[PATH_MAX];
@@ -801,7 +806,7 @@ static void usb_new_devices(const char *usb_root, bool allowed)
 	glob_t g;
 	if (glob(pattern, 0, NULL, &g) == 0) {
 		for (size_t i = 0; i < g.gl_pathc; i++) {
-			if (!write_text_file(g.gl_pathv[i], allowed ? "1" : "0"))
+			if (!write_text_file(g.gl_pathv[i], allowed ? "1" : "2"))
 				log_msg("%s: %s", g.gl_pathv[i], strerror(errno));
 		}
 	}
