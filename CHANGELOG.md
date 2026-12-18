@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- On boards with less than 1.5 GiB of RAM, omarchy-a-lru-min-ttl no longer
+  shows as a failed unit after some boots: it ran again for every early boot
+  job until systemd refused the fifth start, although each run had worked.
+
 - The on-screen keyboard stays as each window left it. Swiped away in an
   app, it no longer comes back by itself when that app returns to the front
   after the control center, the notification center, a dialog, the lock

@@ -45,6 +45,10 @@ ConditionPathExists=/sys/kernel/mm/lru_gen/min_ttl_ms
 
 [Service]
 Type=oneshot
+# Stays active once done: sysinit.target pulls it in, and an inactive oneshot
+# runs again for every job queued before sysinit is reached (5 runs in a second
+# on an iPhone 6 Plus, so the fifth was refused: start-limit-hit, a failed unit).
+RemainAfterExit=yes
 ExecStart=/bin/sh -c 'echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms'
 UNIT
 ln -sf ../omarchy-a-lru-min-ttl.service "$out/sysinit.target.wants/omarchy-a-lru-min-ttl.service"
