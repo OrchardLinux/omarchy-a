@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- A keyboard's brightness keys (a Bluetooth Magic Keyboard, say) show the
+  new brightness on screen, in the same bar the volume keys show. Before,
+  the brightness changed without anything shown. Existing tablets get it
+  with their next update and login.
+
 - iPad mini 1: Wi-Fi no longer disappears after the tablet's first sleep.
   Its Wi-Fi chip sits on an internal USB port and comes back from sleep as
   a new device, which the locked screen refused like a device plugged in;

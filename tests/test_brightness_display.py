@@ -8,6 +8,7 @@ import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / 'desktop/shell/bin/omarchy-brightness-display'
+MIGRATION = PROJECT / 'desktop/shell/migrations/1797607053.sh'
 
 
 class BrightnessDisplayTests(unittest.TestCase):
@@ -40,6 +41,44 @@ class BrightnessDisplayTests(unittest.TestCase):
     def run_stream(self, text):
         return subprocess.run(['bash', str(SCRIPT), '--stream'], env=self.stream_env(),
                               input=text, capture_output=True, text=True)
+
+    def run_with_osd(self, *args):
+        """Runs the script with a stand-in omarchy-osd; returns its arguments, or None."""
+        tools = self.base / 'tools'
+        tools.mkdir(exist_ok=True)
+        log = self.base / 'osd.log'
+        log.unlink(missing_ok=True)
+        stub = tools / 'omarchy-osd'
+        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{log}"\n')
+        stub.chmod(0o755)
+        env = {**os.environ, 'IPADLINUX_BACKLIGHT_DIR': str(self.base),
+               'PATH': f'{tools}:{os.environ["PATH"]}'}
+        env.pop('OMARCHY_TOUCH_MODE', None)
+        result = subprocess.run(['bash', str(SCRIPT), *args], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return log.read_text().strip() if log.exists() else None
+
+    def test_a_brightness_key_shows_the_new_level_in_the_osd(self):
+        # The keyboard's brightness keys (labwc-rc.xml) step by 5%, as upstream's
+        # script does, with the OSD.
+        self.assertEqual(self.run_with_osd('+5%'), '-i brightness -p 41')
+        self.assertEqual(self.run_with_osd('-5%'), '-i brightness -p 36')
+        self.assertEqual(self.run_with_osd('80%'), '-i brightness -p 80')
+
+    def test_the_sliders_set_brightness_without_the_osd(self):
+        self.assertIsNone(self.run_with_osd('--no-osd', '+5%'))
+        self.assertIsNone(self.run_with_osd('--no-osd', '--monitor', 'DSI-1', '60%'))
+
+    def test_a_panel_turned_off_shows_no_osd(self):
+        self.set_raw(0)
+        self.assertIsNone(self.run_with_osd('+5%'))
+
+    def test_the_brightness_keys_ask_for_the_osd(self):
+        rc = (PROJECT / 'desktop/shell/labwc-rc.xml').read_text()
+        self.assertIn('omarchy-brightness-display +5%', rc)
+        self.assertIn('omarchy-brightness-display -5%', rc)
+        self.assertNotIn('omarchy-brightness-display --no-osd', rc)
 
     def test_stream_writes_levels_to_a_hundredth_of_a_percent(self):
         for line, raw in (('41.37', 847), ('50', 1024), ('7.5%', 154), ('100', 2047)):
@@ -110,3 +149,31 @@ class BrightnessDisplayTests(unittest.TestCase):
         self.assertEqual(self.run_script('--no-osd', '--monitor', 'Unknown-1', '50%').stdout, '50\n')
         self.assertEqual(self.raw(), 1024)
 
+
+class BrightnessKeysMigration(unittest.TestCase):
+    def migrate(self, text):
+        with tempfile.TemporaryDirectory() as home:
+            rc = Path(home) / '.config/labwc/rc.xml'
+            if text is not None:
+                rc.parent.mkdir(parents=True)
+                rc.write_text(text, encoding='utf-8')
+            result = subprocess.run(['bash', '-euo', 'pipefail', str(MIGRATION)], capture_output=True,
+                                    text=True, env=dict(os.environ, HOME=home))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(Path(str(rc) + '.new').exists())
+            return rc.read_text(encoding='utf-8') if rc.exists() else None
+
+    def test_the_shipped_bindings_get_the_osd(self):
+        # As shipped before: the same file with the keys' --no-osd
+        new = (PROJECT / 'desktop/shell/labwc-rc.xml').read_text(encoding='utf-8')
+        old = new.replace('omarchy-brightness-display +5%', 'omarchy-brightness-display --no-osd +5%').replace(
+            'omarchy-brightness-display -5%', 'omarchy-brightness-display --no-osd -5%')
+        self.assertNotEqual(old, new)
+        migrated = self.migrate(old)
+        self.assertEqual(migrated, new)
+        self.assertEqual(self.migrate(migrated), migrated)
+
+    def test_a_users_own_binding_is_left_alone(self):
+        own = '<keybind key="XF86MonBrightnessUp">\n  <action name="Execute" command="brightnessctl set +10%" />\n</keybind>\n'
+        self.assertEqual(self.migrate(own), own)
+        self.assertIsNone(self.migrate(None))
