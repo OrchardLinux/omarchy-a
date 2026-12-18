@@ -293,6 +293,122 @@ class KeyboardPolicyTests(unittest.TestCase):
         self.wait(1)
         self.assertEqual(self.calls, ['show', 'hide'])
 
+    # Each window keeps the keyboard as it left it (labwc: window ID)
+
+    def put_away_in_window(self, window):
+        """A tap on the window's field opened it; a swipe put it away (unseen)."""
+        self.facts(f'window {window}', 'field on 2', 'press', TAP, 'show')
+        self.shown = False
+        self.wait(1)
+        self.calls.clear()
+
+    def test_the_control_center_does_not_bring_back_one_put_away(self):
+        self.put_away_in_window(5)                 # Ladybird's address bar
+        self.facts('field off')                    # the control center takes the focus
+        self.policy.person('hold')
+        self.wait(1)
+        self.policy.person('release')
+        self.facts('window 5', 'field on 2')       # closed: the address bar back
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+
+    def test_the_control_center_does_not_bring_it_back_whichever_is_told_first(self):
+        self.put_away_in_window(5)
+        self.policy.person('hold')
+        self.facts('field off')
+        self.wait(1)
+        self.facts('window 5', 'field on 2')       # the field back before the release
+        self.policy.person('release')
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+
+    def test_the_control_center_does_not_bring_it_back_after_a_drag_to_close_it(self):
+        self.put_away_in_window(5)
+        self.facts('field off')
+        self.policy.person('hold')
+        self.facts('press', DRAG)                  # swiped up to close it
+        self.policy.person('release')
+        self.facts('window 5', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+
+    def test_the_app_asking_by_itself_does_not_bring_back_one_put_away(self):
+        self.put_away_in_window(5)
+        self.facts('field off')
+        self.wait(1)
+        self.facts('window 5', 'field on 2', 'show')
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+
+    def test_a_tap_on_the_field_brings_back_one_put_away(self):
+        self.put_away_in_window(5)
+        self.facts('field off')
+        self.wait(1)
+        self.facts('window 5', 'field on 2')
+        self.wait(1)
+        self.facts('press', 'show')                # a tap on the address bar
+        self.assertEqual(self.calls, ['show'])
+
+    def test_one_up_comes_back_up_with_its_window(self):
+        self.facts('window 5', 'field on 2', 'press', TAP, 'show')
+        self.facts('field off')                    # a dialog takes the focus
+        self.wait(1)                               # it goes with the field
+        self.facts('window 5', 'field on 2')       # the dialog closed
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    def test_a_window_met_for_the_first_time_opens_it(self):
+        self.put_away_in_window(5)
+        self.facts('field off', 'window 7', 'field on 2')
+        self.assertEqual(self.calls, ['show'])
+
+    def test_each_window_keeps_its_own_when_focus_moves_straight_between_them(self):
+        self.put_away_in_window(5)
+        self.facts('window 7', 'field on 2')       # another window's field, met first
+        self.assertEqual(self.calls, ['show'])
+        self.facts('window 5', 'field on 2')       # back: put away there
+        self.assertEqual(self.calls, ['show', 'hide'])
+        self.facts('window 7', 'field on 2')       # and up again here
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    def test_moving_a_window_brings_back_the_keyboard_it_had(self):
+        self.facts('window 5', 'field on 2', 'press', TAP, 'show')
+        self.facts('field off')
+        self.wait(1)
+        self.facts('frame', 'window 5', 'field on 2')
+        self.assertEqual(self.calls, ['show', 'hide', 'show'])
+
+    def test_a_tap_focusing_a_version_1_field_brings_back_one_put_away(self):
+        self.facts('window 3', 'field on 1', 'press', TAP)
+        self.shown = False
+        self.facts('field off')
+        self.wait(1)
+        self.calls.clear()
+        self.facts('press', TAP, 'window 3', 'field on 1')   # Firefox: no request to make
+        self.assertEqual(self.calls, ['show'])
+
+    def test_a_version_1_field_back_by_itself_keeps_one_put_away(self):
+        self.facts('window 3', 'field on 1', 'press', TAP)
+        self.shown = False
+        self.facts('field off')
+        self.wait(1)
+        self.calls.clear()
+        self.facts('window 3', 'field on 1')
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+
+    def test_the_overview_does_not_bring_back_one_put_away_in_its_window(self):
+        self.put_away_in_window(5)
+        self.facts('overview 1', 'field off', 'overview 0', 'window 5', 'field on 2', 'show')
+        self.wait(1)
+        self.assertEqual(self.calls, [])
+
+    def test_physical_typing_still_keeps_a_kept_window_from_opening_it(self):
+        self.facts('window 5', 'field on 2', 'press', TAP, 'show', 'field off')
+        self.wait(1)
+        self.facts('keyboards 1', 'key', 'window 5', 'field on 2')
+        self.wait(1)
+        self.assertEqual(self.calls, ['show', 'hide'])
+
     # Taps on fields
 
     def test_an_app_asking_during_a_touch_opens_it(self):
