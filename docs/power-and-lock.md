@@ -17,7 +17,9 @@ orchard `docs/bring-up/suspend.md`); this model decides when.
    Held longer (the DFU
    and restart combination), they do nothing. Sleep follows
    only after the screen stayed dark for a short while. Idle
-   screen-off has an eight-second grace period before requesting lock.
+   screen-off has an eight-second grace period before requesting lock. A
+   screen-off-only idle mode (`idle.blank`) blanks without a grace, a lock or
+   sleep, and any input lights it again.
 2. **The first press always wakes.** No press is lost or replayed.
 3. **Press to lit well under 1 s** (target ≤ 0.5 s), measured and logged per wake.
 4. Every input has one defined effect in every state, and a press causes exactly
@@ -33,7 +35,8 @@ orchard `docs/bring-up/suspend.md`); this model decides when.
     step as the dark, before the shell is asked for anything, the daemon takes
     every input device (`EVIOCGRAB`): no touch or key reaches any app. It lets
     them go only when the session lock holds (the compositor then gives input
-    only to the lock screen). Until then the screen stays dark and a press
+    only to the lock screen), or when a press wakes the screen from the
+    screen-off-only `BLANK` state. Until then the screen stays dark and a press
     lights nothing; it is kept, and the lock screen lights once the lock holds.
     A hung or starting shell means a dark tablet that takes no input, never an
     unlocked one; a broken one gets a new desktop session, which starts
@@ -138,7 +141,12 @@ measured as 3.36 s); the key timestamps can. It:
 - runs the idle timer: no input on any input device for the user's timeout
   while lit (`idle.lock`, 5 min; 0 or Stay Awake: never) is `idle`, and ten
   seconds before it the panel dims to half its range (never brighter than it
-  is), which any input takes back. During the dim the daemon holds every
+  is), which any input takes back. A second timeout (`idle.blank`, 0: never)
+  blanks the screen without locking: dark and unlocked, any input lights it;
+  while blanked, `idle.lock` still locks after its own timeout. When both are
+  set, whichever expires first happens first; if `idle.lock` is shorter or
+  equal, the lock path runs, otherwise the screen blanks first and locks at
+  `idle.lock`. During the dim the daemon holds every
   input device except its own keys, so the tap that takes the dim back only
   lights the screen and reaches no app; each device goes back to the session
   once its touch ends (a device with a finger already resting on it stays
@@ -154,9 +162,10 @@ measured as 3.36 s); the key timestamps can. It:
   suspend from anywhere else comes through here first (`PrepareForSleep`);
 - takes the session's inputs over `/run/omarchy-powerd.sock` (group `video`):
   `/usr/libexec/omarchy-powerctl idle` (the lock screen's blank timeout),
-  `wake`, `lock`, `input` (lit or dark, for lock-screen taps), `idle-config`,
-  `active`, `status`. Upstream's `omarchy-system-lock` and
-  `omarchy-system-wake` send `lock` and `wake`.
+  `blank` (screen off without locking), `wake`, `lock`, `input` (lit or dark,
+  for lock-screen taps), `idle-config`, `blank-config`, `active`, `status`.
+  Upstream's `omarchy-system-lock` and `omarchy-system-wake` send `lock` and
+  `wake`.
 
 The service runs with `OOMScoreAdjust=-1000` (the OOM killer never picks it),
 `Nice=-10` (ahead of the session under load; a nice value, not a realtime
@@ -183,6 +192,7 @@ the last lit level.
 | `GRACE` | fading out, then dark | running | Idle only; no lock or suspend requested until the eight-second grace expires. |
 | `SETTLING` | dark | running | Lock requested; settle timer armed or expired. Nothing suspended yet. Input blocked until the lock holds. |
 | `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a block inhibitor, or a board that cannot suspend. |
+| `BLANK` | dark | running | Screen off without locking: input blocked so a tap only lights it; unlocked and awake, with `idle.lock` still counting to a lock. |
 | `SUSPENDING` | dark | entering, asleep, or leaving sleep | Entered only from `SETTLING` with the lock confirmed, or from a logind signal. `inflight` is true. |
 
 **Can screen-off and sleep conflict? No.** Every non-`ON` state targets dark;
@@ -197,7 +207,9 @@ with `inflight`), because the press lights the panel without waiting for it.
 
 **A dark screen never silently means running indefinitely.** Power enters
 `SETTLING` immediately. Idle first enters `GRACE`, then `SETTLING` if no input
-arrives within eight seconds. Only the reasons listed for `DARK` hold it there. A
+arrives within eight seconds. Only the reasons listed for `DARK` hold it there;
+`BLANK` holds it there only when the user configured `idle.blank` without a
+lock timeout. A
 suspend that did not happen is tried again after the settle time. After three
 attempts in a row that the kernel aborted with nothing pressed, it backs off:
 dark and locked in `SETTLING`, it asks again only after ten minutes
@@ -214,7 +226,9 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 |---|---|
 | `power`, `home` | gpio-keys, with the kernel timestamp: Home and a Power on a dark screen on key **down**; Power on a lit screen on key **up** after a short lone press. Home + Power and Volume Down + Power are no machine event: they run the screenshot in the session |
 | `idle` | the daemon's idle timer; the lock screen's blank timeout |
-| `idle-config SECONDS`, `active [SECONDS]` | shell: the user's idle timeout (0: never), and an idle inhibitor holding the screen up. Not machine events |
+| `blank` | the daemon's screen-off-only timer (`idle.blank`); also `omarchy-powerctl blank` |
+| `idle-config SECONDS`, `active [SECONDS]` | shell: the user's idle lock timeout (0: never), and an idle inhibitor holding the screen up. Not machine events |
+| `blank-config SECONDS` | shell: the user's screen-off-only timeout (0: never). Not a machine event |
 | `dim`, `undim` | the daemon's idle timer, ten seconds before `idle` (also still a request); any input restores the level from before. Not machine events: the state stays `ON` |
 | `brightness PANEL LEVEL EXPECTED`, `als-state` | automatic brightness (`docs/tablet-sensors.md`): a write is accepted only while lit, not dimmed or fading, and only if the panel still holds `EXPECTED`, so a manual change or a dark screen stops it |
 | `lock` | the menu's Lock (`omarchy-system-lock`): lock at once, no grace; closing the Smart Cover |
@@ -253,6 +267,10 @@ restart the settle timer. Explicit locking is never undone by grace.
 |---|---|---|---|
 | `ON` | `power`, `lock` | `SETTLING` | block input; dark; lock; arm settle |
 | `ON` | `idle` | `GRACE` | dark; arm grace |
+| `ON` | `blank` | `BLANK` | block input; dark; no lock, grace or settle |
+| `BLANK` | `power`, `home`, `wake` | `ON` | unblock input; light; no lock request |
+| `BLANK` | `idle`, `lock` | `SETTLING` | block input; dark; lock; arm settle |
+| `BLANK` | `sleep-signal` | `SUSPENDING` | block input; dark; lock; let logind go once locked |
 | `GRACE` | `power`, `home`, `wake` | `ON` | cancel grace; light; no lock request |
 | `GRACE` | `grace-ended`, `lock` | `SETTLING` | block input; lock; arm settle |
 | `GRACE` | `sleep-signal` | `SUSPENDING` | cancel grace; block input; lock; finish dark fade before releasing inhibitor |
@@ -313,6 +331,7 @@ left it dark.
 | Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake; in the `power-saver` profile also ≥ 30 Hz during hands-off media playback / Stay Awake |
 | Desktop idle → dim | 10 s before dark | the daemon's idle timer |
 | Desktop idle → dark | 5 min | the daemon's idle timer, set from the shell's `idle.lock` (`idle-config`) |
+| Desktop idle → blank | 0 (never) | the daemon's idle timer, set from the shell's `idle.blank` (`blank-config`); screen off without locking, any input lights it, `idle.lock` still locks while blanked |
 | Lock screen idle → dark | 30 s | the lock's blank timer, sent as `idle` |
 | Playback check | 1 s, only while dark | `SETTLING` is longer, so it is seen first |
 | Suspend never began | 30 s awake | time the loop ran: a gap between two turns counts at most 1 s; once logind or the kernel began the sleep, only its end ends it (last resort: 120 s awake) |

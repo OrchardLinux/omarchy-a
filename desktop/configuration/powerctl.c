@@ -1,6 +1,7 @@
 /*
- * omarchy-powerctl: tell omarchy-powerd about the session (idle, wake, lock,
- * dim, undim, unlocked) or query it (input, status).
+ * omarchy-powerctl: tell omarchy-powerd about the session (idle, blank, wake,
+ * lock, dim, undim, unlocked, idle-config, blank-config) or query it (input,
+ * status).
  *
  * input: exit 0 while the panel is lit, 3 while it is dark (a dark screen
  * ignores taps), 1 on unknown or error. See docs/power-and-lock.md.
