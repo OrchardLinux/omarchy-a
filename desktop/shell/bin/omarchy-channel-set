@@ -7,16 +7,15 @@
 
 # Upstream Omarchy's channels, as pacman repositories. edge is
 # [orchard-edge] (OrchardLinux/packages): the -dev twin of each of Omarchy
-# A's packages and of Mesa, built from its newest main commit. A twin provides and
-# conflicts with its package, so swapping is one pacman -S that removes the
-# other (--ask 4 answers that question). edge also puts orchard's dev kernel
-# in place, the one every Omarchy A channel runs. stable takes the repository
-# out, swaps the released packages back and keeps the kernel; run by the
-# owner (not unattended), it records their choice, so the automatic move to
-# edge (omarchy-channel-edge.service) never runs on this tablet again. Omarchy
-# A has no rc and no dev channel.
+# A's packages and of Mesa, built from its newest main commit. A twin provides,
+# conflicts with and replaces its package, so swapping is one pacman -S that
+# removes the other (--ask 4 answers that question), and on edge every
+# pacman -Syu swaps in a twin for a package installed later. edge also puts
+# orchard's dev kernel in place, the one every Omarchy A channel runs. stable
+# takes the repository out, swaps the released packages back and keeps the
+# kernel. Omarchy A has no rc and no dev channel.
 #
-# OMARCHY_CHANNEL_UNATTENDED=1 (omarchy-channel-edge.service) only swaps;
+# OMARCHY_CHANNEL_UNATTENDED=1 (omarchy-refresh-pacman) only swaps;
 # otherwise the switch ends with a system update, as omarchy-update's.
 
 set -eu
@@ -24,11 +23,10 @@ set -eu
 conf=${OMARCHY_PACMAN_CONF:-/etc/pacman.conf}
 repository=${OMARCHY_CHANNEL_REPOSITORY:-/usr/lib/omarchy-a/channel-repository}
 layer=${OMARCHY_PLATFORM_LAYER:-/usr/lib/orchard/platform.json}
-chosen=${OMARCHY_CHANNEL_STATE:-/var/lib/omarchy-a}/channel-stable.chosen
 # The packages with a twin in [orchard-edge]; omarchy-a is always there.
 # A twin the repository does not have (not built yet for this architecture)
 # is left out of the swap.
-packages='omarchy-a omaweb omacam omactivity mesa'
+packages='omarchy-a omaweb omacam omactivity mesa ladybird'
 
 usage() {
   echo 'Usage: omarchy-channel-set stable|edge' >&2
@@ -40,7 +38,6 @@ as_root() {
 }
 
 # pacman's keyring first (pacman-keyring ready, as omarchy-update-pacman):
-# omarchy-channel-edge.service runs this at the first boot.
 pacman_run() {
   as_root "${OMARCHY_PACMAN_KEYRING:-/usr/lib/omarchy-a/pacman-keyring}" ready || exit 1
   as_root env OMARCHY_UPDATE_PACMAN=1 pacman "$@"
@@ -99,16 +96,9 @@ edge)
   # shellcheck disable=SC2086 # one word per package
   pacman_run -S --needed --noconfirm --ask 4 $swap
   dev_kernel
-  as_root rm -f "$chosen"
   ;;
 stable)
   set_repository stable
-  # The owner's choice; not omarchy-refresh-pacman restoring a tablet that is
-  # on stable only because it has not moved yet.
-  if [ "${OMARCHY_CHANNEL_UNATTENDED:-0}" != 1 ]; then
-    as_root mkdir -p "${chosen%/*}"
-    as_root touch "$chosen"
-  fi
   pacman_run -Sy
   swap=
   for name in $packages; do

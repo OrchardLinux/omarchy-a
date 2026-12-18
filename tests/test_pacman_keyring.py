@@ -114,7 +114,7 @@ class Ready(unittest.TestCase):
 class Unit(unittest.TestCase):
     def test_the_package_installs_it_executable(self):
         self.assertTrue(os.access(KEYRING, os.X_OK))
-        self.assertIn('usr/lib/omarchy-a/pacman-keyring|', (PROJECT / 'desktop/install-tree').read_text())
+        self.assertRegex((PROJECT / 'desktop/install-tree').read_text(), r'usr/lib/omarchy-a/pacman-keyring[|)]')
 
     def test_the_keyring_service_is_never_starved(self):
         # SCHED_IDLE runs only when nothing else wants the CPU: under desktop load every

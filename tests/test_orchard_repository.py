@@ -95,8 +95,9 @@ class Repositories(unittest.TestCase):
                               text)
                 self.assertNotIn('omarchy-a-nightly', text)
 
-    def test_every_image_enables_the_move_to_edge(self):
-        self.assertRegex(ASSEMBLE.read_text(), r'systemctl --root="\$root" enable [^\n]*\\\n\s*omarchy-channel-edge\.service\n')
+    def test_no_image_moves_at_the_first_boot(self):
+        # A first boot never has a network: the twins come with the owner's pacman -Syu.
+        self.assertNotIn('omarchy-channel-edge', ASSEMBLE.read_text())
 
     def test_a_file_that_already_lists_one_is_refused(self):
         for name in ('orchard', 'omarchy'):
