@@ -495,6 +495,7 @@ class Audit(unittest.TestCase):
                                               'usr/libexec/omarchy-powerprofilesd',
                                               'usr/bin/powerprofilesctl',
                                               'usr/libexec/omarchy-bluetooth-pair',
+                                              'usr/libexec/omarchy-automount',
                                               'usr/libexec/omarchy-mute-switch',
                                               'usr/libexec/omarchy-powerctl',
                                               'usr/share/omarchy/bin/omarchy-keyboard',
