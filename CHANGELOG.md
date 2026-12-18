@@ -20,6 +20,11 @@ release is checked here and released on by hand.
   board with a USB host controller. The iPad mini 1's kernel has no driver
   for a USB disk, so they could mount nothing there. They now start only
   where the kernel has the driver.
+- The home screen's search works from a keyboard again, as the launcher's
+  did: arrows move through the results and recents (the apps as a grid),
+  Tab and Shift+Tab walk the field, the results and Cancel, Enter or Space
+  runs the focused one, and the Menu key (Shift+F10, Ctrl+Enter) opens a
+  focused app's menu. Typing with nothing focused goes into the field.
 
 - The on-screen keyboard stays as each window left it. Swiped away in an
   app, it no longer comes back by itself when that app returns to the front

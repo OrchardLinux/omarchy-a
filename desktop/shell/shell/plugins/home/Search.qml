@@ -168,6 +168,184 @@ Item {
     return out
   }
 
+  // The recents in reading order: the apps, then the files.
+  readonly property var recentRows: recentAppRows.concat(recentFiles.map(function(file) { return { kind: "file", file: file } }))
+
+  // ---------------------------------------------------------- the keyboard
+  //
+  // As the launcher's search had it: one focus at a time, shown only after
+  // a key. zone "" (nothing focused, as on opening and after a tap),
+  // "search" (the field), "body" (a result or a recent) or "cancel". Tab
+  // walks every stop in reading order; arrows move in two dimensions (the
+  // apps a grid, every other row one under the other); Enter or Space runs
+  // what is focused, Enter in a typed search otherwise its marked best
+  // match; the Menu key (Shift+F10, Ctrl+Enter) opens a focused app's menu.
+  property string zone: ""
+  property int cursor: 0
+  property bool cursorShown: false
+  readonly property var focusRing: Border.flat(Commons.Color.accent, Math.max(1, Style.focusBorderWidth))
+  property var keyedItem: null
+  property var keyedApp: null
+
+  // Body rows as lists of cursor indices, so Up and Down keep the column.
+  readonly property var bodyRows: {
+    var rows = []
+    if (root.query.trim()) {
+      for (var i = 0; i < search.apps.length; i += root.columns) {
+        var row = []
+        for (var j = i; j < Math.min(search.apps.length, i + root.columns); j++) row.push(j)
+        rows.push(row)
+      }
+      for (var s = search.apps.length; s < resultRows.length; s++) rows.push([s])
+    } else {
+      for (var r = 0; r < recentRows.length; r++) rows.push([r])
+    }
+    return rows
+  }
+  readonly property int bodyCount: root.query.trim() ? resultRows.length : recentRows.length
+
+  // Every stop, in the order Tab visits them.
+  function focusStops() {
+    var out = [{ zone: "search", index: 0 }]
+    for (var b = 0; b < root.bodyCount; b++) out.push({ zone: "body", index: b })
+    out.push({ zone: "cancel", index: 0 })
+    return out
+  }
+
+  function keyFocus(zone, index) {
+    return root.cursorShown && root.zone === zone && root.cursor === index
+  }
+
+  // The best match of a typed search, marked (no ring) while the keyboard
+  // is not on a result: Enter runs it.
+  function topMark(index) {
+    return !!root.query.trim() && root.zone !== "body" && index === root.topIndex
+  }
+
+  function focusStop(stop) {
+    root.cursorShown = true
+    root.zone = stop.zone
+    root.cursor = stop.index
+    if (stop.zone === "search") {
+      if (!searchField.activeFocus) root.focusField()
+    } else if (searchField.activeFocus) {
+      // Off the field, the keys stay with the search, not the text.
+      keyCatcher.forceActiveFocus()
+    }
+  }
+
+  function tabStep(step) {
+    var stops = root.focusStops()
+    var at = -1
+    if (root.zone !== "") {
+      for (var i = 0; i < stops.length; i++)
+        if (stops[i].zone === root.zone && stops[i].index === root.cursor) { at = i; break }
+    }
+    var next = at < 0 ? (step > 0 ? 0 : stops.length - 1) : (at + step + stops.length) % stops.length
+    root.focusStop(stops[next])
+  }
+
+  // The first item of what is showing: the best match, or the first recent.
+  function firstBodyStop() {
+    return { zone: "body", index: root.query.trim() ? root.topIndex : 0 }
+  }
+
+  function moveCursor(dx, dy) {
+    // The first arrow only shows where the keyboard is: the first item.
+    if (root.zone === "" || (!root.cursorShown && root.zone !== "search")) {
+      if (root.bodyCount > 0) root.focusStop(root.firstBodyStop())
+      else root.focusStop({ zone: "search", index: 0 })
+      return
+    }
+    root.cursorShown = true
+    var rows = root.bodyRows
+    if (root.zone === "search") {
+      // Typing, the marked best match is where the keyboard is: Up and Down
+      // go on from it, to the result above or below, as from a focused one.
+      if (dy !== 0 && root.query.trim() && root.bodyCount > 0) {
+        var mark = root.topIndex
+        var markRow = -1
+        for (var mr = 0; mr < rows.length; mr++) if (rows[mr].indexOf(mark) >= 0) { markRow = mr; break }
+        var beyond = dy < 0 ? markRow <= 0 : markRow === rows.length - 1
+        if (markRow >= 0 && beyond) {
+          // Nothing above it (the field is) or below it: Down takes the
+          // mark itself, Up stays in the field.
+          if (dy > 0) root.focusStop({ zone: "body", index: mark })
+          return
+        }
+        root.focusStop({ zone: "body", index: mark })
+        root.moveCursor(0, dy)
+        return
+      }
+      if (dy > 0 && root.bodyCount > 0) root.focusStop(root.firstBodyStop())
+      return
+    }
+    if (root.zone === "cancel") {
+      if (dx < 0 || dy < 0) root.focusStop({ zone: "search", index: 0 })
+      else if (dy > 0 && root.bodyCount > 0) root.focusStop(root.firstBodyStop())
+      return
+    }
+    if (rows.length === 0) {
+      root.focusStop({ zone: "search", index: 0 })
+      return
+    }
+    var rowAt = 0, colAt = 0
+    for (var r = 0; r < rows.length; r++) {
+      var c = rows[r].indexOf(root.cursor)
+      if (c >= 0) { rowAt = r; colAt = c; break }
+    }
+    if (dx !== 0) {
+      var last = rows[rows.length - 1]
+      root.cursor = Math.max(0, Math.min(last[last.length - 1], root.cursor + dx))
+    } else if (dy < 0) {
+      if (rowAt === 0) {
+        root.focusStop({ zone: "search", index: 0 })
+        return
+      }
+      var up = rows[rowAt - 1]
+      root.cursor = up[Math.min(colAt, up.length - 1)]
+    } else if (dy > 0 && rowAt < rows.length - 1) {
+      var down = rows[rowAt + 1]
+      root.cursor = down[Math.min(colAt, down.length - 1)]
+    }
+  }
+
+  function activateCursor() {
+    if (root.zone === "" || root.zone === "search" || !root.cursorShown) {
+      // Nothing chosen: only a typed search has something to run, its
+      // marked best match.
+      if (root.query.trim()) root.runRow(root.resultRows[root.topIndex])
+      return
+    }
+    if (root.zone === "cancel") { root.close(); return }
+    root.runRow((root.query.trim() ? root.resultRows : root.recentRows)[root.cursor])
+  }
+
+  function openKeyedMenu() {
+    if (!root.cursorShown || root.zone !== "body" || !root.keyedItem || !root.keyedApp || !root.keyedItem.keyed) return
+    var item = root.keyedItem
+    appMenu.show(root.keyedApp, item.mapToItem(appMenu, 0, 0, item.width, item.height))
+    appMenu.keys = true
+    appMenu.cursor = 0
+  }
+
+  // The focused item scrolls into view in its list.
+  function reveal(item) {
+    var flick = root.query.trim() ? resultsFlick : recentFlick
+    if (!item || !flick.visible) return
+    var y = item.mapToItem(flick.contentItem, 0, 0).y
+    if (y < flick.contentY) flick.contentY = Math.max(0, y)
+    else if (y + item.height > flick.contentY + flick.height)
+      flick.contentY = Math.min(flick.contentHeight - flick.height, y + item.height - flick.height)
+  }
+
+  // A tap: the pointer is in charge again, and the keyboard's highlight goes.
+  function pointerUsed() {
+    appMenu.keys = false
+    root.cursorShown = false
+    root.zone = searchField.activeFocus ? "search" : ""
+  }
+
   Process {
     id: recentFilesProc
     property double lastRead: 0
@@ -260,6 +438,8 @@ Item {
     root.query = ""
     searchField.text = ""
     root.now = Date.now()
+    root.zone = ""
+    root.cursorShown = false
     if (Date.now() - recentFilesProc.lastRead >= 30000) recentFilesProc.running = true
   }
 
@@ -323,6 +503,8 @@ Item {
 
   function setQuery(text) {
     root.query = text
+    // Typing: the keyboard goes back to the field, the best match marked.
+    if (root.zone === "body") { root.zone = "search"; root.cursor = 0 }
     // Providers (fonts, languages, kernels) fill their submenus on demand;
     // a search wants them all, as the menu's own search does.
     if (text.trim() && root.menu) root.menu.loadProvidersForSearch()
@@ -416,10 +598,56 @@ Item {
             if (appMenu.open) appMenu.close()
             else root.close()
             event.accepted = true
-          } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            if (root.query.trim()) root.runRow(root.resultRows[root.topIndex])
-            event.accepted = true
+            return
           }
+          if (!root.opened) return
+          var key = Util.readingKey(event)
+          if (appMenu.open) {
+            var count = appMenu.entries.length
+            var back = event.key === Qt.Key_Up || event.key === Qt.Key_Backtab
+              || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))
+            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+              // The first key only shows where the keyboard is.
+              if (!appMenu.keys) appMenu.cursor = back ? count - 1 : 0
+              else appMenu.cursor = (appMenu.cursor + (back ? -1 : 1) + count) % count
+              appMenu.keys = true
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+              if (appMenu.keys) appMenu.trigger(appMenu.entries[appMenu.cursor])
+            } else {
+              return
+            }
+          } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
+                     || ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ControlModifier))) {
+            root.openKeyedMenu()
+          } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            root.tabStep(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+          } else if (key === Qt.Key_Left) {
+            // In the field the caret stays at the end; Left and Right are
+            // not the keyboard's to move there.
+            if (root.zone === "search") return
+            root.moveCursor(-1, 0)
+          } else if (key === Qt.Key_Right) {
+            if (root.zone === "search") return
+            root.moveCursor(1, 0)
+          } else if (event.key === Qt.Key_Up) {
+            root.moveCursor(0, -1)
+          } else if (event.key === Qt.Key_Down) {
+            root.moveCursor(0, 1)
+          } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            root.activateCursor()
+          } else if (event.key === Qt.Key_Space && !searchField.activeFocus && root.cursorShown && root.zone !== "") {
+            // Space presses what the keyboard is on, as Enter does; in the
+            // field it is text.
+            root.activateCursor()
+          } else if (!searchField.activeFocus && event.text && event.text.charCodeAt(0) >= 32
+                     && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            // Typing on a physical keyboard goes straight into the field.
+            root.focusStop({ zone: "search", index: 0 })
+            searchField.text += event.text
+          } else {
+            return
+          }
+          event.accepted = true
         }
       }
 
@@ -495,6 +723,9 @@ Item {
             font.family: Style.font.menuFamily
             font.pixelSize: Style.font.heading
             onTextChanged: if (text !== root.query) root.setQuery(text)
+            // A tap into the field: the keys type there, the keyboard's
+            // highlight goes (a key into it has set zone first).
+            onActiveFocusChanged: if (searchField.activeFocus && root.zone !== "search") root.pointerUsed()
           }
 
           // The caret, in the theme's accent, follows the text.
@@ -538,6 +769,7 @@ Item {
           y: (root.searchHeight - height) / 2
           height: Math.max(root.touchMin, root.searchHeight)
           text: Commons.I18n.t("common.cancel")
+          selected: root.keyFocus("cancel", 0)
           foreground: Commons.Color.accent
           fontFamily: Style.font.menuFamily
           fontSize: Style.font.subtitle
@@ -597,8 +829,10 @@ Item {
                     model: recentFlick.visible ? recentColumn.rows : []
                     ResultRow {
                       required property var modelData
+                      required property int index
                       width: recentColumn.width
                       row: modelData
+                      cursorIndex: (recentColumn.index === 0 ? 0 : root.recentAppRows.length) + index
                     }
                   }
                 }
@@ -648,7 +882,7 @@ Item {
                       width: root.cellWidth
                       height: root.cellHeight
                       app: modelData.app
-                      best: index === root.topIndex
+                      cursorIndex: index
                     }
                   }
                 }
@@ -678,7 +912,7 @@ Item {
                         required property int index
                         width: resultGroup.width
                         row: modelData
-                        best: resultGroup.modelData.start + index === root.topIndex
+                        cursorIndex: resultGroup.modelData.start + index
                       }
                     }
                   }
@@ -732,7 +966,10 @@ Item {
   component AppTile: Item {
     id: cell
     property var app: null
-    property bool best: false
+    property int cursorIndex: -1
+    readonly property bool keyed: root.keyFocus("body", cursorIndex)
+    readonly property bool best: keyed || root.topMark(cursorIndex)
+    onKeyedChanged: if (keyed) { root.keyedItem = cell; root.keyedApp = cell.app; root.reveal(cell) }
 
     BorderSurface {
       anchors.fill: parent
@@ -740,7 +977,7 @@ Item {
       radius: Style.cornerRadius
       color: cellMouse.pressed ? Style.pressedFillFor(root.text, Commons.Color.accent)
         : (cell.best ? Commons.Color.menu.selectedBackground : "transparent")
-      borderSpec: Border.none()
+      borderSpec: cell.keyed ? root.focusRing : Border.none()
     }
 
     AppIconImage {
@@ -792,7 +1029,16 @@ Item {
   component ResultRow: BorderSurface {
     id: resultRow
     property var row: null
-    property bool best: false
+    property int cursorIndex: -1
+    // The keyboard's row is ringed; the best match of a typed search is
+    // marked while the keyboard is not on a result, as Enter runs it.
+    readonly property bool keyed: root.keyFocus("body", cursorIndex)
+    readonly property bool best: keyed || root.topMark(cursorIndex)
+    onKeyedChanged: if (keyed) {
+      root.keyedItem = resultRow
+      root.keyedApp = row && row.kind === "app" ? row.app : null
+      root.reveal(resultRow)
+    }
     readonly property var menuEntry: row && row.kind === "menu" ? row.entry : null
     readonly property var app: row && row.kind === "app" ? row.app
       : (row && row.kind === "file" && row.file.app ? DesktopEntries.byId(String(row.file.app).replace(/\.desktop$/, "")) : null)
@@ -802,7 +1048,7 @@ Item {
     radius: Style.cornerRadius
     color: rowMouse.pressed ? Style.pressedFillFor(root.text, Commons.Color.accent)
       : best ? Commons.Color.menu.selectedBackground : "transparent"
-    borderSpec: best ? root.selectedBorderSpec : Border.none()
+    borderSpec: keyed ? root.focusRing : (best ? root.selectedBorderSpec : Border.none())
     opacity: off ? 0.45 : 1
 
     Rectangle {
