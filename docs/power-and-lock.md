@@ -261,8 +261,10 @@ less than the tablet uses awake (500 mA, and an iPhone 6s Plus drained up to
 is below 0, or, without `current_now`, when `status` reads `Discharging`;
 `status` alone is not trusted next to `current_now`, it can read `Charging`
 while the battery drains. No battery, or nothing readable: the hold stays.
-Dropped for a draining battery (logged with the current in mA), it is taken
-again only after two checks in a row that it no longer drains.
+A held hold is dropped only after two checks in a row (10 s apart while dark)
+that the battery drains (logged with the current in mA), and taken again only
+after two in a row that it no longer drains: dark on a computer, the current
+can swing around 0 (-48 to +108 mA on an iPhone 6s Plus).
 
 A suspend that powerd asks for while the host is still there (the hold was
 dropped for a draining battery) turns the gadget's wake off for that one

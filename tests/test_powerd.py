@@ -2118,6 +2118,32 @@ class UsbHost(EventLoopFixture):
         self.assertIn('the battery no longer drains on 20c100000.usbdev', self.daemon_log.read_text())
         self.assertEqual(self.requests().count('systemctl suspend'), 1)
 
+    def test_one_drain_reading_does_not_drop_the_hold_two_in_a_row_do(self):
+        # Seen on the iPhone 6s Plus, dark on a Mac: -48 mA, then +108 mA.
+        self.battery(300000)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        # Checked on entering DARK and every 10 s after: each change below
+        # falls halfway between two checks.
+        t0 = time.monotonic()
+
+        def at(seconds):
+            time.sleep(max(0.0, t0 + seconds - time.monotonic()))
+
+        at(5)
+        self.battery(-48000)   # the check at 10 s reads one drain
+        at(15)
+        self.battery(108000)   # the check at 20 s reads none
+        at(25)
+        self.battery(-48000)   # the check at 30 s reads one drain again
+        at(35)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertNotIn('the battery drains', self.daemon_log.read_text())
+        # The check at 40 s reads a second drain in a row and drops the hold.
+        self.wait(lambda: 'systemctl suspend' in self.requests(), seconds=15)
+        self.assertIn('the battery drains (-48 mA) on 20c100000.usbdev: suspend again',
+                      self.daemon_log.read_text())
+
     def udc_wake(self, value):
         wakeup = self.udc / 'device/power/wakeup'
         wakeup.parent.mkdir(parents=True, exist_ok=True)

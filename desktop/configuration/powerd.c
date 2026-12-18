@@ -2048,6 +2048,7 @@ struct daemon {
 	bool udc_host;
 	bool udc_held;
 	int udc_charging;
+	int udc_draining;
 	char udc_name[256];
 	/* The UDC wake turned off for one sleep (udc_disarm_wake), to turn on
 	 * again when it ends; "" when nothing was turned off. */
@@ -2680,9 +2681,11 @@ static bool query_block_inhibited(const struct daemon *d)
  * device with a UDC that an active host configured.
  * The hold lasts only while no battery drains: a computer's port gives
  * 500 mA, less than the iPhone 6s Plus uses awake, and held awake for hours
- * it would run flat. Dropped for a draining battery, it is taken again only
- * after two checks in a row (10 s apart while dark) that it no longer
- * drains, so a current around 0 does not flap. */
+ * it would run flat. Both ways take two checks in a row (10 s apart while
+ * dark): a held hold is dropped only after two that the battery drains, and
+ * a dropped one is taken again only after two that it no longer does, so a
+ * current around 0 does not flap (an iPhone 6s Plus dark on a Mac swings
+ * between -48 and +108 mA). The first check of a new host decides at once. */
 static bool udc_configured(const char *dir, char *name, size_t cap)
 {
 	DIR *dh = opendir(dir);
@@ -2722,9 +2725,15 @@ static bool query_sleep_held(struct daemon *d)
 	bool held = false;
 	if (host && !draining) {
 		d->udc_charging++;
+		d->udc_draining = 0;
 		held = was_held || !was_host || d->udc_charging >= 2;
+	} else if (host) {
+		d->udc_charging = 0;
+		d->udc_draining++;
+		held = was_held && was_host && d->udc_draining < 2;
 	} else {
 		d->udc_charging = 0;
+		d->udc_draining = 0;
 	}
 	d->udc_host = host;
 	d->udc_held = held;
