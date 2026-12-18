@@ -68,6 +68,46 @@ class HomeModel(unittest.TestCase):
         self.assertEqual(self.model('[m.homeIndex(true), m.pageCount(true, 2)]'), [1, 3])
         self.assertEqual(self.model('[m.homeIndex(false), m.pageCount(false, 0)]'), [0, 1])
 
+    def test_recent_sits_between_today_and_the_app_pages(self):
+        # Today, Recent, then the app pages; each comes and goes on its own.
+        self.assertEqual(self.model('[m.recentIndex(true, true), m.firstAppIndex(true, true), m.pageCount(true, 2, true)]'),
+                         [1, 2, 4])
+        self.assertEqual(self.model('[m.recentIndex(false, true), m.firstAppIndex(false, true), m.pageCount(false, 0, true)]'),
+                         [0, 1, 2])
+        # No recent apps (a new device, cleared state): no Recent page.
+        self.assertEqual(self.model('[m.recentIndex(true, false), m.firstAppIndex(true, false), m.pageCount(true, 2, false)]'),
+                         [-1, 1, 3])
+
+    def test_home_lands_on_recent_unless_home_start_says_apps(self):
+        self.assertEqual(self.model('m.startPage({})'), 'recent')
+        self.assertEqual(self.model('m.startPage({start: "apps"})'), 'apps')
+        self.assertEqual(self.model('m.startPage({start: "junk"})'), 'recent')
+        self.assertEqual(self.model('[m.homeIndex(true, true, "recent"), m.homeIndex(false, true, "recent")]'), [1, 0])
+        # "apps": the first app page, with Recent still shown before it.
+        self.assertEqual(self.model('[m.homeIndex(true, true, "apps"), m.homeIndex(false, true, "apps")]'), [2, 1])
+        # Without recent apps Home lands on the first app page as before.
+        self.assertEqual(self.model('[m.homeIndex(true, false, "recent"), m.homeIndex(false, false, "recent")]'), [1, 0])
+
+    def test_recent_holds_installed_apps_newest_first_one_page_of_them(self):
+        rows = json.dumps([{'id': 'foot', 'time': 9}, {'id': 'gone', 'time': 8}, {'id': 'folio.desktop', 'time': 7},
+                           {'id': 'folio', 'time': 6}, {'id': '', 'time': 5}, {'id': 'omacalc', 'time': 4},
+                           {'id': 'firefox', 'time': 3}])
+        installed = '(id) => id !== "gone"'
+        self.assertEqual(self.model('m.recentIds(%s, %s)' % (rows, installed)),
+                         ['foot', 'folio.desktop', 'omacalc', 'firefox'])
+        # As many as fit one page: rows times columns, as an app page.
+        self.assertEqual(self.model('m.recentIds(%s, %s, 3)' % (rows, installed)), ['foot', 'folio.desktop', 'omacalc'])
+        self.assertEqual(self.model('m.recentIds([], %s, 16)' % installed), [])
+        self.assertEqual(self.model('m.recentIds(null, %s, 16)' % installed), [])
+
+    def test_recent_keeps_the_order_it_was_shown_in(self):
+        # An app launched from Recent moves to the front of the store, not of
+        # the page; one forgotten or uninstalled leaves it, the rest stay put.
+        self.assertEqual(self.model('m.heldOrder(["a", "b", "c"], ["b", "a", "c"])'), ['a', 'b', 'c'])
+        self.assertEqual(self.model('m.heldOrder(["a", "b", "c"], ["c", "a"])'), ['a', 'c'])
+        # A new app waits for the next time the order is taken.
+        self.assertEqual(self.model('m.heldOrder(["a", "b"], ["new", "b", "a"])'), ['a', 'b'])
+
     def test_an_iphone_page_holds_four_rows(self):
         # 667 high, less the bar (26), the dock, the dots and their margins.
         self.assertEqual(self.model('m.rowsFor(523, 90, 18, 20)'), 4)
@@ -137,6 +177,7 @@ class HomePlugin(unittest.TestCase):
         self.assertIn('property bool screenLocked: false', (SHELL / 'Commons/SessionStatus.qml').read_text())
         lock = (SHELL / 'plugins/lock/Service.qml').read_text()
         self.assertRegex(lock, r'Binding \{\s*target: SessionStatus\s*property: "screenLocked"\s*value: root\.locked\s*\}')
+
 
 
 if __name__ == '__main__':
