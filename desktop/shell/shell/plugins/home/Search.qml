@@ -444,6 +444,9 @@ Item {
   }
 
   function follow(amount) {
+    // A drag that starts upwards pulls nothing in: the search's fullscreen
+    // window must not be mapped (and its buffers allocated) for it.
+    if (amount <= 0 && !root.following) return
     if (!root.following && !root.opened) root.reset()
     settle.stop()
     root.following = true
