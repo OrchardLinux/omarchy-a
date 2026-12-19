@@ -44,6 +44,15 @@ After three days without activity on a draft, we look at it again and decide
 whether it is ready as it stands. A draft whose request goes unanswered for a
 week is closed; reopen it any time once you've added what was asked.
 
+## What ships on the device
+
+What a tablet runs in production (services, helpers, settings pages, apps) is
+written in shell (POSIX sh), C, or QML/JavaScript inside Quickshell, as the
+rest of the desktop is. No Python and no GTK: Python is fine for prototyping a
+feature and for tests and host-side tools, but a pull request that adds a
+Python script or a GTK program to what the device runs is reworked before it
+lands.
+
 ## Performance and memory changes
 
 Changes that make the desktop faster or leaner are welcome when they meet this

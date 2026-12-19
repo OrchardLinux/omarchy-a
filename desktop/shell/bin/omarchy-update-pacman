@@ -10,20 +10,39 @@
 # inside a user-session scope can be SIGKILLed by that reexec, abandoning the
 # transaction halfway. Registering the transaction as a PID 1 scope keeps it
 # out of the user manager's cgroups entirely, and system scopes survive the
-# system manager's own reexec.
+# system manager's own reexec. ManagedOOMPreference=omit keeps systemd-oomd
+# from killing the scope under memory pressure, pacman-memory run lowers
+# oom_score_adj to -500 before systemd-inhibit so both systemd-inhibit and
+# pacman inherit the protected score (avoiding systemd-inhibit's
+# FORK_DEATHSIG_SIGTERM if it were OOM-killed), and systemd-inhibit blocks
+# sleep or shutdown until the transaction finishes.
 scope=()
-if [[ -d /run/systemd/system && ! -L /run/systemd/system ]]; then
-  scope=(systemd-run --scope --quiet --collect)
+inhibit=()
+systemd_dir=${OMARCHY_PACMAN_MEMORY_SYSTEMD_DIR:-/run/systemd/system}
+if [[ -d $systemd_dir && ! -L $systemd_dir ]] && ! systemd-detect-virt --quiet --chroot 2>/dev/null; then
+  scope=(systemd-run --scope --quiet --collect --property=ManagedOOMPreference=omit)
+  if command -v systemd-inhibit >/dev/null 2>&1; then
+    inhibit=(systemd-inhibit --what=sleep:shutdown --who=omarchy-update --why="Package transaction in progress" --mode=block --)
+  fi
 fi
 
-# LC_ALL passes through so callers that parse pacman's stderr can pin the locale.
+# LC_ALL and OMARCHY_PACMAN_MEMORY_CHECK pass through sudo's env_reset.
 env_args=(OMARCHY_UPDATE_PACMAN=1)
 if [[ -n ${LC_ALL:-} ]]; then
   env_args+=(LC_ALL="$LC_ALL")
 fi
+if [[ -n ${OMARCHY_PACMAN_MEMORY_CHECK:-} ]]; then
+  env_args+=(OMARCHY_PACMAN_MEMORY_CHECK="$OMARCHY_PACMAN_MEMORY_CHECK")
+fi
+
+as_root=()
+if (( EUID != 0 )); then
+  as_root=(sudo)
+fi
 
 # pacman's keyring first: set up (the first boot's omarchy-pacman-init may
 # still be running) and orchard's key trusted, or [orchard] is refused.
-sudo "${OMARCHY_PACMAN_KEYRING:-/usr/lib/omarchy-a/pacman-keyring}" ready || exit
+"${as_root[@]}" "${OMARCHY_PACMAN_KEYRING:-/usr/lib/omarchy-a/pacman-keyring}" ready || exit
 
-exec sudo env "${env_args[@]}" "${scope[@]}" pacman "$@"
+exec "${as_root[@]}" env "${env_args[@]}" "${scope[@]}" \
+  "${OMARCHY_PACMAN_MEMORY:-/usr/lib/omarchy-a/pacman-memory}" run -- "${inhibit[@]}" pacman "$@"

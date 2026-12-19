@@ -1,0 +1,13 @@
+# Protect pacman from OOM kills and refuse low-headroom installs or upgrades
+# before ALPM mutates files or 05-orchard-boot-entries-save.hook runs.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Checking available memory before package transaction...
+When = PreTransaction
+Exec = /usr/lib/omarchy-a/pacman-memory guard
+AbortOnFail
