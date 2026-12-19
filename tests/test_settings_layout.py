@@ -95,6 +95,64 @@ assert.equal(corners.value, menu.items['appearance.windows.corners.sharp'].label
 assert.deepEqual(M.commandsIn('a=$(omarchy-foo x); omarchy-bar-set "$a" | grep omarchy'), ['omarchy-bar-set', 'omarchy-foo']);
 ''')
 
+    def test_display_and_security_hold_the_idle_and_pin_controls(self):
+        self.run_node(r'''
+const I = require(root + '/shell/settings/IdleSettingsModel.js');
+assert.equal(I.labelFor(I.SCREEN_OFF_OPTIONS, 0, k => k), 'settings.never');
+assert.equal(I.labelFor(I.LOCK_OPTIONS, 300, k => k), 'settings.minutes5');
+assert.equal(I.nextSeconds(I.SCREEN_OFF_OPTIONS, 0), 30);
+assert.equal(I.nextSeconds(I.SCREEN_OFF_OPTIONS, 1800), 0);
+assert.equal(I.nextSeconds(I.LOCK_OPTIONS, 300), 600);
+assert.equal(I.nextSeconds(I.LOCK_OPTIONS, 150), 300);
+assert.equal(I.nextSeconds(I.LOCK_OPTIONS, 99999), 0);
+assert.equal(I.secondsFromConfig(undefined, 300), 300);
+assert.equal(I.secondsFromConfig('60', 300), 60);
+const cfg = {};
+assert.equal(I.requirePin(cfg), true);
+I.setRequirePin(cfg, false);
+assert.equal(I.requirePin(cfg), false);
+assert.equal(I.requirePin({ security: { requirePin: true } }), true);
+I.setIdleSeconds(cfg, 'blank', 120);
+assert.deepEqual(cfg.idle, { blank: 120 });
+I.setIdleSeconds(cfg, 'lock', 600);
+assert.deepEqual(cfg.idle, { blank: 120, lock: 600 });
+assert.equal(cfg.security.requirePin, false);
+// The rows live where asked: PIN under Security, Always on display under Display.
+const lock = L.SECTIONS.find(s => s.id === 'security');
+assert.ok(lock.groups.some(g => g.rows.some(r => r.page === 'lock')));
+const display = L.SECTIONS.find(s => s.id === 'display');
+assert.equal(display.page, 'display');
+assert.equal(M.route('security/lock', L.SECTIONS, ctx()).page.page, 'lock');
+''')
+        settings = ROOT / 'shell/settings'
+        display = (settings / 'DisplayPage.qml').read_text()
+        self.assertIn('settings.alwaysOnDisplay', display)
+        self.assertIn('settings.screenOffAfter', display)
+        self.assertIn('omarchy-toggle-idle', display)
+        self.assertIn('Model.setIdleSeconds(cfg, "blank", next)', display)
+        self.assertIn('usable: !page.alwaysOn', display)
+        lock = (settings / 'LockPage.qml').read_text()
+        self.assertIn('settings.requirePin', lock)
+        self.assertIn('settings.lockAfter', lock)
+        content = (settings / 'SettingsContent.qml').read_text()
+        self.assertIn('lock: "Lock"', content)
+        # The labels are readable even if a catalog lags behind the page, and
+        # the English catalog carries every new Settings string.
+        self.assertIn('Commons.I18n.t("settings.alwaysOnDisplay", "Always on display")', display)
+        self.assertIn('Commons.I18n.t("settings.screenOffAfter", "Screen off after")', display)
+        self.assertIn('Commons.I18n.t("settings.requirePin", "Require PIN on wake")', lock)
+        self.assertIn('Commons.I18n.t("settings.lockAfter", "Lock after")', lock)
+        import json
+        catalog = json.loads((ROOT / 'default/i18n/en/shell.json').read_text())
+        for key in ('settings.lockScreen', 'settings.requirePin', 'settings.requirePinOnDetail',
+                    'settings.requirePinOffDetail', 'settings.lockAfter', 'settings.lockAfterDetail',
+                    'settings.alwaysOnDisplay', 'settings.alwaysOnDisplayDetail',
+                    'settings.screenOffAfter', 'settings.screenOffAfterDetail',
+                    'settings.screenOffAfterAlwaysOn', 'settings.never', 'settings.seconds30',
+                    'settings.minute1', 'settings.minutes2', 'settings.minutes5',
+                    'settings.minutes10', 'settings.minutes30'):
+            self.assertIn(key, catalog)
+
     def test_deep_links_and_state(self):
         self.run_node(r'''
 // Every native page has a link of its own: Date & Time, Keyboard Shortcuts.

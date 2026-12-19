@@ -16,11 +16,13 @@ Item {
   readonly property string stayAwakeStatePath: stayAwakeStateDir + "/stay-awake"
   readonly property int defaultScreensaverSeconds: 150
   readonly property int defaultLockSeconds: 300
+  readonly property int defaultBlankSeconds: 0
   readonly property int defaultIdleRefreshSeconds: 5
   readonly property var idleConfig: shell && shell.shellConfig && shell.shellConfig.idle
     ? shell.shellConfig.idle : (shell && shell.idleConfig ? shell.idleConfig : ({}))
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(idleConfig.screensaver, defaultScreensaverSeconds)
   readonly property int lockTimeoutSeconds: secondsFromConfig(idleConfig.lock, defaultLockSeconds)
+  readonly property int blankTimeoutSeconds: secondsFromConfig(idleConfig.blank, defaultBlankSeconds)
   readonly property int idleRefreshTimeoutSeconds: secondsFromConfig(idleConfig.refreshRate, defaultIdleRefreshSeconds)
   readonly property bool screensaverEnabled: screensaverTimeoutSeconds > 0
   readonly property bool lockEnabled: lockTimeoutSeconds > 0
@@ -494,8 +496,10 @@ Item {
       screensaverStarted: root.screensaverStartedThisCycle,
       screensaver: root.screensaverTimeoutSeconds,
       lock: root.lockTimeoutSeconds,
+      blank: root.blankTimeoutSeconds,
       screensaverDelay: root.screensaverDelaySeconds,
       powerdIdle: root.powerdIdleSeconds,
+      powerdBlank: root.powerdBlankSeconds,
       powerdHeld: root.powerdHeld,
       timers: {
         idleMonitorRearm: idleMonitorRearmTimer.running,
@@ -595,12 +599,17 @@ Item {
   // the compositor knows, so while one holds this monitor up the shell says
   // `active` every holdSeconds. Should the shell hang or go, the pings stop
   // and the timer runs out as usual: the idle lock never waits for it.
+  // `blank` is the screen-off-only timeout: dark and unlocked, any input
+  // lights it; it works even when idle.lock is 0.
   readonly property int powerdIdleSeconds: root.stayAwake || !root.lockEnabled ? 0 : root.lockTimeoutSeconds
+  readonly property int powerdBlankSeconds: root.stayAwake ? 0 : root.blankTimeoutSeconds
   readonly property int holdSeconds: Math.max(5, Math.min(30, Math.floor(root.lockTimeoutSeconds / 2)))
   readonly property bool powerdHeld: holdMonitor.enabled && !holdMonitor.isIdle
   onPowerdIdleSecondsChanged: if (root.stayAwakeStateLoaded) root.tellPowerd()
+  onPowerdBlankSecondsChanged: if (root.stayAwakeStateLoaded) root.tellBlankPowerd()
 
   property bool powerdTellPending: false
+  property bool blankTellPending: false
   function tellPowerd() {
     if (powerdProcess.running) {
       root.powerdTellPending = true
@@ -610,6 +619,16 @@ Item {
     powerdProcess.command = ["/usr/libexec/omarchy-powerctl",
       (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]
     powerdProcess.running = true
+    root.tellBlankPowerd()
+  }
+  function tellBlankPowerd() {
+    if (blankProcess.running) {
+      root.blankTellPending = true
+      return
+    }
+    root.blankTellPending = false
+    blankProcess.command = ["/usr/libexec/omarchy-powerctl", "blank-config " + root.powerdBlankSeconds]
+    blankProcess.running = true
   }
 
   IdleMonitor {
@@ -630,6 +649,10 @@ Item {
   Process {
     id: powerdProcess
     onExited: if (root.powerdTellPending) Qt.callLater(root.tellPowerd)
+  }
+  Process {
+    id: blankProcess
+    onExited: if (root.blankTellPending) Qt.callLater(root.tellBlankPowerd)
   }
 
   // On displays that advertise lower refresh rates (>= 24 Hz) at their active
