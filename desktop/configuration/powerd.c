@@ -130,6 +130,7 @@
 #define DEFAULT_BACKLIGHTS    "/sys/class/backlight"
 #define DEFAULT_BRIGHTNESS    "/var/lib/omarchy-powerd/brightness"
 #define DEFAULT_USB_DEVICES   "/sys/bus/usb/devices"
+#define DEFAULT_UDC_DIR       "/sys/class/udc"
 #define DEFAULT_POWER_SUPPLIES "/sys/class/power_supply"
 #define DEFAULT_WPCTL         "/usr/bin/wpctl"
 #define DEFAULT_USER_RUNTIME  "/run/user"
@@ -728,6 +729,59 @@ static bool battery_empty(const char *supplies_dir)
 	}
 	closedir(d);
 	return empty;
+}
+
+/* Whether a battery drains: current_now (µA; positive while charging) at
+ * or below -DRAIN_MA, or below 0 while capacity is under DRAIN_LOW_PERCENT;
+ * without current_now, status Discharging. A full battery topping off on a
+ * computer's port swings around 0 (an iPhone 6s Plus at 99 % read -417,
+ * +51, -40, +27 mA ten seconds apart), which is not a drain; a status of
+ * Full never drains. status alone is not trusted when current_now is
+ * there: the iPhone 6s Plus once read Charging at -345 mA. *ma is the
+ * current of the draining battery, or INT_MIN when only its status said
+ * so. No battery, or nothing readable: not draining. */
+#define DRAIN_MA           100
+#define DRAIN_LOW_PERCENT  20
+static bool battery_draining(const char *supplies_dir, int *ma)
+{
+	DIR *d = opendir(supplies_dir);
+	if (!d)
+		return false;
+	struct dirent *de;
+	bool draining = false;
+	while (!draining && (de = readdir(d)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char p[PATH_MAX];
+		char buf[64];
+		if (snprintf(p, sizeof(p), "%s/%s/type", supplies_dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "Battery") != 0)
+			continue;
+		char status[32] = "";
+		if (snprintf(p, sizeof(p), "%s/%s/status", supplies_dir, de->d_name) < (int)sizeof(p) &&
+		    read_text_file(p, buf, sizeof(buf)))
+			snprintf(status, sizeof(status), "%s", trim_ws(buf));
+		if (strcmp(status, "Full") == 0)
+			continue;
+		int ua = 0;
+		if (snprintf(p, sizeof(p), "%s/%s/current_now", supplies_dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (read_int_file(p, &ua)) {
+			int percent = -1;
+			if (snprintf(p, sizeof(p), "%s/%s/capacity", supplies_dir, de->d_name) < (int)sizeof(p) &&
+			    !read_int_file(p, &percent))
+				percent = -1;
+			draining = ua <= -DRAIN_MA * 1000 ||
+				(ua < 0 && percent >= 0 && percent < DRAIN_LOW_PERCENT);
+			*ma = ua / 1000;
+			continue;
+		}
+		draining = strcmp(status, "Discharging") == 0;
+		*ma = INT_MIN;
+	}
+	closedir(d);
+	return draining;
 }
 
 static bool parse_supply_uevent(const char *msg, size_t len,
@@ -1899,6 +1953,7 @@ struct daemon {
 	const char *backlights_dir;
 	const char *brightness_path;
 	const char *usb_devices_dir;
+	const char *udc_dir;
 	const char *power_supplies_dir;
 	double settle_seconds;
 	double fade_seconds;
@@ -2008,6 +2063,15 @@ struct daemon {
 	bool cancel_flag;
 	bool inflight_shared;
 	bool playing_shared;
+	/* Under lock: the last USB host check (query_sleep_held). */
+	bool udc_host;
+	bool udc_held;
+	int udc_charging;
+	int udc_draining;
+	char udc_name[256];
+	/* The UDC wake turned off for one sleep (udc_disarm_wake), to turn on
+	 * again when it ends; "" when nothing was turned off. */
+	char udc_wake_off[PATH_MAX];
 	bool kernel_attempted_shared;
 	pid_t playback_pid;
 	int sleep_record_shared;
@@ -2038,6 +2102,7 @@ static void daemon_init(struct daemon *d)
 	d->backlights_dir = env_str("OMARCHY_POWERD_BACKLIGHTS", DEFAULT_BACKLIGHTS);
 	d->brightness_path = env_str("OMARCHY_POWERD_BRIGHTNESS", DEFAULT_BRIGHTNESS);
 	d->usb_devices_dir = env_str("OMARCHY_POWERD_USB_DEVICES", DEFAULT_USB_DEVICES);
+	d->udc_dir = env_str("OMARCHY_POWERD_UDC_DIR", DEFAULT_UDC_DIR);
 	d->power_supplies_dir = env_str("OMARCHY_POWERD_POWER_SUPPLIES", DEFAULT_POWER_SUPPLIES);
 	d->settle_seconds = env_double("OMARCHY_POWERD_SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS);
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
@@ -2624,6 +2689,142 @@ static bool query_block_inhibited(const struct daemon *d)
 	return blocked;
 }
 
+/* A gadget configured by an active USB host (a computer the tablet is
+ * plugged into, bus not suspended) holds suspend off like a block inhibitor:
+ * with the gadget's wakeup enabled, every packet the host sends wakes the
+ * tablet again within seconds, and the endless suspend and resume kills Wi-Fi
+ * firmware (seen on the iPhone 6s Plus, omarchy-powerd waking 182 times in
+ * one boot). `state` can stay "configured" after a move to a charger, so a
+ * gadget whose bus is suspended (gadget/suspended reads 1) does not count; a
+ * kernel without that file counts on `state` alone. Not a board quirk: any
+ * device with a UDC that an active host configured.
+ * The hold lasts only while no battery drains: a computer's port gives
+ * 500 mA, less than the iPhone 6s Plus uses awake, and held awake for hours
+ * it would run flat. Both ways take two checks in a row (10 s apart while
+ * dark): a held hold is dropped only after two that the battery drains, and
+ * a dropped one is taken again only after two that it no longer does, so a
+ * current around 0 does not flap (an iPhone 6s Plus dark on a Mac swings
+ * between -48 and +108 mA). The first check of a new host decides at once. */
+static bool udc_configured(const char *dir, char *name, size_t cap)
+{
+	DIR *dh = opendir(dir);
+	if (!dh)
+		return false;
+	struct dirent *de;
+	bool configured = false;
+	while (!configured && (de = readdir(dh)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char p[PATH_MAX];
+		char buf[64];
+		if (snprintf(p, sizeof(p), "%s/%s/state", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "configured") != 0)
+			continue;
+		if (snprintf(p, sizeof(p), "%s/%s/gadget/suspended", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "1") != 0) {
+			configured = true;
+			snprintf(name, cap, "%s", de->d_name);
+		}
+	}
+	closedir(dh);
+	return configured;
+}
+
+/* Sleep is held: by a block inhibitor, or by a USB host (above). */
+static bool query_sleep_held(struct daemon *d)
+{
+	char udc[256] = "";
+	int ma = INT_MIN;
+	bool host = udc_configured(d->udc_dir, udc, sizeof(udc));
+	bool draining = host && battery_draining(d->power_supplies_dir, &ma);
+	pthread_mutex_lock(&d->lock);
+	bool was_host = d->udc_host, was_held = d->udc_held;
+	bool held = false;
+	if (host && !draining) {
+		d->udc_charging++;
+		d->udc_draining = 0;
+		held = was_held || !was_host || d->udc_charging >= 2;
+	} else if (host) {
+		d->udc_charging = 0;
+		d->udc_draining++;
+		held = was_held && was_host && d->udc_draining < 2;
+	} else {
+		d->udc_charging = 0;
+		d->udc_draining = 0;
+	}
+	d->udc_host = host;
+	d->udc_held = held;
+	snprintf(d->udc_name, sizeof(d->udc_name), "%s", host ? udc : "");
+	pthread_mutex_unlock(&d->lock);
+
+	char drain[32] = "status Discharging";
+	if (ma != INT_MIN)
+		snprintf(drain, sizeof(drain), "%d mA", ma);
+	if (!host && was_host)
+		log_msg("usb-host: no gadget configured by an active host any more: suspend again");
+	else if (host && !was_host && held)
+		log_msg("usb-host: %s configured by an active host: no suspend while it lasts", udc);
+	else if (host && !was_host)
+		log_msg("usb-host: %s configured by an active host, but the battery drains (%s): "
+			"suspend as usual", udc, drain);
+	else if (was_held && !held)
+		log_msg("usb-host: the battery drains (%s) on %s: suspend again", drain, udc);
+	else if (!was_held && held)
+		log_msg("usb-host: the battery no longer drains on %s: no suspend while it lasts", udc);
+	return held || query_block_inhibited(d);
+}
+
+/* A sleep asked for while an active host has configured the gadget (the hold
+ * above was dropped because the battery drains) would be ended within
+ * seconds by the next packet the host sends: the UDC is a wake source (every
+ * A7 to A12 board describes it as one, so a host can wake a retained USB
+ * session). Waking and sleeping again every ~13 s for hours, an iPhone 6
+ * Plus (N56) never came back from its 163rd suspend. So for this one sleep
+ * the UDC's wake is turned off, and turned on again when the sleep ends (or
+ * is not entered); the buttons and every other wake source still wake it.
+ * A wake the kernel did not enable is left alone. */
+static void udc_disarm_wake(struct daemon *d)
+{
+	pthread_mutex_lock(&d->lock);
+	bool host = d->udc_host;
+	char udc[256];
+	snprintf(udc, sizeof(udc), "%s", d->udc_name);
+	pthread_mutex_unlock(&d->lock);
+	if (!host || !udc[0])
+		return;
+	char p[PATH_MAX];
+	char buf[32];
+	if (snprintf(p, sizeof(p), "%s/%s/device/power/wakeup", d->udc_dir, udc) >= (int)sizeof(p))
+		return;
+	if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "enabled") != 0)
+		return;
+	if (!write_text_file(p, "disabled")) {
+		log_msg("usb-host: %s: the host's wake could not be turned off: %s", udc, strerror(errno));
+		return;
+	}
+	pthread_mutex_lock(&d->lock);
+	snprintf(d->udc_wake_off, sizeof(d->udc_wake_off), "%s", p);
+	pthread_mutex_unlock(&d->lock);
+	log_msg("usb-host: %s: the host's wake is off for this sleep", udc);
+}
+
+static void udc_rearm_wake(struct daemon *d)
+{
+	char p[PATH_MAX];
+	pthread_mutex_lock(&d->lock);
+	snprintf(p, sizeof(p), "%s", d->udc_wake_off);
+	d->udc_wake_off[0] = '\0';
+	pthread_mutex_unlock(&d->lock);
+	if (!p[0])
+		return;
+	if (write_text_file(p, "enabled"))
+		log_msg("usb-host: the host's wake is on again");
+	else
+		log_msg("usb-host: the host's wake could not be turned on again: %s", strerror(errno));
+}
+
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
@@ -2690,7 +2891,7 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_SUSPEND_REFUSED);
 		return NULL;
 	}
-	if (query_block_inhibited(d)) {
+	if (query_sleep_held(d)) {
 		daemon_post_event(d, EV_SUSPEND_BLOCKED);
 		return NULL;
 	}
@@ -2717,9 +2918,11 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_TIMEOUT);
 		return NULL;
 	}
+	udc_disarm_wake(d);
 	char *argv[] = { "systemctl", "suspend", NULL };
 	if (run_cmd(argv, NULL, NULL, 10.0, NULL, NULL) != 0) {
 		log_msg("systemctl suspend failed");
+		udc_rearm_wake(d);
 		daemon_post_event(d, EV_SUSPEND_BUSY);
 	}
 	return NULL;
@@ -3370,7 +3573,7 @@ static void *playback_worker_thread(void *arg)
 
 			double now = monotonic_now();
 			if (now >= next_inhibit) {
-				blocked = query_block_inhibited(d);
+				blocked = query_sleep_held(d);
 				next_inhibit = now + PLAYBACK_RECHECK_SECONDS;
 			}
 			if (w.pid < 0 && now >= next_watch) {
@@ -3485,6 +3688,7 @@ static void sleep_finished(struct daemon *d, const char *how)
 		trim_ws(irq);
 	log_msg("sleep-ended result=%s seconds=%.3f wakeup_irq=%s end=%s awake=%.1f",
 		result, boottime_now() - d->sleep_started, irq, how, d->awake);
+	udc_rearm_wake(d);
 	if (strcmp(how, "logind") != 0 && d->logind_asleep)
 		d->logind_busy_until = monotonic_now() + LOGIND_END_WAIT_SECONDS;
 	daemon_feed(d, strcmp(result, "aborted") == 0 ? EV_SLEEP_ABORTED : EV_SLEEP_ENDED,
@@ -4377,6 +4581,7 @@ static void count_awake(struct daemon *d, double now)
 	d->awake += step;
 	if (!d->sleep_begun && d->awake > SUSPEND_AWAKE_SECONDS) {
 		log_msg("suspend did not happen: not begun in %.1f s awake", d->awake);
+		udc_rearm_wake(d);
 		daemon_feed(d, EV_TIMEOUT, false, 0.0);
 	} else if (d->sleep_begun && d->awake > SLEEP_END_AWAKE_SECONDS) {
 		log_msg("no end of the sleep seen in %.1f s awake", d->awake);
@@ -4820,6 +5025,7 @@ static void daemon_run(struct daemon *d)
 
 	if (g_sigterm)
 		stop_brightness(d);
+	udc_rearm_wake(d);
 	release_inhibitor(d);
 	close(server_fd);
 #ifdef HAVE_SD_BUS

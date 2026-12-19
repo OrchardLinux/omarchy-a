@@ -162,6 +162,17 @@ release is checked here and released on by hand.
   took the shell's work with it) is started again within seconds, instead
   of leaving the tablet without bar, Home and lock screen.
 
+- A tablet or phone plugged into a computer over USB (its USB gadget
+  configured by an active host, bus not suspended) no longer suspends while the screen is off: every
+  packet from the computer woke it again, hundreds of times, until Wi-Fi
+  failed. The screen still goes dark and locks; it suspends again once
+  unplugged, or once the battery really drains on the computer's port
+  (a port that gives less than the device uses awake; a full battery
+  topping off does not count). A suspend while the
+  computer is still there turns off the USB wake for that sleep, so the
+  computer's packets can no longer wake it over and over (an iPhone 6 Plus
+  did so for four hours and then never came back from a suspend).
+
 ## [0.6.0] - 2026-12-14
 
 - On the 2020 iPad Pros (A12Z), video plays with hardware decoding

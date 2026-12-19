@@ -1095,6 +1095,7 @@ class EventLoopFixture(unittest.TestCase):
             'OMARCHY_POWERD_BACKLIGHTS': str(self.work / 'backlight'),
             'OMARCHY_POWERD_BRIGHTNESS': str(self.remembered),
             'OMARCHY_POWERD_USB_DEVICES': str(self.work / 'usb'),
+            'OMARCHY_POWERD_UDC_DIR': str(self.work / 'udc'),
             'OMARCHY_POWERD_POWER_SUPPLIES': str(self.work / 'supplies'),
             'OMARCHY_POWERD_SETTLE_SECONDS': '0.1',
             'OMARCHY_POWERD_FADE_SECONDS': '0',
@@ -2022,6 +2023,200 @@ class PlaybackMonitor(EventLoopFixture):
         self.wait(lambda: 'systemctl suspend' in self.requests())
         # One monitor the whole time, not a pw-dump per second.
         self.assertEqual(self.starts.read_text().splitlines(), ['started'])
+
+
+class UsbHost(EventLoopFixture):
+    """A USB host that configured the gadget holds suspend off, like a block inhibitor."""
+
+    def setUp(self):
+        self._prepare()
+        self.udc = self.work / 'udc/20c100000.usbdev'
+        self.udc.mkdir(parents=True)
+        (self.udc / 'state').write_text('configured\n')
+        self._start_daemon()
+
+    def test_a_configured_gadget_keeps_it_dark_and_awake_until_the_host_is_gone(self):
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        self.assertEqual(self.brightness(), '0')
+        self.assertEqual(self.power.read_text(), '4\n')
+        time.sleep(0.5)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertEqual(self.state_tuple()['state'], DARK)
+        log = self.daemon_log.read_text()
+        self.assertEqual(log.count('usb-host: 20c100000.usbdev configured by an active host'), 1, log)
+        # The cable is pulled: the next check (every 10 s while dark) lets it sleep.
+        (self.udc / 'state').write_text('not attached\n')
+        self.wait(lambda: 'systemctl suspend' in self.requests(), seconds=15)
+        self.assertIn('usb-host: no gadget configured by an active host any more', self.daemon_log.read_text())
+
+    def test_a_configured_gadget_on_a_suspended_bus_holds_nothing(self):
+        # Moved to a charger: `state` stays "configured", the bus is suspended.
+        (self.udc / 'gadget').mkdir()
+        (self.udc / 'gadget/suspended').write_text('1\n')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertNotIn('usb-host', self.daemon_log.read_text())
+
+    def test_a_configured_gadget_on_an_active_bus_holds_suspend_off(self):
+        (self.udc / 'gadget').mkdir()
+        (self.udc / 'gadget/suspended').write_text('0\n')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.5)
+        self.assertNotIn('systemctl suspend', self.requests())
+
+    def battery(self, current_now=None, status='Charging', capacity=None):
+        battery = self.work / 'supplies/battery'
+        battery.mkdir(parents=True, exist_ok=True)
+        (battery / 'type').write_text('Battery\n')
+        (battery / 'status').write_text(f'{status}\n')
+        if current_now is None:
+            (battery / 'current_now').unlink(missing_ok=True)
+        else:
+            (battery / 'current_now').write_text(f'{current_now}\n')
+        if capacity is None:
+            (battery / 'capacity').unlink(missing_ok=True)
+        else:
+            (battery / 'capacity').write_text(f'{capacity}\n')
+
+    def test_a_draining_battery_suspends_whatever_its_status_says(self):
+        # Seen on the iPhone 6s Plus: Charging while it drains 345 mA.
+        self.battery(-200000, status='Charging')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertIn('the battery drains (-200 mA): suspend as usual', self.daemon_log.read_text())
+
+    def test_a_charging_battery_keeps_the_hold(self):
+        self.battery(300000, status='Discharging')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.5)
+        self.assertNotIn('systemctl suspend', self.requests())
+
+    def test_without_current_now_a_discharging_status_suspends(self):
+        self.battery(None, status='Discharging')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertIn('the battery drains (status Discharging)', self.daemon_log.read_text())
+
+    def test_a_supply_that_is_no_battery_keeps_the_hold(self):
+        mains = self.work / 'supplies/usb'
+        mains.mkdir(parents=True)
+        (mains / 'type').write_text('USB\n')
+        (mains / 'current_now').write_text('-500000\n')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        time.sleep(0.5)
+        self.assertNotIn('systemctl suspend', self.requests())
+
+    def test_the_hold_comes_back_after_two_checks_without_a_drain(self):
+        self.battery(-200000)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.battery(300000)
+        # Woken: the check as it settles and the one before the next suspend.
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        self.assertIn('the battery no longer drains on 20c100000.usbdev', self.daemon_log.read_text())
+        self.assertEqual(self.requests().count('systemctl suspend'), 1)
+
+    def test_one_drain_reading_does_not_drop_the_hold_two_in_a_row_do(self):
+        # A drain reading between two that charge does not drop the hold.
+        self.battery(300000)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        # Checked on entering DARK and every 10 s after: each change below
+        # falls halfway between two checks.
+        t0 = time.monotonic()
+
+        def at(seconds):
+            time.sleep(max(0.0, t0 + seconds - time.monotonic()))
+
+        at(5)
+        self.battery(-150000)   # the check at 10 s reads one drain
+        at(15)
+        self.battery(108000)   # the check at 20 s reads none
+        at(25)
+        self.battery(-150000)   # the check at 30 s reads one drain again
+        at(35)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertNotIn('the battery drains', self.daemon_log.read_text())
+        # The check at 40 s reads a second drain in a row and drops the hold.
+        self.wait(lambda: 'systemctl suspend' in self.requests(), seconds=15)
+        self.assertIn('the battery drains (-150 mA) on 20c100000.usbdev: suspend again',
+                      self.daemon_log.read_text())
+
+    def test_a_full_battery_topping_off_keeps_the_hold(self):
+        # Seen on the iPhone 6s Plus at 99 % on a Mac: -417, +51, -40, +27 mA,
+        # then -17 and -40 mA in a row, which dropped the hold.
+        self.battery(51000, capacity=99)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        self.battery(-17000, capacity=99)
+        time.sleep(12)
+        self.battery(-40000, capacity=99)
+        time.sleep(12)
+        self.battery(-417000, status='Full', capacity=100)
+        time.sleep(12)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertNotIn('the battery drains', self.daemon_log.read_text())
+
+    def test_a_small_drain_on_a_low_battery_drops_the_hold(self):
+        self.battery(51000, capacity=15)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        self.battery(-40000, capacity=15)
+        self.wait(lambda: 'systemctl suspend' in self.requests(), seconds=30)
+        self.assertIn('the battery drains (-40 mA) on 20c100000.usbdev: suspend again',
+                      self.daemon_log.read_text())
+
+    def udc_wake(self, value):
+        wakeup = self.udc / 'device/power/wakeup'
+        wakeup.parent.mkdir(parents=True, exist_ok=True)
+        wakeup.write_text(f'{value}\n')
+        return wakeup
+
+    def test_a_sleep_with_the_host_still_there_turns_its_wake_off_until_it_ends(self):
+        # Seen on the iPhone 6 Plus: each packet from the host woke it, ~13 s
+        # apart, until its 163rd suspend never came back.
+        wakeup = self.udc_wake('enabled')
+        self.battery(-200000)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertIn("usb-host: 20c100000.usbdev: the host's wake is off for this sleep",
+                      self.daemon_log.read_text())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: wakeup.read_text().strip() == 'enabled')
+        self.assertIn("usb-host: the host's wake is on again", self.daemon_log.read_text())
+
+    def test_a_wake_the_kernel_left_off_stays_off(self):
+        wakeup = self.udc_wake('disabled')
+        self.battery(-200000)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: not self.state_tuple()['inflight'])
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
+    def test_without_a_host_the_wake_is_left_alone(self):
+        (self.udc / 'state').write_text('not attached\n')
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'enabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
+    def test_without_a_udc_directory_it_suspends_as_before(self):
+        shutil.rmtree(self.work / 'udc')
+        self.press()
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertNotIn('usb-host', self.daemon_log.read_text())
 
 
 class LogindOverDbus(EventLoopFixture):
