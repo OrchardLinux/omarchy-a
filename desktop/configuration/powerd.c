@@ -121,6 +121,13 @@
  * it is up about 1.5 s after the press. Shorter is a press. */
 #define POWER_HOLD_SECONDS          1.0
 #define EMPTY_PERCENT               2
+/* Powerd's own holds on sleep (an SSH or serial session in use, a pacman
+ * transaction) keep the tablet awake only while it can afford it: under this
+ * charge, discharging, it sleeps as if nothing held it. */
+#define HOLD_MIN_PERCENT            10
+/* An SSH or serial session holds sleep only while it was used (anything typed
+ * or shown in it) within this long; an idle one lets the tablet sleep. */
+#define SESSION_IDLE_SECONDS        600
 #define INPUT_EVENT_BATCH          64
 
 #define DEFAULT_SOCKET        "/run/omarchy-powerd.sock"
@@ -135,6 +142,7 @@
 #define DEFAULT_USER_RUNTIME  "/run/user"
 #define DEFAULT_LOGIND_RUN    "/run/systemd"
 #define DEFAULT_PROC          "/proc"
+#define DEFAULT_DEV           "/dev"
 #define DEFAULT_PACMAN_LOCK   "/var/lib/pacman/db.lck"
 /* One wpctl call: PipeWire answers in milliseconds; a hung one costs this
  * much of the volume worker's time, never the key loop's. */
@@ -711,7 +719,8 @@ static DIR *opendir_cloexec(const char *path)
 	return dir;
 }
 
-static bool battery_empty(const char *supplies_dir)
+/* A battery discharging at max_percent or less. */
+static bool battery_discharging_at_most(const char *supplies_dir, int max_percent)
 {
 	DIR *d = opendir_cloexec(supplies_dir);
 	if (!d)
@@ -734,13 +743,24 @@ static bool battery_empty(const char *supplies_dir)
 		int cap = 0;
 		if (snprintf(p, sizeof(p), "%s/%s/capacity", supplies_dir, de->d_name) >= (int)sizeof(p))
 			continue;
-		if (read_int_file(p, &cap) && cap <= EMPTY_PERCENT) {
+		if (read_int_file(p, &cap) && cap <= max_percent) {
 			empty = true;
 			break;
 		}
 	}
 	closedir(d);
 	return empty;
+}
+
+static bool battery_empty(const char *supplies_dir)
+{
+	return battery_discharging_at_most(supplies_dir, EMPTY_PERCENT);
+}
+
+/* Under HOLD_MIN_PERCENT and discharging: powerd's own holds let go. */
+static bool battery_too_low_for_holds(const char *supplies_dir)
+{
+	return battery_discharging_at_most(supplies_dir, HOLD_MIN_PERCENT - 1);
 }
 
 static bool parse_supply_uevent(const char *msg, size_t len,
@@ -1930,6 +1950,7 @@ struct daemon {
 	const char *user_runtime;
 	const char *logind_run;
 	const char *proc_dir;
+	const char *dev_dir;
 	const char *pacman_lock_path;
 	double playback_recheck_seconds;
 	bool no_dbus;
@@ -2074,6 +2095,7 @@ static void daemon_init(struct daemon *d)
 	d->user_runtime = env_str("OMARCHY_POWERD_USER_RUNTIME", DEFAULT_USER_RUNTIME);
 	d->logind_run = env_str("OMARCHY_POWERD_LOGIND_RUN", DEFAULT_LOGIND_RUN);
 	d->proc_dir = env_str("OMARCHY_POWERD_PROC", DEFAULT_PROC);
+	d->dev_dir = env_str("OMARCHY_POWERD_DEV", DEFAULT_DEV);
 	d->pacman_lock_path = env_str("OMARCHY_POWERD_PACMAN_LOCK", DEFAULT_PACMAN_LOCK);
 	d->playback_recheck_seconds = env_double("OMARCHY_POWERD_PLAYBACK_RECHECK_SECONDS",
 						 PLAYBACK_RECHECK_SECONDS);
@@ -2712,8 +2734,75 @@ static bool is_dropbear_session_child(const char *proc_dir, long ppid)
 
 static bool read_key_value(const char *path, const char *key, char *out, size_t cap);
 
+/* When an SSH or serial session was last used: the newest access or change
+ * time of the files a session process reads and writes (its stdin, stdout and
+ * stderr), or of its terminal.
+ *
+ * The kernel stamps a terminal's inode on every read (atime) and write
+ * (mtime), to 8 seconds (tty_update_time, drivers/tty/tty_io.c): what `w`
+ * shows as IDLE. So a terminal's times say when something was last typed in
+ * the session or shown in it, whether over SSH (/dev/pts/N) or the serial
+ * console (/dev/ttyGS0, a UART). A command dropbear runs without a terminal
+ * (ssh HOST CMD, scp, sftp, orchard shell CMD) talks over pipes instead, and
+ * a pipe's inode gets its mtime on every write (pipe_write, fs/pipe.c): the
+ * same answer for those. SSH keepalives never reach the session's files, so
+ * a connection left open and unused does not count as use. */
+static time_t newer_time(time_t a, const struct stat *st)
+{
+	if (st->st_atime > a)
+		a = st->st_atime;
+	if (st->st_mtime > a)
+		a = st->st_mtime;
+	return a;
+}
+
+static time_t process_io_time(const char *proc_dir, const char *pid_str)
+{
+	time_t newest = 0;
+	for (int fd = 0; fd <= 2; fd++) {
+		char path[PATH_MAX];
+		int n = snprintf(path, sizeof(path), "%s/%s/fd/%d", proc_dir, pid_str, fd);
+		struct stat st;
+		if (n > 0 && (size_t)n < sizeof(path) && stat(path, &st) == 0)
+			newest = newer_time(newest, &st);
+	}
+	return newest;
+}
+
+/* Used within SESSION_IDLE_SECONDS. A time ahead of the clock (the clock set
+ * back since) counts as used. */
+static bool used_recently(time_t last, time_t now)
+{
+	return last > 0 && now - last < SESSION_IDLE_SECONDS;
+}
+
+/* A logind session's last use: its terminal (TTY=ttyGS0, pts/3), else its
+ * leader's files. */
+static time_t session_io_time(const char *session_path, const char *proc_dir,
+			      const char *dev_dir)
+{
+	char tty[64], leader[32];
+	if (read_key_value(session_path, "TTY", tty, sizeof(tty)) && tty[0] != '\0' &&
+	    strstr(tty, "..") == NULL) {
+		char path[PATH_MAX];
+		struct stat st;
+		int n = snprintf(path, sizeof(path), "%s/%s", dev_dir, tty);
+		if (n > 0 && (size_t)n < sizeof(path) && stat(path, &st) == 0)
+			return newer_time(0, &st);
+		return 0;
+	}
+	if (proc_dir && *proc_dir &&
+	    read_key_value(session_path, "LEADER", leader, sizeof(leader)) &&
+	    is_numeric_name(leader))
+		return process_io_time(proc_dir, leader);
+	return 0;
+}
+
+/* Powerd's own holds on idle sleep, or NULL: an SSH session or serial console
+ * login used within SESSION_IDLE_SECONDS, or a running pacman transaction. */
 static const char *sleep_inhibit_local(const char *proc_dir, const char *logind_run,
-				       const char *pacman_lock_path)
+				       const char *pacman_lock_path, const char *dev_dir,
+				       time_t now)
 {
 	bool has_pacman_lock = pacman_lock_path && *pacman_lock_path &&
 			       access(pacman_lock_path, F_OK) == 0;
@@ -2733,7 +2822,8 @@ static const char *sleep_inhibit_local(const char *proc_dir, const char *logind_
 					continue;
 				if (state == 'Z')
 					continue;
-				if (is_dropbear_session_child(proc_dir, ppid)) {
+				if (is_dropbear_session_child(proc_dir, ppid) &&
+				    used_recently(process_io_time(proc_dir, de->d_name), now)) {
 					closedir(dir);
 					return "dropbear";
 				}
@@ -2772,16 +2862,16 @@ static const char *sleep_inhibit_local(const char *proc_dir, const char *logind_
 					if (!read_key_value(spath, "STATE", state, sizeof(state)) ||
 					    strcmp(state, "active") != 0)
 						continue;
-					if (read_key_value(spath, "REMOTE", remote, sizeof(remote)) &&
-					    strcmp(remote, "1") == 0) {
-						closedir(sdir);
-						return "session";
-					}
+					bool remote_session =
+						read_key_value(spath, "REMOTE", remote, sizeof(remote)) &&
+						strcmp(remote, "1") == 0;
 					bool has_seat = read_key_value(spath, "SEAT", seat, sizeof(seat)) &&
 							seat[0] != '\0';
-					if (!has_seat &&
-					    read_key_value(spath, "TTY", tty, sizeof(tty)) &&
-					    tty[0] != '\0') {
+					bool console = !has_seat &&
+						       read_key_value(spath, "TTY", tty, sizeof(tty)) &&
+						       tty[0] != '\0';
+					if ((remote_session || console) &&
+					    used_recently(session_io_time(spath, proc_dir, dev_dir), now)) {
 						closedir(sdir);
 						return "session";
 					}
@@ -2795,8 +2885,10 @@ static const char *sleep_inhibit_local(const char *proc_dir, const char *logind_
 
 static const char *sleep_inhibit_reason(const struct daemon *d, bool ignore_local)
 {
-	if (!ignore_local && !battery_empty(d->power_supplies_dir)) {
-		const char *local = sleep_inhibit_local(d->proc_dir, d->logind_run, d->pacman_lock_path);
+	if (!ignore_local && !battery_too_low_for_holds(d->power_supplies_dir)) {
+		const char *local = sleep_inhibit_local(d->proc_dir, d->logind_run,
+							d->pacman_lock_path, d->dev_dir,
+							time(NULL));
 		if (local)
 			return local;
 	}
@@ -5254,14 +5346,22 @@ static int run_test_mode(void)
 				printf("ERR\n");
 		} else if (strncmp(line, "battery_empty ", 14) == 0) {
 			printf("VAL %d\n", battery_empty(line + 14) ? 1 : 0);
+		} else if (strncmp(line, "hold_battery_low ", 17) == 0) {
+			printf("VAL %d\n", battery_too_low_for_holds(line + 17) ? 1 : 0);
 		} else if (strncmp(line, "inhibit_check ", 14) == 0) {
+			/* PROC|LOGIND_RUN|PACMAN_LOCK[|DEV] */
 			char *p1 = line + 14;
 			char *bar1 = strchr(p1, '|');
 			char *bar2 = bar1 ? strchr(bar1 + 1, '|') : NULL;
+			char *bar3 = bar2 ? strchr(bar2 + 1, '|') : NULL;
 			if (bar1 && bar2) {
 				*bar1 = '\0';
 				*bar2 = '\0';
-				const char *reason = sleep_inhibit_local(p1, bar1 + 1, bar2 + 1);
+				if (bar3)
+					*bar3 = '\0';
+				const char *reason = sleep_inhibit_local(p1, bar1 + 1, bar2 + 1,
+									 bar3 ? bar3 + 1 : DEFAULT_DEV,
+									 time(NULL));
 				printf("VAL %s\n", reason ? reason : "none");
 			} else {
 				printf("ERR\n");

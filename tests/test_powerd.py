@@ -1067,6 +1067,8 @@ class EventLoopFixture(unittest.TestCase):
         self.logind_run = self.work / 'logind'
         (self.logind_run / 'sessions').mkdir(parents=True)
         self.pacman_lock = self.work / 'db.lck'
+        self.dev_dir = self.work / 'fake-dev'
+        self.dev_dir.mkdir()
 
         bin_dir = self.work / 'bin'
         bin_dir.mkdir()
@@ -1104,6 +1106,7 @@ class EventLoopFixture(unittest.TestCase):
             'OMARCHY_POWERD_PROC': str(self.proc_dir),
             'OMARCHY_POWERD_LOGIND_RUN': str(self.logind_run),
             'OMARCHY_POWERD_PACMAN_LOCK': str(self.pacman_lock),
+            'OMARCHY_POWERD_DEV': str(self.dev_dir),
             'OMARCHY_POWERD_SETTLE_SECONDS': '0.1',
             'OMARCHY_POWERD_FADE_SECONDS': '0',
             'OMARCHY_POWERD_IDLE_GRACE_SECONDS': '0.1',
@@ -2149,6 +2152,39 @@ def write_fake_proc(proc_root, pid, comm, state='S', ppid=1):
     (d / 'comm').write_text(f'{comm}\n')
 
 
+SESSION_IDLE_SECONDS = 600
+
+
+def touch_ago(path, seconds):
+    """Make path look last read and written `seconds` ago, as the kernel
+    stamps a terminal or pipe on each read and write."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text('')
+    when = time.time() - seconds
+    os.utime(path, (when, when))
+    return path
+
+
+def give_fds(proc_root, pid, target):
+    """A fake process's stdin, stdout and stderr, all on target (its terminal or pipe)."""
+    fd_dir = proc_root / str(pid) / 'fd'
+    fd_dir.mkdir(parents=True, exist_ok=True)
+    for fd in ('0', '1', '2'):
+        link = fd_dir / fd
+        if link.is_symlink():
+            link.unlink()
+        link.symlink_to(target)
+
+
+def write_supply(supplies, name, status, capacity):
+    d = supplies / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / 'type').write_text('Battery\n')
+    (d / 'status').write_text(f'{status}\n')
+    (d / 'capacity').write_text(f'{capacity}\n')
+
+
 class SleepInhibit(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -2159,13 +2195,25 @@ class SleepInhibit(unittest.TestCase):
         self.logind = self.work / 'logind'
         (self.logind / 'sessions').mkdir(parents=True)
         self.lock = self.work / 'db.lck'
+        self.dev = self.work / 'dev'
+        self.dev.mkdir()
+        # Every terminal used just now unless a test says otherwise.
+        for tty in ('ttyGS0', 'tty1', 'pts/0'):
+            touch_ago(self.dev / tty, 0)
 
     def add_session(self, name, **fields):
         body = ''.join(f'{k}={v}\n' for k, v in fields.items())
         (self.logind / 'sessions' / name).write_text(body)
 
     def check(self):
-        return shared_harness().ask(f'inhibit_check {self.proc}|{self.logind}|{self.lock}')
+        return shared_harness().ask(f'inhibit_check {self.proc}|{self.logind}|{self.lock}|{self.dev}')
+
+    def ssh_session(self, pid=300, used_ago=0):
+        """dropbear listener 100, its connection 200, and the session's shell on /dev/pts/0."""
+        write_fake_proc(self.proc, 100, 'dropbear', 'S', ppid=1)
+        write_fake_proc(self.proc, 200, 'dropbear', 'S', ppid=100)
+        write_fake_proc(self.proc, pid, 'sh', 'S', ppid=200)
+        give_fds(self.proc, pid, touch_ago(self.dev / 'pts/0', used_ago))
 
     def test_empty_system_is_not_inhibited(self):
         self.assertEqual(self.check(), 'VAL none')
@@ -2185,6 +2233,38 @@ class SleepInhibit(unittest.TestCase):
         self.assertEqual(self.check(), 'VAL none')
 
         write_fake_proc(self.proc, 301, 'sh', 'S', ppid=201)
+        give_fds(self.proc, 301, self.dev / 'pts/0')
+        self.assertEqual(self.check(), 'VAL dropbear')
+
+    def test_ssh_session_used_within_ten_minutes_holds(self):
+        self.ssh_session(used_ago=SESSION_IDLE_SECONDS - 30)
+        self.assertEqual(self.check(), 'VAL dropbear')
+
+    def test_ssh_session_idle_for_ten_minutes_does_not_hold(self):
+        self.ssh_session(used_ago=SESSION_IDLE_SECONDS + 30)
+        self.assertEqual(self.check(), 'VAL none')
+        # Typing or output in it again holds again.
+        touch_ago(self.dev / 'pts/0', 5)
+        self.assertEqual(self.check(), 'VAL dropbear')
+
+    def test_ssh_session_without_any_files_does_not_hold(self):
+        self.ssh_session()
+        shutil.rmtree(self.proc / '300' / 'fd')
+        self.assertEqual(self.check(), 'VAL none')
+
+    def test_ssh_command_without_terminal_counts_its_pipes(self):
+        # ssh HOST CMD, scp, sftp: the command's stdin, stdout and stderr are pipes.
+        write_fake_proc(self.proc, 100, 'dropbear', 'S', ppid=1)
+        write_fake_proc(self.proc, 200, 'dropbear', 'S', ppid=100)
+        write_fake_proc(self.proc, 300, 'sftp-server', 'S', ppid=200)
+        fd_dir = self.proc / '300' / 'fd'
+        fd_dir.mkdir()
+        old = SESSION_IDLE_SECONDS + 60
+        (fd_dir / '0').symlink_to(touch_ago(self.work / 'pipe-in', old))
+        (fd_dir / '1').symlink_to(touch_ago(self.work / 'pipe-out', old))
+        (fd_dir / '2').symlink_to(touch_ago(self.work / 'pipe-err', old))
+        self.assertEqual(self.check(), 'VAL none')
+        touch_ago(self.work / 'pipe-out', 10)
         self.assertEqual(self.check(), 'VAL dropbear')
 
     def test_dropbear_with_non_dropbear_parent_does_not_inhibit(self):
@@ -2207,6 +2287,7 @@ class SleepInhibit(unittest.TestCase):
         self.assertEqual(self.check(), 'VAL none')
 
         write_fake_proc(self.proc, 300, 'bash (login)', 'S', ppid=200)
+        give_fds(self.proc, 300, self.dev / 'pts/0')
         self.assertEqual(self.check(), 'VAL dropbear')
 
     def test_pacman_requires_both_lock_and_live_process(self):
@@ -2230,7 +2311,7 @@ class SleepInhibit(unittest.TestCase):
         self.add_session('4.ref', CLASS='user', STATE='active', REMOTE='1')
         self.assertEqual(self.check(), 'VAL none')
 
-        self.add_session('4', CLASS='user', STATE='active', REMOTE='1')
+        self.add_session('4', CLASS='user', STATE='active', REMOTE='1', TTY='pts/0')
         self.assertEqual(self.check(), 'VAL session')
 
         (self.logind / 'sessions' / '4').unlink()
@@ -2239,6 +2320,49 @@ class SleepInhibit(unittest.TestCase):
 
         self.add_session('5', CLASS='user', STATE='active', SEAT='', TTY='ttyGS0')
         self.assertEqual(self.check(), 'VAL session')
+
+    def test_serial_login_used_within_ten_minutes_holds(self):
+        touch_ago(self.dev / 'ttyGS0', SESSION_IDLE_SECONDS - 30)
+        self.add_session('5', CLASS='user', STATE='active', TTY='ttyGS0')
+        self.assertEqual(self.check(), 'VAL session')
+
+    def test_serial_login_idle_for_ten_minutes_does_not_hold(self):
+        touch_ago(self.dev / 'ttyGS0', SESSION_IDLE_SECONDS + 30)
+        self.add_session('5', CLASS='user', STATE='active', TTY='ttyGS0')
+        self.assertEqual(self.check(), 'VAL none')
+        touch_ago(self.dev / 'ttyGS0', 0)
+        self.assertEqual(self.check(), 'VAL session')
+
+    def test_remote_session_without_terminal_counts_its_leaders_files(self):
+        self.add_session('6', CLASS='user', STATE='active', REMOTE='1', LEADER='700')
+        write_fake_proc(self.proc, 700, 'sshd-session', 'S', ppid=1)
+        pipe = touch_ago(self.work / 'pipe', SESSION_IDLE_SECONDS + 30)
+        give_fds(self.proc, 700, pipe)
+        self.assertEqual(self.check(), 'VAL none')
+        touch_ago(pipe, 1)
+        self.assertEqual(self.check(), 'VAL session')
+
+    def test_pacman_holds_however_long_it_is_quiet(self):
+        # No ten minutes for pacman: a running transaction always holds.
+        self.ssh_session(used_ago=SESSION_IDLE_SECONDS * 3)
+        write_fake_proc(self.proc, 400, 'pacman', 'S', ppid=1)
+        give_fds(self.proc, 400, touch_ago(self.work / 'pacman-out', SESSION_IDLE_SECONDS * 3))
+        self.lock.write_text('')
+        self.assertEqual(self.check(), 'VAL pacman')
+
+    def test_holds_let_go_only_under_ten_percent_discharging(self):
+        supplies = self.work / 'supplies'
+        def low():
+            return shared_harness().ask(f'hold_battery_low {supplies}')
+        self.assertEqual(low(), 'VAL 0')  # no battery at all
+        write_supply(supplies, 'battery', 'Discharging', 10)
+        self.assertEqual(low(), 'VAL 0')
+        write_supply(supplies, 'battery', 'Discharging', 9)
+        self.assertEqual(low(), 'VAL 1')
+        write_supply(supplies, 'battery', 'Charging', 9)
+        self.assertEqual(low(), 'VAL 0')
+        write_supply(supplies, 'battery', 'Full', 5)
+        self.assertEqual(low(), 'VAL 0')
 
     def test_logind_user_early_root_sessions_inhibit(self):
         self.add_session('1', CLASS='user-early', STATE='active', SEAT='seat0', REMOTE='0', TTY='tty1')
@@ -2249,7 +2373,7 @@ class SleepInhibit(unittest.TestCase):
         self.assertEqual(self.check(), 'VAL session')
 
         (self.logind / 'sessions' / '3').unlink()
-        self.add_session('4', CLASS='user-early', STATE='active', REMOTE='1')
+        self.add_session('4', CLASS='user-early', STATE='active', REMOTE='1', TTY='pts/0')
         self.assertEqual(self.check(), 'VAL session')
 
 
@@ -2277,21 +2401,57 @@ class SleepInhibitionLoop(EventLoopFixture):
         self.wait(lambda: 'systemctl suspend' in self.requests())
         self.assertEqual(self.state_tuple()['state'], SUSPENDING)
 
-    def test_dropbear_session_holds_dark_until_disconnect(self):
+    def _ssh_session(self, used_ago=0):
         write_fake_proc(self.proc_dir, 100, 'dropbear', 'S', ppid=1)
         write_fake_proc(self.proc_dir, 200, 'dropbear', 'S', ppid=100)
         write_fake_proc(self.proc_dir, 300, 'sh', 'S', ppid=200)
+        pts = touch_ago(self.dev_dir / 'pts/0', used_ago)
+        give_fds(self.proc_dir, 300, pts)
+        return pts
+
+    def test_dropbear_session_holds_dark_until_disconnect(self):
+        self._ssh_session()
         self._assert_held_then_suspends('dropbear', lambda: shutil.rmtree(self.proc_dir / '300'))
 
+    def test_dropbear_session_holds_dark_until_ten_minutes_unused(self):
+        pts = self._ssh_session(used_ago=SESSION_IDLE_SECONDS - 60)
+        self._assert_held_then_suspends('dropbear', lambda: touch_ago(pts, SESSION_IDLE_SECONDS + 1))
+
+    def test_idle_dropbear_session_does_not_keep_the_tablet_awake(self):
+        self._ssh_session(used_ago=SESSION_IDLE_SECONDS + 60)
+        self.press()
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(self.state_tuple()['state'], SUSPENDING)
+        self.assertNotIn('sleep inhibited:', self.daemon_log.read_text())
+
     def test_serial_session_holds_dark_until_logout(self):
+        touch_ago(self.dev_dir / 'ttyGS0', 0)
         session = self.logind_run / 'sessions' / '4'
         session.write_text('CLASS=user\nSTATE=active\nTTY=ttyGS0\n')
         self._assert_held_then_suspends('session', session.unlink)
 
+    def test_serial_session_holds_dark_until_ten_minutes_unused(self):
+        tty = touch_ago(self.dev_dir / 'ttyGS0', 0)
+        (self.logind_run / 'sessions' / '4').write_text('CLASS=user\nSTATE=active\nTTY=ttyGS0\n')
+        self._assert_held_then_suspends('session', lambda: touch_ago(tty, SESSION_IDLE_SECONDS + 1))
+
     def test_remote_session_holds_dark_until_logout(self):
+        touch_ago(self.dev_dir / 'pts/1', 0)
         session = self.logind_run / 'sessions' / '5'
-        session.write_text('CLASS=user\nSTATE=active\nREMOTE=1\n')
+        session.write_text('CLASS=user\nSTATE=active\nREMOTE=1\nTTY=pts/1\n')
         self._assert_held_then_suspends('session', session.unlink)
+
+    def test_under_ten_percent_discharging_nothing_of_ours_holds(self):
+        self._ssh_session()
+        touch_ago(self.dev_dir / 'ttyGS0', 0)
+        (self.logind_run / 'sessions' / '4').write_text('CLASS=user\nSTATE=active\nTTY=ttyGS0\n')
+        write_fake_proc(self.proc_dir, 400, 'pacman', 'S', ppid=1)
+        self.pacman_lock.write_text('')
+        supplies = self.work / 'supplies'
+        write_supply(supplies, 'battery', 'Discharging', 10)
+        # At 10 % they still hold; at 9 % discharging the tablet sleeps.
+        self._assert_held_then_suspends(
+            'dropbear', lambda: write_supply(supplies, 'battery', 'Discharging', 9))
 
     def test_pacman_transaction_holds_dark_until_completion(self):
         write_fake_proc(self.proc_dir, 300, 'pacman', 'S', ppid=1)
@@ -2346,6 +2506,8 @@ class SleepInhibitionLoop(EventLoopFixture):
         write_fake_proc(self.proc_dir, 100, 'dropbear', 'S', ppid=1)
         write_fake_proc(self.proc_dir, 200, 'dropbear', 'S', ppid=100)
         write_fake_proc(self.proc_dir, 300, 'sh', 'S', ppid=200)
+        give_fds(self.proc_dir, 300, touch_ago(self.dev_dir / 'pts/0', 0))
+        touch_ago(self.dev_dir / 'ttyGS0', 0)
         (self.logind_run / 'sessions' / '4').write_text('CLASS=user-early\nSTATE=active\nTTY=ttyGS0\n')
         write_fake_proc(self.proc_dir, 400, 'pacman', 'S', ppid=1)
         self.pacman_lock.write_text('')

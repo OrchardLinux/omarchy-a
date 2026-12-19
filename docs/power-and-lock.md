@@ -234,18 +234,29 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 
 **Playing** means any of:
 
-- an active SSH session (a live process under a forked `dropbear` child whose
+- an SSH session in use: a live process under a forked `dropbear` child whose
   parent is `dropbear`, or an active remote `systemd-logind` `user` or
-  `user-early` session with `REMOTE=1`),
-- an active serial console login (an active `systemd-logind` `user` or
+  `user-early` session with `REMOTE=1`,
+- a serial console login in use: an active `systemd-logind` `user` or
   `user-early` session with a non-empty `TTY` and no `SEAT`, such as `ttyGS0`
-  or a hardware UART),
-- an active `pacman` transaction (`/var/lib/pacman/db.lck` exists and a
-  non-zombie `pacman` process is running),
+  or a hardware UART,
+- a `pacman` transaction: `/var/lib/pacman/db.lck` exists and a non-zombie
+  `pacman` process is running, however long it stays quiet,
 - a `logind` **block** inhibitor for `sleep` (`BlockInhibited`), or
 - a PipeWire `Stream/Output/*` node in state `running`.
 
-Local blockers (`dropbear`, `session`, and `pacman`) do not override an
+**In use** means something was typed in the session or shown in it within the
+last 10 minutes (`SESSION_IDLE_SECONDS`). powerd reads it from the newest
+access or change time of the session's terminal (`/dev/pts/N`, `/dev/ttyGS0`:
+the kernel stamps it on each read and write, to 8 s, which is also what `w`
+shows as idle) or, for a command run without a terminal (`ssh HOST CMD`,
+`scp`, `sftp`), of its pipes. A connection left open and unused, keepalives
+and all, lets the tablet sleep 10 minutes after its last use, as if nobody
+were connected.
+
+These three holds are powerd's own (`dropbear`, `session`, `pacman`), and
+they let go whenever a battery is discharging under 10 % (`HOLD_MIN_PERCENT`):
+then the tablet sleeps as usual, whatever runs. They also do not override an
 empty-battery or external (`PrepareForSleep`) sleep, including its retries
 after a kernel wake, until the screen lights again.
 
