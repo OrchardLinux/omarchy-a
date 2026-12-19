@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Swiping up on the home screen no longer prepares the search in the
+  background. Every upward drag opened the search's fullscreen window,
+  invisibly, and closed it again, with the memory and graphics work of a
+  window the size of the screen. Pulling down opens the search as before.
+
 - A keyboard's brightness keys (a Bluetooth Magic Keyboard, say) show the
   new brightness on screen, in the same bar the volume keys show. Before,
   the brightness changed without anything shown. Existing tablets get it
