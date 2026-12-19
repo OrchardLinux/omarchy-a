@@ -2066,7 +2066,7 @@ class UsbHost(EventLoopFixture):
         time.sleep(0.5)
         self.assertNotIn('systemctl suspend', self.requests())
 
-    def battery(self, current_now=None, status='Charging'):
+    def battery(self, current_now=None, status='Charging', capacity=None):
         battery = self.work / 'supplies/battery'
         battery.mkdir(parents=True, exist_ok=True)
         (battery / 'type').write_text('Battery\n')
@@ -2075,6 +2075,10 @@ class UsbHost(EventLoopFixture):
             (battery / 'current_now').unlink(missing_ok=True)
         else:
             (battery / 'current_now').write_text(f'{current_now}\n')
+        if capacity is None:
+            (battery / 'capacity').unlink(missing_ok=True)
+        else:
+            (battery / 'capacity').write_text(f'{capacity}\n')
 
     def test_a_draining_battery_suspends_whatever_its_status_says(self):
         # Seen on the iPhone 6s Plus: Charging while it drains 345 mA.
@@ -2119,7 +2123,7 @@ class UsbHost(EventLoopFixture):
         self.assertEqual(self.requests().count('systemctl suspend'), 1)
 
     def test_one_drain_reading_does_not_drop_the_hold_two_in_a_row_do(self):
-        # Seen on the iPhone 6s Plus, dark on a Mac: -48 mA, then +108 mA.
+        # A drain reading between two that charge does not drop the hold.
         self.battery(300000)
         self.assertEqual(self.ask('idle'), 'ok')
         self.wait(lambda: self.state_tuple()['state'] == DARK)
@@ -2131,17 +2135,41 @@ class UsbHost(EventLoopFixture):
             time.sleep(max(0.0, t0 + seconds - time.monotonic()))
 
         at(5)
-        self.battery(-48000)   # the check at 10 s reads one drain
+        self.battery(-150000)   # the check at 10 s reads one drain
         at(15)
         self.battery(108000)   # the check at 20 s reads none
         at(25)
-        self.battery(-48000)   # the check at 30 s reads one drain again
+        self.battery(-150000)   # the check at 30 s reads one drain again
         at(35)
         self.assertNotIn('systemctl suspend', self.requests())
         self.assertNotIn('the battery drains', self.daemon_log.read_text())
         # The check at 40 s reads a second drain in a row and drops the hold.
         self.wait(lambda: 'systemctl suspend' in self.requests(), seconds=15)
-        self.assertIn('the battery drains (-48 mA) on 20c100000.usbdev: suspend again',
+        self.assertIn('the battery drains (-150 mA) on 20c100000.usbdev: suspend again',
+                      self.daemon_log.read_text())
+
+    def test_a_full_battery_topping_off_keeps_the_hold(self):
+        # Seen on the iPhone 6s Plus at 99 % on a Mac: -417, +51, -40, +27 mA,
+        # then -17 and -40 mA in a row, which dropped the hold.
+        self.battery(51000, capacity=99)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        self.battery(-17000, capacity=99)
+        time.sleep(12)
+        self.battery(-40000, capacity=99)
+        time.sleep(12)
+        self.battery(-417000, status='Full', capacity=100)
+        time.sleep(12)
+        self.assertNotIn('systemctl suspend', self.requests())
+        self.assertNotIn('the battery drains', self.daemon_log.read_text())
+
+    def test_a_small_drain_on_a_low_battery_drops_the_hold(self):
+        self.battery(51000, capacity=15)
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == DARK)
+        self.battery(-40000, capacity=15)
+        self.wait(lambda: 'systemctl suspend' in self.requests(), seconds=30)
+        self.assertIn('the battery drains (-40 mA) on 20c100000.usbdev: suspend again',
                       self.daemon_log.read_text())
 
     def udc_wake(self, value):

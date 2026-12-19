@@ -258,13 +258,17 @@ The USB host holds only while no battery drains: a computer's port may give
 less than the tablet uses awake (500 mA, and an iPhone 6s Plus drained up to
 345 mA more on it), and held awake for hours it would run flat. A battery
 (`type` `Battery` under `/sys/class/power_supply`) drains when `current_now`
-is below 0, or, without `current_now`, when `status` reads `Discharging`;
-`status` alone is not trusted next to `current_now`, it can read `Charging`
-while the battery drains. No battery, or nothing readable: the hold stays.
+is -100 mA or lower, or below 0 while `capacity` is under 20 %; without
+`current_now`, when `status` reads `Discharging`. A battery whose `status`
+reads `Full` never drains: topping off on a computer's port, the current
+swings around 0 (-417, +51, -40, +27 mA ten seconds apart on an iPhone 6s
+Plus at 99 %). `status` alone is not trusted next to `current_now`, it can
+read `Charging` while the battery drains. No battery, or nothing readable:
+the hold stays.
 A held hold is dropped only after two checks in a row (10 s apart while dark)
 that the battery drains (logged with the current in mA), and taken again only
 after two in a row that it no longer drains: dark on a computer, the current
-can swing around 0 (-48 to +108 mA on an iPhone 6s Plus).
+can swing past those limits now and then.
 
 A suspend that powerd asks for while the host is still there (the hold was
 dropped for a draining battery) turns the gadget's wake off for that one

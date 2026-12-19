@@ -731,12 +731,17 @@ static bool battery_empty(const char *supplies_dir)
 	return empty;
 }
 
-/* Whether a battery drains: current_now below 0 (µA; positive while
- * charging), or, without current_now, status Discharging. status alone is
- * not trusted when current_now is there: the iPhone 6s Plus once read
- * Charging at -345 mA. *ma is the current of the draining battery, or
- * INT_MIN when only its status said so. No battery, or nothing readable:
- * not draining. */
+/* Whether a battery drains: current_now (µA; positive while charging) at
+ * or below -DRAIN_MA, or below 0 while capacity is under DRAIN_LOW_PERCENT;
+ * without current_now, status Discharging. A full battery topping off on a
+ * computer's port swings around 0 (an iPhone 6s Plus at 99 % read -417,
+ * +51, -40, +27 mA ten seconds apart), which is not a drain; a status of
+ * Full never drains. status alone is not trusted when current_now is
+ * there: the iPhone 6s Plus once read Charging at -345 mA. *ma is the
+ * current of the draining battery, or INT_MIN when only its status said
+ * so. No battery, or nothing readable: not draining. */
+#define DRAIN_MA           100
+#define DRAIN_LOW_PERCENT  20
 static bool battery_draining(const char *supplies_dir, int *ma)
 {
 	DIR *d = opendir(supplies_dir);
@@ -753,17 +758,26 @@ static bool battery_draining(const char *supplies_dir, int *ma)
 			continue;
 		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "Battery") != 0)
 			continue;
+		char status[32] = "";
+		if (snprintf(p, sizeof(p), "%s/%s/status", supplies_dir, de->d_name) < (int)sizeof(p) &&
+		    read_text_file(p, buf, sizeof(buf)))
+			snprintf(status, sizeof(status), "%s", trim_ws(buf));
+		if (strcmp(status, "Full") == 0)
+			continue;
 		int ua = 0;
 		if (snprintf(p, sizeof(p), "%s/%s/current_now", supplies_dir, de->d_name) >= (int)sizeof(p))
 			continue;
 		if (read_int_file(p, &ua)) {
-			draining = ua < 0;
+			int percent = -1;
+			if (snprintf(p, sizeof(p), "%s/%s/capacity", supplies_dir, de->d_name) < (int)sizeof(p) &&
+			    !read_int_file(p, &percent))
+				percent = -1;
+			draining = ua <= -DRAIN_MA * 1000 ||
+				(ua < 0 && percent >= 0 && percent < DRAIN_LOW_PERCENT);
 			*ma = ua / 1000;
 			continue;
 		}
-		if (snprintf(p, sizeof(p), "%s/%s/status", supplies_dir, de->d_name) >= (int)sizeof(p))
-			continue;
-		draining = read_text_file(p, buf, sizeof(buf)) && strcmp(trim_ws(buf), "Discharging") == 0;
+		draining = strcmp(status, "Discharging") == 0;
 		*ma = INT_MIN;
 	}
 	closedir(d);
