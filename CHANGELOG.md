@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- On-screen keyboard keys no longer get stuck repeating after a finger lifts,
+  rolls onto another key, cancels into an edge swipe, or when the keyboard
+  hides or rotates while a key is held. Quick pointer taps on the keyboard and
+  shifted symbol keys on the phone layout now release cleanly too, while
+  intentionally holding a key such as Backspace keeps repeating until release.
 - Swiping up on the home screen no longer prepares the search in the
   background. Every upward drag opened the search's fullscreen window,
   invisibly, and closed it again, with the memory and graphics work of a
