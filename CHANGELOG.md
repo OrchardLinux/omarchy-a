@@ -14,6 +14,15 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- System updates and package installs are protected from OOM kills and
+  low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
+  `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM
+  priority `-500` and inhibits sleep and shutdown while running; and a
+  `PreTransaction` hook (`00-omarchy-a-pacman-memory.hook`) lowers `pacman`'s
+  OOM priority to `-500` and stops before changing files if free memory or swap
+  is too tight (keeping cached downloads so retrying after closing apps does
+  not download them again; override with `OMARCHY_PACMAN_MEMORY_CHECK=0`).
+
 - A keyboard's brightness keys (a Bluetooth Magic Keyboard, say) show the
   new brightness on screen, in the same bar the volume keys show. Before,
   the brightness changed without anything shown. Existing tablets get it
