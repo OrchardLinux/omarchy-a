@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- An active SSH connection, serial console login, or `pacman` package
+  transaction no longer gets cut off by idle sleep. The screen still dims,
+  blanks, and locks on its normal timeout, while `omarchy-powerd` keeps the
+  tablet awake until the session or update finishes and then suspends as usual.
+
 - A keyboard's brightness keys (a Bluetooth Magic Keyboard, say) show the
   new brightness on screen, in the same bar the volume keys show. Before,
   the brightness changed without anything shown. Existing tablets get it

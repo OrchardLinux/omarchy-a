@@ -104,7 +104,7 @@
  * at once. */
 #define ACTIVITY_SAMPLE_SECONDS     1.0
 #define RETRY_SECONDS               60.0
-/* While dark: how often logind's block inhibitors are asked again, and how
+/* While dark: how often sleep inhibitors are asked again, and how
  * long after `pw-dump --monitor` ended (no session, PipeWire restarting) it
  * starts again. Playback itself arrives as PipeWire reports it. */
 #define PLAYBACK_RECHECK_SECONDS    10.0
@@ -134,6 +134,8 @@
 #define DEFAULT_WPCTL         "/usr/bin/wpctl"
 #define DEFAULT_USER_RUNTIME  "/run/user"
 #define DEFAULT_LOGIND_RUN    "/run/systemd"
+#define DEFAULT_PROC          "/proc"
+#define DEFAULT_PACMAN_LOCK   "/var/lib/pacman/db.lck"
 /* One wpctl call: PipeWire answers in milliseconds; a hung one costs this
  * much of the volume worker's time, never the key loop's. */
 #define VOLUME_CMD_SECONDS    2.0
@@ -219,7 +221,7 @@ static char *trim_ws(char *s)
 
 static bool read_text_file(const char *path, char *buf, size_t cap)
 {
-	int fd = open(path, O_RDONLY);
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return false;
 	size_t total = 0;
@@ -698,9 +700,20 @@ static struct action_list machine_handle(struct machine *m, enum pevent ev)
  * Pure helpers: battery, supplies, USB, evdev bitmaps, Cover, Buttons, JSON
  * -------------------------------------------------------------------------- */
 
+static DIR *opendir_cloexec(const char *path)
+{
+	int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	DIR *dir = fdopendir(fd);
+	if (!dir)
+		close(fd);
+	return dir;
+}
+
 static bool battery_empty(const char *supplies_dir)
 {
-	DIR *d = opendir(supplies_dir);
+	DIR *d = opendir_cloexec(supplies_dir);
 	if (!d)
 		return false;
 	struct dirent *de;
@@ -1916,6 +1929,9 @@ struct daemon {
 	const char *wpctl;
 	const char *user_runtime;
 	const char *logind_run;
+	const char *proc_dir;
+	const char *pacman_lock_path;
+	double playback_recheck_seconds;
 	bool no_dbus;
 	bool no_chown;
 
@@ -1986,6 +2002,7 @@ struct daemon {
 	bool has_lit_at;
 	double lit_at;
 	bool watching_unit;
+	bool urgent_sleep;
 
 	/* Shared with worker threads (protected by lock) */
 	pthread_mutex_t lock;
@@ -2008,6 +2025,7 @@ struct daemon {
 	bool cancel_flag;
 	bool inflight_shared;
 	bool playing_shared;
+	bool urgent_sleep_shared;
 	bool kernel_attempted_shared;
 	pid_t playback_pid;
 	int sleep_record_shared;
@@ -2055,6 +2073,12 @@ static void daemon_init(struct daemon *d)
 	d->wpctl = env_str("OMARCHY_POWERD_WPCTL", DEFAULT_WPCTL);
 	d->user_runtime = env_str("OMARCHY_POWERD_USER_RUNTIME", DEFAULT_USER_RUNTIME);
 	d->logind_run = env_str("OMARCHY_POWERD_LOGIND_RUN", DEFAULT_LOGIND_RUN);
+	d->proc_dir = env_str("OMARCHY_POWERD_PROC", DEFAULT_PROC);
+	d->pacman_lock_path = env_str("OMARCHY_POWERD_PACMAN_LOCK", DEFAULT_PACMAN_LOCK);
+	d->playback_recheck_seconds = env_double("OMARCHY_POWERD_PLAYBACK_RECHECK_SECONDS",
+						 PLAYBACK_RECHECK_SECONDS);
+	if (d->playback_recheck_seconds < 1.0)
+		d->playback_recheck_seconds = 1.0;
 	d->no_dbus = getenv("OMARCHY_POWERD_NO_DBUS") != NULL;
 	d->no_chown = getenv("OMARCHY_POWERD_NO_CHOWN") != NULL;
 
@@ -2624,6 +2648,161 @@ static bool query_block_inhibited(const struct daemon *d)
 	return blocked;
 }
 
+static bool is_numeric_name(const char *s)
+{
+	if (!s || !*s)
+		return false;
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		if (!isdigit(*p))
+			return false;
+	}
+	return true;
+}
+
+static bool read_proc_stat(const char *proc_dir, const char *pid_str,
+			   char *comm_out, size_t comm_cap,
+			   char *state_out, long *ppid_out)
+{
+	char path[PATH_MAX];
+	int n = snprintf(path, sizeof(path), "%s/%s/stat", proc_dir, pid_str);
+	if (n < 0 || (size_t)n >= sizeof(path))
+		return false;
+	char buf[1024];
+	if (!read_text_file(path, buf, sizeof(buf)))
+		return false;
+	char *lp = strchr(buf, '(');
+	char *rp = strrchr(buf, ')');
+	if (!lp || !rp || rp <= lp)
+		return false;
+	char state = '\0';
+	long ppid = -1;
+	if (sscanf(rp + 1, " %c %ld", &state, &ppid) != 2)
+		return false;
+	size_t clen = (size_t)(rp - (lp + 1));
+	if (comm_out && comm_cap > 0) {
+		if (clen >= comm_cap)
+			clen = comm_cap - 1;
+		memcpy(comm_out, lp + 1, clen);
+		comm_out[clen] = '\0';
+	}
+	if (state_out)
+		*state_out = state;
+	if (ppid_out)
+		*ppid_out = ppid;
+	return true;
+}
+
+static bool is_dropbear_session_child(const char *proc_dir, long ppid)
+{
+	if (ppid <= 1)
+		return false;
+	char pid_s[32], comm[64];
+	char state = '\0';
+	long gppid = -1;
+	snprintf(pid_s, sizeof(pid_s), "%ld", ppid);
+	if (!read_proc_stat(proc_dir, pid_s, comm, sizeof(comm), &state, &gppid) ||
+	    state == 'Z' || strcmp(comm, "dropbear") != 0 || gppid <= 1)
+		return false;
+	snprintf(pid_s, sizeof(pid_s), "%ld", gppid);
+	char gpcomm[64], gpstate = '\0';
+	long ggppid = -1;
+	return read_proc_stat(proc_dir, pid_s, gpcomm, sizeof(gpcomm), &gpstate, &ggppid) &&
+	       gpstate != 'Z' && strcmp(gpcomm, "dropbear") == 0;
+}
+
+static bool read_key_value(const char *path, const char *key, char *out, size_t cap);
+
+static const char *sleep_inhibit_local(const char *proc_dir, const char *logind_run,
+				       const char *pacman_lock_path)
+{
+	bool has_pacman_lock = pacman_lock_path && *pacman_lock_path &&
+			       access(pacman_lock_path, F_OK) == 0;
+	bool found_pacman = false;
+
+	if (proc_dir && *proc_dir) {
+		DIR *dir = opendir_cloexec(proc_dir);
+		if (dir) {
+			struct dirent *de;
+			while ((de = readdir(dir)) != NULL) {
+				if (!is_numeric_name(de->d_name))
+					continue;
+				char comm[64], state = '\0';
+				long ppid = -1;
+				if (!read_proc_stat(proc_dir, de->d_name, comm, sizeof(comm),
+						    &state, &ppid))
+					continue;
+				if (state == 'Z')
+					continue;
+				if (is_dropbear_session_child(proc_dir, ppid)) {
+					closedir(dir);
+					return "dropbear";
+				}
+				if (has_pacman_lock && strcmp(comm, "pacman") == 0)
+					found_pacman = true;
+			}
+			closedir(dir);
+		}
+	}
+	if (found_pacman)
+		return "pacman";
+
+	if (logind_run && *logind_run) {
+		char sdir_path[PATH_MAX];
+		int n = snprintf(sdir_path, sizeof(sdir_path), "%s/sessions", logind_run);
+		if (n > 0 && (size_t)n < sizeof(sdir_path)) {
+			DIR *sdir = opendir_cloexec(sdir_path);
+			if (sdir) {
+				struct dirent *de;
+				while ((de = readdir(sdir)) != NULL) {
+					if (de->d_name[0] == '.' || strchr(de->d_name, '.') != NULL)
+						continue;
+					char spath[PATH_MAX];
+					int sn = snprintf(spath, sizeof(spath), "%s/sessions/%s",
+							  logind_run, de->d_name);
+					if (sn < 0 || (size_t)sn >= sizeof(spath))
+						continue;
+					struct stat st;
+					if (stat(spath, &st) != 0 || !S_ISREG(st.st_mode))
+						continue;
+					char cls[32], state[32], remote[16], seat[64], tty[64];
+					if (!read_key_value(spath, "CLASS", cls, sizeof(cls)) ||
+					    (strcmp(cls, "user") != 0 &&
+					     strcmp(cls, "user-early") != 0))
+						continue;
+					if (!read_key_value(spath, "STATE", state, sizeof(state)) ||
+					    strcmp(state, "active") != 0)
+						continue;
+					if (read_key_value(spath, "REMOTE", remote, sizeof(remote)) &&
+					    strcmp(remote, "1") == 0) {
+						closedir(sdir);
+						return "session";
+					}
+					bool has_seat = read_key_value(spath, "SEAT", seat, sizeof(seat)) &&
+							seat[0] != '\0';
+					if (!has_seat &&
+					    read_key_value(spath, "TTY", tty, sizeof(tty)) &&
+					    tty[0] != '\0') {
+						closedir(sdir);
+						return "session";
+					}
+				}
+				closedir(sdir);
+			}
+		}
+	}
+	return NULL;
+}
+
+static const char *sleep_inhibit_reason(const struct daemon *d, bool ignore_local)
+{
+	if (!ignore_local && !battery_empty(d->power_supplies_dir)) {
+		const char *local = sleep_inhibit_local(d->proc_dir, d->logind_run, d->pacman_lock_path);
+		if (local)
+			return local;
+	}
+	return query_block_inhibited(d) ? "logind" : NULL;
+}
+
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
@@ -2690,7 +2869,12 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_SUSPEND_REFUSED);
 		return NULL;
 	}
-	if (query_block_inhibited(d)) {
+	pthread_mutex_lock(&d->lock);
+	bool urgent = d->urgent_sleep_shared;
+	pthread_mutex_unlock(&d->lock);
+	const char *reason = sleep_inhibit_reason(d, urgent);
+	if (reason) {
+		log_msg("sleep inhibited: %s", reason);
 		daemon_post_event(d, EV_SUSPEND_BLOCKED);
 		return NULL;
 	}
@@ -3357,12 +3541,14 @@ static void *playback_worker_thread(void *arg)
 		while (d->playback_wake_read >= 0 && read(d->playback_wake_read, drain, sizeof(drain)) > 0)
 			;
 		bool blocked = false, audio = false;
+		const char *last_reason = NULL;
 		double next_inhibit = 0.0, next_watch = 0.0;
 		streams->count = 0;
 		for (;;) {
 			/* A new dark period starts with playing unknown again. */
 			pthread_mutex_lock(&d->lock);
 			bool same = d->dark_flag && d->dark_periods == period;
+			bool urgent = d->urgent_sleep_shared;
 			stop = d->stopping;
 			pthread_mutex_unlock(&d->lock);
 			if (!same || stop)
@@ -3370,8 +3556,12 @@ static void *playback_worker_thread(void *arg)
 
 			double now = monotonic_now();
 			if (now >= next_inhibit) {
-				blocked = query_block_inhibited(d);
-				next_inhibit = now + PLAYBACK_RECHECK_SECONDS;
+				const char *reason = sleep_inhibit_reason(d, urgent);
+				blocked = reason != NULL;
+				if (reason && (!last_reason || strcmp(reason, last_reason) != 0))
+					log_msg("sleep inhibited: %s", reason);
+				last_reason = reason;
+				next_inhibit = now + d->playback_recheck_seconds;
 			}
 			if (w.pid < 0 && now >= next_watch) {
 				struct user_info u;
@@ -3379,7 +3569,7 @@ static void *playback_worker_thread(void *arg)
 				streams->count = 0;
 				audio = false;
 				if (!watch_start(d, &w, has_user ? &u : NULL))
-					next_watch = now + PLAYBACK_RECHECK_SECONDS;
+					next_watch = now + d->playback_recheck_seconds;
 			}
 
 			/* Silence counts once pw-dump has shown the whole graph, or
@@ -3412,11 +3602,11 @@ static void *playback_worker_thread(void *arg)
 					audio = stream_table_playing(streams);
 				} else {
 					log_msg("playback: pw-dump --monitor ended; again in %.0f s",
-						PLAYBACK_RECHECK_SECONDS);
+						d->playback_recheck_seconds);
 					watch_stop(d, &w);
 					streams->count = 0;
 					audio = false;
-					next_watch = monotonic_now() + PLAYBACK_RECHECK_SECONDS;
+					next_watch = monotonic_now() + d->playback_recheck_seconds;
 				}
 			}
 		}
@@ -3539,6 +3729,11 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 	d->key_time = now;
 	struct action_list al = machine_handle(&d->machine, ev);
 
+	if (ev == EV_SLEEP_SIGNAL && d->machine.state == ST_SUSPENDING)
+		d->urgent_sleep = true;
+	else if (d->machine.state == ST_ON)
+		d->urgent_sleep = false;
+
 	if (al.count > 0 || before != d->machine.state || ev != EV_WAKE) {
 		char abuf[256] = "";
 		size_t pos = 0;
@@ -3556,6 +3751,7 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 	pthread_mutex_lock(&d->lock);
 	d->inflight_shared = d->machine.inflight;
 	d->playing_shared = d->machine.playing;
+	d->urgent_sleep_shared = d->urgent_sleep;
 	pthread_mutex_unlock(&d->lock);
 
 	for (int i = 0; i < al.count; i++) {
@@ -5058,6 +5254,18 @@ static int run_test_mode(void)
 				printf("ERR\n");
 		} else if (strncmp(line, "battery_empty ", 14) == 0) {
 			printf("VAL %d\n", battery_empty(line + 14) ? 1 : 0);
+		} else if (strncmp(line, "inhibit_check ", 14) == 0) {
+			char *p1 = line + 14;
+			char *bar1 = strchr(p1, '|');
+			char *bar2 = bar1 ? strchr(bar1 + 1, '|') : NULL;
+			if (bar1 && bar2) {
+				*bar1 = '\0';
+				*bar2 = '\0';
+				const char *reason = sleep_inhibit_local(p1, bar1 + 1, bar2 + 1);
+				printf("VAL %s\n", reason ? reason : "none");
+			} else {
+				printf("ERR\n");
+			}
 		} else if (strncmp(line, "usb ", 4) == 0) {
 			int allow = 0;
 			char path[PATH_MAX];
