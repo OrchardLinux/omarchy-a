@@ -33,6 +33,11 @@ release is checked here and released on by hand.
 - Wi-Fi is back sooner after sleep where the tablet has been before: it looks
   on the channels it last used before it searches all of them (about 3 s
   sooner on an iPad Air).
+- Tapping an app again while it is still starting no longer starts another
+  copy of it. Until its window appears (or for ten seconds, or until its start
+  fails) a further tap shows "still starting" at once, and a start that takes
+  over two seconds shows "Launching …". Repeated taps on a slow first start
+  (Firefox on a 1 GB iPad) had started up to eight copies and ended in OOM kills.
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,

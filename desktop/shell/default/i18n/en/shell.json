@@ -163,6 +163,8 @@
   "agents.windowWeekly": "Weekly",
   "appLibrary.launching": "Launching %1…",
   "appLibrary.launchingApp": "Launching application…",
+  "appLibrary.stillStarting": "%1 is still starting…",
+  "appLibrary.stillStartingApp": "The application is still starting…",
   "audio.input": "INPUT",
   "audio.level.concertHall": "Concert hall",
   "audio.level.crankedUp": "Cranked up",
