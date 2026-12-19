@@ -65,6 +65,22 @@ class TouchOutput(unittest.TestCase):
         xml = self.run_script(connectors, touch, drivers)
         self.assertIn('mapToOutput="DSI-1"', xml)
 
+    def test_a5_gpu_card_not_yet_probed_still_wins(self):
+        # At login apple-sgx's connector can still read "unknown" while
+        # simpledrm's reads "connected" (iPad mini 1, P107).
+        connectors = {'card0-Unknown-1': 'connected', 'card1-Unknown-2': 'unknown'}
+        drivers = {'card0': 'simple-framebuffer', 'card1': 'apple-sgx'}
+        touch = [('S5L8940X Capacitive TouchScreen', '2')]
+        xml = self.run_script(connectors, touch, drivers, {'WLR_DRM_DEVICES': '/dev/dri/card1'})
+        self.assertIn('mapToOutput="Unknown-2"', xml)
+        # A card Labwc does not open still has to be connected.
+        xml = self.run_script(connectors, touch, drivers)
+        self.assertIn('mapToOutput="Unknown-1"', xml)
+        # The opened card's connector known to be disconnected is skipped.
+        connectors['card1-Unknown-2'] = 'disconnected'
+        xml = self.run_script(connectors, touch, drivers, {'WLR_DRM_DEVICES': '/dev/dri/card1'})
+        self.assertIn('mapToOutput="Unknown-1"', xml)
+
     def test_simpledrm_alone_is_still_the_panel(self):
         xml = self.run_script({'card0-Unknown-1': 'connected'}, [('Touch', '2')],
                               {'card0': 'simple-framebuffer'})

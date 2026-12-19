@@ -19,6 +19,10 @@ release is checked here and released on by hand.
   hides or rotates while a key is held. Quick pointer taps on the keyboard and
   shifted symbol keys on the phone layout now release cleanly too, while
   intentionally holding a key such as Backspace keeps repeating until release.
+- Swiping up on the home screen no longer prepares the search in the
+  background. Every upward drag opened the search's fullscreen window,
+  invisibly, and closed it again, with the memory and graphics work of a
+  window the size of the screen. Pulling down opens the search as before.
 
 - A keyboard's brightness keys (a Bluetooth Magic Keyboard, say) show the
   new brightness on screen, in the same bar the volume keys show. Before,
@@ -31,6 +35,10 @@ release is checked here and released on by hand.
   it then stayed off until a restart. While locked, the tablet now still
   takes up devices on ports the kernel knows as hard-wired, and refuses
   plugged ones as before.
+- iPad mini 1: touch works from login. Before, taps went nowhere when the
+  GPU's screen was not yet detected at login, which happened on every start
+  of the iPad mini 1 Global. Existing tablets get it with their next update
+  and login.
 - iPad mini 1: about 24 MB more memory for apps, and the same on any
   other tablet whose kernel cannot use a USB disk. The session started the
   program that mounts USB disks (udiskie) and its disk service on every
