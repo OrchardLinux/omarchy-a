@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+# Microphone Test — a small GTK app for the built-in DMIC on the iPad Pro 9.7-inch.
+# It records from PipeWire's default source; the cs42l42 driver enables the
+# TCA7408 DMIC clock enables and AOP MCLK automatically while the ADC is active.
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import wave
+import math
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, GLib, Gdk
+
+RATE = 48000
+CHANNELS = 2
+WIDTH = 2
+RECORD_SECONDS = 8
+MIC_GAIN_PERCENT = 150  # +10.6 dB software gain; DMIC bypasses the ADC volume register
+OUT_PATH = os.path.expanduser("~/Music/omarchy-mic-test.wav")
+TONE_PATH = os.path.join(tempfile.gettempdir(), "omarchy-mic-test-tone.wav")
+
+CSS = """
+window { background-color: #12161c; color: #f4f7fb; }
+.title { font-size: 28px; font-weight: 700; color: #f8fafc; }
+.subtitle { font-size: 14px; color: #9fb0c3; }
+.source { font-size: 12px; color: #7f93a8; }
+.meter-label { font-size: 22px; font-weight: 700; color: #e8f4ff; }
+.meter trough { min-height: 44px; background-color: #1e2733; border-radius: 10px; border: 1px solid #314154; }
+.meter progress { min-height: 44px; border-radius: 10px; background-color: #35d07f; }
+.status { font-size: 14px; color: #c7d5e4; }
+.info { font-size: 12px; color: #8da0b4; }
+button { font-size: 15px; padding: 12px 18px; border-radius: 10px; border: 1px solid #3b4d61; background-color: #202b38; background-image: none; box-shadow: none; color: #f4f7fb; }
+button label { color: #f4f7fb; }
+button:hover { background-color: #2a3a4c; background-image: none; }
+button:disabled { color: #8fa0b3; background-color: #18212c; background-image: none; border-color: #263341; }
+button:disabled label { color: #8fa0b3; }
+button.record { background-color: #b83b45; background-image: none; border-color: #d2525d; }
+button.record label { color: #ffffff; }
+button.record:hover { background-color: #cf4a55; background-image: none; }
+button.record-active { background-color: #e05a65; background-image: none; border-color: #ff7a84; }
+button.tone { background-color: #2c5d86; background-image: none; border-color: #3f7db0; }
+button.tone label { color: #ffffff; }
+button.tone:hover { background-color: #3570a3; background-image: none; }
+"""
+
+
+def db_from_rms(rms):
+    return 20.0 * math.log10(max(rms / 32768.0, 1e-7))
+
+
+def get_speaker_sink():
+    """Prefer the real speaker sink over the phantom CS42L83 headphone output."""
+    try:
+        out = subprocess.check_output(
+            ["pactl", "list", "short", "sinks"], stderr=subprocess.DEVNULL, text=True
+        )
+        names = []
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                names.append(parts[1])
+        for name in names:
+            if "speakers" in name.lower() or "speaker" in name.lower():
+                return name
+        for name in names:
+            if "headphones" not in name.lower():
+                return name
+    except Exception:
+        pass
+    return None
+
+
+def ensure_mic_gain():
+    """Raise the PipeWire source volume to MIC_GAIN_PERCENT if it is lower."""
+    try:
+        out = subprocess.check_output(
+            ["pactl", "get-source-volume", "@DEFAULT_SOURCE@"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        m = re.search(r"(\d+)%", out)
+        current = int(m.group(1)) if m else 0
+        if current < MIC_GAIN_PERCENT:
+            subprocess.run(
+                ["pactl", "set-source-volume", "@DEFAULT_SOURCE@",
+                 "%d%%" % MIC_GAIN_PERCENT],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            current = MIC_GAIN_PERCENT
+        return current
+    except Exception:
+        return None
+
+
+def make_tone(path):
+    n = RATE * 2
+    frames = bytearray()
+    for i in range(n):
+        s = int(16000 * math.sin(2 * math.pi * 1000.0 * i / RATE))
+        frames += struct.pack("<hh", s, s)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(CHANNELS)
+        w.setsampwidth(WIDTH)
+        w.setframerate(RATE)
+        w.writeframes(bytes(frames))
+
+
+class MicTestApp:
+    def __init__(self):
+        self.window = Gtk.Window(title="Microphone Test")
+        self.window.set_default_size(760, 520)
+        self.window.set_border_width(24)
+        self.window.connect("destroy", self.on_destroy)
+
+        self.rec_proc = None
+        self.rec_thread = None
+        self.stop_event = threading.Event()
+        self.recording = False
+        self.buffer = bytearray()
+        self.peak = 0
+        self.sumsq = 0.0
+        self.samples = 0
+        self.rec_start = 0.0
+        self.playing_proc = None
+        self.play_timer = None
+        self.sink = None
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self.window.add(box)
+
+        title = Gtk.Label(label="Microphone Test")
+        title.set_xalign(0)
+        title.get_style_context().add_class("title")
+        box.pack_start(title, False, False, 0)
+
+        subtitle = Gtk.Label(label="Built-in DMIC capture through PipeWire — no GPIO helper needed")
+        subtitle.set_xalign(0)
+        subtitle.set_line_wrap(True)
+        subtitle.get_style_context().add_class("subtitle")
+        box.pack_start(subtitle, False, False, 0)
+
+        self.source_label = Gtk.Label(label="Input: checking…")
+        self.source_label.set_xalign(0)
+        self.source_label.get_style_context().add_class("source")
+        box.pack_start(self.source_label, False, False, 0)
+
+        self.output_label = Gtk.Label(label="Output: checking…")
+        self.output_label.set_xalign(0)
+        self.output_label.get_style_context().add_class("source")
+        box.pack_start(self.output_label, False, False, 0)
+
+        self.level_label = Gtk.Label(label="Level: — dBFS")
+        self.level_label.set_xalign(0)
+        self.level_label.get_style_context().add_class("meter-label")
+        box.pack_start(self.level_label, False, False, 4)
+
+        self.meter = Gtk.ProgressBar()
+        self.meter.set_fraction(0.0)
+        self.meter.get_style_context().add_class("meter")
+        box.pack_start(self.meter, False, False, 0)
+
+        self.status = Gtk.Label(label="Ready. Press Record, speak or tap the iPad, then play it back.")
+        self.status.set_xalign(0)
+        self.status.set_line_wrap(True)
+        self.status.get_style_context().add_class("status")
+        box.pack_start(self.status, False, False, 4)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        box.pack_start(buttons, False, False, 8)
+
+        self.record_btn = Gtk.Button(label="Record 8 seconds")
+        self.record_btn.get_style_context().add_class("record")
+        self.record_btn.connect("clicked", self.on_record)
+        buttons.pack_start(self.record_btn, True, True, 0)
+
+        self.play_btn = Gtk.Button(label="Play last recording")
+        self.play_btn.set_sensitive(False)
+        self.play_btn.connect("clicked", self.on_play)
+        buttons.pack_start(self.play_btn, True, True, 0)
+
+        self.tone_btn = Gtk.Button(label="Play 1 kHz tone")
+        self.tone_btn.get_style_context().add_class("tone")
+        self.tone_btn.connect("clicked", self.on_tone)
+        buttons.pack_start(self.tone_btn, True, True, 0)
+
+        self.info = Gtk.Label(label="")
+        self.info.set_xalign(0)
+        self.info.set_line_wrap(True)
+        self.info.get_style_context().add_class("info")
+        box.pack_start(self.info, False, False, 4)
+
+        self.apply_css()
+        self.update_source_label()
+
+    def apply_css(self):
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS.encode("utf-8"))
+        screen = Gdk.Screen.get_default()
+        if screen is not None:
+            Gtk.StyleContext.add_provider_for_screen(
+                screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
+    def update_source_label(self):
+        def worker():
+            try:
+                src = subprocess.check_output(
+                    ["pactl", "get-default-source"], stderr=subprocess.DEVNULL, text=True
+                ).strip()
+            except Exception:
+                src = "default PipeWire source"
+            gain = ensure_mic_gain()
+            sink = get_speaker_sink()
+            if gain is not None:
+                src_text = "Input: %s (gain %d%%)" % (src, gain)
+            else:
+                src_text = "Input: " + src
+            if sink:
+                out_text = "Output: %s (speakers)" % sink
+            else:
+                out_text = "Output: default PipeWire sink"
+            GLib.idle_add(self.source_label.set_text, src_text)
+            GLib.idle_add(self.output_label.set_text, out_text)
+            self.sink = sink
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def set_status(self, text):
+        self.status.set_text(text)
+
+    def update_level(self, db):
+        frac = max(0.0, min(1.0, (db + 60.0) / 60.0))
+        self.meter.set_fraction(frac)
+        self.level_label.set_text("Level: %.1f dBFS" % db)
+
+    def on_record(self, _button):
+        if self.recording:
+            self.stop_recording()
+            return
+        if self.playing_proc is not None:
+            self.stop_playback()
+        os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
+        self.buffer = bytearray()
+        self.peak = 0
+        self.sumsq = 0.0
+        self.samples = 0
+        self.stop_event.clear()
+        self.recording = True
+        self.rec_start = time.monotonic()
+        self.record_btn.set_label("Stop recording")
+        self.record_btn.get_style_context().add_class("record-active")
+        self.play_btn.set_sensitive(False)
+        gain = ensure_mic_gain()
+        gain_text = ("%d%%" % gain) if gain is not None else "default"
+        self.set_status(
+            "Recording from the built-in microphone at %s gain — speak or tap the iPad." % gain_text
+        )
+        self.update_level(-120.0)
+
+        cmd = [
+            "parecord",
+            "--device=@DEFAULT_SOURCE@",
+            "--format=s16le",
+            "--rate=%d" % RATE,
+            "--channels=%d" % CHANNELS,
+            "--raw",
+            "--latency-msec=50",
+        ]
+        try:
+            self.rec_proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+        except Exception as e:
+            self.recording = False
+            self.record_btn.set_label("Record 8 seconds")
+            self.record_btn.get_style_context().remove_class("record-active")
+            self.set_status("Could not start parecord: %s" % e)
+            return
+        self.rec_thread = threading.Thread(target=self.record_loop, daemon=True)
+        self.rec_thread.start()
+        GLib.timeout_add(100, self.recording_tick)
+
+    def recording_tick(self):
+        if not self.recording:
+            return False
+        elapsed = time.monotonic() - self.rec_start
+        if elapsed >= RECORD_SECONDS:
+            self.stop_recording()
+            return False
+        return True
+
+    def record_loop(self):
+        proc = self.rec_proc
+        frame_bytes = CHANNELS * WIDTH
+        buf = bytearray()
+        while not self.stop_event.is_set() and proc is not None:
+            try:
+                chunk = proc.stdout.read(4096)
+            except Exception:
+                break
+            if not chunk:
+                break
+            buf.extend(chunk)
+            usable = len(buf) - (len(buf) % frame_bytes)
+            if usable <= 0:
+                continue
+            block = buf[:usable]
+            del buf[:usable]
+            self.buffer.extend(block)
+            # compute RMS/peak over int16 stereo samples
+            n = usable // WIDTH
+            vals = struct.unpack("<%dh" % n, block)
+            peak = 0
+            sumsq = 0.0
+            for v in vals:
+                av = v if v >= 0 else -v
+                if av > peak:
+                    peak = av
+                sumsq += v * v
+            if peak > self.peak:
+                self.peak = peak
+            self.sumsq += sumsq
+            self.samples += n
+            rms = math.sqrt(sumsq / max(n, 1))
+            db = db_from_rms(rms)
+            GLib.idle_add(self.update_level, db)
+
+    def stop_recording(self):
+        if not self.recording:
+            return
+        self.recording = False
+        self.stop_event.set()
+        proc = self.rec_proc
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except Exception:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+            self.rec_proc = None
+        if self.rec_thread is not None:
+            self.rec_thread.join(timeout=2)
+            self.rec_thread = None
+
+        self.record_btn.set_label("Record 8 seconds")
+        self.record_btn.get_style_context().remove_class("record-active")
+        if self.samples == 0:
+            self.set_status("No audio was captured.")
+            return
+        nbytes = len(self.buffer) - (len(self.buffer) % (CHANNELS * WIDTH))
+        data = bytes(self.buffer[:nbytes])
+        try:
+            with wave.open(OUT_PATH, "wb") as w:
+                w.setnchannels(CHANNELS)
+                w.setsampwidth(WIDTH)
+                w.setframerate(RATE)
+                w.writeframes(data)
+        except Exception as e:
+            self.set_status("Could not save recording: %s" % e)
+            return
+        rms = math.sqrt(self.sumsq / max(self.samples, 1))
+        rms_db = db_from_rms(rms)
+        peak_db = db_from_rms(self.peak)
+        seconds = nbytes / (RATE * CHANNELS * WIDTH)
+        self.set_status(
+            "Recorded %.1f s — RMS %.1f dBFS, peak %.1f dBFS. Press Play to listen." % (seconds, rms_db, peak_db)
+        )
+        self.info.set_text("Saved: %s" % OUT_PATH)
+        self.play_btn.set_sensitive(True)
+        self.update_level(rms_db)
+
+    def on_play(self, _button):
+        if self.playing_proc is not None:
+            self.stop_playback()
+            return
+        if not os.path.exists(OUT_PATH):
+            self.set_status("No recording to play.")
+            return
+        self.start_playback(OUT_PATH, "Playing last recording…")
+
+    def on_tone(self, _button):
+        if self.playing_proc is not None:
+            self.stop_playback()
+            return
+        try:
+            make_tone(TONE_PATH)
+        except Exception as e:
+            self.set_status("Could not make test tone: %s" % e)
+            return
+        self.start_playback(TONE_PATH, "Playing 1 kHz tone through the speakers — watch the mic meter.")
+
+    def start_playback(self, path, message):
+        sink = self.sink or get_speaker_sink()
+        self.sink = sink
+        cmd = ["pw-play"]
+        if sink:
+            cmd.append("--target=" + sink)
+        cmd.append(path)
+        try:
+            self.playing_proc = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+        except Exception as e:
+            self.set_status("Could not start playback: %s" % e)
+            self.playing_proc = None
+            return
+        self.set_status(message)
+        self.play_btn.set_label("Stop playback")
+        self.tone_btn.set_sensitive(False)
+        self.play_timer = GLib.timeout_add(150, self.poll_playback)
+
+    def poll_playback(self):
+        proc = self.playing_proc
+        if proc is None:
+            return False
+        rc = proc.poll()
+        if rc is None:
+            return True
+        self.playing_proc = None
+        self.play_btn.set_label("Play last recording")
+        self.tone_btn.set_sensitive(True)
+        self.set_status("Playback finished.")
+        self.play_timer = None
+        return False
+
+    def stop_playback(self):
+        proc = self.playing_proc
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            self.playing_proc = None
+        if self.play_timer is not None:
+            GLib.source_remove(self.play_timer)
+            self.play_timer = None
+        self.play_btn.set_label("Play last recording")
+        self.tone_btn.set_sensitive(True)
+
+    def on_destroy(self, _window):
+        if self.recording:
+            self.stop_recording()
+        if self.playing_proc is not None:
+            self.stop_playback()
+        Gtk.main_quit()
+
+    def run(self):
+        self.window.show_all()
+        Gtk.main()
+
+
+if __name__ == "__main__":
+    MicTestApp().run()

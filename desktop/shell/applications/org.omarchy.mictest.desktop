@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Microphone Test
+Comment=Record and play back the built-in microphone
+Exec=omarchy-mic-test
+Icon=audio-input-microphone
+Categories=Utility;AudioVideo;
+Keywords=mic;microphone;record;audio;test;
+StartupNotify=true
