@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_channel import BIN, CONF, EDGE_CONF, NIGHTLY_CONF, REPOSITORY, fake_bin
+from test_channel import BIN, CONF, EDGE_CONF, LIB, NIGHTLY_CONF, REPOSITORY, fake_bin
 
 APPLY = BIN / 'omarchy-apply-pacman'
 REFRESH = BIN / 'omarchy-refresh-pacman'
@@ -28,11 +28,17 @@ class PacmanCommands(unittest.TestCase):
         bin = fake_bin(self.root, self.calls)
         (bin / 'omarchy-hook').write_text(f'#!/bin/sh\necho "hook $*" >> "{self.calls}"\n')
         (bin / 'omarchy-hook').chmod(0o755)
+        proc = self.root / 'proc'
+        (proc / 'self').mkdir(parents=True)
+        self.proc_score = proc / 'self/oom_score_adj'
+        self.proc_score.write_text('200\n')
         self.env = {**os.environ, 'PATH': f'{bin}:{BIN}:{os.environ["PATH"]}', 'OMARCHY_PACMAN_CONF': str(self.conf),
                     'OMARCHY_CHANNEL_REPOSITORY': str(REPOSITORY), 'INSTALLED': 'omarchy-a',
                     # No platform layer: the kernel is test_channel's.
                     'OMARCHY_PLATFORM_LAYER': str(self.root / 'none'), 'OMARCHY_CHANNEL_STATE': str(self.root / 'state'),
-                    'OMARCHY_PACMAN_KEYRING': str(bin / 'pacman-keyring')}
+                    'OMARCHY_PACMAN_KEYRING': str(bin / 'pacman-keyring'),
+                    'OMARCHY_PACMAN_MEMORY': str(LIB / 'pacman-memory'),
+                    'OMARCHY_PACMAN_MEMORY_PROC': str(proc)}
 
     def run_command(self, script, *args, **env):
         self.calls.write_text('')
@@ -108,14 +114,18 @@ class PacmanCommands(unittest.TestCase):
     def test_the_update_transaction_waits_for_the_keyring(self):
         # omarchy-update, Reinstall, the channel switch: every update's pacman goes through omarchy-update-pacman.
         # Where systemd runs (a Linux host), pacman goes into a scope of PID 1's: here it runs as it is.
-        systemd_run = Path(self.env['OMARCHY_PACMAN_KEYRING']).parent / 'systemd-run'
-        systemd_run.write_text('#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n')
-        systemd_run.chmod(0o755)
+        bin_dir = Path(self.env['OMARCHY_PACMAN_KEYRING']).parent
+        for tool in ('systemd-run', 'systemd-inhibit'):
+            stub = bin_dir / tool
+            stub.write_text('#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do [ "$1" = -- ] && { shift; break; }; shift; done\nexec "$@"\n')
+            stub.chmod(0o755)
         result, calls = self.run_bash(UPDATE, '-Syu', '--noconfirm')
         self.assertEqual(result.returncode, 0, result.stderr)
         keyring = self.env['OMARCHY_PACMAN_KEYRING']
-        self.assertEqual(calls[:2], [f'sudo {keyring} ready', 'keyring ready'])
+        expected_keyring = ['keyring ready'] if os.geteuid() == 0 else [f'sudo {keyring} ready', 'keyring ready']
+        self.assertEqual(calls[:len(expected_keyring)], expected_keyring)
         self.assertEqual(calls[-1], 'pacman -Syu --noconfirm')
+        self.assertEqual(self.proc_score.read_text().strip(), '-500')
         # Not set up and not to be set up: no pacman.
         Path(keyring).write_text('#!/bin/sh\nexit 1\n')
         result, calls = self.run_bash(UPDATE, '-Syu')

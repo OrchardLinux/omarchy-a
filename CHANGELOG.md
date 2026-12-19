@@ -14,6 +14,14 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- System updates and package installs are protected from OOM kills and
+  low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
+  `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM
+  priority `-500` and inhibits sleep and shutdown while running; and a
+  `PreTransaction` hook (`00-omarchy-a-pacman-memory.hook`) lowers `pacman`'s
+  OOM priority to `-500` and stops before changing files if free memory or swap
+  is too tight (keeping cached downloads so retrying after closing apps does
+  not download them again; override with `OMARCHY_PACMAN_MEMORY_CHECK=0`).
 - On-screen keyboard keys no longer get stuck repeating after a finger lifts,
   rolls onto another key, cancels into an edge swipe, or when the keyboard
   hides or rotates while a key is held. Quick pointer taps on the keyboard and
