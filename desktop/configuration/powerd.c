@@ -1937,8 +1937,12 @@ struct daemon {
 	bool input_blocked;
 	bool covers_resync;
 
-	/* Idle: no input for idle_seconds while lit (0: never). */
+	/* Idle: no input for idle_seconds while lit (0: never) locks, after
+	 * the grace. blank_seconds (0: with the lock) turns the screen off
+	 * sooner, unlocked: the grace then lasts until idle_seconds, or until
+	 * input when idle_seconds is 0. */
 	double idle_seconds;
+	double blank_seconds;
 	double last_activity;
 	double last_sample;
 	bool idle_dim; /* the dim before the idle timeout is ours */
@@ -4126,10 +4130,39 @@ static void note_activity(struct daemon *d, double now, bool wakes)
 		daemon_feed(d, EV_WAKE, false, 0.0);
 }
 
-/* The idle timer, the daemon's own: no input on any device for idle_seconds
- * while lit is `idle` (dark, and the lock after the grace), and
- * IDLE_DIM_AHEAD_SECONDS before it the dim. Input devices are drained once a
- * second, at once while the grace or the dim wait for input (READY). */
+/* Seconds without input until the screen goes off (0: never): the user's
+ * screen-off time when it comes before the lock, else the lock's. */
+static double screen_off_seconds(const struct daemon *d)
+{
+	if (d->blank_seconds > 0.0 && (d->idle_seconds <= 0.0 || d->blank_seconds < d->idle_seconds))
+		return d->blank_seconds;
+	return d->idle_seconds > 0.0 ? d->idle_seconds : 0.0;
+}
+
+/* The screen went off at the screen-off time, before the lock's: the idle
+ * grace lasts until the lock is due (at least the usual grace), or with no
+ * lock until input. Input is held as in the dim, so the tap that lights the
+ * screen reaches no app; with the panel already below half (no dim), the
+ * dim held nothing yet. */
+static void blank_grace(struct daemon *d, double now)
+{
+	if (d->idle_seconds > 0.0) {
+		double lock_at = d->last_activity + d->idle_seconds;
+		d->has_grace_at = true;
+		d->grace_at = fmax(lock_at, now + d->idle_grace_seconds);
+		log_msg("screen off: locks in %.0f s", d->grace_at - now);
+	} else {
+		d->has_grace_at = false;
+		log_msg("screen off: no lock (idle lock never)");
+	}
+	dim_hold_inputs(d);
+}
+
+/* The idle timer, the daemon's own: no input on any device for the
+ * screen-off time while lit is `idle` (dark; the lock follows after the
+ * grace), and IDLE_DIM_AHEAD_SECONDS before it the dim. Input devices are
+ * drained once a second, at once while the grace or the dim wait for input
+ * (READY). */
 static void idle_tick(struct daemon *d, double now, bool ready)
 {
 	if (ready || now - d->last_sample >= ACTIVITY_SAMPLE_SECONDS) {
@@ -4139,13 +4172,17 @@ static void idle_tick(struct daemon *d, double now, bool ready)
 			note_activity(d, now, true);
 	}
 	dim_release_inputs(d);
-	if (d->machine.state != ST_ON || d->idle_seconds <= 0.0)
+	double off = screen_off_seconds(d);
+	if (d->machine.state != ST_ON || off <= 0.0)
 		return;
-	if (now >= d->last_activity + d->idle_seconds) {
-		log_msg("idle: no input for %.0f s", now - d->last_activity);
+	if (now >= d->last_activity + off) {
+		bool blank = off < d->idle_seconds || d->idle_seconds <= 0.0;
+		log_msg("idle: no input for %.0f s%s", now - d->last_activity, blank ? " (screen off)" : "");
 		daemon_feed(d, EV_IDLE, false, 0.0);
+		if (blank && d->machine.state == ST_GRACE)
+			blank_grace(d, now);
 	} else if (!d->has_dim && !d->fade.active &&
-		   now >= d->last_activity + fmax(1.0, d->idle_seconds - IDLE_DIM_AHEAD_SECONDS)) {
+		   now >= d->last_activity + fmax(1.0, off - IDLE_DIM_AHEAD_SECONDS)) {
 		dim(d);
 	}
 }
@@ -4153,11 +4190,12 @@ static void idle_tick(struct daemon *d, double now, bool ready)
 /* Seconds until the idle timer has something to do, or -1. */
 static double idle_due(const struct daemon *d, double now)
 {
-	if (d->machine.state != ST_ON || d->idle_seconds <= 0.0)
+	double off = screen_off_seconds(d);
+	if (d->machine.state != ST_ON || off <= 0.0)
 		return -1.0;
-	double at = d->last_activity + d->idle_seconds;
+	double at = d->last_activity + off;
 	if (!d->has_dim) {
-		double dim_at = d->last_activity + fmax(1.0, d->idle_seconds - IDLE_DIM_AHEAD_SECONDS);
+		double dim_at = d->last_activity + fmax(1.0, off - IDLE_DIM_AHEAD_SECONDS);
 		if (dim_at < at) at = dim_at;
 	}
 	return at > now ? at - now : 0.0;
@@ -4251,19 +4289,34 @@ static void handle_control(struct daemon *d, int server_fd)
 		reply = "ok\n";
 	} else if (strncmp(req, "idle-config ", 12) == 0 || strcmp(req, "active") == 0 ||
 		   strncmp(req, "active ", 7) == 0) {
-		/* From the session's shell: `idle-config SECONDS`, the user's idle
-		 * timeout (0: never, Stay Awake); `active [SECONDS]`, an idle
-		 * inhibitor holds the screen up (a video): activity, sent while it
-		 * lasts. Should the shell stop sending (hung, gone), the timer runs
-		 * on its own: the idle lock never depends on it. */
+		/* From the session's shell: `idle-config SECONDS [OFF]`, the
+		 * user's idle lock (0: never, Stay Awake) and screen-off time
+		 * (0 or absent: with the lock); `active [SECONDS [OFF]]`, an idle
+		 * inhibitor holds the screen up (a video): activity, sent while
+		 * it lasts. Should the shell stop sending (hung, gone), the timer
+		 * runs on its own: the idle lock never depends on it. */
 		bool active = req[0] == 'a';
 		const char *num = active ? (req[6] ? req + 7 : NULL) : req + 12;
-		int seconds = 0;
-		if (!num || parse_ascii_digits(num, &seconds)) {
+		char nums[64] = "";
+		const char *off_num = NULL;
+		if (num) {
+			snprintf(nums, sizeof(nums), "%s", num);
+			char *space = strchr(nums, ' ');
+			if (space) {
+				*space = '\0';
+				off_num = space + 1;
+			}
+			num = nums;
+		}
+		int seconds = 0, off = 0;
+		if (!num || (parse_ascii_digits(num, &seconds) &&
+			     (!off_num || parse_ascii_digits(off_num, &off)))) {
 			double now = monotonic_now();
-			if (num && (double)seconds != d->idle_seconds) {
-				log_msg("idle: %d s%s", seconds, seconds == 0 ? " (never)" : "");
+			if (num && ((double)seconds != d->idle_seconds || (double)off != d->blank_seconds)) {
+				log_msg("idle: %d s%s, screen off: %d s%s", seconds, seconds == 0 ? " (never)" : "",
+					off, off == 0 ? " (with the lock)" : "");
 				d->idle_seconds = seconds;
+				d->blank_seconds = off;
 				d->last_activity = now;
 			}
 			if (active)

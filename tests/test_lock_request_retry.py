@@ -61,7 +61,72 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         status = body(self.text, 'function status(): string')
         self.assertIn('state: root.lockState()', status)
-        self.assertIn('secure: sessionLock.secure', status)
+        self.assertIn('secure: sessionLock.secure || (!root.requirePin && !root.currentlyLocked())', status)
+        self.assertIn('requirePin: root.requirePin', status)
+
+    def test_pinless_wake_is_a_setting_under_security(self):
+        # Security › Lock & PIN › Require PIN on wake: off, a lock request is
+        # answered without a session lock and status says "secure", so
+        # powerd's lock wait (lock_secure) goes on as for a held lock and a
+        # wake lights the desktop.
+        prop = body(self.text, 'readonly property bool requirePin:')
+        self.assertIn('shell.shellConfig.security', prop)
+        self.assertIn('security.requirePin === false', prop)
+        ipc = body(self.text, 'function lock(): string')
+        pinless = ipc[:ipc.index('passwordPamConfigured')]
+        # Only with nothing locked: a lock taken before the setting changed
+        # keeps its PIN prompt (and its input) until it is unlocked.
+        self.assertIn('if (!root.requirePin && !root.currentlyLocked())', pinless)
+        self.assertNotIn('lockRequested = false', pinless)
+        self.assertIn('return "ok"', pinless)
+        self.assertIn('if (!root.requirePin) return false', body(self.text, 'function beginLock()'))
+        layout = (ROOT / 'desktop/shell/shell/settings/SettingsLayout.js').read_text()
+        self.assertIn('{ page: "lock", label: "settings.lockScreen"', layout)
+        page = (ROOT / 'desktop/shell/shell/settings/LockPage.qml').read_text()
+        self.assertIn('settings.requirePin', page)
+        self.assertIn('settings.lockAfter', page)
+        self.assertIn('Model.setRequirePin', page)
+        self.assertIn('Model.setIdleSeconds(cfg, "lock", next)', page)
+
+    def test_turning_the_pin_off_takes_the_current_pin(self):
+        # Settings asks the lock service, which locks and turns the setting
+        # off only on an unlock by PIN: the lock screen's own PIN entry, its
+        # failed-attempt count and pam_faillock.
+        page = (ROOT / 'desktop/shell/shell/settings/LockPage.qml').read_text()
+        setter = body(page, 'function setRequirePin(on)')
+        self.assertIn('Model.setRequirePin(cfg, true)', setter)
+        self.assertNotIn('Model.setRequirePin(cfg, false)', page)
+        self.assertIn('page.lockService.requestPinOff()', setter)
+        request = body(self.text, 'function requestPinOff()')
+        self.assertIn('if (!beginLock()) return "failed"', request)
+        self.assertLess(request.index('beginLock()'), request.index('root.pinOffPending = true'))
+        self.assertIn('if (root.currentlyLocked()) return "locked"', request)
+        # Only the PIN's success applies it, and before the unlock clears it.
+        pam = self.text[self.text.index('id: passwordPam'):]
+        completed = body(pam, 'onCompleted: function(result)')
+        self.assertLess(completed.index('if (root.pinOffPending) root.applyPinOff()'),
+                        completed.index('root.finishUnlock()'))
+        self.assertIn('root.handlePasswordFailure()', completed)
+        self.assertNotIn('applyPinOff', body(self.text, 'function handleFingerprintFinished(result)'))
+        self.assertIn('pinOffPending) return', body(self.text, 'function startFingerprint()'))
+        # Any other end of the lock drops the request.
+        self.assertIn('root.pinOffPending = false', body(self.text, 'function finishUnlock()'))
+        self.assertIn('if (!locked) root.pinOffPending = false', self.text)
+        apply = body(self.text, 'function applyPinOff()')
+        self.assertIn('config.security.requirePin = false', apply)
+
+    def test_the_session_start_waits_for_the_users_pin_setting(self):
+        # The default is "PIN required": the start lock is decided only once
+        # the user's shell.json is read, and decided once.
+        start = body(self.text, 'function takeStartLock()')
+        self.assertIn('!root.userConfigKnown', start.split('\n')[1])
+        pinless = start[start.index('if (!root.requirePin)'):start.index('if (!passwordPamConfigured) return')]
+        self.assertIn('startLockTaken = true', pinless)
+        self.assertIn('liftStartup()', pinless)
+        self.assertIn('onUserConfigKnownChanged: takeStartLock()', self.text)
+        shell = (ROOT / 'desktop/shell/shell/shell.qml').read_text()
+        self.assertIn('property bool userConfigLoaded: false', shell)
+        self.assertEqual(shell.count('shell.userConfigLoaded = true'), 2)
 
 
 class PowerdAsksUntilTheLockHolds(unittest.TestCase):

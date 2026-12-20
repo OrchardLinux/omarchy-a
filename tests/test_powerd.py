@@ -841,7 +841,12 @@ class Integration(unittest.TestCase):
         # The idle lock is the daemon's own timer: the shell only sends the
         # user's timeout and holds it off for idle inhibitors. It never sends
         # `idle` or locks itself, so nothing can lock twice.
-        self.assertIn(f'["{client}",\n      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]', idle)
+        self.assertIn(f'["{client}",\n      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds + " " + root.powerdScreenOffSeconds]', idle)
+        # The screen-off time (Settings › Display) is the daemon's too, and an
+        # inhibitor holds off whichever of the two comes first.
+        self.assertIn('secondsFromConfig(idleConfig.blank, defaultScreenOffSeconds)', idle)
+        self.assertIn('enabled: root.powerdFirstSeconds > 0', idle)
+        self.assertNotIn('blank-config', idle)
         self.assertNotIn('"idle"]', idle)
         self.assertNotIn('omarchy-system-lock', idle)
         self.assertNotIn(' dim"', idle)
@@ -1796,6 +1801,54 @@ class InstantLock(InstantLockFixture):
         self.lift()
         self.wait(lambda: 'release fake-touch' in self.evdev())
         self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_the_screen_goes_off_unlocked_at_its_own_time_and_a_tap_lights_it(self):
+        # Settings › Display › Screen off after, with Lock after Never.
+        self.start()
+        self.assertEqual(self.ask('idle-config 0 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        self.assertEqual(self.brightness(), '0')
+        # Held as in the dim: the tap that lights it reaches no app.
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        # No lock is ever due: it stays off, awake and unlocked.
+        time.sleep(2.0)
+        self.assertEqual(self.state_tuple()['state'], GRACE)
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.touch()
+        self.wait(lambda: self.state_tuple()['state'] == ON)
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        self.lift()
+        self.wait(lambda: 'release fake-touch' in self.evdev())
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.assertIn('screen off: no lock', self.daemon_log.read_text())
+
+    def test_a_panel_too_low_to_dim_is_held_when_the_screen_goes_off(self):
+        self.start()
+        (self.panel / 'brightness').write_text('900\n')
+        self.assertEqual(self.ask('idle-config 0 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+
+    def test_after_the_screen_off_the_lock_comes_at_its_own_time(self):
+        self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='1')
+        self.assertEqual(self.ask('idle-config 5 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        # The usual one-second grace is not the end: the lock waits for its time.
+        time.sleep(1.5)
+        self.assertEqual(self.state_tuple()['state'], GRACE)
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.wait(lambda: any(line.startswith('lock lock') for line in self.shell_calls()), seconds=4)
+        self.assertIn('screen off: locks in', self.daemon_log.read_text())
+
+    def test_a_screen_off_time_not_before_the_lock_is_the_lock(self):
+        self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='1')
+        self.assertEqual(self.ask('idle-config 2 5'), 'ok')
+        self.wait(lambda: any(line.startswith('lock lock') for line in self.shell_calls()), seconds=6)
+        self.assertNotIn('(screen off)', self.daemon_log.read_text())
+        self.assertNotIn('screen off: locks in', self.daemon_log.read_text())
+        self.assertEqual(self.ask('idle-config 2 x'), 'unknown')
+        self.assertEqual(self.ask('active 2 1'), 'ok')
 
     def test_a_tap_during_the_idle_grace_lights_without_a_lock(self):
         self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='5')

@@ -198,7 +198,11 @@ ShellRoot {
     version: 1,
     idle: {
       screensaver: 150,
-      lock: 300
+      lock: 300,
+      blank: 0
+    },
+    security: {
+      requirePin: true
     },
     bar: {
       position: "top",
@@ -216,6 +220,9 @@ ShellRoot {
 
   property var defaultsConfig: builtinShellConfig
   property var shellConfig: builtinShellConfig
+  // The user's shell.json has been read (or found missing): settings that
+  // decide the session's start (the lock's security.requirePin) wait for it.
+  property bool userConfigLoaded: false
   // shell.json has text the shell could not use; persisting would replace it with defaults.
   property bool userConfigUnreadable: false
   property bool pluginReloading: false
@@ -313,8 +320,8 @@ ShellRoot {
     watchChanges: true
     atomicWrites: true
     printErrors: false
-    onLoaded: shell.applyShellConfig()
-    onLoadFailed: function(error) { shell.applyShellConfig() }
+    onLoaded: { shell.applyShellConfig(); shell.userConfigLoaded = true }
+    onLoadFailed: function(error) { shell.applyShellConfig(); shell.userConfigLoaded = true }
     onFileChanged: reload()
   }
 
