@@ -61,6 +61,8 @@ fi
 python3 -m venv .venv
 # validate: jsonschema, for the tests that check documents against orchard's schemas.
 retry .venv/bin/python -m pip install -e './.orchard[validate]'
+# dbus-next: the pairing helper's wire test talks to a fake BlueZ with it.
+retry .venv/bin/python -m pip install dbus-next
 .venv/bin/python -m pip check
 if [[ "${1:-}" == --tools-only ]]; then exit 0; fi
 [[ $# == 0 ]] || { echo 'Usage: ci/dependencies [--tools-only]' >&2; exit 2; }

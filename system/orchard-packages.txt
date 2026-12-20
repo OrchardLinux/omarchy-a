@@ -38,6 +38,9 @@ libqmi
 # no flick speed limit, a short coast, flicks in a row build speed, an edge that stretches and
 # springs back; touches that reach a hung window seconds late are dropped, not replayed.
 qt6-declarative
+# libinput with Apple Magic Mouse finger scrolling (finger-source scroll, stop on lift,
+# natural scrolling), OrchardLinux/packages f2534be; Arch's libinput otherwise.
+libinput
 # The Intel cellular service targets arm64 phones and requires local provisioning.
 cellular-intel aarch64
 # Omacalc: upstream Omarchy publishes it for aarch64 only; the Orchard repository has ARMv7's.

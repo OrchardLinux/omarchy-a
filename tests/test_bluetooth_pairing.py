@@ -1,7 +1,10 @@
+import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -297,6 +300,44 @@ class PairingPolicyTests(unittest.TestCase):
             self.assertIn({'event': 'device', 'name': 'A \u00dc \u2713 \U0001f3a7'}, lines)
             self.assertIn('\\ud83c\\udfa7', result.stdout)
             self.assertIn({'event': 'device', 'name': 'cut \ufffd\ufffd\ufffd'}, lines)
+
+
+def _wire_test_missing():
+    """What the fake-BlueZ wire test lacks here, or None. CI has all of it
+    (OMARCHY_TEST_REQUIRE_SD_BUS), so there it never skips unnoticed."""
+    if not _has_libsystemd():
+        return 'cc and libsystemd development headers'
+    if not shutil.which('dbus-daemon'):
+        return 'dbus-daemon'
+    if importlib.util.find_spec('dbus_next') is None:
+        return 'the dbus-next module'
+    return None
+
+
+class PairingWireTests(unittest.TestCase):
+    def test_helper_against_a_fake_bluez(self):
+        """Every pairing case end to end over D-Bus: prompts, connect, cleanup.
+
+        Among them a device whose link pairing left up with its services
+        read (Magic Mouse, Magic Keyboard): the helper must still connect
+        it, or it never works as an input device."""
+        missing = _wire_test_missing()
+        if missing:
+            if os.environ.get('OMARCHY_TEST_REQUIRE_SD_BUS'):
+                self.fail('The wire test needs ' + missing)
+            self.skipTest(missing + ' missing')
+        flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libsystemd'], text=True).split()
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = Path(tmp) / 'omarchy-bluetooth-pair'
+            subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-std=c99', str(SOURCE),
+                            *flags, '-o', str(helper)], check=True)
+            result = subprocess.run([sys.executable, str(PROJECT / 'tests/native_bluetooth_pairing.py')],
+                                    env={**os.environ, 'OMARCHY_BLUETOOTH_PAIR': str(helper)},
+                                    capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        cases = [json.loads(line)['case'] for line in result.stdout.splitlines() if line.startswith('{')]
+        self.assertEqual(cases, ['confirm', 'passkey', 'pin', 'display', 'cancel', 'eof', 'reject',
+                                 'unbonded', 'repair', 'repair_reject', 'bonded', 'linkup'])
 
 
 class PairingPackagingTests(unittest.TestCase):

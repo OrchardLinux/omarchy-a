@@ -28,8 +28,8 @@ Include = /etc/pacman.d/mirrorlist
 Include = /etc/pacman.d/mirrorlist
 '''
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'wgpu-native', 'omacam', 'yay', 'mesa',
-                       'libva-v4l2-request', 'avd-fw', 'libqmi', 'qt6-declarative', 'cellular-intel', 'orchard-keyring'],
-           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'omacam', 'yay', 'mesa', 'libqmi', 'qt6-declarative', 'omacalc',
+                       'libva-v4l2-request', 'avd-fw', 'libqmi', 'qt6-declarative', 'libinput', 'cellular-intel', 'orchard-keyring'],
+           'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'omacam', 'yay', 'mesa', 'libqmi', 'qt6-declarative', 'libinput', 'omacalc',
                       'omarchy-speedtest', 'qtengine', 'orchard-keyring']}
 
 
@@ -95,8 +95,9 @@ class Repositories(unittest.TestCase):
                               text)
                 self.assertNotIn('omarchy-a-nightly', text)
 
-    def test_every_image_enables_the_move_to_edge(self):
-        self.assertRegex(ASSEMBLE.read_text(), r'systemctl --root="\$root" enable [^\n]*\\\n\s*omarchy-channel-edge\.service\n')
+    def test_no_image_moves_at_the_first_boot(self):
+        # A first boot never has a network: the twins come with the owner's pacman -Syu.
+        self.assertNotIn('omarchy-channel-edge', ASSEMBLE.read_text())
 
     def test_a_file_that_already_lists_one_is_refused(self):
         for name in ('orchard', 'omarchy'):
@@ -160,7 +161,7 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('aarch64')
         self.assertEqual(code, 0, error)
         # labwc is asked for once.
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request avd-fw libqmi qt6-declarative cellular-intel orchard-keyring omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request avd-fw libqmi qt6-declarative libinput cellular-intel orchard-keyring omarchy-a'
         self.assertEqual(calls[:3], [f'download -Sy --noconfirm {wanted}',
                                      f'-S --print --print-format %r/%n {wanted}', f'-S --noconfirm {wanted}'])
         self.assertEqual(calls[3], 'repositories')
@@ -174,7 +175,7 @@ class Installation(unittest.TestCase):
     def test_armv7_takes_files_omacalc_and_mesa_from_ours(self):
         code, calls, error = self.install('armv7h')
         self.assertEqual(code, 0, error)
-        wanted = ('base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit omacam yay mesa libqmi qt6-declarative omacalc '
+        wanted = ('base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit omacam yay mesa libqmi qt6-declarative libinput omacalc '
                   'omarchy-speedtest qtengine orchard-keyring omarchy-a')
         self.assertEqual(calls[:5], [f'download -Sy --noconfirm {wanted}', f'-S --print --print-format %r/%n {wanted}',
                                      f'-S --noconfirm {wanted}', 'repositories', '-Dk'])

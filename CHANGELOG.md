@@ -14,6 +14,79 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- System updates and package installs are protected from OOM kills and
+  low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
+  `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM
+  priority `-500` and inhibits sleep and shutdown while running; and a
+  `PreTransaction` hook (`00-omarchy-a-pacman-memory.hook`) lowers `pacman`'s
+  OOM priority to `-500` and stops before changing files if free memory or swap
+  is too tight (keeping cached downloads so retrying after closing apps does
+  not download them again; override with `OMARCHY_PACMAN_MEMORY_CHECK=0`).
+- On-screen keyboard keys no longer get stuck repeating after a finger lifts,
+  rolls onto another key, cancels into an edge swipe, or when the keyboard
+  hides or rotates while a key is held. Quick pointer taps on the keyboard and
+  shifted symbol keys on the phone layout now release cleanly too, while
+  intentionally holding a key such as Backspace keeps repeating until release.
+- Swiping up on the home screen no longer prepares the search in the
+  background. Every upward drag opened the search's fullscreen window,
+  invisibly, and closed it again, with the memory and graphics work of a
+  window the size of the screen. Pulling down opens the search as before.
+
+- A keyboard's brightness keys (a Bluetooth Magic Keyboard, say) show the
+  new brightness on screen, in the same bar the volume keys show. Before,
+  the brightness changed without anything shown. Existing tablets get it
+  with their next update and login.
+
+- iPad mini 1: Wi-Fi no longer disappears after the tablet's first sleep.
+  Its Wi-Fi chip sits on an internal USB port and comes back from sleep as
+  a new device, which the locked screen refused like a device plugged in;
+  it then stayed off until a restart. While locked, the tablet now still
+  takes up devices on ports the kernel knows as hard-wired, and refuses
+  plugged ones as before.
+- iPad mini 1: touch works from login. Before, taps went nowhere when the
+  GPU's screen was not yet detected at login, which happened on every start
+  of the iPad mini 1 Global. Existing tablets get it with their next update
+  and login.
+- iPad mini 1: about 24 MB more memory for apps, and the same on any
+  other tablet whose kernel cannot use a USB disk. The session started the
+  program that mounts USB disks (udiskie) and its disk service on every
+  board with a USB host controller. The iPad mini 1's kernel has no driver
+  for a USB disk, so they could mount nothing there. They now start only
+  where the kernel has the driver.
+- The home screen's search works from a keyboard again, as the launcher's
+  did: arrows move through the results and recents (the apps as a grid),
+  Tab and Shift+Tab walk the field, the results and Cancel, Enter or Space
+  runs the focused one, and the Menu key (Shift+F10, Ctrl+Enter) opens a
+  focused app's menu. Typing with nothing focused goes into the field.
+
+- The on-screen keyboard stays as each window left it. Swiped away in an
+  app, it no longer comes back by itself when that app returns to the front
+  after the control center, the notification center, a dialog, the lock
+  screen or Exposé; a tap on a text field, another field or the keyboard
+  tile brings it back. One that was up when the app went to the back is up
+  again when it returns, and it no longer hides and comes back while the
+  notification center, a bar panel or another shell overlay is open over
+  the app (the control center already kept it). Needs labwc 1:0.20.2-28,
+  which tells which window a field is in; with an older labwc the keyboard
+  works as before.
+
+- A fresh install on the edge channel gets the edge packages (the newest
+  Mesa, Omarchy A, Ladybird and the rest) with its first `pacman -Syu` or
+  update, whenever the tablet has a network. Before, the switch to them was a
+  step of the first boot, which never has Wi-Fi yet: it failed, and the
+  tablet kept the stable packages, so on iPads Ladybird drew on the CPU. That
+  first-boot step is gone; nothing at the first boot needs the network. A
+  stable package installed later on edge (`pacman -S ladybird`) is swapped
+  for its edge version by the next update.
+
+- A Bluetooth mouse or keyboard (a Magic Mouse or Magic Keyboard, say) works
+  as soon as it is paired again. Since 0.6.2, pairing ended once the
+  accessory's link was up, without connecting it as an input device: a
+  mouse needed a second tap in the control center, and a Magic Keyboard
+  dropped the pairing and then refused every connection. Each pairing step
+  is now also written to the system log (`journalctl -t
+  omarchy-bluetooth-pair`).
+
 - Updates and package installs right after a fresh install no longer fail
   with `signature from "OrchardLinux packages" is unknown trust`. The
   first-boot setup of the package keyring could still be running when the
