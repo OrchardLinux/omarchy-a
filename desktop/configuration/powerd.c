@@ -316,7 +316,6 @@ enum pstate {
 	ST_GRACE,
 	ST_SETTLING,
 	ST_DARK,
-	ST_BLANK,
 	ST_SUSPENDING,
 };
 
@@ -327,7 +326,6 @@ static const char *state_name(enum pstate st)
 	case ST_GRACE:      return "GRACE";
 	case ST_SETTLING:   return "SETTLING";
 	case ST_DARK:       return "DARK";
-	case ST_BLANK:      return "BLANK";
 	case ST_SUSPENDING: return "SUSPENDING";
 	}
 	return "ON";
@@ -339,7 +337,6 @@ static bool parse_state_name(const char *s, enum pstate *out)
 	if (strcmp(s, "GRACE") == 0) { *out = ST_GRACE; return true; }
 	if (strcmp(s, "SETTLING") == 0) { *out = ST_SETTLING; return true; }
 	if (strcmp(s, "DARK") == 0) { *out = ST_DARK; return true; }
-	if (strcmp(s, "BLANK") == 0) { *out = ST_BLANK; return true; }
 	if (strcmp(s, "SUSPENDING") == 0) { *out = ST_SUSPENDING; return true; }
 	return false;
 }
@@ -364,14 +361,13 @@ enum pevent {
 	EV_TIMEOUT,
 	EV_GRACE_ENDED,
 	EV_LOCK,
-	EV_BLANK,
 };
 
 static const char *const EVENT_NAMES[] = {
 	"power", "home", "wake", "idle", "settle", "lock-ok",
 	"playing", "not-playing", "suspend-refused", "suspend-unavailable",
 	"suspend-blocked", "suspend-busy", "sleep-signal", "sleep-ended",
-	"sleep-aborted", "timeout", "grace-ended", "lock", "blank",
+	"sleep-aborted", "timeout", "grace-ended", "lock",
 };
 
 static enum pevent parse_event(const char *s)
@@ -484,21 +480,6 @@ static void m_darken(struct machine *m, struct action_list *al)
 	al_push(al, ACT_ARM_SETTLE);
 }
 
-/* Screen off without locking: the desktop stays awake and unlocked, with
- * input held so the first tap only lights it. Any lock request, idle lock
- * timeout or external sleep still locks from here. */
-static void m_blank(struct machine *m, struct action_list *al)
-{
-	m->lock_ok = false;
-	m->locking = false;
-	m->wake_due = false;
-	m->settle_due = false;
-	m->playing = false;
-	m->state = ST_BLANK;
-	al_push(al, ACT_BLOCK_INPUT);
-	al_push(al, ACT_DARK);
-}
-
 static void m_light(struct machine *m, struct action_list *al)
 {
 	m->state = ST_ON;
@@ -526,7 +507,7 @@ static void m_begin_suspend(struct machine *m, struct action_list *al)
 
 static void m_external_sleep(struct machine *m, struct action_list *al)
 {
-	if (m->state == ST_ON || m->state == ST_GRACE || m->state == ST_BLANK) {
+	if (m->state == ST_ON || m->state == ST_GRACE) {
 		if (m->state == ST_GRACE)
 			al_push(al, ACT_CANCEL_GRACE);
 		m_lock(m, al);
@@ -591,8 +572,6 @@ static struct action_list machine_handle(struct machine *m, enum pevent ev)
 			m->lock_ok = false;
 			al_push(&al, ACT_DARK);
 			al_push(&al, ACT_ARM_GRACE);
-		} else if (ev == EV_BLANK) {
-			m_blank(m, &al);
 		} else if (ev == EV_SLEEP_SIGNAL) {
 			if (!m->inflight)
 				m_external_sleep(m, &al);
@@ -664,19 +643,6 @@ static struct action_list machine_handle(struct machine *m, enum pevent ev)
 			m->playing = false;
 			if (!m->no_suspend)
 				m_settle_again(m, &al);
-		} else if (ev == EV_SLEEP_SIGNAL) {
-			m_external_sleep(m, &al);
-		}
-		break;
-
-	case ST_BLANK:
-		if ((ev == EV_POWER || ev == EV_HOME) && m->empty)
-			break;
-		if (ev == EV_POWER || ev == EV_HOME || ev == EV_WAKE) {
-			al_push(&al, ACT_UNBLOCK_INPUT);
-			m_light(m, &al);
-		} else if (ev == EV_LOCK || ev == EV_IDLE) {
-			m_darken(m, &al);
 		} else if (ev == EV_SLEEP_SIGNAL) {
 			m_external_sleep(m, &al);
 		}
@@ -1971,8 +1937,10 @@ struct daemon {
 	bool input_blocked;
 	bool covers_resync;
 
-	/* Idle: no input for idle_seconds while lit (0: never); no input for
-	 * blank_seconds blanks the screen without locking (0: never). */
+	/* Idle: no input for idle_seconds while lit (0: never) locks, after
+	 * the grace. blank_seconds (0: with the lock) turns the screen off
+	 * sooner, unlocked: the grace then lasts until idle_seconds, or until
+	 * input when idle_seconds is 0. */
 	double idle_seconds;
 	double blank_seconds;
 	double last_activity;
@@ -2088,7 +2056,6 @@ static void daemon_init(struct daemon *d)
 	d->dev_input = env_str("OMARCHY_POWERD_DEV_INPUT", "/dev/input");
 	d->fake_evdev_log = getenv("OMARCHY_POWERD_FAKE_EVDEV");
 	d->idle_seconds = env_double("OMARCHY_POWERD_IDLE_SECONDS", DEFAULT_IDLE_SECONDS);
-	d->blank_seconds = env_double("OMARCHY_POWERD_BLANK_SECONDS", 0.0);
 	d->wpctl = env_str("OMARCHY_POWERD_WPCTL", DEFAULT_WPCTL);
 	d->user_runtime = env_str("OMARCHY_POWERD_USER_RUNTIME", DEFAULT_USER_RUNTIME);
 	d->logind_run = env_str("OMARCHY_POWERD_LOGIND_RUN", DEFAULT_LOGIND_RUN);
@@ -3701,8 +3668,7 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 	}
 
 	pthread_mutex_lock(&d->lock);
-	bool is_dark = (d->machine.state == ST_SETTLING || d->machine.state == ST_DARK ||
-			d->machine.state == ST_BLANK);
+	bool is_dark = (d->machine.state == ST_SETTLING || d->machine.state == ST_DARK);
 	bool was_dark = d->dark_flag;
 	d->dark_flag = is_dark;
 	if (is_dark && !was_dark)
@@ -3800,13 +3766,13 @@ static void grab_inputs_twin(struct daemon *d, const char *path, bool grab)
 			grab_input(d, &d->inputs[i], grab);
 }
 
-/* Hold input: while locked until the session lock holds, or while blanked
- * until a press lights the screen. From here no input reaches the session. */
+/* Lock, first step: from here no input reaches the session, whatever the
+ * shell does, until the session lock holds. */
 static void block_input(struct daemon *d)
 {
 	d->input_blocked = true;
 	int held = 0;
-	/* Held devices are let go on lock-ok or on a wake from blank. */
+	/* The lock holds them now, and lets them go when it holds. */
 	for (int i = 0; i < d->input_count; i++)
 		d->inputs[i].dim_held = false;
 	for (int i = 0; i < d->key_count; i++)
@@ -3814,11 +3780,11 @@ static void block_input(struct daemon *d)
 	for (int i = 0; i < d->input_count; i++)
 		if (!path_in(d->keys, d->key_count, d->inputs[i].path))
 			held += grab_input(d, &d->inputs[i], true);
-	log_msg("input blocked: %d devices held", held);
+	log_msg("input blocked: %d devices held until the session lock holds", held);
 }
 
-/* Input is let go when the session lock holds, or when a blanked screen
- * lights again. A cover sensor that shares a device with keys heard nothing
+/* The session lock holds: the compositor gives input only to the lock
+ * screen now. A cover sensor that shares a device with keys heard nothing
  * while held, so the covers are read again. */
 static void unblock_input(struct daemon *d)
 {
@@ -3830,7 +3796,7 @@ static void unblock_input(struct daemon *d)
 	for (int i = 0; i < d->input_count; i++)
 		grab_input(d, &d->inputs[i], false);
 	d->covers_resync = true;
-	log_msg("input unblocked");
+	log_msg("input unblocked: the session lock holds");
 }
 
 /* A held device's keys and buttons (BTN_TOUCH for a touchscreen) as they go
@@ -4164,12 +4130,39 @@ static void note_activity(struct daemon *d, double now, bool wakes)
 		daemon_feed(d, EV_WAKE, false, 0.0);
 }
 
-/* The idle timer, the daemon's own: no input on any device for idle_seconds
- * while lit is `idle` (dark, and the lock after the grace), and no input for
- * blank_seconds is `blank` (dark and unlocked, any input lights it); ten
- * seconds before either the panel dims. Input devices are drained once a
- * second, at once while the grace, the dim or the blank wait for input
- * (READY). While blanked, the idle timeout still locks. */
+/* Seconds without input until the screen goes off (0: never): the user's
+ * screen-off time when it comes before the lock, else the lock's. */
+static double screen_off_seconds(const struct daemon *d)
+{
+	if (d->blank_seconds > 0.0 && (d->idle_seconds <= 0.0 || d->blank_seconds < d->idle_seconds))
+		return d->blank_seconds;
+	return d->idle_seconds > 0.0 ? d->idle_seconds : 0.0;
+}
+
+/* The screen went off at the screen-off time, before the lock's: the idle
+ * grace lasts until the lock is due (at least the usual grace), or with no
+ * lock until input. Input is held as in the dim, so the tap that lights the
+ * screen reaches no app; with the panel already below half (no dim), the
+ * dim held nothing yet. */
+static void blank_grace(struct daemon *d, double now)
+{
+	if (d->idle_seconds > 0.0) {
+		double lock_at = d->last_activity + d->idle_seconds;
+		d->has_grace_at = true;
+		d->grace_at = fmax(lock_at, now + d->idle_grace_seconds);
+		log_msg("screen off: locks in %.0f s", d->grace_at - now);
+	} else {
+		d->has_grace_at = false;
+		log_msg("screen off: no lock (idle lock never)");
+	}
+	dim_hold_inputs(d);
+}
+
+/* The idle timer, the daemon's own: no input on any device for the
+ * screen-off time while lit is `idle` (dark; the lock follows after the
+ * grace), and IDLE_DIM_AHEAD_SECONDS before it the dim. Input devices are
+ * drained once a second, at once while the grace or the dim wait for input
+ * (READY). */
 static void idle_tick(struct daemon *d, double now, bool ready)
 {
 	if (ready || now - d->last_sample >= ACTIVITY_SAMPLE_SECONDS) {
@@ -4177,59 +4170,33 @@ static void idle_tick(struct daemon *d, double now, bool ready)
 		bool any = drain_inputs(d);
 		if (any && (d->machine.state == ST_ON || d->machine.state == ST_GRACE))
 			note_activity(d, now, true);
-		else if (any && d->machine.state == ST_BLANK)
-			daemon_feed(d, EV_WAKE, false, 0.0);
 	}
 	dim_release_inputs(d);
-	if (d->machine.state == ST_BLANK) {
-		if (d->idle_seconds > 0.0 && now >= d->last_activity + d->idle_seconds) {
-			log_msg("idle: no input for %.0f s while blanked", now - d->last_activity);
-			daemon_feed(d, EV_IDLE, false, 0.0);
-		}
+	double off = screen_off_seconds(d);
+	if (d->machine.state != ST_ON || off <= 0.0)
 		return;
-	}
-	if (d->machine.state != ST_ON)
-		return;
-	double blank_at = d->blank_seconds > 0.0 ? d->last_activity + d->blank_seconds : HUGE_VAL;
-	double lock_at = d->idle_seconds > 0.0 ? d->last_activity + d->idle_seconds : HUGE_VAL;
-	if (lock_at <= blank_at && now >= lock_at) {
-		log_msg("idle: no input for %.0f s", now - d->last_activity);
+	if (now >= d->last_activity + off) {
+		bool blank = off < d->idle_seconds || d->idle_seconds <= 0.0;
+		log_msg("idle: no input for %.0f s%s", now - d->last_activity, blank ? " (screen off)" : "");
 		daemon_feed(d, EV_IDLE, false, 0.0);
-	} else if (blank_at < lock_at && now >= blank_at) {
-		log_msg("blank: no input for %.0f s", now - d->last_activity);
-		daemon_feed(d, EV_BLANK, false, 0.0);
-	} else {
-		double next_at = fmin(blank_at, lock_at);
-		double timeout = next_at - d->last_activity;
-		if (next_at < HUGE_VAL && !d->has_dim && !d->fade.active &&
-		    now >= d->last_activity + fmax(1.0, timeout - IDLE_DIM_AHEAD_SECONDS))
-			dim(d);
+		if (blank && d->machine.state == ST_GRACE)
+			blank_grace(d, now);
+	} else if (!d->has_dim && !d->fade.active &&
+		   now >= d->last_activity + fmax(1.0, off - IDLE_DIM_AHEAD_SECONDS)) {
+		dim(d);
 	}
 }
 
 /* Seconds until the idle timer has something to do, or -1. */
 static double idle_due(const struct daemon *d, double now)
 {
-	double at = HUGE_VAL;
-	if (d->machine.state == ST_BLANK) {
-		if (d->idle_seconds <= 0.0)
-			return -1.0;
-		at = d->last_activity + d->idle_seconds;
-	} else if (d->machine.state == ST_ON) {
-		if (d->idle_seconds > 0.0)
-			at = fmin(at, d->last_activity + d->idle_seconds);
-		if (d->blank_seconds > 0.0)
-			at = fmin(at, d->last_activity + d->blank_seconds);
-		if (at == HUGE_VAL)
-			return -1.0;
-		if (!d->has_dim) {
-			double timeout = at - d->last_activity;
-			double dim_at = d->last_activity + fmax(1.0, timeout - IDLE_DIM_AHEAD_SECONDS);
-			if (dim_at < at)
-				at = dim_at;
-		}
-	} else {
+	double off = screen_off_seconds(d);
+	if (d->machine.state != ST_ON || off <= 0.0)
 		return -1.0;
+	double at = d->last_activity + off;
+	if (!d->has_dim) {
+		double dim_at = d->last_activity + fmax(1.0, off - IDLE_DIM_AHEAD_SECONDS);
+		if (dim_at < at) at = dim_at;
 	}
 	return at > now ? at - now : 0.0;
 }
@@ -4322,44 +4289,42 @@ static void handle_control(struct daemon *d, int server_fd)
 		reply = "ok\n";
 	} else if (strncmp(req, "idle-config ", 12) == 0 || strcmp(req, "active") == 0 ||
 		   strncmp(req, "active ", 7) == 0) {
-		/* From the session's shell: `idle-config SECONDS`, the user's idle
-		 * timeout (0: never, Stay Awake); `active [SECONDS]`, an idle
-		 * inhibitor holds the screen up (a video): activity, sent while it
-		 * lasts. Should the shell stop sending (hung, gone), the timer runs
-		 * on its own: the idle lock never depends on it. */
+		/* From the session's shell: `idle-config SECONDS [OFF]`, the
+		 * user's idle lock (0: never, Stay Awake) and screen-off time
+		 * (0 or absent: with the lock); `active [SECONDS [OFF]]`, an idle
+		 * inhibitor holds the screen up (a video): activity, sent while
+		 * it lasts. Should the shell stop sending (hung, gone), the timer
+		 * runs on its own: the idle lock never depends on it. */
 		bool active = req[0] == 'a';
 		const char *num = active ? (req[6] ? req + 7 : NULL) : req + 12;
-		int seconds = 0;
-		if (!num || parse_ascii_digits(num, &seconds)) {
+		char nums[64] = "";
+		const char *off_num = NULL;
+		if (num) {
+			snprintf(nums, sizeof(nums), "%s", num);
+			char *space = strchr(nums, ' ');
+			if (space) {
+				*space = '\0';
+				off_num = space + 1;
+			}
+			num = nums;
+		}
+		int seconds = 0, off = 0;
+		if (!num || (parse_ascii_digits(num, &seconds) &&
+			     (!off_num || parse_ascii_digits(off_num, &off)))) {
 			double now = monotonic_now();
-			if (num && (double)seconds != d->idle_seconds) {
-				log_msg("idle: %d s%s", seconds, seconds == 0 ? " (never)" : "");
+			if (num && ((double)seconds != d->idle_seconds || (double)off != d->blank_seconds)) {
+				log_msg("idle: %d s%s, screen off: %d s%s", seconds, seconds == 0 ? " (never)" : "",
+					off, off == 0 ? " (with the lock)" : "");
 				d->idle_seconds = seconds;
+				d->blank_seconds = off;
 				d->last_activity = now;
 			}
 			if (active)
 				note_activity(d, now, false);
 			reply = "ok\n";
 		}
-	} else if (strncmp(req, "blank-config ", 13) == 0) {
-		/* From the session's shell: `blank-config SECONDS`, screen off
-		 * without locking after this many seconds of no input (0: never). */
-		const char *num = req + 13;
-		int seconds = 0;
-		if (parse_ascii_digits(num, &seconds)) {
-			double now = monotonic_now();
-			if ((double)seconds != d->blank_seconds) {
-				log_msg("blank: %d s%s", seconds, seconds == 0 ? " (never)" : "");
-				d->blank_seconds = seconds;
-				d->last_activity = now;
-			}
-			reply = "ok\n";
-		}
 	} else if (strcmp(req, "wake") == 0 && d->machine.state != ST_ON &&
 		   battery_empty(d->power_supplies_dir)) {
-		reply = "ok\n";
-	} else if (strcmp(req, "blank") == 0) {
-		daemon_feed(d, EV_BLANK, false, 0.0);
 		reply = "ok\n";
 	} else if (strcmp(req, "idle") == 0 || strcmp(req, "wake") == 0 || strcmp(req, "lock") == 0) {
 		daemon_feed(d, parse_event(req), false, 0.0);

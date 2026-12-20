@@ -20,11 +20,11 @@ import xml.etree.ElementTree as ET
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'desktop/configuration/powerd.c'
 
-ON, GRACE, SETTLING, DARK, BLANK, SUSPENDING = 'ON', 'GRACE', 'SETTLING', 'DARK', 'BLANK', 'SUSPENDING'
-STATES = (ON, GRACE, SETTLING, DARK, BLANK, SUSPENDING)
+ON, GRACE, SETTLING, DARK, SUSPENDING = 'ON', 'GRACE', 'SETTLING', 'DARK', 'SUSPENDING'
+STATES = (ON, GRACE, SETTLING, DARK, SUSPENDING)
 EVENTS = ('power', 'home', 'wake', 'idle', 'settle', 'lock-ok', 'playing', 'not-playing',
           'suspend-refused', 'suspend-unavailable', 'suspend-blocked', 'suspend-busy', 'sleep-signal', 'sleep-ended',
-          'sleep-aborted', 'timeout', 'grace-ended', 'lock', 'blank')
+          'sleep-aborted', 'timeout', 'grace-ended', 'lock')
 ABORTS_BEFORE_DARK = 3
 LOCK = ['block-input', 'dark', 'lock']
 IDLE_GRACE_SECONDS = 8.0
@@ -300,40 +300,6 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(machine.state, SETTLING)
         self.assertEqual(machine.handle('settle'), ['suspend'])
 
-    def test_blank_blanks_without_locking_and_any_press_lights_it(self):
-        machine = Machine()
-        self.assertEqual(machine.handle('blank'), ['block-input', 'dark'])
-        self.assertEqual((machine.state, machine.locking, machine.lock_ok), (BLANK, False, False))
-        self.assertEqual(machine.handle('power'), ['unblock-input', 'light', 'woke'])
-        self.assertEqual(machine.state, ON)
-        self.assertEqual(run(machine, 'blank', 'home'), ['unblock-input', 'light', 'woke'])
-        self.assertEqual(run(machine, 'blank', 'wake'), ['unblock-input', 'light', 'woke'])
-
-    def test_blank_still_locks_on_idle_lock_or_external_sleep(self):
-        machine = Machine()
-        self.assertEqual(run(machine, 'blank', 'idle'), LOCK + ['arm-settle'])
-        self.assertEqual((machine.state, machine.locking), (SETTLING, True))
-        self.assertEqual(machine.handle('lock-ok'), ['unblock-input'])
-        self.assertEqual(machine.handle('settle'), ['suspend'])
-
-        machine = Machine()
-        self.assertEqual(run(machine, 'blank', 'lock'), LOCK + ['arm-settle'])
-        self.assertEqual((machine.state, machine.locking), (SETTLING, True))
-
-        machine = Machine()
-        self.assertEqual(run(machine, 'blank', 'sleep-signal'), LOCK)
-        self.assertEqual((machine.state, machine.inflight, machine.locking), (SUSPENDING, True, True))
-        self.assertEqual(machine.handle('lock-ok'), ['unblock-input', 'release-inhibitor'])
-        self.assertEqual(machine.state, SUSPENDING)
-
-    def test_an_empty_battery_leaves_a_blanked_screen_dark(self):
-        machine = Machine()
-        machine.empty = True
-        machine.handle('blank')
-        self.assertEqual(machine.handle('power'), [])
-        self.assertEqual(machine.handle('home'), [])
-        self.assertEqual(machine.state, BLANK)
-
     def test_a_block_inhibitor_found_at_the_last_moment_is_playback(self):
         machine = asleep()
         machine.handle('suspend-blocked')
@@ -526,8 +492,7 @@ class Exhaustive(unittest.TestCase):
                 self.assertLess(got.index('block-input'), got.index('lock'), context)
                 self.assertTrue(after.locking, context)
             if 'unblock-input' in got:
-                blank_wake = (before.state == BLANK and event in ('power', 'home', 'wake'))
-                self.assertTrue(event == 'lock-ok' or blank_wake, context)
+                self.assertEqual(event, 'lock-ok', context)
                 self.assertFalse(after.locking, context)
             if before.locking and event != 'lock-ok':
                 self.assertNotIn('unblock-input', got, context)
@@ -876,9 +841,12 @@ class Integration(unittest.TestCase):
         # The idle lock is the daemon's own timer: the shell only sends the
         # user's timeout and holds it off for idle inhibitors. It never sends
         # `idle` or locks itself, so nothing can lock twice.
-        self.assertIn(f'["{client}",\n      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]', idle)
-        self.assertIn(f'["{client}", "blank-config " + root.powerdBlankSeconds]', idle)
-        self.assertIn('secondsFromConfig(idleConfig.blank, defaultBlankSeconds)', idle)
+        self.assertIn(f'["{client}",\n      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds + " " + root.powerdScreenOffSeconds]', idle)
+        # The screen-off time (Settings › Display) is the daemon's too, and an
+        # inhibitor holds off whichever of the two comes first.
+        self.assertIn('secondsFromConfig(idleConfig.blank, defaultScreenOffSeconds)', idle)
+        self.assertIn('enabled: root.powerdFirstSeconds > 0', idle)
+        self.assertNotIn('blank-config', idle)
         self.assertNotIn('"idle"]', idle)
         self.assertNotIn('omarchy-system-lock', idle)
         self.assertNotIn(' dim"', idle)
@@ -1796,22 +1764,6 @@ class InstantLock(InstantLockFixture):
         self.wait(lambda: 'release fake-touch' in self.evdev())
         self.assertIn('idle: no input', self.daemon_log.read_text())
 
-    def test_screen_off_only_blanks_and_wakes_without_locking(self):
-        self.start()
-        self.assertEqual(self.ask('idle-config 0'), 'ok')
-        self.assertEqual(self.ask('blank-config 2'), 'ok')
-        self.wait(lambda: self.state_tuple()['state'] == BLANK, seconds=6)
-        self.assertEqual(self.brightness(), '0')
-        self.assertTrue(self.blocked())
-        self.assertEqual([c for c in self.shell_calls() if c.startswith('lock lock')], [])
-        self.assertEqual(self.ask('blank-config x'), 'unknown')
-        self.touch()
-        self.wait(lambda: self.state_tuple()['state'] == ON)
-        self.wait(lambda: self.brightness() == '1563')
-        self.assertFalse(self.blocked())
-        self.assertEqual([c for c in self.shell_calls() if c.startswith('lock lock')], [])
-        self.assertIn('blank: no input', self.daemon_log.read_text())
-
     def test_the_shell_holds_the_idle_off_while_an_inhibitor_lasts_and_sets_its_time(self):
         self.start()
         self.assertEqual(self.ask('active 2'), 'ok')
@@ -1849,6 +1801,54 @@ class InstantLock(InstantLockFixture):
         self.lift()
         self.wait(lambda: 'release fake-touch' in self.evdev())
         self.assertEqual(self.state_tuple()['state'], ON)
+
+    def test_the_screen_goes_off_unlocked_at_its_own_time_and_a_tap_lights_it(self):
+        # Settings › Display › Screen off after, with Lock after Never.
+        self.start()
+        self.assertEqual(self.ask('idle-config 0 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        self.assertEqual(self.brightness(), '0')
+        # Held as in the dim: the tap that lights it reaches no app.
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        # No lock is ever due: it stays off, awake and unlocked.
+        time.sleep(2.0)
+        self.assertEqual(self.state_tuple()['state'], GRACE)
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.touch()
+        self.wait(lambda: self.state_tuple()['state'] == ON)
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        self.lift()
+        self.wait(lambda: 'release fake-touch' in self.evdev())
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.assertIn('screen off: no lock', self.daemon_log.read_text())
+
+    def test_a_panel_too_low_to_dim_is_held_when_the_screen_goes_off(self):
+        self.start()
+        (self.panel / 'brightness').write_text('900\n')
+        self.assertEqual(self.ask('idle-config 0 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+
+    def test_after_the_screen_off_the_lock_comes_at_its_own_time(self):
+        self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='1')
+        self.assertEqual(self.ask('idle-config 5 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        # The usual one-second grace is not the end: the lock waits for its time.
+        time.sleep(1.5)
+        self.assertEqual(self.state_tuple()['state'], GRACE)
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.wait(lambda: any(line.startswith('lock lock') for line in self.shell_calls()), seconds=4)
+        self.assertIn('screen off: locks in', self.daemon_log.read_text())
+
+    def test_a_screen_off_time_not_before_the_lock_is_the_lock(self):
+        self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='1')
+        self.assertEqual(self.ask('idle-config 2 5'), 'ok')
+        self.wait(lambda: any(line.startswith('lock lock') for line in self.shell_calls()), seconds=6)
+        self.assertNotIn('(screen off)', self.daemon_log.read_text())
+        self.assertNotIn('screen off: locks in', self.daemon_log.read_text())
+        self.assertEqual(self.ask('idle-config 2 x'), 'unknown')
+        self.assertEqual(self.ask('active 2 1'), 'ok')
 
     def test_a_tap_during_the_idle_grace_lights_without_a_lock(self):
         self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='5')
