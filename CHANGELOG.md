@@ -22,6 +22,12 @@ release is checked here and released on by hand.
   dark lock screen, which kept the GPU and the display awake and used
   battery; now both stay idle while locked (measured on an iPhone 8 Plus:
   no GPU or display interrupts while locked and idle).
+- On 64-bit tablets, Agents → Add account can install Claude, Codex and Grok
+  instead of stopping at "installing the CLI failed": the `omarchy-a` package
+  brings mise, the desktop and login shells have its account-dispatch wrappers,
+  shims and user programs on `PATH`, and upstream's mise configuration ships.
+  A CLI installed another way in `~/.local/bin` is visible to the panel too.
+  Existing tablets build the wrappers at their next login (omarchy-a#403).
 - The home screen is no longer seen before the PIN at boot. On a slow
   device (a Galaxy S5) Home and its panels showed for a while before the
   lock screen came up; nothing of the desktop is shown now until the lock

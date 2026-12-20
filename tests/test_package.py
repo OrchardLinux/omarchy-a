@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from release import audit, package
-from package_tree import elf, mode, tree
+from package_tree import elf, mode, tree, upstream
 
 PROJECT = Path(__file__).resolve().parents[1]
 HOOK = PROJECT / 'system/overlay/usr/share/libalpm/hooks/omarchy-a-etc-overrides.hook'
@@ -101,6 +101,16 @@ class Contents(unittest.TestCase):
         self.assertTrue((root / 'usr/share/libalpm/hooks/omarchy-a-etc-overrides.hook').is_file())
         self.assertFalse((root / 'home').exists())
 
+    def test_the_agents_mise_setup_ships_at_the_upstream_pin(self):
+        root = tree()
+        self.assertEqual((root / 'usr/share/omarchy/default/bash/env-bootstrap').read_bytes(),
+                         (upstream() / 'default/bash/env-bootstrap').read_bytes())
+        for name in ('omarchy-tools.toml', 'omarchy-agent-accounts.toml', 'omarchy.toml'):
+            with self.subTest(name=name):
+                self.assertEqual((root / 'etc/mise/conf.d' / name).read_bytes(),
+                                 (upstream() / 'etc/mise/conf.d' / name).read_bytes())
+                self.assertEqual(mode(root / 'etc/mise/conf.d' / name), 0o644)
+
     def test_overlay_programs_stay_executable(self):
         # A program in system/overlay that is installed without its execute bit fails where it is run (a unit's
         # ExecStart= gets "Permission denied"), so every executable overlay file is installed executable.
@@ -123,11 +133,15 @@ class Contents(unittest.TestCase):
                 self.assertEqual((root / 'usr/share/omarchy/etc-overrides' / name).read_bytes(),
                                  (PROJECT / 'system/overlay' / name).read_bytes())
 
-    def test_skel_marks_exactly_the_shipped_migrations_done(self):
+    def test_skel_marks_shipped_migrations_done_except_user_setup(self):
         root = tree()
         markers = root / 'etc/skel/.local/state/omarchy/migrations'
-        self.assertEqual(sorted(p.name for p in markers.iterdir()),
-                         sorted(p.name for p in (PROJECT / 'desktop/shell/migrations').glob('*.sh')))
+        migrations = sorted(p.name for p in (PROJECT / 'desktop/shell/migrations').glob('*.sh'))
+        # Mise's is upstream's first-user setup as well as a migration: a new
+        # user's first login runs it to build the account wrappers and lazy
+        # shims, which /etc/skel cannot carry already made.
+        migrations.remove('1797779687.sh')
+        self.assertEqual(sorted(p.name for p in markers.iterdir()), migrations)
         self.assertEqual(mode(root / 'etc/skel/.local'), 0o700)
         self.assertEqual(mode(root / 'etc/skel'), 0o755)
 
