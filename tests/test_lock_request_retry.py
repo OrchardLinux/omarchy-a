@@ -88,6 +88,33 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         self.assertIn('Model.setRequirePin', page)
         self.assertIn('Model.setIdleSeconds(cfg, "lock", next)', page)
 
+    def test_turning_the_pin_off_takes_the_current_pin(self):
+        # Settings asks the lock service, which locks and turns the setting
+        # off only on an unlock by PIN: the lock screen's own PIN entry, its
+        # failed-attempt count and pam_faillock.
+        page = (ROOT / 'desktop/shell/shell/settings/LockPage.qml').read_text()
+        setter = body(page, 'function setRequirePin(on)')
+        self.assertIn('Model.setRequirePin(cfg, true)', setter)
+        self.assertNotIn('Model.setRequirePin(cfg, false)', page)
+        self.assertIn('page.lockService.requestPinOff()', setter)
+        request = body(self.text, 'function requestPinOff()')
+        self.assertIn('if (!beginLock()) return "failed"', request)
+        self.assertLess(request.index('beginLock()'), request.index('root.pinOffPending = true'))
+        self.assertIn('if (root.currentlyLocked()) return "locked"', request)
+        # Only the PIN's success applies it, and before the unlock clears it.
+        pam = self.text[self.text.index('id: passwordPam'):]
+        completed = body(pam, 'onCompleted: function(result)')
+        self.assertLess(completed.index('if (root.pinOffPending) root.applyPinOff()'),
+                        completed.index('root.finishUnlock()'))
+        self.assertIn('root.handlePasswordFailure()', completed)
+        self.assertNotIn('applyPinOff', body(self.text, 'function handleFingerprintFinished(result)'))
+        self.assertIn('pinOffPending) return', body(self.text, 'function startFingerprint()'))
+        # Any other end of the lock drops the request.
+        self.assertIn('root.pinOffPending = false', body(self.text, 'function finishUnlock()'))
+        self.assertIn('if (!locked) root.pinOffPending = false', self.text)
+        apply = body(self.text, 'function applyPinOff()')
+        self.assertIn('config.security.requirePin = false', apply)
+
     def test_the_session_start_waits_for_the_users_pin_setting(self):
         # The default is "PIN required": the start lock is decided only once
         # the user's shell.json is read, and decided once.

@@ -66,7 +66,10 @@ Lock, a suspend from elsewhere) is answered `ok` with `status` reporting
 holds input until that answer, sleeps after the settle time, and a press lights
 the desktop. A lock already held when the setting is turned off stays until it
 is unlocked. The PIN itself is kept (Sign-in), and SSH and the serial console
-never used it.
+never used it. Turning the setting off takes the current PIN: the session
+locks, and only an unlock by PIN on the lock screen (not a fingerprint)
+turns it off; a wrong PIN changes nothing and counts as on any lock. Turning
+it on takes effect at once.
 
 Logout ends Labwc, and `arch-ipad-login-session` starts it again behind the
 lock, in the same login session; so does a crash. A desktop that ends within

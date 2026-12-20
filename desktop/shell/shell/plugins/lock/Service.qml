@@ -41,6 +41,12 @@ Item {
   // the session's start waits for it (behind Labwc's startup cover).
   readonly property bool userConfigKnown: shell ? shell.userConfigLoaded === true : false
   onUserConfigKnownChanged: takeStartLock()
+  // Turning Require PIN on wake off asks for the current PIN first, on the
+  // lock screen's own PIN entry: Settings asks requestPinOff(), the session
+  // locks, and only an unlock by PIN (not a fingerprint) turns the setting
+  // off. A wrong PIN changes nothing and counts as on any lock (the failed
+  // attempts, pam_faillock); the lock ending any other way drops the request.
+  property bool pinOffPending: false
   // Orchard: greetd logs the tablet in without a prompt and the session starts
   // locked (arch-ipad-login-session sets OMARCHY_START_LOCKED). The lock is
   // taken as soon as its PIN check is known; Labwc's startup cover lifts only
@@ -387,6 +393,31 @@ Item {
     return true
   }
 
+  // Settings › Lock & PIN › Require PIN on wake, switched off. With no PIN
+  // check there is no PIN to ask and nothing a lock could protect.
+  function requestPinOff() {
+    if (!root.requirePin) return "ok"
+    if (!passwordPamConfigured) {
+      root.applyPinOff()
+      return "ok"
+    }
+    if (root.currentlyLocked()) return "locked"
+    if (!beginLock()) return "failed"
+    root.pinOffPending = true
+    logEvent("pin-off: asking for the PIN")
+    return "asked"
+  }
+
+  function applyPinOff() {
+    root.pinOffPending = false
+    if (!shell || typeof shell.mutateShellConfig !== "function") return
+    shell.mutateShellConfig(function(config) {
+      if (!config.security || typeof config.security !== "object") config.security = {}
+      config.security.requirePin = false
+    })
+    logEvent("pin-off: PIN confirmed, no PIN on wake")
+  }
+
   function finishUnlock() {
     if (!root.currentlyLocked()) return
 
@@ -396,6 +427,7 @@ Item {
     resetAuthenticationState()
     idleBlankTimer.stop()
     sessionLock.locked = false
+    root.pinOffPending = false
     logEvent("unlocked")
     if (firstLock) {
       firstLock = false
@@ -554,7 +586,8 @@ Item {
   }
 
   function startFingerprint() {
-    if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused) return
+    // Turning the PIN off takes the PIN itself.
+    if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused || pinOffPending) return
     if (fingerprintPam.active || fingerprintAuthenticating) return
 
     fingerprintAuthenticating = true
@@ -652,6 +685,7 @@ Item {
         pendingSessionLockTimer.stop()
       }
 
+      if (!locked) root.pinOffPending = false
       if (!locked && root.lockRequested) {
         root.lockRequested = false
         root.pendingSessionLock = false
@@ -762,6 +796,7 @@ Item {
       if (!root.lockRequested) return
       if (result === PamResult.Success) {
         root.passwordAttemptOpen = false
+        if (root.pinOffPending) root.applyPinOff()
         root.finishUnlock()
       } else root.handlePasswordFailure()
     }
@@ -1183,6 +1218,7 @@ Item {
         // Without a PIN, unlocked is as secure as the user asked for.
         secure: sessionLock.secure || (!root.requirePin && !root.currentlyLocked()),
         requirePin: root.requirePin,
+        pinOffPending: root.pinOffPending,
         realScreens: root.realScreenCount(),
         passwordPam: root.passwordPamConfigured,
         fingerprint: root.fingerprintConfigured,

@@ -28,8 +28,15 @@ Item {
     page.shell.mutateShellConfig(change)
   }
 
+  readonly property var lockService: shell && typeof shell.firstPartyServiceFor === "function"
+    ? shell.firstPartyServiceFor("omarchy.lock") : null
+
+  // On at once; off only after the current PIN, which the lock service asks
+  // for on the lock screen (requestPinOff) and then turns the setting off.
   function setRequirePin(on) {
-    page.mutate(function(cfg) { Model.setRequirePin(cfg, on) })
+    if (on) page.mutate(function(cfg) { Model.setRequirePin(cfg, true) })
+    else if (page.lockService && typeof page.lockService.requestPinOff === "function")
+      page.lockService.requestPinOff()
   }
 
   function cycleLock() {
