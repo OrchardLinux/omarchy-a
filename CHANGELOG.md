@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Settings › Sound has a microphone test: the default input's live level, the
+  same meter as in the control center's audio page, with whether it hears
+  sound and how loud (dBFS). It runs only while shown and records nothing.
+
 - System updates and package installs are protected from OOM kills and
   low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
   `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM

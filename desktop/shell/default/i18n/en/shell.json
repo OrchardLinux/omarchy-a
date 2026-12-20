@@ -791,7 +791,6 @@
   "settings.microphoneInput": "Input level",
   "settings.microphoneHearing": "Hearing sound",
   "settings.microphoneQuiet": "No sound detected",
-  "settings.microphoneUnavailable": "Microphone unavailable",
   "settings.microphoneNoSignal": "No signal",
   "settings.microphoneNotRecorded": "Not recorded",
   "settings.noAudioDevices": "No audio devices",

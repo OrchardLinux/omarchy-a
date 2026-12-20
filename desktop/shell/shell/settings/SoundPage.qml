@@ -113,14 +113,19 @@ Item {
       }
     }
 
+    // The default input's live level. A virtual input (UntypedInput) has no
+    // peak monitor in Quickshell, so there is nothing to show: the control
+    // center shows no meter for it either.
     SettingsBox {
       settings: page.settings
       width: parent.width
       title: Commons.I18n.t("settings.microphoneTest", "Microphone Test")
-      visible: page.inputs.length > 0
+      visible: page.inputs.length > 0 && !!page.source && !!page.source.audio
       MicrophoneLevel {
         settings: page.settings
         first: true
+        node: page.source
+        muted: !!page.source && !!page.source.audio && page.source.audio.muted
       }
     }
 

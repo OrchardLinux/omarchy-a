@@ -1,11 +1,15 @@
-// Microphone test levels: the helper omarchy-mic-level prints dBFS for the
-// default source. The meter spans -60..0 dBFS; speech near the microphone
-// sits around -15 dBFS and a quiet room below -45 dBFS.
+// Settings › Sound › Microphone Test: the words for the level that
+// Quickshell's peak monitor reports (InputLevelMeter's peak, 0..1 of full
+// scale). Speech near the microphone peaks around -15 dBFS, a quiet room
+// below -45 dBFS.
 var FLOOR_DB = -60;
 var HEARING_DB = -45;
 
-function fraction(db) {
-  return Math.max(0, Math.min(1, (db - FLOOR_DB) / -FLOOR_DB));
+// The peak in dBFS, never below the floor (a silent input reads -Infinity).
+function decibels(peak) {
+  var p = Number(peak);
+  if (!isFinite(p) || p <= 0) return FLOOR_DB;
+  return Math.max(FLOOR_DB, Math.min(0, 20 * Math.log(p) / Math.LN10));
 }
 
 function isHearing(db) {
@@ -25,7 +29,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     FLOOR_DB: FLOOR_DB,
     HEARING_DB: HEARING_DB,
-    fraction: fraction,
+    decibels: decibels,
     isHearing: isHearing,
     levelText: levelText
   };

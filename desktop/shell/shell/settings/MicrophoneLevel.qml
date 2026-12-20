@@ -1,61 +1,54 @@
 import QtQuick
-import Quickshell
-import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "MicrophoneModel.js" as Model
 
-// A live input-level row for Settings' Sound page. omarchy-mic-level reads
-// the default microphone through PipeWire and prints dBFS lines; it saves no
-// audio. A line a tenth of a second keeps the meter and the reading live.
+// Settings › Sound › Microphone Test: the default input's live level, the
+// same meter as the control center's audio page (InputLevelMeter, Quickshell's
+// peak monitor), with what it hears in words. It runs only while the row is
+// on screen and saves no audio.
 Item {
   id: row
 
   property var settings: null
   property bool first: false
+  property var node: null
+  property bool muted: false
 
-  property bool available: true
+  readonly property bool available: meter.available
+  // The words and the number change at most four times a second, from the
+  // loudest peak in that time; "Hearing sound" stays a second after the last.
+  property real loudest: 0
   property real decibels: Model.FLOOR_DB
-  property real level: 0
-  readonly property bool hearing: row.available && Model.isHearing(row.decibels)
-  readonly property string status: !row.available
-    ? Commons.I18n.t("settings.microphoneUnavailable", "Microphone unavailable")
-    : row.hearing
-      ? Commons.I18n.t("settings.microphoneHearing", "Hearing sound")
-      : Commons.I18n.t("settings.microphoneQuiet", "No sound detected")
+  readonly property bool hearing: hearingHold.running
+  readonly property string status: row.hearing
+    ? Commons.I18n.t("settings.microphoneHearing", "Hearing sound")
+    : Commons.I18n.t("settings.microphoneQuiet", "No sound detected")
   readonly property string detail: row.status + " · "
     + Commons.I18n.t("settings.microphoneNotRecorded", "Not recorded")
-  readonly property string reading: row.available
-    ? Model.levelText(row.decibels, Commons.I18n.t)
-    : "—"
   readonly property color ink: row.settings ? row.settings.text : "white"
 
   width: parent ? parent.width : 0
   height: (row.settings ? row.settings.rowHeight : 42) + Style.space(18)
 
-  onVisibleChanged: {
-    row.available = true
-    row.decibels = Model.FLOOR_DB
-    row.level = 0
+  Connections {
+    target: meter
+    function onPeakChanged() { if (meter.peak > row.loudest) row.loudest = meter.peak }
   }
 
-  Process {
-    command: ["omarchy-mic-level"]
-    running: row.visible
-    stdout: SplitParser {
-      onRead: function(line) { row.applyReading(line) }
+  Timer {
+    interval: 250
+    repeat: true
+    running: meter.running
+    onTriggered: {
+      row.decibels = Model.decibels(row.loudest)
+      row.loudest = 0
+      if (Model.isHearing(row.decibels)) hearingHold.restart()
     }
-    onExited: if (row.visible) row.available = false
   }
 
-  function applyReading(line) {
-    var db = Number(String(line).trim())
-    if (!isFinite(db)) return
-    row.available = true
-    row.decibels = Math.max(Model.FLOOR_DB, Math.min(0, db))
-    var target = Model.fraction(row.decibels)
-    row.level = target > row.level ? target : row.level + (target - row.level) * 0.25
-  }
+  Timer { id: hearingHold; interval: 1000 }
 
   Rectangle {
     visible: !row.first
@@ -75,7 +68,6 @@ Item {
     color: row.settings ? row.settings.dim : row.ink
     font.family: Style.font.menuFamily
     font.pixelSize: Style.font.title
-    opacity: row.available ? 1 : 0.45
   }
 
   Column {
@@ -85,7 +77,6 @@ Item {
     anchors.top: parent.top
     anchors.topMargin: Style.space(10)
     spacing: Style.space(1)
-    opacity: row.available ? 1 : 0.45
 
     Text {
       width: parent.width
@@ -113,7 +104,7 @@ Item {
     anchors.top: parent.top
     anchors.topMargin: Style.space(12)
     horizontalAlignment: Text.AlignRight
-    text: row.reading
+    text: Model.levelText(row.decibels, Commons.I18n.t)
     color: row.hearing ? (row.settings ? row.settings.accent : row.ink)
       : (row.settings ? row.settings.dim : "gray")
     font.family: Style.font.family
@@ -121,20 +112,18 @@ Item {
     elide: Text.ElideRight
   }
 
-  Rectangle {
+  InputLevelMeter {
+    id: meter
     x: labels.x
     width: parent.width - x - Style.space(12)
     height: Style.space(6)
     anchors.bottom: parent.bottom
     anchors.bottomMargin: Style.space(8)
     color: row.settings ? row.settings.line : "gray"
-    opacity: row.available ? 1 : 0.4
-
-    Rectangle {
-      width: parent.width * Math.max(0, Math.min(1, row.level))
-      height: parent.height
-      color: row.settings ? row.settings.accent : "white"
-      Behavior on width { NumberAnimation { duration: Style.duration(70) } }
-    }
+    fill: row.settings ? row.settings.accent : "white"
+    // Dimmed while muted, as in the control center.
+    opacity: row.muted ? 0.35 : 1.0
+    node: row.node
+    active: row.visible
   }
 }
