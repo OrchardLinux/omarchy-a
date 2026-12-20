@@ -27,6 +27,12 @@ class FirefoxMemory(unittest.TestCase):
         self.assertEqual(self.prefs['dom.ipc.keepProcessesAlive.privilegedabout'], 0)
         self.assertLessEqual(self.prefs['browser.sessionhistory.max_total_viewers'], 2)
 
+    def test_fission_uses_high_value_isolation(self):
+        # Strategy 2 (IsolateHighValue) isolates login/COOP sites while letting
+        # ordinary cross-origin tabs share the small dom.ipc.processCount pool.
+        self.assertEqual(self.prefs['fission.webContentIsolationStrategy'], 2)
+        self.assertEqual(self.prefs['dom.ipc.processCount.webIsolated'], 1)
+
     def low_line_mib(self, total_kb):
         # Firefox calls memory low when MemAvailable is under the megabyte
         # value, or its whole percent of MemTotal is at or under the percent

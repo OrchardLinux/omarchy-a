@@ -17,7 +17,9 @@ GMP_DIR = '/var/lib/widevine/gmp-widevinecdm/system-installed'
 CODEC_PREFS = {
     'media.av1.enabled': False, 'media.mediasource.vp9.enabled': False,
     'dom.ipc.processPrelaunch.enabled': False, 'browser.newtab.preload': False,
-    'dom.ipc.keepProcessesAlive.privilegedabout': 0, 'browser.sessionhistory.max_total_viewers': 2,
+    'dom.ipc.keepProcessesAlive.privilegedabout': 0,
+    'fission.webContentIsolationStrategy': 2, 'dom.ipc.processCount.webIsolated': 1,
+    'browser.sessionhistory.max_total_viewers': 2,
     'browser.cache.memory.capacity': 8192, 'image.mem.surfacecache.max_size_kb': 32768,
     'network.dns.disablePrefetch': True, 'network.predictor.enabled': False,
     'datareporting.policy.firstRunURL': '',

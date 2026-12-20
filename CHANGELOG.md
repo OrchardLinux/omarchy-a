@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Firefox uses Fission's `IsolateHighValue` site-isolation strategy
+  (`fission.webContentIsolationStrategy = 2`, `dom.ipc.processCount.webIsolated = 1`),
+  so ordinary cross-origin tabs share the 2-process content pool instead of
+  spawning a dedicated process per origin, while login and COOP sites remain
+  isolated.
 - The Rotation lock switch in Settings › Display works again.
 - The home screen no longer keeps drawing while the tablet is locked, so it
   drains less battery while locked.
