@@ -848,6 +848,7 @@ ShellRoot {
       }
     })
     if (!api) return null
+    api.keyboardVisible = Qt.binding(function() { return shell.keyboardVisible })
 
     var next = ({})
     for (var id in _pluginShellApis) next[id] = _pluginShellApis[id]
@@ -921,6 +922,7 @@ ShellRoot {
       }
     })
     if (!api) return null
+    api.keyboardVisible = Qt.binding(function() { return shell.keyboardVisible })
     var next = ({})
     for (var id in _pluginBarEntryShellApis) next[id] = _pluginBarEntryShellApis[id]
     next[cacheKey] = api

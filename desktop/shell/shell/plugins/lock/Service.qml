@@ -647,14 +647,13 @@ Item {
 
     WlSessionLockSurface {
       id: lockSurface
-      // Right-to-left languages read this window mirrored.
-      Binding { target: lockSurface.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
-      Binding { target: lockSurface.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
-
       color: Commons.Color.background
 
       LockView {
         id: lockView
+        // Right-to-left languages read this window mirrored.
+        LayoutMirroring.enabled: Commons.I18n.rightToLeft
+        LayoutMirroring.childrenInherit: true
         anchors.fill: parent
         panelScreen: lockSurface.screen
         backgroundPath: root.backgroundPath

@@ -1634,9 +1634,7 @@ Panel {
       // A field takes the letters before the panel sees them, but not Tab,
       // Return or the arrows past the text's ends: those would leave the panel
       // or move its cursor from under the typing.
-      blocked: root.renaming || root.deleteTarget !== null
-        || (addNameField.visible && addNameField.activeFocus)
-        || (pasteField.visible && pasteField.activeFocus)
+      blocked: root.renaming || root.deleteTarget !== null || addView.fieldFocused
       onActivateRequested: function(modifiers) { root.activateSelection(modifiers) }
       onCloseRequested: {
         if (root.dragIndex >= 0) root.settleProviderDrag(true)
@@ -1731,6 +1729,7 @@ Panel {
           }
 
           AddView {
+            id: addView
             visible: root.addStage !== "" || root.blankSlate
             width: column.width
           }
@@ -1807,6 +1806,8 @@ Panel {
   // Adding a subscription, in place of the list: pick, name, sign in.
   component AddView: Column {
     id: add
+    readonly property bool fieldFocused: (addNameField.visible && addNameField.activeFocus)
+      || (pasteField.visible && pasteField.activeFocus)
     spacing: Style.space(14)
 
     PanelSeparator { foreground: root.foreground }
