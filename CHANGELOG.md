@@ -63,6 +63,8 @@ release is checked here and released on by hand.
 - The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
   Make something, show only where `omarchy-agent-make` is installed (it is
   still held back). Without it a tap closed the panel and did nothing.
+- The lock screen's clock shows the right time as soon as the tablet wakes.
+  Before, it could show the time from before the sleep for up to a minute.
 
 ## [0.6.4] - 2026-12-28
 

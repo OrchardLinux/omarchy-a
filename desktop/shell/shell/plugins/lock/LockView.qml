@@ -6,6 +6,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "../status" as Status
 import "../bar/BarModel.js" as BarModel
+import "../panels/clock" as Clock
 
 Item {
   id: root
@@ -91,15 +92,14 @@ Item {
     autoPaddingEnabled: true
   }
 
-  property date now: new Date()
   readonly property bool clockShowsSeconds: TimeFormat.time.indexOf("s") >= 0
-  Timer {
-    interval: root.clockShowsSeconds ? 1000 : Math.max(1000, 60050 - (root.now.getSeconds() * 1000 + root.now.getMilliseconds()))
-    repeat: true
-    running: root.visible
-    triggeredOnStart: true
-    onTriggered: root.now = new Date()
+  // The bar's clock: it catches up after a sleep, where a plain timer is up
+  // to a minute late.
+  Clock.WallClock {
+    id: clock
+    step: root.clockShowsSeconds ? 1000 : 60000
   }
+  readonly property date now: clock.date
 
   // A video wallpaper shows its still poster: nothing plays behind the lock.
   readonly property bool video: Util.isVideoPath(root.backgroundPath)
