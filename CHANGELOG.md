@@ -28,6 +28,9 @@ release is checked here and released on by hand.
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
   to the real value.
+- The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
+  Make something, show only where `omarchy-agent-make` is installed (it is
+  still held back). Without it a tap closed the panel and did nothing.
 
 ## [0.6.4] - 2026-12-28
 
