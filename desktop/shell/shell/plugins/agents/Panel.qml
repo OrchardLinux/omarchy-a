@@ -829,11 +829,14 @@ Panel {
 
   // The starters only show once something can take the task: a local model
   // that's running, or a signed-in subscription with a coding agent of its own.
-  // A model still downloading or loading doesn't count yet.
+  // A model still downloading or loading doesn't count yet. Nor do they show
+  // until omarchy-agent-make is known to be installed (it is on
+  // upstream-commands-held): without it a tap does nothing.
   readonly property bool starterAgentReady: starterLocalModel !== null || providers.some(function(p) {
     return !p.localModel && harnessFor(p) !== "" && !signedOut(p)
   })
   readonly property bool starterShown: addStage === "" && !blankSlate && starterAgentReady
+                                       && ShellFacts.hasCommand("omarchy-agent-make")
 
   function startPrompt(kind, modifiers) {
     root.close()

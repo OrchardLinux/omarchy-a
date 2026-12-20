@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
+  Make something, show only where `omarchy-agent-make` is installed (it is
+  still held back). Without it a tap closed the panel and did nothing.
 - The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
   in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
   the same path once their GPU passes the start-up check; that is untested.
