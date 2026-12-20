@@ -185,6 +185,7 @@ var SECTIONS = [
     startsGroup: true,
     groups: [
       { label: "settings.signIn", rows: [
+        { page: "lock", label: "settings.lockScreen", icon: "" },
         { entry: "update.password.user" },
         { entry: "update.password.drive" },
         { entry: "setup.security.fingerprint" },

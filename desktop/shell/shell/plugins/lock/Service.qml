@@ -26,6 +26,27 @@ Item {
   property bool authenticatingPassword: false
   property bool fingerprintAuthenticating: false
   property bool passwordPamConfigured: false
+  // Security › Require PIN on wake (shell.json security.requirePin, true
+  // unless set to false). Off, no session lock is taken: a lock request (Power,
+  // the idle lock, the Smart Cover, the menu's Lock, a suspend) is answered
+  // "ok" and status reports it "secure", the state the user chose, so
+  // omarchy-powerd darkens, holds input and sleeps as usual and a wake lights
+  // the desktop. The session also starts without the lock. The PIN itself
+  // stays as it is (Sign-in); SSH and serial do not use it.
+  readonly property bool requirePin: {
+    var security = shell && shell.shellConfig && shell.shellConfig.security
+    return !(security && security.requirePin === false)
+  }
+  // The user's shell.json is read: until then requirePin is the default, so
+  // the session's start waits for it (behind Labwc's startup cover).
+  readonly property bool userConfigKnown: shell ? shell.userConfigLoaded === true : false
+  onUserConfigKnownChanged: takeStartLock()
+  // Turning Require PIN on wake off asks for the current PIN first, on the
+  // lock screen's own PIN entry: Settings asks requestPinOff(), the session
+  // locks, and only an unlock by PIN (not a fingerprint) turns the setting
+  // off. A wrong PIN changes nothing and counts as on any lock (the failed
+  // attempts, pam_faillock); the lock ending any other way drops the request.
+  property bool pinOffPending: false
   // Orchard: greetd logs the tablet in without a prompt and the session starts
   // locked (arch-ipad-login-session sets OMARCHY_START_LOCKED). The lock is
   // taken as soon as its PIN check is known; Labwc's startup cover lifts only
@@ -242,7 +263,7 @@ Item {
   }
 
   function recoverStrandedLock() {
-    if (!strandedLock || currentlyLocked() || !passwordPamConfigured) return
+    if (!strandedLock || currentlyLocked() || !passwordPamConfigured || !root.requirePin) return
 
     strandedLock = false
     logEvent("lock-stranded: recovering")
@@ -353,6 +374,7 @@ Item {
   }
 
   function beginLock() {
+    if (!root.requirePin) return false
     if (!passwordPamConfigured) {
       logEvent("lock-denied: missing-pam")
       return false
@@ -371,6 +393,31 @@ Item {
     return true
   }
 
+  // Settings › Lock & PIN › Require PIN on wake, switched off. With no PIN
+  // check there is no PIN to ask and nothing a lock could protect.
+  function requestPinOff() {
+    if (!root.requirePin) return "ok"
+    if (!passwordPamConfigured) {
+      root.applyPinOff()
+      return "ok"
+    }
+    if (root.currentlyLocked()) return "locked"
+    if (!beginLock()) return "failed"
+    root.pinOffPending = true
+    logEvent("pin-off: asking for the PIN")
+    return "asked"
+  }
+
+  function applyPinOff() {
+    root.pinOffPending = false
+    if (!shell || typeof shell.mutateShellConfig !== "function") return
+    shell.mutateShellConfig(function(config) {
+      if (!config.security || typeof config.security !== "object") config.security = {}
+      config.security.requirePin = false
+    })
+    logEvent("pin-off: PIN confirmed, no PIN on wake")
+  }
+
   function finishUnlock() {
     if (!root.currentlyLocked()) return
 
@@ -380,6 +427,7 @@ Item {
     resetAuthenticationState()
     idleBlankTimer.stop()
     sessionLock.locked = false
+    root.pinOffPending = false
     logEvent("unlocked")
     if (firstLock) {
       firstLock = false
@@ -538,7 +586,8 @@ Item {
   }
 
   function startFingerprint() {
-    if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused) return
+    // Turning the PIN off takes the PIN itself.
+    if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused || pinOffPending) return
     if (fingerprintPam.active || fingerprintAuthenticating) return
 
     fingerprintAuthenticating = true
@@ -636,6 +685,7 @@ Item {
         pendingSessionLockTimer.stop()
       }
 
+      if (!locked) root.pinOffPending = false
       if (!locked && root.lockRequested) {
         root.lockRequested = false
         root.pendingSessionLock = false
@@ -746,6 +796,7 @@ Item {
       if (!root.lockRequested) return
       if (result === PamResult.Success) {
         root.passwordAttemptOpen = false
+        if (root.pinOffPending) root.applyPinOff()
         root.finishUnlock()
       } else root.handlePasswordFailure()
     }
@@ -1068,7 +1119,16 @@ Item {
   }
 
   function takeStartLock() {
-    if (!startLocked || startLockTaken || !passwordPamConfigured) return
+    if (!startLocked || startLockTaken || !root.userConfigKnown) return
+    if (!root.requirePin) {
+      // Decided once: turning the PIN on later does not lock a running
+      // session (the next lock request does).
+      startLockTaken = true
+      logEvent("start-unlocked: no PIN required")
+      liftStartup()
+      return
+    }
+    if (!passwordPamConfigured) return
     var taken = ""
     try { taken = String(startLockMark.text() || "").trim() } catch (e) { taken = "" }
     if (taken === String(Quickshell.processId)) {
@@ -1117,6 +1177,12 @@ Item {
     target: "lock"
 
     function lock(): string {
+      // No PIN required: nothing to lock. A lock already held (taken before
+      // the setting changed) is kept until it is unlocked as usual.
+      if (!root.requirePin && !root.currentlyLocked()) {
+        root.logEvent("lock-skipped: no PIN required")
+        return "ok"
+      }
       if (!root.passwordPamConfigured) return "missing-pam"
       // omarchy-system-sleep-lock asks for the lock before every suspend.
       if (root.currentlyLocked()) root.noteSleepRequested()
@@ -1149,7 +1215,10 @@ Item {
         requested: root.lockRequested,
         pending: root.pendingSessionLock,
         sessionLocked: sessionLock.locked,
-        secure: sessionLock.secure,
+        // Without a PIN, unlocked is as secure as the user asked for.
+        secure: sessionLock.secure || (!root.requirePin && !root.currentlyLocked()),
+        requirePin: root.requirePin,
+        pinOffPending: root.pinOffPending,
         realScreens: root.realScreenCount(),
         passwordPam: root.passwordPamConfigured,
         fingerprint: root.fingerprintConfigured,

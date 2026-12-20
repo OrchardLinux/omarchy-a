@@ -14,6 +14,15 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Settings has the screen and lock times. Display: *Always on display* (the
+  menu's Stay Awake: never dims, turns off or sleeps by itself) and *Screen
+  off after*, which turns the screen off before the lock, unlocked: a tap
+  lights the desktop again, without the PIN. Privacy & Security › Lock &
+  PIN: *Lock after* (Never to 30 minutes) and *Require PIN on wake*. Turning
+  it off asks for the current PIN on the lock screen. Off, the tablet starts
+  and wakes straight to the desktop; it still turns off and
+  sleeps on Power and after *Lock after*. The defaults are as before: lock
+  and screen off after 5 minutes, PIN required.
 - Settings › Sound has a microphone test: the default input's live level, the
   same meter as in the control center's audio page, with whether it hears
   sound and how loud (dBFS). It runs only while shown and records nothing.
