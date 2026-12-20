@@ -1,10 +1,30 @@
 #!/bin/bash
-# Labwc adapter for Omarchy's stock About menu action. The current portrait
-# Foot grid is 89x34; keep the real fastfetch readout open at that width.
+# Labwc adapter for Omarchy's stock About menu action. The landscape/tablet
+# Foot grid is 89x34; on narrow portrait phones (where labwc maximizes About
+# to fewer than 88 columns), place the fastfetch logo above the info boxes so
+# lines do not wrap.
 set -euo pipefail
 export LC_ALL=${LC_ALL:-C.UTF-8}
 # About is read, not typed in: the tap on its menu entry must not bring up the
 # on-screen keyboard over the details as the terminal's text input comes on.
 omarchy-keyboard quiet 2>/dev/null || true
-exec foot --app-id=org.omarchy.about -W 89x34 -e bash -lc \
-  'if command -v fastfetch >/dev/null; then fastfetch --config "$HOME/.config/fastfetch/config.jsonc"; else omarchy-version; uname -srm; free -h; fi; exec bash -i'
+exec foot --app-id=org.omarchy.about -W 89x34 -e bash -lc '
+  if command -v fastfetch >/dev/null; then
+    # Wait briefly for labwc to apply any Maximize rule before reading width.
+    sleep 0.15
+    read -r _ cols < <(stty size 2>/dev/null || echo "34 89")
+    logo_args=()
+    if (( cols < 88 )); then
+      logo_w=$(wc -L "$HOME/.config/omarchy/branding/about-compact.txt" 2>/dev/null | awk "{print \$1}")
+      pad=$(( (cols - ${logo_w:-27}) / 2 ))
+      (( pad < 0 )) && pad=0
+      logo_args=(--logo-position top --logo-padding-top 1 --logo-padding-left "$pad" --logo-padding-right 0)
+    fi
+    fastfetch --config "$HOME/.config/fastfetch/config.jsonc" "${logo_args[@]}"
+  else
+    omarchy-version
+    uname -srm
+    free -h
+  fi
+  exec bash -i
+'
