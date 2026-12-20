@@ -19,7 +19,6 @@ Item {
   readonly property var rotation: SessionStatus.rotation
   readonly property var shell: settings && settings.host ? settings.host.shell : null
   readonly property var config: shell && shell.shellConfig ? shell.shellConfig : ({})
-  readonly property int blankSeconds: Model.secondsFromConfig(page.config.idle ? page.config.idle.blank : undefined, 0)
   readonly property var idleService: shell && typeof shell.firstPartyServiceFor === "function"
     ? shell.firstPartyServiceFor("omarchy.idle") : null
   readonly property bool alwaysOn: idleService ? idleService.stayAwake === true : false
@@ -35,12 +34,17 @@ Item {
   }
 
   function cycleScreenOff() {
-    var next = Model.nextSeconds(Model.SCREEN_OFF_OPTIONS, page.blankSeconds)
+    var next = Model.nextScreenOff(page.config)
     page.mutate(function(cfg) { Model.setIdleSeconds(cfg, "blank", next) })
   }
 
+  // Always on display is the menu's Stay Awake: the idle service keeps it
+  // (and tells omarchy-powerd), so both show the same state.
   function toggleAlwaysOn() {
-    Quickshell.execDetached(["omarchy-toggle-idle", page.alwaysOn ? "allow-idle" : "stay-awake"])
+    if (page.idleService && typeof page.idleService.setIdleEnabled === "function")
+      page.idleService.setIdleEnabled(page.alwaysOn)
+    else
+      Quickshell.execDetached(["omarchy-toggle-idle", page.alwaysOn ? "allow-idle" : "stay-awake"])
   }
 
   Connections {
@@ -113,7 +117,6 @@ Item {
     SettingsBox {
       settings: page.settings
       width: parent.width
-      title: Commons.I18n.t("settings.display", "Display")
 
       SettingsItem {
         settings: page.settings
@@ -133,7 +136,7 @@ Item {
         detail: page.alwaysOn
           ? Commons.I18n.t("settings.screenOffAfterAlwaysOn", "Ignored while Always on display is on")
           : Commons.I18n.t("settings.screenOffAfterDetail", "Turn the display off without locking; any input wakes it")
-        value: Model.labelFor(Model.SCREEN_OFF_OPTIONS, page.blankSeconds, function(key, fallback) { return Commons.I18n.t(key, fallback) })
+        value: Model.screenOffLabel(page.config, function(key, fallback) { return Commons.I18n.t(key, fallback) })
         usable: !page.alwaysOn
         onActivated: page.cycleScreenOff()
       }

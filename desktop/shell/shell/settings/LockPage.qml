@@ -4,10 +4,10 @@ import qs.Commons
 import qs.Commons as Commons
 import "IdleSettingsModel.js" as Model
 
-// Security › Lock & PIN: whether waking asks for the PIN, and how long without
-// input the desktop waits before locking. The PIN check itself stays in the
-// lock service (/etc/pam.d/omarchy-lock-password); this page only chooses
-// whether a lock request asks for it and when one is made.
+// Security › Lock & PIN: whether a wake asks for the PIN, and how long without
+// input the tablet waits before it locks (and then sleeps). The lock service
+// reads security.requirePin (plugins/lock/Service.qml) and omarchy-powerd keeps
+// the timer (idle.lock, through the idle service); this page only chooses them.
 Item {
   id: page
 
@@ -19,7 +19,9 @@ Item {
   readonly property var shell: settings && settings.host ? settings.host.shell : null
   readonly property var config: shell && shell.shellConfig ? shell.shellConfig : ({})
   readonly property bool requirePin: Model.requirePin(page.config)
-  readonly property int lockSeconds: Model.secondsFromConfig(page.config.idle ? page.config.idle.lock : undefined, 300)
+  readonly property var idleService: shell && typeof shell.firstPartyServiceFor === "function"
+    ? shell.firstPartyServiceFor("omarchy.idle") : null
+  readonly property bool alwaysOn: idleService ? idleService.stayAwake === true : false
 
   function mutate(change) {
     if (!page.shell || typeof page.shell.mutateShellConfig !== "function") return
@@ -31,7 +33,7 @@ Item {
   }
 
   function cycleLock() {
-    var next = Model.nextSeconds(Model.LOCK_OPTIONS, page.lockSeconds)
+    var next = Model.nextLock(page.config)
     page.mutate(function(cfg) { Model.setIdleSeconds(cfg, "lock", next) })
   }
 
@@ -43,12 +45,11 @@ Item {
     SettingsBox {
       settings: page.settings
       width: parent.width
-      title: Commons.I18n.t("settings.signIn", "Sign-in")
 
       SettingsItem {
         settings: page.settings
         first: true
-        glyph: ""
+        glyph: ""
         label: Commons.I18n.t("settings.requirePin", "Require PIN on wake")
         detail: page.requirePin
           ? Commons.I18n.t("settings.requirePinOnDetail", "Ask for the PIN when the screen wakes")
@@ -62,8 +63,13 @@ Item {
         settings: page.settings
         glyph: "󰔚"
         label: Commons.I18n.t("settings.lockAfter", "Lock after")
-        detail: Commons.I18n.t("settings.lockAfterDetail", "Time without activity before locking")
-        value: Model.labelFor(Model.LOCK_OPTIONS, page.lockSeconds, function(key, fallback) { return Commons.I18n.t(key, fallback) })
+        detail: page.alwaysOn
+          ? Commons.I18n.t("settings.screenOffAfterAlwaysOn", "Ignored while Always on display is on")
+          : page.requirePin
+            ? Commons.I18n.t("settings.lockAfterDetail", "Time without input before it locks and sleeps")
+            : Commons.I18n.t("settings.lockAfterNoPinDetail", "Time without input before it sleeps")
+        value: Model.lockLabel(page.config, function(key, fallback) { return Commons.I18n.t(key, fallback) })
+        usable: !page.alwaysOn
         onActivated: page.cycleLock()
       }
     }

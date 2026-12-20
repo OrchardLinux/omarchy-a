@@ -26,13 +26,21 @@ Item {
   property bool authenticatingPassword: false
   property bool fingerprintAuthenticating: false
   property bool passwordPamConfigured: false
-  // Security › Require PIN on wake. False is pinless: lock requests are
-  // acknowledged without taking a session lock, so waking lights the desktop
-  // and the lock screen never asks for the PIN. The default is true.
+  // Security › Require PIN on wake (shell.json security.requirePin, true
+  // unless set to false). Off, no session lock is taken: a lock request (Power,
+  // the idle lock, the Smart Cover, the menu's Lock, a suspend) is answered
+  // "ok" and status reports it "secure", the state the user chose, so
+  // omarchy-powerd darkens, holds input and sleeps as usual and a wake lights
+  // the desktop. The session also starts without the lock. The PIN itself
+  // stays as it is (Sign-in); SSH and serial do not use it.
   readonly property bool requirePin: {
     var security = shell && shell.shellConfig && shell.shellConfig.security
     return !(security && security.requirePin === false)
   }
+  // The user's shell.json is read: until then requirePin is the default, so
+  // the session's start waits for it (behind Labwc's startup cover).
+  readonly property bool userConfigKnown: shell ? shell.userConfigLoaded === true : false
+  onUserConfigKnownChanged: takeStartLock()
   // Orchard: greetd logs the tablet in without a prompt and the session starts
   // locked (arch-ipad-login-session sets OMARCHY_START_LOCKED). The lock is
   // taken as soon as its PIN check is known; Labwc's startup cover lifts only
@@ -1076,9 +1084,13 @@ Item {
   }
 
   function takeStartLock() {
-    if (!startLocked || startLockTaken) return
+    if (!startLocked || startLockTaken || !root.userConfigKnown) return
     if (!root.requirePin) {
-      if (!startupLifted) liftStartup()
+      // Decided once: turning the PIN on later does not lock a running
+      // session (the next lock request does).
+      startLockTaken = true
+      logEvent("start-unlocked: no PIN required")
+      liftStartup()
       return
     }
     if (!passwordPamConfigured) return
@@ -1130,9 +1142,10 @@ Item {
     target: "lock"
 
     function lock(): string {
-      if (!root.requirePin) {
-        root.lockRequested = false
-        root.logEvent("lock-bypassed: pinless")
+      // No PIN required: nothing to lock. A lock already held (taken before
+      // the setting changed) is kept until it is unlocked as usual.
+      if (!root.requirePin && !root.currentlyLocked()) {
+        root.logEvent("lock-skipped: no PIN required")
         return "ok"
       }
       if (!root.passwordPamConfigured) return "missing-pam"
@@ -1167,7 +1180,8 @@ Item {
         requested: root.lockRequested,
         pending: root.pendingSessionLock,
         sessionLocked: sessionLock.locked,
-        secure: root.requirePin ? sessionLock.secure : (sessionLock.secure || !root.currentlyLocked()),
+        // Without a PIN, unlocked is as secure as the user asked for.
+        secure: sessionLock.secure || (!root.requirePin && !root.currentlyLocked()),
         requirePin: root.requirePin,
         realScreens: root.realScreenCount(),
         passwordPam: root.passwordPamConfigured,
