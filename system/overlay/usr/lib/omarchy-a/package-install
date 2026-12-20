@@ -129,16 +129,16 @@ post_install() {
   move_to_edge
 }
 
-# Every tablet moves to the edge channel ([orchard-edge], the -dev twins from
-# main, as upstream Omarchy names it) and orchard's dev kernel once, unless its
-# owner chose stable (omarchy-channel-set stable leaves channel-stable.chosen).
-# A scriptlet cannot run pacman (the transaction holds its lock), so
-# omarchy-channel-edge.service runs omarchy-channel-set edge after this
-# transaction. The service is enabled, so it runs again at boot until the move
-# has worked once (edge-move.done). A tablet on the retired nightly channel
-# ([omarchy-a-nightly]) gets its repository replaced here first.
+# A tablet on the retired nightly channel ([omarchy-a-nightly]) gets the edge
+# repository ([orchard-edge]) in its place. Moving the packages needs no step
+# of its own: each -dev twin in [orchard-edge] replaces its package, so the
+# owner's next pacman -Syu swaps them in, whenever there is a network (a first
+# boot never has one). The first-boot service that used to move a tablet
+# (omarchy-channel-edge.service) is gone: its enablement and stamps go too.
 move_to_edge() {
   local conf=/etc/pacman.conf state=/var/lib/omarchy-a new
+  rm -f /etc/systemd/system/multi-user.target.wants/omarchy-channel-edge.service \
+    "$state/edge-move.done" "$state/channel-edge.done" "$state/channel-stable.chosen"
   [[ -f $conf ]] || return 0
   if grep -qx '\[omarchy-a-nightly\]' "$conf"; then
     new=$(mktemp)
@@ -151,26 +151,6 @@ move_to_edge() {
     fi
     rm -f "$new"
   fi
-  # The stamp of the earlier move (nightly tablets and dev images): where
-  # pacman.conf no longer lists [orchard-edge], the owner went back to stable
-  # after it, and that choice stands; a tablet still on edge moves again, for
-  # the dev kernel.
-  if [[ -e $state/channel-edge.done ]]; then
-    grep -qx '\[orchard-edge\]' "$conf" || : >"$state/channel-stable.chosen"
-    rm -f "$state/channel-edge.done"
-  fi
-  # A tablet on edge whose move came before twins it lacks (channel-edge's
-  # move: 2 brought mesa-dev) moves again, to swap them in.
-  if [[ -e $state/edge-move.done && ! -e $state/channel-stable.chosen &&
-    $(cat "$state/edge-move.done") != 2 ]] && grep -qx '\[orchard-edge\]' "$conf"; then
-    rm -f "$state/edge-move.done"
-  fi
-  [[ ! -e $state/edge-move.done && ! -e $state/channel-stable.chosen ]] || return 0
-  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
-  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
-  systemctl daemon-reload || true
-  { systemctl enable omarchy-channel-edge.service && systemctl --no-block start omarchy-channel-edge.service; } ||
-    echo "omarchy-a: run omarchy-channel-set edge by hand" >&2
 }
 
 # [orchard] and [orchard-edge] move to their signed copies (signed-repositories)

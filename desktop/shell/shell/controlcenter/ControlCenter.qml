@@ -23,10 +23,8 @@ Item {
   property var shell: null
   property bool opened: false
   property bool mapped: false
-  // Over an app it takes the keyboard: the app's text field going off must
-  // not put the on-screen keyboard away, which stays, under the control
-  // center (omarchy-keyboard hold … release).
-  KeyboardSession { action: "hold"; active: root.mapped }
+  // Over an app it takes the keyboard; the on-screen keyboard stays, under
+  // the control center (OverlayWindow holds it while shown).
   onMappedChanged: {
     if (!mapped) keyboardForTyping = false
   }

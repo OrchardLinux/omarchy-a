@@ -178,10 +178,10 @@
       <action name="Execute" command="sh -c &apos;mkdir -p ~/Pictures &amp;&amp; grim ~/Pictures/screenshot-$(date +%Y-%m-%d_%H-%M-%S).png&apos;" />
     </keybind>
     <keybind key="XF86MonBrightnessUp">
-      <action name="Execute" command="omarchy-brightness-display --no-osd +5%" />
+      <action name="Execute" command="omarchy-brightness-display +5%" />
     </keybind>
     <keybind key="XF86MonBrightnessDown">
-      <action name="Execute" command="omarchy-brightness-display --no-osd -5%" />
+      <action name="Execute" command="omarchy-brightness-display -5%" />
     </keybind>
     <!-- Super+/ and Super+Alt+/ step the display scale up and down, as in upstream Omarchy. -->
     <keybind key="W-slash">

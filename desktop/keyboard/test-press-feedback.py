@@ -51,8 +51,8 @@ struct kbd {
 };
 static struct kbd keyboard;
 static struct key test_key;
-static enum drag_source pending_source, drag_source;
-static int32_t pending_id, drag_touch_id;
+static enum drag_source pending_source, drag_source, held_source;
+static int32_t pending_id, drag_touch_id, held_id;
 static int pending_x, pending_y, cur_x, cur_y;
 static uint32_t pending_time, drag_last_time;
 static int64_t pending_started;
@@ -114,6 +114,7 @@ static void drag_finish(bool cancelled, uint32_t time) { (void)cancelled; (void)
 static void kbd_motion_key(struct kbd *kb, uint32_t time, int x, int y) {
     (void)time; (void)x; (void)y; kb->last_press = NULL; moved++; /* upstream lets go of the key */
 }
+static void touch_feedback(void) {}
 static bool animating, cur_press;
 typedef int32_t wl_fixed_t;
 static int wl_fixed_to_int(wl_fixed_t value) { return value / 256; }
@@ -122,7 +123,8 @@ static int wl_fixed_to_int(wl_fixed_t value) { return value / 256; }
 TESTS = r'''
 static void reset(void) {
     keyboard = (struct kbd){.show_popup = true, .mods = 2}; /* Caps already latched */
-    pending_source = drag_source = DRAG_NONE;
+    pending_source = drag_source = held_source = DRAG_NONE;
+    pending_id = drag_touch_id = held_id = 0;
     pending_preview_visible = animating = false;
     pressed = released = draws = redraws = moved = dragged = finished = 0;
     popup_linger_fd = 3;
@@ -237,12 +239,13 @@ int main(void) {
     popup_linger_expired();
     assert(keyboard.last_popup_w); /* still under the finger */
 
-    /* The mouse pointer's bubble lingers too. */
+    /* The mouse pointer's bubble lingers too, and the key is released. */
     reset();
     cur_press = true;
     pending_begin(DRAG_POINTER, 0, 20, 20, 12000);
     cur_press = false;
     wl_pointer_button(NULL, NULL, 0, 12040, BTN_LEFT, 0);
+    assert(pressed == 1 && released == 1 && keyboard.last_press == NULL);
     assert(popup_lingering && armed_ms == 150 && keyboard.last_popup_w);
 
     /* Without a timer the bubble goes when the finger lifts, as before. */
@@ -263,7 +266,7 @@ def main():
     source = Path(sys.argv[1]).read_text()
     functions = "\n\n".join(function(source, name) for name in
                              ("popup_linger_stop", "popup_linger_clear", "popup_linger_expired",
-                              "release_key_lingering",
+                              "release_held_immediately", "release_key_lingering",
                               "pending_preview_clear", "pending_begin", "pending_commit", "held_motion",
                               "pending_motion", "wl_touch_up", "wl_touch_motion", "wl_touch_cancel",
                               "wl_pointer_leave", "wl_pointer_motion", "wl_pointer_button"))
@@ -283,7 +286,7 @@ def main():
         test = root / "test.c"
         test.write_text(PREFIX + "\n".join(constants) + "\n" + functions + TESTS)
         subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                        "-Wno-unused-parameter", str(test), "-o", str(root / "test")], check=True)
+                        "-Wno-unused-parameter", "-Wno-unused-function", str(test), "-o", str(root / "test")], check=True)
         subprocess.run([str(root / "test")], check=True)
 
 

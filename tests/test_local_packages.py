@@ -52,7 +52,7 @@ class LocalPackages(unittest.TestCase):
         built, asked = self.run_build(rows)
         self.assertEqual(asked[2:], ['local', '--arch', 'aarch64', 'wlroots0.20', 'labwc', 'omafox', 'omactivity',
                                      'folio-touch', 'omaweb', 'wpewebkit', 'wgpu-native', 'omacam', 'yay', 'mesa', 'libva-v4l2-request', 'avd-fw', 'libqmi',
-                                     'qt6-declarative', 'cellular-intel', 'orchard-keyring'])
+                                     'qt6-declarative', 'libinput', 'cellular-intel', 'orchard-keyring'])
         self.assertEqual(list(built), ['wlroots0.20', 'labwc'])
         # labwc builds against the wlroots just built, which its build takes ahead of [orchard]'s.
         self.assertEqual(self.builds, [('wlroots0.20', []), ('labwc', ['wlroots0.20-1.1-1-aarch64.pkg.tar.zst'])])

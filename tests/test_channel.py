@@ -1,5 +1,5 @@
 """Channels as upstream Omarchy's: omarchy-channel-set stable|edge, omarchy-channel-current,
-and the move of every tablet to edge and orchard's dev kernel."""
+and what package-install does for them."""
 import os
 import json
 import re
@@ -14,9 +14,7 @@ SET = BIN / 'omarchy-channel-set'
 CURRENT = BIN / 'omarchy-channel-current'
 LIB = PROJECT / 'system/overlay/usr/lib/omarchy-a'
 REPOSITORY = LIB / 'channel-repository'
-EDGE_SERVICE = LIB / 'channel-edge'
 INSTALL = LIB / 'package-install'
-UNIT = PROJECT / 'system/overlay/usr/lib/systemd/system/omarchy-channel-edge.service'
 
 # pacman.conf as an image has it (system/assemble-rootfs), shortened.
 CONF = '''[options]
@@ -76,7 +74,7 @@ class ChannelSet(unittest.TestCase):
         root = Path(temporary.name)
         self.conf, self.calls = root / 'pacman.conf', root / 'calls'
         self.conf.write_text(CONF)
-        self.layer, self.chosen = root / 'platform.json', root / 'state/channel-stable.chosen'
+        self.layer = root / 'platform.json'
         self.layer.write_text('{"platform": "apple-16k", "architecture": "arm64"}\n')
         bin = fake_bin(root, self.calls)
         self.env = {**os.environ, 'PATH': f'{bin}:{BIN}:{os.environ["PATH"]}', 'OMARCHY_PACMAN_CONF': str(self.conf),
@@ -94,8 +92,8 @@ class ChannelSet(unittest.TestCase):
                                                         'keyring ')) and 'pacman-keyring' not in c], result
 
     def test_every_pacman_transaction_waits_for_the_keyring(self):
-        # At the first boot omarchy-channel-edge runs this while omarchy-pacman-init may still be
-        # populating the keyring: each pacman comes after pacman-keyring ready, as root.
+        # omarchy-pacman-init may still be populating the keyring: each pacman comes after
+        # pacman-keyring ready, as root.
         for args in (('edge',), ('stable',)):
             with self.subTest(args=args):
                 code, _, result = self.run_command(SET, *args, INSTALLED='omarchy-a omarchy-a-dev mesa-dev')
@@ -114,14 +112,14 @@ class ChannelSet(unittest.TestCase):
         self.assertFalse([c for c in self.all_calls if c.startswith('pacman -S') and not c.startswith('pacman -Si')])
 
     def test_edge_lists_the_repository_after_orchard_and_swaps_in_the_twins(self):
-        code, calls, result = self.run_command(SET, 'edge', INSTALLED='omarchy-a omaweb omactivity mesa')
+        code, calls, result = self.run_command(SET, 'edge', INSTALLED='omarchy-a omaweb omactivity mesa ladybird')
         self.assertEqual(code, 0, result.stderr)
         self.assertEqual(self.conf.read_text(), EDGE_CONF)
         self.assertTrue(any(call.startswith('sudo cp ') for call in calls))
         self.assertEqual([c for c in calls if not c.startswith('sudo cp')], [
             'pacman -Sy',
-            # Mesa from its main too (mesa-dev).
-            'pacman -S --needed --noconfirm --ask 4 omarchy-a-dev omaweb-dev omactivity-dev mesa-dev',
+            # Mesa and Ladybird from their main too (mesa-dev, ladybird-dev).
+            'pacman -S --needed --noconfirm --ask 4 omarchy-a-dev omaweb-dev omactivity-dev mesa-dev ladybird-dev',
             # orchard's dev kernel in place of the release kernel.
             'pacman -S --needed --noconfirm --ask 4 linux-orchard-dev-apple-16k',
             'update -Syu'])
@@ -155,14 +153,6 @@ class ChannelSet(unittest.TestCase):
                 self.assertEqual(code, 0, result.stderr)
                 self.assertEqual(calls[-1], 'pacman -S --needed --noconfirm --ask 4 omarchy-a-dev')
                 self.assertIn('names no platform: the kernel stays as it is', result.stderr)
-
-    def test_stable_is_a_choice_edge_takes_back(self):
-        self.run_command(SET, 'stable', OMARCHY_CHANNEL_UNATTENDED='1')
-        self.assertFalse(self.chosen.exists())
-        self.run_command(SET, 'stable')
-        self.assertTrue(self.chosen.exists())
-        self.run_command(SET, 'edge')
-        self.assertFalse(self.chosen.exists())
 
     def test_unattended_only_swaps(self):
         code, calls, _ = self.run_command(SET, 'edge', OMARCHY_CHANNEL_UNATTENDED='1')
@@ -213,7 +203,7 @@ class ChannelSet(unittest.TestCase):
         self.assertEqual(self.run_command(CURRENT, INSTALLED='omarchy-a-dev')[2].stdout, 'edge\n')
 
     def test_commands_of_the_menu_s_kind(self):
-        for script in (SET, CURRENT, REPOSITORY, EDGE_SERVICE):
+        for script in (SET, CURRENT, REPOSITORY):
             self.assertTrue(os.access(script, os.X_OK), script)
         for script in (SET,):
             text = script.read_text()
@@ -233,10 +223,12 @@ class ChannelSet(unittest.TestCase):
             self.assertNotIn('when', entry)
 
 
-class EveryTabletMovesToEdge(unittest.TestCase):
-    """package-install starts the move to edge once on every tablet whose owner did not choose stable."""
+class PackageInstall(unittest.TestCase):
+    """package-install on an upgrade: the retired first-boot move leaves nothing behind, and the
+    retired nightly channel becomes edge. Moving the packages is pacman -Syu's (the twins replace
+    them), never a step of the hook's or of the first boot's."""
 
-    def hook(self, root, conf_text, stamp=False, chosen=False, old_stamp=False, stamp_text='2\n'):
+    def hook(self, root, conf_text):
         conf = root / 'pacman.conf'
         conf.write_text(conf_text)
         calls = root / 'calls'
@@ -251,13 +243,11 @@ class EveryTabletMovesToEdge(unittest.TestCase):
         (root / 'run-systemd').mkdir(exist_ok=True)
         state = root / 'state'
         state.mkdir(exist_ok=True)
-        for name, present in (('edge-move.done', stamp), ('channel-stable.chosen', chosen),
-                              ('channel-edge.done', old_stamp)):
-            (state / name).unlink(missing_ok=True)
-            if present:
-                (state / name).write_text(stamp_text if name == 'edge-move.done' else '')
+        wants = root / 'etc/systemd/system/multi-user.target.wants'
+        wants.mkdir(parents=True, exist_ok=True)
         script = (INSTALL.read_text()
                   .replace('/run/systemd/system', str(root / 'run-systemd'))
+                  .replace('/etc/systemd/system/multi-user.target.wants', str(wants))
                   .replace('/var/lib/omarchy-greeter-theme', str(root / 'greeter-theme'))
                   .replace('/proc/pressure/memory', str(root / 'no-psi'))
                   .replace('/etc/pacman.conf', str(conf))
@@ -270,88 +260,36 @@ class EveryTabletMovesToEdge(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return conf.read_text(), [c for c in calls.read_text().splitlines() if 'omarchy-channel-edge' in c]
 
-    START = ['systemctl enable omarchy-channel-edge.service', 'systemctl --no-block start omarchy-channel-edge.service']
-
-    def test_a_stable_tablet_moves_once(self):
+    def test_the_retired_first_boot_move_leaves_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            # The move itself edits pacman.conf (omarchy-channel-set edge), not the hook.
-            self.assertEqual(self.hook(root, CONF), (CONF, self.START))
-            # Again, before the move worked: started again.
-            self.assertEqual(self.hook(root, CONF), (CONF, self.START))
-            # After it worked: nothing more, on stable or edge.
-            self.assertEqual(self.hook(root, EDGE_CONF, stamp=True), (EDGE_CONF, []))
-            self.assertEqual(self.hook(root, CONF, stamp=True), (CONF, []))
+            state = root / 'state'
+            state.mkdir()
+            for name in ('edge-move.done', 'channel-edge.done', 'channel-stable.chosen'):
+                (state / name).write_text('')
+            wants = root / 'etc/systemd/system/multi-user.target.wants'
+            wants.mkdir(parents=True)
+            (wants / 'omarchy-channel-edge.service').symlink_to('/usr/lib/systemd/system/omarchy-channel-edge.service')
+            for conf in (CONF, EDGE_CONF):
+                with self.subTest(conf=conf):
+                    # pacman.conf as it was, and no service started.
+                    self.assertEqual(self.hook(root, conf), (conf, []))
+                    for name in ('edge-move.done', 'channel-edge.done', 'channel-stable.chosen'):
+                        self.assertFalse((state / name).exists(), name)
+                    self.assertFalse(os.path.lexists(wants / 'omarchy-channel-edge.service'))
 
-    def test_an_edge_tablet_moved_before_mesa_dev_moves_again(self):
+    def test_a_nightly_tablet_gets_edge(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            # The earlier move's stamp is empty: on edge, moved again to swap mesa-dev in.
-            self.assertEqual(self.hook(root, EDGE_CONF, stamp=True, stamp_text=''), (EDGE_CONF, self.START))
-            self.assertFalse((root / 'state/edge-move.done').exists())
-            # On stable (the move never worked, or not on edge): the stamp stays.
-            self.assertEqual(self.hook(root, CONF, stamp=True, stamp_text=''), (CONF, []))
-            self.assertTrue((root / 'state/edge-move.done').exists())
-            # An owner's stable choice stands.
-            self.assertEqual(self.hook(root, EDGE_CONF, stamp=True, chosen=True, stamp_text=''), (EDGE_CONF, []))
-
-    def test_an_owner_who_chose_stable_stays(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            self.assertEqual(self.hook(Path(temporary), CONF, chosen=True), (CONF, []))
-
-    def test_a_nightly_tablet_gets_edge_and_moves(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            text, calls = self.hook(root, NIGHTLY_CONF)
-            self.assertEqual((text, calls), (EDGE_CONF, self.START))
+            self.assertEqual(self.hook(root, NIGHTLY_CONF), (EDGE_CONF, []))
             self.assertEqual(oct((root / 'pacman.conf').stat().st_mode & 0o777), oct(0o644))
 
-    def test_the_earlier_move_s_stamp(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            # Still on edge: moves again, for the dev kernel.
-            self.assertEqual(self.hook(root, EDGE_CONF, old_stamp=True), (EDGE_CONF, self.START))
-            self.assertFalse((root / 'state/channel-edge.done').exists())
-            self.assertFalse((root / 'state/channel-stable.chosen').exists())
-            # Back on stable after it: that was the owner's choice.
-            self.assertEqual(self.hook(root, CONF, old_stamp=True), (CONF, []))
-            self.assertTrue((root / 'state/channel-stable.chosen').exists())
-            self.assertFalse((root / 'state/channel-edge.done').exists())
-
-    def test_the_service_moves_unattended_and_stamps_once_done(self):
-        for chosen in (False, True):
-            with self.subTest(chosen=chosen), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                (root / 'state').mkdir()
-                if chosen:
-                    (root / 'state/channel-stable.chosen').write_text('')
-                bin = root / 'bin'
-                bin.mkdir()
-                (bin / 'omarchy-channel-set').write_text(
-                    f'#!/bin/sh\necho "$OMARCHY_CHANNEL_UNATTENDED $*" >> "{root}/asked"\n')
-                (bin / 'omarchy-channel-set').chmod(0o755)
-                script = (EDGE_SERVICE.read_text().replace('/var/lib/omarchy-a', str(root / 'state'))
-                          .replace('/var/lib/pacman/db.lck', str(root / 'db.lck')))
-                (root / 'service').write_text(script)
-                subprocess.run(['bash', str(root / 'service')], check=True, capture_output=True, timeout=30,
-                               env={**os.environ, 'PATH': f'{bin}:{os.environ["PATH"]}'})
-                asked = root / 'asked'
-                self.assertEqual(asked.read_text() if asked.exists() else '', '' if chosen else '1 edge\n')
-                self.assertEqual((root / 'state/edge-move.done').read_text(), '2\n')
-
-    def test_the_unit_runs_once_until_done_and_after_the_network(self):
-        unit = UNIT.read_text()
-        self.assertIn('ConditionPathExists=!/var/lib/omarchy-a/edge-move.done', unit)
-        self.assertIn('ExecStart=/usr/lib/omarchy-a/channel-edge', unit)
-        self.assertIn('After=network-online.target', unit)
-        # Its pacman waits for the first boot's keyring: run beside it, it found orchard's key untrusted.
-        lines = unit.splitlines()
-        self.assertIn('Wants=omarchy-pacman-init.service', lines)
-        self.assertIn('After=omarchy-pacman-init.service', lines)
-        self.assertIn('WantedBy=multi-user.target', unit)
+    def test_no_first_boot_service_ships(self):
+        self.assertFalse((PROJECT / 'system/overlay/usr/lib/systemd/system/omarchy-channel-edge.service').exists())
+        self.assertFalse((LIB / 'channel-edge').exists())
         tree = (PROJECT / 'desktop/install-tree').read_text()
         self.assertIn('usr/lib/omarchy-a/channel-repository|', tree)
-        self.assertIn('usr/lib/omarchy-a/channel-edge)', tree)
+        self.assertNotIn('channel-edge', tree)
 
 
 class Repository(unittest.TestCase):

@@ -28,10 +28,12 @@
 #include <sys/file.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <syslog.h>
 #include <unistd.h>
 
 #include <systemd/sd-bus.h>
 #include <systemd/sd-event.h>
+#include <systemd/sd-journal.h>
 
 #define AGENT_PATH "/org/omarchy/BluetoothPairing"
 #define BLUEZ_BUS  "org.bluez"
@@ -581,12 +583,44 @@ static void clear_prompt(struct session *s, bool reject_pending)
 	}
 }
 
+/*
+ * Hand BlueZ back what the session took: a pending pairing, discovery, the
+ * adapter's pairable state and the agent. It runs before the event loop
+ * exits: sd-bus closes a bus attached to an event loop on that loop's exit,
+ * so calls made after it fail with ENOTCONN and never reach BlueZ.
+ */
+static void release_bluez(struct session *s)
+{
+	if (!s->bus || !s->owner[0])
+		return;
+	if (s->pair_in_flight && s->device[0])
+		bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->device, DEVICE_IF,
+			 "CancelPairing", NULL, NULL, "");
+	s->pair_in_flight = false;
+	if (s->discovering && s->adapter[0])
+		bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->adapter, ADAPTER_IF,
+			 "StopDiscovery", NULL, NULL, "");
+	s->discovering = false;
+	if (s->restore_pairable && s->adapter[0])
+		bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->adapter, PROPS_IF,
+			 "Set", NULL, NULL, "ssv", ADAPTER_IF, "Pairable", "b", 0);
+	s->restore_pairable = false;
+	if (s->registered)
+		bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, "/org/bluez", AGENTMGR_IF,
+			 "UnregisterAgent", NULL, NULL, "o", AGENT_PATH);
+	s->registered = false;
+}
+
 static void finish_session(struct session *s, int code, const char *err_msg)
 {
 	if (s->finished)
 		return;
 	s->finished = true;
 	s->exit_code = code;
+	sd_journal_print(code == 1 ? LOG_WARNING : LOG_INFO,
+			 "pairing %s finished: %s%s%s", s->device[0] ? s->device : "(none)",
+			 code == 0 ? "connected" : code == 2 ? "cancelled" : "failed",
+			 err_msg ? ": " : "", err_msg ? err_msg : "");
 
 	clear_prompt(s, true);
 
@@ -598,6 +632,11 @@ static void finish_session(struct session *s, int code, const char *err_msg)
 		emit_msg("error", "message",
 			 err_msg ? err_msg : "Bluetooth pairing failed. Cancel and try again.");
 
+	if (s->call_slot) {
+		sd_bus_slot_unref(s->call_slot);
+		s->call_slot = NULL;
+	}
+	release_bluez(s);
 	if (s->event)
 		sd_event_exit(s->event, code);
 }
@@ -631,21 +670,7 @@ static void cleanup_session(struct session *s)
 		s->sigterm_src = NULL;
 	}
 
-	if (s->bus && s->owner[0]) {
-		if (s->pair_in_flight && s->device[0])
-			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->device, DEVICE_IF,
-					   "CancelPairing", NULL, NULL, "");
-		if (s->discovering && s->adapter[0])
-			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->adapter, ADAPTER_IF,
-					   "StopDiscovery", NULL, NULL, "");
-		if (s->restore_pairable && s->adapter[0])
-			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, s->adapter, PROPS_IF,
-					   "Set", NULL, NULL, "ssv",
-					   ADAPTER_IF, "Pairable", "b", 0);
-		if (s->registered)
-			bus_call(SHORT_TIMEOUT_USEC, s->bus, s->owner, "/org/bluez", AGENTMGR_IF,
-					   "UnregisterAgent", NULL, NULL, "o", AGENT_PATH);
-	}
+	release_bluez(s);
 
 	if (s->vtable_slot) {
 		sd_bus_slot_unref(s->vtable_slot);
@@ -1229,42 +1254,19 @@ static int on_poll_connected(sd_event_source *src, uint64_t usec, void *userdata
 	return 0;
 }
 
-static int on_poll_connecting(sd_event_source *src, uint64_t usec, void *userdata)
-{
-	struct session *s = userdata;
-	struct dev_props props;
-
-	(void)src;
-	(void)usec;
-	if (s->finished || s->phase != PHASE_CONNECTING)
-		return 0;
-
-	if (get_device_props(s, s->device, &props) >= 0 &&
-	    props.bonded && props.connected && props.services_resolved) {
-		sd_bus_slot_unref(s->call_slot);
-		s->call_slot = NULL;
-		finish_session(s, 0, NULL);
-		return 0;
-	}
-
-	sd_event_source_unref(s->poll_timer);
-	s->poll_timer = NULL;
-	sd_event_add_time_relative(s->event, &s->poll_timer, CLOCK_MONOTONIC,
-				   500000ULL, 0, on_poll_connecting, s);
-	return 0;
-}
-
 static int on_connect_reply(sd_bus_message *m, void *userdata, sd_bus_error *ret_err)
 {
 	struct session *s = userdata;
 	struct dev_props props;
 
 	(void)ret_err;
-	sd_event_source_unref(s->poll_timer);
-	s->poll_timer = NULL;
 	if (s->finished)
 		return 0;
 	if (sd_bus_message_is_method_error(m, NULL)) {
+		const sd_bus_error *e = sd_bus_message_get_error(m);
+
+		sd_journal_print(LOG_WARNING, "pairing %s: Device1.Connect failed: %s: %s", s->device,
+				 e && e->name ? e->name : "?", e && e->message ? e->message : "");
 		/*
 		 * Multi-profile devices (e.g. A2DP + HFP + vendor UUIDs) can have
 		 * an optional profile fail inside Device1.Connect even while the
@@ -1280,6 +1282,7 @@ static int on_connect_reply(sd_bus_message *m, void *userdata, sd_bus_error *ret
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
 		return 0;
 	}
+	sd_journal_print(LOG_INFO, "pairing %s: Device1.Connect done", s->device);
 	s->phase = PHASE_POLL_CONNECTED;
 	s->poll_attempts = 0;
 	on_poll_connected(NULL, 0, s);
@@ -1301,29 +1304,20 @@ static void start_connect_step(struct session *s)
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
 		return;
 	}
-	if (props.connected) {
-		if (props.services_resolved) {
-			finish_session(s, 0, NULL);
-			return;
-		}
-		emit_msg("progress", "message", "Bond saved. Finishing connection\xe2\x80\xa6");
-		s->phase = PHASE_POLL_CONNECTED;
-		s->poll_attempts = 0;
-		on_poll_connected(NULL, 0, s);
-		return;
-	}
+	/*
+	 * Always connect, even when the link pairing brought up is still there
+	 * and its services are read: that link carries no profile yet. An
+	 * input device (Magic Mouse, Magic Keyboard) only works once
+	 * Device1.Connect has connected its HID profile.
+	 */
+	sd_journal_print(LOG_INFO, "pairing %s: bonded (link %s), Device1.Connect", s->device,
+			 props.connected ? "up" : "down");
 	emit_msg("progress", "message", "Bond saved. Connecting\xe2\x80\xa6");
 	s->phase = PHASE_CONNECTING;
 	r = bus_call_async(CONN_TIMEOUT_USEC, s->bus, &s->call_slot, s->owner, s->device,
 				     DEVICE_IF, "Connect", on_connect_reply, s, "");
-	if (r < 0) {
+	if (r < 0)
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
-		return;
-	}
-	sd_event_source_unref(s->poll_timer);
-	s->poll_timer = NULL;
-	sd_event_add_time_relative(s->event, &s->poll_timer, CLOCK_MONOTONIC,
-				   500000ULL, 0, on_poll_connecting, s);
 }
 
 static int on_pair_reply(sd_bus_message *m, void *userdata, sd_bus_error *ret_err)
@@ -1335,9 +1329,14 @@ static int on_pair_reply(sd_bus_message *m, void *userdata, sd_bus_error *ret_er
 	if (s->finished)
 		return 0;
 	if (sd_bus_message_is_method_error(m, NULL)) {
+		const sd_bus_error *e = sd_bus_message_get_error(m);
+
+		sd_journal_print(LOG_WARNING, "pairing %s: Device1.Pair failed: %s: %s", s->device,
+				 e && e->name ? e->name : "?", e && e->message ? e->message : "");
 		finish_session(s, 1, "Bluetooth pairing failed. Cancel and try again.");
 		return 0;
 	}
+	sd_journal_print(LOG_INFO, "pairing %s: Device1.Pair done", s->device);
 	start_connect_step(s);
 	return 0;
 }

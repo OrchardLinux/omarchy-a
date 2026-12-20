@@ -35,9 +35,9 @@ MIB = 1 << 20
 # recommendation's job. On top of the root as built it needs only what is written
 # there before and at the first boot:
 #   - the kernel package the installer adds (linux-orchard-*: 28-30 MB installed);
-#   - the first boot's move to the edge channel (lib/omarchy-a/channel-edge): pacman
-#     -Sy's databases (about 10 MB) and the -dev twins and dev kernel it downloads and
-#     keeps in its cache (about 100 MB, omarchy-a-dev 84 MB of it);
+#   - the first pacman -Syu's swap to the edge channel's -dev twins: pacman's
+#     databases (about 10 MB) and the twins it downloads and keeps in its cache
+#     (about 100 MB, omarchy-a-dev 84 MB of it);
 #   - the journal, capped at 64 MiB (journald.conf.d/90-omarchy-a-memory.conf);
 #   - the keyring, host keys and the session's caches (fontconfig, QML, Mesa, WebKit):
 #     tens of MB.

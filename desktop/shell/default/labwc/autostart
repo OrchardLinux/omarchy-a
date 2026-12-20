@@ -34,10 +34,13 @@ printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
 
 # Removable storage mounts for the user through udisks (no programs run from
 # it; omarchy-powerd keeps new USB devices off while the screen is locked).
-# Skip on peripheral-only boards without a USB host controller to avoid
-# starting udiskie + udisksd (~22 MB RAM, ~1 s boot).
+# Skip on peripheral-only boards without a USB host controller, and where the
+# kernel has no driver for a USB disk (omarchy-usb-disks): udiskie and
+# udisksd then mount nothing, and held 21 MB of RAM and 14 MB of compressed
+# swap on an iPad mini 1 (2026-12-18), whose host controller only carries
+# the internal Wi-Fi.
 for _usb_hub in /sys/bus/usb/devices/usb*; do
-  if [ -e "$_usb_hub" ]; then
+  if [ -e "$_usb_hub" ] && "$OMARCHY_PATH/bin/omarchy-usb-disks"; then
     (
       udiskie --no-notify --no-tray &
       media=$!
