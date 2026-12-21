@@ -607,15 +607,28 @@ jobs:
           # tools read dev: their Edge channel reads nightly/latest.json (an app
           # takes a newer release at its next start). Remove it two weeks after
           # that tools release.
+          # Each pointer's tag and release are moved in place, never deleted and
+          # made again: right after a new tag GitHub can still answer "tag dev
+          # doesn't exist" to --verify-tag, which left Edge without its pointer
+          # (2026-12-20; orchard#404 is the same race). If one is missing, it is
+          # made again here, so the next build repairs it.
           for pointer in dev nightly; do
             printf '%s\n' "Points at the newest dev build, $NAME (latest.json): omarchy-a main with orchard's newest dev build." \
               '' "Install it: \`curl -fsSL $base/$pointer/install.sh | sh\`" > pointer-notes.md
-            gh release delete "$pointer" --cleanup-tag --yes 2>/dev/null || true
-            # A tag left without its release would make the next line fail.
-            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$pointer" 2>/dev/null || true
-            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$pointer" -f sha="$GITHUB_SHA" >/dev/null
-            gh release create "$pointer" pointer/* --prerelease --verify-tag --latest=false --title "$pointer → $NAME" \
-              --notes-file pointer-notes.md
+            if ! gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$pointer" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1; then
+              gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$pointer" -f sha="$GITHUB_SHA" >/dev/null
+            fi
+            if gh release view "$pointer" >/dev/null 2>&1; then
+              gh release upload "$pointer" pointer/* --clobber
+              gh release edit "$pointer" --prerelease --latest=false --title "$pointer → $NAME" --notes-file pointer-notes.md
+            else
+              for try in 1 2 3 4 5; do
+                gh release create "$pointer" pointer/* --prerelease --verify-tag --latest=false --title "$pointer → $NAME" \
+                  --notes-file pointer-notes.md && break
+                [ "$try" = 5 ] && exit 1
+                sleep 10
+              done
+            fi
           done
           echo "$base/dev/install.sh" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove dev builds older than 7 days
