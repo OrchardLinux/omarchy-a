@@ -21,6 +21,7 @@ Item {
   QtObject {
     id: pageHost
     readonly property color foreground: Commons.Color.popups.text
+    readonly property color background: Commons.Color.popups.background
     readonly property color barForeground: Commons.Color.popups.text
     readonly property color urgent: Commons.Color.urgent
     readonly property string fontFamily: Style.font.family

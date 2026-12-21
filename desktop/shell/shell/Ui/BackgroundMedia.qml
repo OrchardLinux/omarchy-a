@@ -86,14 +86,16 @@ Item {
     Image {
       readonly property bool ready: status === Image.Ready
       readonly property bool failed: status === Image.Error
+      readonly property int targetWidth: root.constrainDecode ? root.decodeSize.width : Math.ceil(width * Screen.devicePixelRatio)
+      readonly property int targetHeight: root.constrainDecode ? root.decodeSize.height : Math.ceil(height * Screen.devicePixelRatio)
       onReadyChanged: if (ready && root.grabbed) still.grab()
-      source: sourceSize.width > 0 && sourceSize.height > 0 ? root.imageUrl : ""
+      source: targetWidth > 0 && targetHeight > 0 ? root.imageUrl : ""
       fillMode: Image.PreserveAspectCrop
       asynchronous: root.asynchronous
       retainWhileLoading: root.asynchronous
       cache: root.cached
-      sourceSize.width: root.constrainDecode ? root.decodeSize.width : Math.ceil(width * Screen.devicePixelRatio)
-      sourceSize.height: root.constrainDecode ? root.decodeSize.height : Math.ceil(height * Screen.devicePixelRatio)
+      sourceSize.width: targetWidth
+      sourceSize.height: targetHeight
     }
   }
 }

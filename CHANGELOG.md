@@ -15,6 +15,9 @@ release is checked here and released on by hand.
 ## Unreleased
 
 - The Rotation lock switch in Settings › Display works again.
+- The Agents panel's fields for adding a subscription keep Tab, Return and
+  the arrow keys again, and the Wi-Fi password field gets the focus back when
+  the on-screen keyboard comes up.
 - The desktop starts again after the systemd 262.3 update. That update made
   /run read-only for seatd, so it could not open its socket and the tablet
   stayed on the boot logo; Omarchy A now lets seatd write there.
