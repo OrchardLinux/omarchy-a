@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- An idle desktop starts about a tenth as many programs: the check for a lost
+  GPU waits for the shell's log to grow instead of reading it every two
+  seconds, and notices a loss at once.
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.
