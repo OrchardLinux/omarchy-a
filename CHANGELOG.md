@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The desktop starts again after the systemd 262.3 update. That update made
+  /run read-only for seatd, so it could not open its socket and the tablet
+  stayed on the boot logo; Omarchy A now lets seatd write there.
 - Settings has the screen and lock times. Display: *Always on display* (the
   menu's Stay Awake: never dims, turns off or sleeps by itself) and *Screen
   off after*, which turns the screen off before the lock, unlocked: a tap
