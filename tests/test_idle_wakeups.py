@@ -158,10 +158,14 @@ class ShellSingletonTests(unittest.TestCase):
         self.assertIn('parentDirWatcher', rotation_singleton)
         self.assertNotIn('repeat: true', rotation_singleton)
 
-        # Both callers route through rotation.toggle() rather than writing read-only locked.
+        # Both callers route through the lock's toggle() rather than writing
+        # the read-only locked property. DisplayPage calls its alias
+        # rotationLock: a property named rotation on its Item would collide
+        # with Item.rotation and never reach the lock object.
         display_page = (PROJECT / 'desktop/shell/shell/settings/DisplayPage.qml').read_text()
-        self.assertIn('rotation.toggle()', display_page)
-        self.assertNotIn('rotation.locked =', display_page)
+        self.assertIn('rotationLock.toggle()', display_page)
+        self.assertNotIn('rotationLock.locked =', display_page)
+        self.assertNotIn('property var rotation:', display_page)
         control_center = (PROJECT / 'desktop/shell/shell/controlcenter/ControlCenter.qml').read_text()
         self.assertIn('rotation.toggle()', control_center)
         self.assertNotIn('rotation.locked =', control_center)
