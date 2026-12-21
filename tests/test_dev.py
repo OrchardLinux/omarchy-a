@@ -146,6 +146,12 @@ class Workflow(unittest.TestCase):
         self.assertIn('cp assets/install.sh pointer/', publish)
         self.assertEqual(publish.count('--prerelease --verify-tag --latest=false'), 2)
         self.assertIn('for pointer in dev nightly; do', publish)
+        # The pointers move in place: Edge is never left without one (2026-12-20).
+        pointers = publish[publish.index('for pointer in dev nightly; do'):publish.index('Remove dev builds older')]
+        self.assertNotIn('gh release delete', pointers)
+        self.assertNotIn('-X DELETE', pointers)
+        self.assertIn('git/refs/tags/$pointer" -f sha="$GITHUB_SHA" -F force=true', pointers)
+        self.assertIn('gh release upload "$pointer" pointer/* --clobber', pointers)
         # A run whose commit's workflows main has since changed cannot tag it (HTTP 403):
         # it publishes nothing, before any tag, and leaves the build to the newer run.
         superseded = publish.index('compare/$GITHUB_SHA...main')
