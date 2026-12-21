@@ -4,11 +4,12 @@
 # The filter chain started next to PipeWire and connected before the server
 # was ready now and then: it then ran without its nodes, and there was no
 # Internal Microphone until the next login.
-i=0
-while [ "$i" -lt 100 ]; do
-    pw-cli ls Node 2>/dev/null | grep -q 'node.name = "omarchy.aop-microphones"' && exit 0
+# The 20 s are wall-clock time: a query PipeWire does not answer gives up
+# after 2 s instead of holding the loop.
+end=$(($(date +%s) + 20))
+while [ "$(date +%s)" -lt "$end" ]; do
+    timeout 2 pw-cli ls Node 2>/dev/null | grep -q 'node.name = "omarchy.aop-microphones"' && exit 0
     sleep 0.2
-    i=$((i + 1))
 done
 echo "omarchy.aop-microphones did not come up" >&2
 exit 1
