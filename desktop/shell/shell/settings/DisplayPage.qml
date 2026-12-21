@@ -16,7 +16,7 @@ Item {
   width: parent ? parent.width : 0
   height: column.height
 
-  readonly property var rotation: SessionStatus.rotation
+  readonly property var rotationLock: SessionStatus.rotation
   readonly property var shell: settings && settings.host ? settings.host.shell : null
   readonly property var config: shell && shell.shellConfig ? shell.shellConfig : ({})
   readonly property var idleService: shell && typeof shell.firstPartyServiceFor === "function"
@@ -107,10 +107,10 @@ Item {
         settings: page.settings
         first: true
         label: Commons.I18n.t("settings.rotationLock")
-        usable: rotation.sensor
+        usable: rotationLock.sensor
         isSwitch: true
-        switchOn: rotation.locked
-        onActivated: rotation.toggle()
+        switchOn: rotationLock.locked
+        onActivated: rotationLock.toggle()
       }
     }
 

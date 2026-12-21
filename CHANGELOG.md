@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The Rotation lock switch in Settings › Display works again.
 - The home screen no longer keeps drawing while the tablet is locked, so it
   drains less battery while locked.
 - The Agents panel's fields for adding a subscription keep Tab, Return and
