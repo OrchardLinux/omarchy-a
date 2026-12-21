@@ -163,6 +163,7 @@ Item {
   QtObject {
     id: todayHost
     readonly property color foreground: Commons.Color.foreground
+    readonly property color background: Commons.Color.popups.background
     readonly property color barForeground: Commons.Color.foreground
     readonly property color urgent: Commons.Color.urgent
     readonly property string fontFamily: Style.font.family
@@ -206,7 +207,7 @@ Item {
           if (url) setSource(url, { host: todayHost, bar: todayHost, moduleName: modelData })
         }
         onLoaded: {
-          item.hostShown = true
+          item.hostShown = Qt.binding(function() { return root.todayShown })
           root.setTodayContent(modelData, item.pageContent || null)
         }
         onStatusChanged: if (status === Loader.Error) console.warn("home: the " + modelData + " panel did not load")
