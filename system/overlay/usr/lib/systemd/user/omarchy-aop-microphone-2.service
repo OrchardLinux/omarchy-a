@@ -1,0 +1,13 @@
+[Unit]
+Description=Internal Microphone from the two AOP microphones
+# The card of the kernel's apple-aop-mic driver with two microphones (the
+# iPad 8).
+ConditionPathExists=/proc/asound/iPad8Mic
+After=pipewire.service wireplumber.service
+PartOf=pipewire.service wireplumber.service
+
+[Service]
+ExecStartPre=/usr/libexec/omarchy-aop-microphone-wait
+ExecStart=/usr/bin/pipewire -c /usr/share/omarchy/aop-microphone-2.conf
+Restart=on-failure
+RestartSec=2
