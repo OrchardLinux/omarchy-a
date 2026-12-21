@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The home screen no longer keeps drawing while the tablet is locked, so it
+  drains less battery while locked.
 - Settings has the screen and lock times. Display: *Always on display* (the
   menu's Stay Awake: never dims, turns off or sleeps by itself) and *Screen
   off after*, which turns the screen off before the lock, unlocked: a tap
