@@ -772,7 +772,7 @@ Item {
                 theme: "Theme", background: "Background", icons: "Icons", about: "About",
                 wifi: "Wifi", wifinetwork: "WifiNetwork", wifiother: "WifiOther", bluetooth: "Bluetooth", sound: "Sound",
                 power: "Power", display: "Display", datetime: "DateTime", timezone: "Timezone",
-                shortcuts: "Shortcuts"
+                lock: "Lock", shortcuts: "Shortcuts"
               })[win.nativePage] || ""
               asynchronous: true
               visible: !!item
