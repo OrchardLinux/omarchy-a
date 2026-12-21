@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The Rotation lock switch in Settings › Display works again.
 - Settings has the screen and lock times. Display: *Always on display* (the
   menu's Stay Awake: never dims, turns off or sleeps by itself) and *Screen
   off after*, which turns the screen off before the lock, unlocked: a tap
