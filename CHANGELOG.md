@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+## [0.6.3] - 2026-12-21
+
 - The Rotation lock switch in Settings › Display works again.
 - The home screen no longer keeps drawing while the tablet is locked, so it
   drains less battery while locked.
