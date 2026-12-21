@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The Agents panel's fields for adding a subscription keep Tab, Return and
+  the arrow keys again, and the Wi-Fi password field gets the focus back when
+  the on-screen keyboard comes up.
 - System updates and package installs are protected from OOM kills and
   low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
   `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM

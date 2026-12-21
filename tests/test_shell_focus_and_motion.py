@@ -84,6 +84,12 @@ class AgentFieldsKeepTheirKeys(unittest.TestCase):
         text = AGENTS.read_text()
         start = text.index('blocked: root.renaming')
         body = text[start:text.index('onActivateRequested', start)]
+        # The fields live inside the AddView component, out of the key
+        # catcher's reach: the add view says when one of them has focus.
+        self.assertIn('addView.fieldFocused', body)
+        add = text.index('component AddView')
+        focused = text.index('readonly property bool fieldFocused:', add)
+        body = text[focused:text.index('spacing:', focused)]
         for name in ('addNameField', 'pasteField'):
             self.assertIn('(%s.visible && %s.activeFocus)' % (name, name), body)
 
