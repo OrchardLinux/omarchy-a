@@ -131,6 +131,7 @@ class PackageStagingTests(unittest.TestCase):
         session = (target / 'usr/libexec/arch-ipad-login-session').read_text()
         self.assertIn('export OMARCHY_START_LOCKED=1', session)
         self.assertTrue((target / 'etc/systemd/system/greetd.service.d/seatd.conf').is_file())
+        self.assertTrue((target / 'etc/systemd/system/seatd.service.d/run-socket.conf').is_file())
         self.assertFalse((target / 'etc/systemd/system/getty@tty1.service.d').exists())
         self.assertFalse((skel / '.bash_profile').exists())
         self.assertTrue(mode(target / 'usr/libexec/arch-ipad-rotate-output') & 0o111)

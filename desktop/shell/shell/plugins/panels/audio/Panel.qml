@@ -664,12 +664,6 @@ Panel {
   PwObjectTracker { objects: root.candidateSources }
   PwObjectTracker { objects: root.audioStreams }
 
-  PwNodePeakMonitor {
-    id: inputPeakMonitor
-    node: root.inputPeakNode
-    enabled: root.opened && !!root.inputPeakNode
-  }
-
   Process {
     id: sinkAvailabilityProc
     command: ["omarchy-audio-sink-availability"]
@@ -1067,19 +1061,15 @@ Panel {
                   onRightClicked: root.toggleInputMute()
                 }
 
-                Rectangle {
+                InputLevelMeter {
                   visible: root.inputLevelShown
                   width: parent.width
                   height: Math.max(Style.space(5), Style.spacing.xs)
                   color: Util.alpha(root.bar.foreground, 0.18)
+                  fill: root.bar.foreground
                   opacity: root.inputMuted ? 0.35 : 1.0
-
-                  Rectangle {
-                    height: parent.height
-                    width: parent.width * Math.max(0, Math.min(1, inputPeakMonitor.peak))
-                    color: root.bar.foreground
-                    Behavior on width { NumberAnimation { duration: Style.duration(70) } }
-                  }
+                  node: root.inputPeakNode
+                  active: root.opened
                 }
               }
 

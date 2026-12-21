@@ -15,6 +15,7 @@ CursorSurface 1.0 CursorSurface.qml
 Dropdown 1.0 Dropdown.qml
 FilterInput 1.0 FilterInput.qml
 IconContentBounds 1.0 IconContentBounds.qml
+InputLevelMeter 1.0 InputLevelMeter.qml
 KeyboardPanel 1.0 KeyboardPanel.qml
 KeyboardSession 1.0 KeyboardSession.qml
 LazyKeyboardPanel 1.0 LazyKeyboardPanel.qml
