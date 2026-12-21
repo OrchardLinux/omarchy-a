@@ -1,0 +1,14 @@
+#!/bin/sh
+# Wait until WirePlumber has set up the AOP microphones' source
+# (omarchy.aop-microphones, 63-omarchy-a-aop-microphones.conf), at most 20 s.
+# The filter chain started next to PipeWire and connected before the server
+# was ready now and then: it then ran without its nodes, and there was no
+# Internal Microphone until the next login.
+i=0
+while [ "$i" -lt 100 ]; do
+    pw-cli ls Node 2>/dev/null | grep -q 'node.name = "omarchy.aop-microphones"' && exit 0
+    sleep 0.2
+    i=$((i + 1))
+done
+echo "omarchy.aop-microphones did not come up" >&2
+exit 1

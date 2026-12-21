@@ -51,6 +51,9 @@ release is checked here and released on by hand.
 - With Always On Display (both screen-off and lock timers disabled), the shell
   now keeps its 30-second keepalive interval to `omarchy-powerd` instead of
   spawning `omarchy-powerctl` every 5 seconds.
+- The Internal Microphone of the iPad Pros (A12X, A12Z) and the iPad 8 no
+  longer goes missing now and then after login: it waits until the
+  microphones are set up.
 
 ## [0.6.3] - 2026-12-21
 
