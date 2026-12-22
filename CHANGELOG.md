@@ -18,6 +18,9 @@ release is checked here and released on by hand.
   device (a Galaxy S5) Home and its panels showed for a while before the
   lock screen came up; nothing of the desktop is shown now until the lock
   holds, also when the shell starts again after a crash or a restart.
+- After the first unlock the home screen opens on its home page, not on the
+  Today panel: on a slow device, and now that Home waits for the lock, the
+  view got its size after its start timer had run.
 
 ## [0.6.3] - 2026-12-21
 
