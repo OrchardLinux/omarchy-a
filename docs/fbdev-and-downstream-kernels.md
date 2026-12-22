@@ -54,9 +54,18 @@ Tested on an Amazon Fire HD 8 Plus (2020, MT8168 + MT6631, 3 GB RAM):
 
 - **Boot:** Standalone eMMC rootfs (`/dev/mmcblk0p19`) + diskless RAM-boot
   rescue (`recovery` / `mmcblk0p15`, USB CDC-NCM `172.16.42.1`).
-- **Display & Input:** `800x1280` via `Xorg` (`fbdev`) + `labwc` (`x11`/`pixman`),
-  `goodix-ts` touch, BMA255 auto-rotation, power/volume keys, magnetic cover.
-- **Networking & Audio:** MT6631 Wi-Fi (`wlan0`), non-root sockets (`gid 3003`),
-  PipeWire + ALSA speakers/headphones/mic, accurate OCV battery gauge (`UI_SOC`).
-- **Apps:** Full `omarchy-a` package suite (`folio-touch`, `omaweb`, `omacam`,
-  `omacalc`, `omactivity`, `omafox`, `foot`, `firefox`, `yay`, `btop`, `nvim`).
+- **Display & Input:** `800x1280` via `Xorg` (`fbdev`) + `labwc` (`x11`/`pixman`) with
+  `adw-gtk3-dark` / `Papirus-Dark` theming, titlebar controls (`iconify,max,close`),
+  `wlr/taskbar` window switcher, Wayland/X11 clipboard sync (`wl-clipboard` + `cliphist`),
+  `goodix-ts` touch, BMA255 auto-rotation, power/volume keys, 3.5 mm jack, and magnetic cover.
+- **Networking, Bluetooth & Audio:** MT6631 Wi-Fi (`wlan0`), non-root sockets (`gid 3003`),
+  MT6631 Bluetooth `/dev/stpbt` verified (`HCI Reset OK`; BlueZ `hci0` ready once kernel
+  enables `CONFIG_BT_HCIVHCI=y`), PipeWire + ALSA speakers/headphones/mic, accurate OCV
+  battery gauge (`UI_SOC`).
+- **Apps & Compatibility:** Full `omarchy-a` package suite (`folio-touch`, `omaweb`,
+  `omacam`, `omacalc`, `omactivity`, `omafox`, `foot`, `firefox`, `yay`, `btop`, `nvim`),
+  touch Omarchy Settings, and OpenRC musl loader isolated to `/opt/openrc-musl/lib/`
+  so Arch glibc detection stays clean.
+- **Known 4.14.87 Limitations:** No PowerVR GE8300 DRM/Mesa driver (software `pixman`),
+  internal cameras use proprietary `/dev/kd_camera_hw` + `/dev/camera-isp` (no V4L2 capture),
+  and Quickshell stalls in Qt 6.11 `forkfd` without Linux 5.3+ `clone3(CLONE_PIDFD)`.
