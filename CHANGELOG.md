@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The home screen is no longer seen before the PIN at boot. On a slow
+  device (a Galaxy S5) Home and its panels showed for a while before the
+  lock screen came up; nothing of the desktop is shown now until the lock
+  holds, also when the shell starts again after a crash or a restart.
+
 ## [0.6.3] - 2026-12-21
 
 - The Rotation lock switch in Settings › Display works again.

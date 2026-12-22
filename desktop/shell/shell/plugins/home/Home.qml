@@ -310,6 +310,8 @@ Item {
     PanelWindow {
       id: home
       required property var modelData
+      // Home is not seen before the start lock holds (Commons/Startup.qml).
+      visible: !Startup.desktopHeld
 
       readonly property int columns: root.columnsOn(modelData)
       readonly property bool phone: LauncherModel.isPhone(modelData.width, modelData.height)

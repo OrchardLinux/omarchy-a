@@ -93,7 +93,8 @@ PanelWindow {
     }
   }
 
-  visible: shown && !!targetScreen && (!usingHyprland || !!targetMonitor)
+  // Nothing over the desktop before the start lock holds (Commons/Startup.qml).
+  visible: shown && !!targetScreen && (!usingHyprland || !!targetMonitor) && !Commons.Startup.desktopHeld
   screen: targetScreen
   anchors { top: true; left: true; bottom: true; right: true }
   color: "transparent"

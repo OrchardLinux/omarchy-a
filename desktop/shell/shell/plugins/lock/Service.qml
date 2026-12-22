@@ -671,6 +671,9 @@ Item {
     onSecureStateChanged: {
       root.logEvent("secure=" + secure)
       if (secure) {
+        // The compositor hides the session now: the desktop's windows map
+        // behind the lock (Startup.desktopHeld).
+        Startup.desktopHeld = false
         root.pendingSessionLock = false
         pendingSessionLockTimer.stop()
         root.startFingerprint()
@@ -1124,6 +1127,7 @@ Item {
       // session (the next lock request does).
       startLockTaken = true
       logEvent("start-unlocked: no PIN required")
+      Startup.desktopHeld = false
       liftStartup()
       return
     }
@@ -1131,7 +1135,10 @@ Item {
     var taken = ""
     try { taken = String(startLockMark.text() || "").trim() } catch (e) { taken = "" }
     if (taken === String(Quickshell.processId)) {
+      // A reload: this process took the start lock before, and was
+      // unlocked since (reloads wait for the unlock).
       startLockTaken = true
+      Startup.desktopHeld = false
       return
     }
     startLockTaken = beginLock()

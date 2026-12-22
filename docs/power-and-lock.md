@@ -53,7 +53,13 @@ prompt (its `initial_session`), and the session starts locked: the shell takes
 the lock as soon as its PIN check (`/etc/pam.d/omarchy-lock-password`) is
 known, and Labwc's startup cover lifts only once the lock is drawn, so nothing
 of the desktop is seen before the PIN. Without a PIN check the lock cannot be
-taken and the cover stays. The lock's drawn first frame is also the installer's
+taken and the desktop stays hidden. Labwc lifts its cover after a bounded wait
+(6 s, 60 s over the boot splash), and a shell started again in a running
+session has none: so the shell itself maps none of the desktop's windows
+(Home, the dock, the bar, notifications, overlays) until the compositor
+confirms the lock (`secure`), or the session starts without one
+(`Startup.desktopHeld`, `Commons/Startup.qml`). Only the wallpaper, the
+lock's own, is drawn before. The lock's drawn first frame is also the installer's
 "ready" (`/run/omarchy-session/ready.json`).
 
 **Without a PIN.** Settings › Privacy & Security › Lock & PIN › *Require PIN

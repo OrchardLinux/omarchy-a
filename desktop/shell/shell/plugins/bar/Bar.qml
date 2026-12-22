@@ -1721,7 +1721,8 @@ Item {
     // Orchard: labwc does not bring a parked layer surface back when its margin
     // returns to 0, so a hidden bar stayed off screen for good. Unmap it
     // instead; showing rebuilds it (~150 ms) rather than un-parking it.
-    visible: !root.barHidden && (cutoutWaitOver || !cutoutPending)
+    // Not before the start lock holds (Commons/Startup.qml).
+    visible: !root.barHidden && (cutoutWaitOver || !cutoutPending) && !Startup.desktopHeld
     // An explicit zone instead of Auto: the reserved area stays the strip's
     // thickness though the window spans its screen.
     exclusionMode: root.barHidden ? ExclusionMode.Ignore : ExclusionMode.Normal
