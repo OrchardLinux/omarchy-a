@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad Air 2: sound moves to wired headphones when they are plugged in, and
+  back to the speakers when they are pulled out (needs orchard's kernel and
+  ALSA profile with the headphone jack).
 - The home screen is no longer seen before the PIN at boot. On a slow
   device (a Galaxy S5) Home and its panels showed for a while before the
   lock screen came up; nothing of the desktop is shown now until the lock
