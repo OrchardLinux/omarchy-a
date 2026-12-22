@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The lock screen's clock shows the right time as soon as the tablet wakes.
+  Before, it could show the time from before the sleep for up to a minute.
 - The home screen is no longer seen before the PIN at boot. On a slow
   device (a Galaxy S5) Home and its panels showed for a while before the
   lock screen came up; nothing of the desktop is shown now until the lock
