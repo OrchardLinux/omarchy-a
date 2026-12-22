@@ -39,7 +39,12 @@ def platform_arch(platform, snapshot=None):
             if target['orchard'] == arch:
                 return name
         raise ValueError(f'{platform}: unsupported kernel architecture {arch}')
-    known = {'apple-16k': 'aarch64', 'apple-4k': 'aarch64', 'apple-armv7': 'armv7h'}
+    known = {
+        'apple-16k': 'aarch64',
+        'apple-4k': 'aarch64',
+        'apple-armv7': 'armv7h',
+        'mt8168-onyx': 'aarch64',
+    }
     if platform not in known:
         raise ValueError(f'Unknown platform architecture: {platform}')
     return known[platform]

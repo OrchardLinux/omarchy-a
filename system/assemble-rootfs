@@ -173,7 +173,12 @@ chown -R --no-dereference "$(awk -F: '$1 == "tablet" {print $3 ":" $4}' "$root/e
 # Native login needs seatd's socket and DRM/input device access (render: the
 # GPU, video: the hardware video decoder, also over SSH); wheel
 # makes the account polkit's admin, so prompts take its password.
-usermod --root "$root" --append --groups seat,video,render,input,wheel tablet
+# Downstream Android kernels built with CONFIG_ANDROID_PARANOID_NETWORK=y
+# also require gid 3003 (inet) / 3004 (net_raw) for non-root AF_INET sockets;
+# creating them unconditionally is a no-op on mainline kernels.
+groupadd --root "$root" --force --gid 3003 inet
+groupadd --root "$root" --force --gid 3004 net_raw
+usermod --root "$root" --append --groups seat,video,render,input,wheel,inet,net_raw tablet
 # The greeter (greetd's own user) draws through seatd and wakes the panel.
 usermod --root "$root" --append --groups seat,video,input greeter
 install -d "$root/etc/systemd/system"

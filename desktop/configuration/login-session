@@ -233,6 +233,27 @@ export OMARCHY_START_LOCKED=1
 # outlived this script: it kept the screen and the input devices, and the next
 # login's Labwc failed three times on them (no desktop). Bash runs a trap only
 # between commands, so Labwc runs in the background and the script waits for it.
+# Capability-keyed fbdev fallback: boards running downstream kernels that expose
+# /dev/fb0 without DRM/KMS (/dev/dri/card*) cannot open wlroots' DRM backend.
+# When Xorg is available, host labwc on wlroots' X11 backend inside Xorg (fbdev)
+# with software pixman rendering; DRM/KMS boards skip this path completely.
+xorg_pid=
+has_drm=
+for card in /dev/dri/card*; do
+  [[ -c $card ]] && { has_drm=1; break; }
+done
+if [[ -z $has_drm && -c /dev/fb0 ]] && command -v Xorg >/dev/null 2>&1; then
+  export DISPLAY=:0 WLR_BACKENDS=x11 WLR_X11_OUTPUTS=1 WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1
+  Xorg "$DISPLAY" "vt${XDG_VTNR:-1}" -nolisten tcp -noreset -keeptty \
+    >"$XDG_RUNTIME_DIR/omarchy-xorg-fbdev.log" 2>&1 </dev/null &
+  xorg_pid=$!
+  for ((x_tick = 0; x_tick < 100; x_tick++)); do
+    [[ -S /tmp/.X11-unix/X0 ]] && break
+    kill -0 "$xorg_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  command -v xset >/dev/null 2>&1 && xset s off -dpms 2>/dev/null || true
+fi
 labwc_pid=
 end_desktop() {
   trap - TERM HUP INT
@@ -244,6 +265,10 @@ end_desktop() {
       sleep 0.1
     done
     kill -KILL "$labwc_pid" 2>/dev/null || true
+  fi
+  if [[ -n $xorg_pid ]]; then
+    kill -TERM "$xorg_pid" 2>/dev/null || true
+    kill -KILL "$xorg_pid" 2>/dev/null || true
   fi
   exit 0
 }

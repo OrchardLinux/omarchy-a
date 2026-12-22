@@ -16,6 +16,14 @@ release is checked here and released on by hand.
 
 ### Desktop
 
+- Added capability-keyed `/dev/fb0` (Xorg-fbdev + wlroots X11/pixman) fallback
+  in `login-session` for boards whose kernels expose framebuffer displays
+  without DRM/KMS (`/dev/dri/card*`).
+- Added `inet` (`gid 3003`) and `net_raw` (`gid 3004`) groups to `tablet` in
+  `assemble-rootfs` so non-root applications can open sockets on downstream
+  Android kernels built with `CONFIG_ANDROID_PARANOID_NETWORK=y`.
+- Registered `mt8168-onyx` (`aarch64`) platform support for installing Omarchy A
+  via Orchard (paired with OrchardLinux/orchard#993).
 - On the iPhone 8, 8 Plus and X, the desktop no longer turns black after
   login. The A11's GPU goes to Mesa's own drivers instead of Zink, which hung
   it, and the tablet stays on the software desktop until those drivers pass

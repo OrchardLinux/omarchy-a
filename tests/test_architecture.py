@@ -102,7 +102,10 @@ class ArchitectureSelectionTests(unittest.TestCase):
             platform(root, 'apple-16k', 'arm64')
             platform(root, 'apple-4k', 'arm64')
             platform(root, 'apple-armv7', 'arm')
-            self.assertEqual(entry.targets(root, []), ('aarch64', ['apple-16k', 'apple-4k']))
+            platform(root, 'mt8168-onyx', 'arm64')
+            self.assertEqual(entry.targets(root, []), ('aarch64', ['apple-16k', 'apple-4k', 'mt8168-onyx']))
+            self.assertEqual(entry.targets(root, ['mt8168-onyx']), ('aarch64', ['mt8168-onyx']))
+            self.assertEqual(platform_arch('mt8168-onyx'), 'aarch64')
             self.assertEqual(entry.targets(root, ['apple-armv7']), ('armv7h', ['apple-armv7']))
             self.assertEqual(entry.targets(root, ['all'], 'armv7h'), ('armv7h', ['apple-armv7']))
             for names, arch in ((['apple-16k', 'apple-armv7'], None), (['apple-armv7'], 'aarch64'),
