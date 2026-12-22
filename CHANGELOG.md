@@ -21,6 +21,13 @@ release is checked here and released on by hand.
 - After the first unlock the home screen opens on its home page, not on the
   Today panel: on a slow device, and now that Home waits for the lock, the
   view got its size after its start timer had run.
+- The battery percentage in the top bar no longer stays stuck far off from the
+  real charge when the battery status disagrees with the gauge reading: after a
+  sustained gap of more than 5 points for 2 minutes, it converges toward the
+  actual charge instead of freezing.
+- With Always On Display (both screen-off and lock timers disabled), the shell
+  now keeps its 30-second keepalive interval to `omarchy-powerd` instead of
+  spawning `omarchy-powerctl` every 5 seconds.
 
 ## [0.6.3] - 2026-12-21
 
