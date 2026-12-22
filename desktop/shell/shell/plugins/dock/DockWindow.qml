@@ -18,6 +18,8 @@ PanelWindow {
 
 
   property var dock: null
+  // Not before the start lock holds (Commons/Startup.qml).
+  visible: !Startup.desktopHeld
 
   readonly property string position: dock ? dock.position : "bottom"
   readonly property bool vertical: dock ? dock.vertical : false

@@ -234,7 +234,8 @@ Item {
     Binding { target: panel.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
     Binding { target: panel.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
 
-    visible: root.dialogVisible
+    // Not before the start lock holds (Commons/Startup.qml).
+    visible: root.dialogVisible && !Startup.desktopHeld
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     WlrLayershell.namespace: "omarchy-polkit"

@@ -137,7 +137,8 @@ PanelWindow {
   // --- screen + lifetime ---------------------------------------------------
 
   screen: anchorWindow ? anchorWindow.screen : null
-  visible: open || card.opacity > 0 || popoutSwitching
+  // Not before the start lock holds (Commons/Startup.qml).
+  visible: (open || card.opacity > 0 || popoutSwitching) && !Startup.desktopHeld
   color: "transparent"
   exclusionMode: ExclusionMode.Ignore
 
@@ -505,7 +506,7 @@ PanelWindow {
         screen: modelData
         // Compare by output name: the anchor screen must be known before any
         // twin maps, or a twin would cover the panel's own output.
-        visible: root.open && !!root.screen && modelData.name !== root.screen.name
+        visible: root.open && !!root.screen && modelData.name !== root.screen.name && !Startup.desktopHeld
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
 
