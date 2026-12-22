@@ -195,6 +195,54 @@ class Session(unittest.TestCase):
         self.assertEqual(self.run_session(self.SGX, probe='exit 1'),
                          {**self.SOFTWARE, 'WLR_DRM_DEVICES': '/dev/dri/card1'})
 
+    # The Galaxy S5: msm makes one card of the MDP5 display controller and the Adreno 330.
+    MSM = {'drm/card0': ('soc/display-controller', 'msm_mdp'),
+           'drm/renderD128': ('soc/display-controller', 'msm_mdp'),
+           'drm/card0-DSI-1': ('soc/display-controller/drm/card0', 'none')}
+
+    def test_adreno_draws_on_its_own_card(self):
+        # freedreno draws OpenGL ES on msm's render node; the same card is the display, as on the SGX.
+        env = self.run_session(self.MSM, probe='echo "GPU-PROBE PASS renderer=FD330"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card0'])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], '/dev/dri/renderD128')
+        self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
+        for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
+                     'LIBGL_ALWAYS_SOFTWARE', 'WLR_SCENE_DISABLE_DIRECT_SCANOUT'):
+            self.assertNotIn(name, env)
+        self.assertRegex(self.journal, r'^GPU desktop after \d+\.\d s: GPU-PROBE PASS renderer=FD330')
+        # The other Snapdragon display controllers (DPU, MDP4) are the same kind of card.
+        dpu = {name: (device, 'msm_dpu' if driver == 'msm_mdp' else driver)
+               for name, (device, driver) in self.MSM.items()}
+        self.assertEqual(self.run_session(dpu)['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        # Without freedreno in the image, or with a failing probe: the software desktop.
+        self.assertEqual(self.run_session(self.MSM, icd=False), self.SOFTWARE)
+        self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
+        self.assertEqual(self.run_session(self.MSM, probe='exit 1'), self.SOFTWARE)
+
+    # The Fire TV Stick (MT8127): lima's render node beside mediatek-drm's display card.
+    LIMA = {'drm/renderD128': ('soc/gpu', 'lima'), 'drm/card0': ('soc/mmsys', 'mediatek-drm'),
+            'drm/card0-HDMI-A-1': ('soc/mmsys/drm/card0', 'none')}
+
+    def test_mali_draws_through_the_display_card(self):
+        # Mesa's kmsro pairs lima with the display: Labwc and the probe render on the display's card, which
+        # wlroots does when WLR_RENDER_DRM_DEVICE is not set (it takes render nodes only).
+        env = self.run_session(self.LIMA, probe='echo "GPU-PROBE PASS renderer=Mali450"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/card0', '/dev/dri/card0'])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
+        for name in ('WLR_RENDER_DRM_DEVICE', 'MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER',
+                     'GSK_RENDERER', 'LIBGL_ALWAYS_SOFTWARE'):
+            self.assertNotIn(name, env)
+        probe_env = dict(line.split('=', 1) for line in self.probe_env.splitlines() if '=' in line)
+        self.assertNotIn('WLR_RENDER_DRM_DEVICE', probe_env)
+        self.assertEqual(probe_env['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        self.assertRegex(self.journal, r'^GPU desktop after \d+\.\d s: GPU-PROBE PASS renderer=Mali450')
+        self.assertEqual(self.run_session(self.LIMA, icd=False), self.SOFTWARE)
+        self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
+
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
         # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.

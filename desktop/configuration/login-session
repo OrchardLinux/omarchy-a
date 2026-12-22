@@ -41,16 +41,24 @@ export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # Zink on it; the A12's (agx) and the A11's (powervr, apple,t8015-gpu) have
 # Mesa's own OpenGL and Vulkan drivers (asahi and Honeykrisp); the
 # A5's, A5X's and A6's PowerVR SGX543 (apple-sgx) has Mesa's sgx, OpenGL ES 2
-# only, on one card that is both its display controller and its GPU. Every
-# other board, a boot with the GPU's driver blacklisted and a boot whose probe
-# fails or does not finish keep the software desktop above; the journal says
-# which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell and
-# its apps draw with Qt Quick on the GPU (on the SGX through Qt's OpenGL
-# backend, OpenGL ES 2); on the software desktop with Qt's software renderer.
+# only, on one card that is both its display controller and its GPU. The
+# Adreno GPUs (the Galaxy S5's Adreno 330) have Mesa's freedreno: the kernel's
+# msm driver makes one card of the display controller (msm_mdp, MDP5; msm_dpu
+# and mdp4 on other Snapdragons) and the GPU, as on the SGX. The Mali-400 and
+# Mali-450 (lima; the Fire TV Stick's and the Fire 7's MT8127) have Mesa's
+# lima, OpenGL ES 2, on a render node of their own beside the display's card.
+# Every other board, a boot with the GPU's driver blacklisted and a boot whose
+# probe fails or does not finish keep the software desktop above; the journal
+# says which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell
+# and its apps draw with Qt Quick on the GPU (on the GPUs with OpenGL ES 2 only
+# through Qt's OpenGL backend); on the software desktop with Qt's software
+# renderer.
 gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
   driver=$(basename "$(readlink -f "$node/device/driver")")
-  if [[ $driver == powervr || $driver == agx || $driver == apple-sgx ]]; then gpu=$node gpu_driver=$driver; fi
+  case $driver in
+    powervr | agx | apple-sgx | msm_mdp | msm_dpu | mdp4 | lima) gpu=$node gpu_driver=$driver ;;
+  esac
 done
 if [[ -n $gpu ]]; then
   # The A11's GPU is a powervr device too, but Mesa's asahi drives it (it takes
@@ -58,14 +66,18 @@ if [[ -n $gpu ]]; then
   # within seconds of the shell's first frames (a black screen).
   gpu_compatible=$(tr '\0' ' ' <"$gpu/device/of_node/compatible" 2>/dev/null || true)
   if [[ $gpu_driver == powervr && " $gpu_compatible " == *' apple,t8015-gpu '* ]]; then gpu_mesa=asahi; else gpu_mesa=; fi
+  # OpenGL ES 2 and no Vulkan driver: the SGX, the Adreno (freedreno) and the
+  # Mali (lima) in this image's Mesa.
+  case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4 | lima) gpu_gles=1 ;; *) gpu_gles= ;; esac
   gpu_probe=/usr/lib/omarchy-a/gpu-probe
   gpu_log=$XDG_RUNTIME_DIR/omarchy-gpu-probe.log
-  # The PowerVR and agx GPUs have no display outputs: Labwc must open the
-  # display's card only. The SGX's own card is the display.
+  # The PowerVR, agx and lima GPUs have no display outputs: Labwc must open the
+  # display's card only. The SGX's and msm's own card is the display.
+  case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4) gpu_own_display=1 ;; *) gpu_own_display= ;; esac
   display=
   for card in /sys/class/drm/card*; do
     [[ ${card##*/} =~ ^card[0-9]+$ ]] || continue
-    if [[ $gpu_driver == apple-sgx ]]; then
+    if [[ -n $gpu_own_display ]]; then
       if [[ $(readlink -f "$card/device") == "$(readlink -f "$gpu/device")" ]]; then display=/dev/dri/${card##*/}; fi
     elif [[ $(readlink -f "$card/device") != "$(readlink -f "$gpu/device")" ]]; then
       display=/dev/dri/${card##*/}
@@ -74,13 +86,33 @@ if [[ -n $gpu ]]; then
   # GTK draws with Vulkan: GTK 4 takes its Vulkan renderer by itself only when the driver offers a dma-buf
   # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which
   # drew text twice and WebKit's pages not at all (Web showed an empty window); Vulkan draws them right.
-  gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=/dev/dri/${gpu##*/}")
+  display_driver=
+  if [[ -n $display ]]; then display_driver=$(basename "$(readlink -f "/sys/class/drm/${display##*/}/device/driver")"); fi
+  # What Labwc renders on, and the probe with it: the GPU's render node.
+  gpu_render=/dev/dri/${gpu##*/}
+  gpu_desktop=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=$gpu_render")
   if [[ $gpu_driver == agx || $gpu_mesa == asahi ]]; then
     # Mesa's own drivers (asahi, Honeykrisp): GTK takes its GL renderer.
     gpu_icd=/usr/share/vulkan/icd.d/asahi_icd.json
   elif [[ $gpu_driver == apple-sgx ]]; then
     # Mesa's sgx (OpenGL ES 2, no Vulkan): the driver itself stands for the ICD.
     gpu_icd=/usr/lib/dri/apple_sgx_dri.so
+  elif [[ $gpu_driver == lima ]]; then
+    # Lima only renders. Mesa pairs it with the display through kmsro, which
+    # puts the buffers the display scans out in the display's own memory
+    # (dumb buffers) and draws into them with the Mali: Labwc renders on the
+    # display's card, where Mesa loads kmsro under the display driver's DRM
+    # name (mediatek_dri.so for mediatek-drm). wlroots takes no card in
+    # WLR_RENDER_DRM_DEVICE (render nodes only), and without it renders on
+    # the card it displays on.
+    gpu_render=$display
+    gpu_desktop=(WLR_RENDERER=gles2)
+    gpu_icd=/usr/lib/dri/${display_driver}_dri.so
+    [[ -e $gpu_icd ]] || gpu_icd=/usr/lib/dri/${display_driver%-drm}_dri.so
+  elif [[ -n $gpu_gles ]]; then
+    # Mesa's freedreno (OpenGL ES 2 on the Adreno 3xx, no Vulkan in this image)
+    # on msm's render node.
+    gpu_icd=/usr/lib/dri/msm_dri.so
   else
     gpu_icd=/usr/share/vulkan/icd.d/powervr_mesa_icd.json
     gpu_desktop+=(MESA_LOADER_DRIVER_OVERRIDE=zink PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 GSK_RENDERER=vulkan)
@@ -91,12 +123,11 @@ if [[ -n $gpu ]]; then
     # wlroots' direct scan-out of a fullscreen client fails, and that client
     # was then never shown: always composite there. A display driver that
     # imports the GPU's buffers keeps direct scan-out.
-    display_driver=$(basename "$(readlink -f "/sys/class/drm/${display##*/}/device/driver")")
     if [[ $display_driver == simple-framebuffer || $display_driver == simpledrm ]]; then
       gpu_desktop+=(WLR_SCENE_DISABLE_DIRECT_SCANOUT=1)
     fi
   fi
-  if [[ ! -e $gpu_icd && $gpu_driver == apple-sgx ]]; then
+  if [[ ! -e $gpu_icd && -n $gpu_gles ]]; then
     gpu_verdict='software desktop: this image has no OpenGL ES driver for the GPU'
   elif [[ ! -e $gpu_icd ]]; then
     gpu_verdict='software desktop: this image has no Vulkan driver for the GPU'
@@ -129,12 +160,12 @@ if [[ -n $gpu ]]; then
       export "${gpu_desktop[@]}" MESA_DISK_CACHE_SINGLE_FILE=1
       unset LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND
       export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
-      if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl; fi
+      if [[ -n $gpu_gles ]]; then export QSG_RHI_BACKEND=opengl; fi
     else
       # The probe runs with the environment the desktop would get. The login
       # waits for it 10 s at most and does not depend on it ending: a probe
       # stuck in the kernel is left behind.
-      env -u LIBGL_ALWAYS_SOFTWARE "${gpu_desktop[@]}" "$gpu_probe" "/dev/dri/${gpu##*/}" "$display" \
+      env -u LIBGL_ALWAYS_SOFTWARE "${gpu_desktop[@]}" "$gpu_probe" "$gpu_render" "$display" \
         >"$gpu_log" 2>&1 </dev/null &
       gpu_pid=$!
       gpu_ended=
@@ -153,8 +184,9 @@ if [[ -n $gpu ]]; then
             # keeps a full-size depth/stencil buffer in memory that the UI never
             # reads (on the iPod touch 6 that is about 50 MB in the shell alone).
             export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
-            # The SGX has OpenGL ES 2 and no Vulkan: Qt Quick draws through its OpenGL backend.
-            if [[ $gpu_driver == apple-sgx ]]; then export QSG_RHI_BACKEND=opengl; fi
+            # OpenGL ES 2 and no Vulkan (the SGX, the Adreno, the Mali): Qt Quick
+            # draws through its OpenGL backend.
+            if [[ -n $gpu_gles ]]; then export QSG_RHI_BACKEND=opengl; fi
             if [[ -n $gpu_cache ]]; then
               mkdir -p "$(dirname "$gpu_cache")" 2>/dev/null || true
               printf '%s\n%s\n' "$gpu_key" "$gpu_detail" >"$gpu_cache.tmp" 2>/dev/null &&
