@@ -24,6 +24,13 @@ function delayAfterFirstIdle(timeoutSeconds, firstIdleSeconds) {
   return delay > 0 ? delay : 0
 }
 
+// 0 means both idle timeouts are disabled (Always On / Stay Awake); keep the
+// 30 s powerd keepalive instead of clamping floor(0 / 2) down to 5 s.
+function powerdHoldSeconds(firstIdleSeconds) {
+  if (!(firstIdleSeconds > 0)) return 30
+  return Math.max(5, Math.min(30, Math.floor(firstIdleSeconds / 2)))
+}
+
 var INTERNAL_OUTPUT_RE = /^(eDP|LVDS|DSI|Unknown)-/
 var MIN_IDLE_REFRESH_HZ = 23.5
 var MIN_MEDIA_REFRESH_HZ = 29.5
@@ -199,6 +206,7 @@ if (typeof module !== "undefined") {
     secondsFromConfig: secondsFromConfig,
     firstIdleTimeout: firstIdleTimeout,
     delayAfterFirstIdle: delayAfterFirstIdle,
+    powerdHoldSeconds: powerdHoldSeconds,
     formatRefreshHz: formatRefreshHz,
     formatMode: formatMode,
     selectIdleRefreshPlan: selectIdleRefreshPlan,
