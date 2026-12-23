@@ -29,6 +29,10 @@ release is checked here and released on by hand.
 
 - On 64-bit devices, holding a volume button on the side keeps changing the volume
   until it is let go. Before, each 5 % step needed its own press.
+
+- When a program runs the tablet out of memory, only that program ends, not
+  everything opened with it: a build or a script that grows too big in a
+  terminal no longer closes the terminal and the other programs in it.
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every

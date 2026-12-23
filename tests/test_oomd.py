@@ -85,6 +85,12 @@ class OomScores(unittest.TestCase):
         self.assertLess(raise_score, script.index('exec /usr/libexec/omarchy-uwsm-app'))
         self.assertLess(raise_score, script.index('systemd-run --user --scope'))
 
+    def test_an_app_outlives_one_process_the_oom_killer_ended(self):
+        # systemd's default stops the scope: the terminal closed with the
+        # one program in it that took the memory.
+        scope = (OVERLAY.parent / 'user/app-.scope.d/10-omarchy-a-oom-policy.conf').read_text()
+        self.assertIn('[Scope]\nOOMPolicy=continue\n', scope)
+
     @unittest.skipUnless(Path('/proc/self/oom_score_adj').exists(), 'needs Linux /proc')
     def test_the_raised_score_reaches_the_app(self):
         env = dict(os.environ, OMARCHY_UWSM_FAST='0', XDG_RUNTIME_DIR='')
