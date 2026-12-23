@@ -8,14 +8,14 @@
  * amplifier plays. With OrchardLinux/linux#380 it has a channel of its own on
  * the speaker card: where the card's TDM slots carry it, the kernel plays
  * four channels (a pad, the two speakers, the actuator) and advertises that
- * layout as the card component cfg-haptic-pcm:4. The UCM profile splits only
- * the speakers off that PCM as a sink, so the actuator is never offered as a
- * sound output; this daemon plays into the last channel of the card's
- * internal four-channel node instead, found by that component. It creates a
- * uinput device with EV_FF (FF_RUMBLE,
- * FF_PERIODIC, FF_CONSTANT, FF_GAIN), so feedbackd, fftest and anything else
- * that drives a Linux vibrator works, and renders the effects that clients
- * play as a sine at the actuator's resonance into that sink.
+ * layout as the card component cfg-haptic-pcm:4; the iPhone 7 needs no pad and
+ * has cfg-haptic-pcm:3. The UCM profile splits only the speakers off that PCM
+ * as a sink, so the actuator is never offered as a sound output; this daemon
+ * plays into the last channel of the card's internal node with all of them
+ * instead, found by that component. It creates a uinput device with EV_FF
+ * (FF_RUMBLE, FF_PERIODIC, FF_CONSTANT, FF_GAIN), so feedbackd, fftest and
+ * anything else that drives a Linux vibrator works, and renders the effects
+ * that clients play as a sine at the actuator's resonance into that sink.
  *
  * Effects are rendered as ff-memless does for rumble motors: the effect's
  * magnitude (rumble: strong, or weak / 2; periodic and constant: magnitude
@@ -57,8 +57,8 @@
 #include <spa/utils/result.h>
 
 #define RATE		48000
-#define HAPTIC_COMPONENT "cfg-haptic-pcm:4"	/* the kernel's padded layout */
-#define HAPTIC_CHANNELS	4			/* its channels; the last is the actuator */
+/* The kernel's haptics layout, its channel count follows; the last is the actuator */
+#define HAPTIC_COMPONENT "cfg-haptic-pcm:"
 #define MAX_EFFECTS	16
 #define QUANTUM		256	/* frames per cycle when the graph doesn't say */
 #define SHORT_CYCLES	"256/48000"
@@ -280,7 +280,7 @@ static double mix_level(void)
 static void stream_stop(void);
 
 /*
- * The card's internal four-channel playback node: an Audio/Sink/Internal
+ * The card's internal playback node with every channel: an Audio/Sink/Internal
  * node (the UCM split's hardware node, which no mixer lists) of a card with
  * the padded haptics layout. Its last channel position is the actuator's.
  */
@@ -290,18 +290,20 @@ static bool haptic_node(const struct spa_dict *props, uint32_t *position)
 	const char *comp = spa_dict_lookup(props, "alsa.components");
 	const char *pos = spa_dict_lookup(props, SPA_KEY_AUDIO_POSITION);
 	const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
-	uint32_t ch[SPA_AUDIO_MAX_CHANNELS], n = 0;
+	uint32_t ch[SPA_AUDIO_MAX_CHANNELS], n = 0, channels = 0;
 
 	if (cfg.target) {
 		/* --target: that node, its last channel */
 		if (!name || strcmp(name, cfg.target))
 			return false;
 	} else if (!class || strcmp(class, "Audio/Sink/Internal") ||
-		   !comp || !strstr(comp, HAPTIC_COMPONENT)) {
+		   !comp || !(comp = strstr(comp, HAPTIC_COMPONENT))) {
 		return false;
+	} else {
+		channels = strtoul(comp + strlen(HAPTIC_COMPONENT), NULL, 10);
 	}
 	if (!pos || spa_audio_parse_position(pos, strlen(pos), ch, &n) < 0 || n == 0 ||
-	    (!cfg.target && n != HAPTIC_CHANNELS))
+	    (!cfg.target && n != channels))
 		return false;
 	*position = ch[n - 1];
 	return true;
@@ -816,7 +818,7 @@ static void usage(void)
 	printf("usage: xr-hapticsd [options]\n"
 	       "  (a board's settings come first: " BOARD_CONF_DIR "/<compatible>.conf)\n"
 	       "  -t, --target NODE   play into the last channel of this node (default: the\n"
-	       "                      internal node of a card with " HAPTIC_COMPONENT ")\n"
+	       "                      internal node of a card with " HAPTIC_COMPONENT "N)\n"
 	       "  -f, --freq HZ       carrier frequency (default %.0f)\n"
 	       "  -l, --level DBFS    level of a full-scale effect (default %.0f, max -3)\n"
 	       "  -i, --idle S        close the stream after S idle seconds (default %.0f)\n"
