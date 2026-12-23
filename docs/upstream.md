@@ -27,7 +27,8 @@ Every change carries a comment at the place it differs (`// Orchard:`,
 `# Labwc port`, or a comment that says what the tablet needs). In short:
 
 **Ported to labwc, upstream's name and arguments, own implementation.**
-`bin/omarchy` (only `version`, `update`, `migrate`, `hook install`),
+`bin/omarchy` (only `version`, `update`, `migrate`, `hook install`,
+`sudo passwordless`),
 `omarchy-theme-set` (theme switch backend), `omarchy-launch-about`,
 `omarchy-capture-screenshot` (grim), `omarchy-brightness-display`,
 `omarchy-monitor-state`, `omarchy-hyprland-monitor-scaling` and `-persist`
@@ -48,7 +49,13 @@ apps need Chromium).
 
 **Upstream's with one change:** `omarchy-update-firmware` ends well when
 fwupd has nothing to update (its exit status 2); `omarchy-update-confirm`
-links Omarchy A's changelog as what's new.
+links Omarchy A's changelog as what's new; `omarchy-sudo-keepalive` asks with
+`sudo true`, not `sudo -v` (which asks for the password even with passwordless
+sudo on, as upstream's `omarchy-update` notes); `omarchy-sudo-passwordless`
+and its pacman hook name the tablet's package (omarchy-a, omarchy-a-dev)
+where upstream's name omarchy-settings (`desktop/install-tree`), and
+`package-install` clears the hook's marker after an update, as upstream's
+omarchy-settings.install does.
 
 **Taken unchanged** for the launcher's Uninstall: `omarchy-remove-launcher-entry`.
 

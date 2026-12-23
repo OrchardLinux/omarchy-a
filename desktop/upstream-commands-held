@@ -44,7 +44,6 @@ omarchy-network-password	plugins/panels/wifiqr/Panel.qml
 omarchy-network-qr	plugins/panels/wifiqr/Model.js plugins/panels/wifiqr/Panel.qml
 omarchy-reminder	plugins/bar/indicators/Reminder.qml
 omarchy-remove-launcher-entry	bin/omarchy-remove-launcher-entry services/AppLibrary.qml
-omarchy-sudo-passwordless	plugins/bar/indicators/PasswordlessSudo.qml
 omarchy-system-sleep-lock	plugins/lock/Service.qml
 omarchy-tailscale-send	plugins/panels/tailscale/Service.qml
 omarchy-theme-bg-boot-intro	bin/omarchy-theme-bg-set plugins/image-picker/ImagePicker.qml

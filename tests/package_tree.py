@@ -16,6 +16,21 @@ os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 PROJECT = Path(__file__).resolve().parents[1]
 INSTALL = PROJECT / 'desktop/install-tree'
 UPSTREAM_DIR = 'omarchy'
+# Upstream's (at desktop/upstream.lock's pin) with the tablet's package names.
+PASSWORDLESS_HOOK = """[Trigger]
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = omarchy-a
+Target = omarchy-a-dev
+
+[Action]
+Description = Revoking temporary Omarchy sudo grants before settings changes...
+When = PreTransaction
+Exec = /usr/bin/omarchy-sudo-passwordless __package-removing
+AbortOnFail
+"""
+PASSWORDLESS_TMPFILES = 'r! /etc/sudoers.d/99-omarchy-nopasswd-*\n'
 
 
 # The pinned upstream bootstrap, as a test input: profile tests execute the
@@ -122,6 +137,15 @@ def inputs(base):
     for name in ('omarchy-upstream-only', 'omarchy-battery-low', 'omarchy-theme-set',
                  'omarchy-launch-floating-terminal-with-presentation'):
         (upstream / 'bin' / name).write_text('#!/bin/bash\necho upstream\n')
+    # Upstream's passwordless sudo: the command checks its package's hook word
+    # for word (verify_boot_cleanup), as upstream's does, and the files it needs.
+    hook = PASSWORDLESS_HOOK.replace('omarchy-a', 'omarchy-settings')
+    (upstream / 'bin/omarchy-sudo-passwordless').write_text(
+        "#!/bin/bash -p\nverify_boot_cleanup() {\n  [[ $hook == '" + hook.rstrip('\n') + "' ]]\n}\n")
+    (upstream / 'default/libalpm/hooks').mkdir(parents=True)
+    (upstream / 'default/libalpm/hooks/05-omarchy-passwordless-revoke.hook').write_text(hook)
+    (upstream / 'etc/tmpfiles.d').mkdir(parents=True)
+    (upstream / 'etc/tmpfiles.d/omarchy-nopasswd-sudo.conf').write_text(PASSWORDLESS_TMPFILES)
     # Mirror the source calls exercised by the package's install-helper guard.
     for command, helpers in (
         ('omarchy-install-browser', ('helpers/browser-policy.sh',)),
