@@ -127,6 +127,17 @@ class HomePlugin(unittest.TestCase):
         self.assertIn('opacity: 1 - home.todayAmount', home)
         self.assertIn('HomeModel.rowsFor(home.appAreaHeight', home)
 
+    def test_today_panels_stop_drawing_while_the_screen_is_locked(self):
+        # A Today card left shown under the lock kept the GPU and the display
+        # awake while the screen was dark (omarchy-a#562): the lock service
+        # publishes its state and Today's panels are shown only while unlocked.
+        home = (HOME / 'Home.qml').read_text()
+        self.assertIn('item.hostShown = Qt.binding(function() { return root.todayShown && !SessionStatus.screenLocked })',
+                      home)
+        self.assertIn('property bool screenLocked: false', (SHELL / 'Commons/SessionStatus.qml').read_text())
+        lock = (SHELL / 'plugins/lock/Service.qml').read_text()
+        self.assertRegex(lock, r'Binding \{\s*target: SessionStatus\s*property: "screenLocked"\s*value: root\.locked\s*\}')
+
 
 if __name__ == '__main__':
     unittest.main()

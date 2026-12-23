@@ -17,6 +17,11 @@ release is checked here and released on by hand.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
   back to the speakers when they are pulled out (needs orchard's kernel and
   ALSA profile with the headphone jack).
+- The Today page stops drawing while the screen is locked. Locked on
+  Today, its cards (the agents panel among them) kept redrawing behind the
+  dark lock screen, which kept the GPU and the display awake and used
+  battery; now both stay idle while locked (measured on an iPhone 8 Plus:
+  no GPU or display interrupts while locked and idle).
 - The home screen is no longer seen before the PIN at boot. On a slow
   device (a Galaxy S5) Home and its panels showed for a while before the
   lock screen came up; nothing of the desktop is shown now until the lock
