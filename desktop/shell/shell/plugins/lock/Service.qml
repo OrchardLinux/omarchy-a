@@ -1155,6 +1155,11 @@ Item {
     property: "drawingLock"
     value: root.startLocked && root.lockRequested && !root.startupLifted
   }
+  Binding {
+    target: SessionStatus
+    property: "screenLocked"
+    value: root.locked
+  }
 
   function liftStartup() {
     if (startupLifted) return
