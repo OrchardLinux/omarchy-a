@@ -1100,6 +1100,7 @@ class EventLoopFixture(unittest.TestCase):
             'OMARCHY_POWERD_BACKLIGHTS': str(self.work / 'backlight'),
             'OMARCHY_POWERD_BRIGHTNESS': str(self.remembered),
             'OMARCHY_POWERD_USB_DEVICES': str(self.work / 'usb'),
+            'OMARCHY_POWERD_UDC_DIR': str(self.work / 'udc'),
             'OMARCHY_POWERD_POWER_SUPPLIES': str(self.work / 'supplies'),
             'OMARCHY_POWERD_SETTLE_SECONDS': '0.1',
             'OMARCHY_POWERD_FADE_SECONDS': '0',
@@ -2075,6 +2076,71 @@ class PlaybackMonitor(EventLoopFixture):
         self.wait(lambda: 'systemctl suspend' in self.requests())
         # One monitor the whole time, not a pw-dump per second.
         self.assertEqual(self.starts.read_text().splitlines(), ['started'])
+
+
+class UsbHost(EventLoopFixture):
+    """A sleep with a USB host still there turns the gadget's wake off for that sleep."""
+
+    def setUp(self):
+        self._prepare()
+        self.udc = self.work / 'udc/20c100000.usbdev'
+        self.udc.mkdir(parents=True)
+        (self.udc / 'state').write_text('configured\n')
+        self._start_daemon()
+
+    def udc_wake(self, value):
+        wakeup = self.udc / 'device/power/wakeup'
+        wakeup.parent.mkdir(parents=True, exist_ok=True)
+        wakeup.write_text(f'{value}\n')
+        return wakeup
+
+    def test_a_sleep_with_the_host_still_there_turns_its_wake_off_until_it_ends(self):
+        # Seen on the iPhone 6 Plus: each packet from the host woke it, ~13 s
+        # apart, until its 163rd suspend never came back.
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertIn("usb-host: 20c100000.usbdev: the host's wake is off for this sleep",
+                      self.daemon_log.read_text())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: wakeup.read_text().strip() == 'enabled')
+        self.assertIn("usb-host: the host's wake is on again", self.daemon_log.read_text())
+
+    def test_a_wake_the_kernel_left_off_stays_off(self):
+        wakeup = self.udc_wake('disabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: not self.state_tuple()['inflight'])
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
+    def test_without_a_host_the_wake_is_left_alone(self):
+        (self.udc / 'state').write_text('not attached\n')
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'enabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
+    def test_on_a_suspended_bus_the_wake_is_left_alone(self):
+        # Moved to a charger: `state` stays "configured", the bus is suspended.
+        (self.udc / 'gadget').mkdir()
+        (self.udc / 'gadget/suspended').write_text('1\n')
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'enabled')
+        self.assertNotIn('usb-host', self.daemon_log.read_text())
+
+    def test_without_a_udc_directory_it_suspends_as_before(self):
+        shutil.rmtree(self.work / 'udc')
+        self.press()
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertNotIn('usb-host', self.daemon_log.read_text())
 
 
 class LogindOverDbus(EventLoopFixture):

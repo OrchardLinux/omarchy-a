@@ -130,6 +130,7 @@
 #define DEFAULT_BACKLIGHTS    "/sys/class/backlight"
 #define DEFAULT_BRIGHTNESS    "/var/lib/omarchy-powerd/brightness"
 #define DEFAULT_USB_DEVICES   "/sys/bus/usb/devices"
+#define DEFAULT_UDC_DIR       "/sys/class/udc"
 #define DEFAULT_POWER_SUPPLIES "/sys/class/power_supply"
 #define DEFAULT_WPCTL         "/usr/bin/wpctl"
 #define DEFAULT_USER_RUNTIME  "/run/user"
@@ -1899,6 +1900,7 @@ struct daemon {
 	const char *backlights_dir;
 	const char *brightness_path;
 	const char *usb_devices_dir;
+	const char *udc_dir;
 	const char *power_supplies_dir;
 	double settle_seconds;
 	double fade_seconds;
@@ -2012,6 +2014,9 @@ struct daemon {
 	bool cancel_flag;
 	bool inflight_shared;
 	bool playing_shared;
+	/* Under lock: the UDC wake turned off for one sleep (udc_disarm_wake),
+	 * to turn on again when it ends; "" when nothing was turned off. */
+	char udc_wake_off[PATH_MAX];
 	bool kernel_attempted_shared;
 	pid_t playback_pid;
 	int sleep_record_shared;
@@ -2042,6 +2047,7 @@ static void daemon_init(struct daemon *d)
 	d->backlights_dir = env_str("OMARCHY_POWERD_BACKLIGHTS", DEFAULT_BACKLIGHTS);
 	d->brightness_path = env_str("OMARCHY_POWERD_BRIGHTNESS", DEFAULT_BRIGHTNESS);
 	d->usb_devices_dir = env_str("OMARCHY_POWERD_USB_DEVICES", DEFAULT_USB_DEVICES);
+	d->udc_dir = env_str("OMARCHY_POWERD_UDC_DIR", DEFAULT_UDC_DIR);
 	d->power_supplies_dir = env_str("OMARCHY_POWERD_POWER_SUPPLIES", DEFAULT_POWER_SUPPLIES);
 	d->settle_seconds = env_double("OMARCHY_POWERD_SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS);
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
@@ -2628,6 +2634,84 @@ static bool query_block_inhibited(const struct daemon *d)
 	return blocked;
 }
 
+/* A gadget configured by an active USB host: a computer the tablet is
+ * plugged into has set it up and talks to it (`state` reads "configured"
+ * and the bus is not suspended). `state` can stay "configured" after a move
+ * to a charger, so a gadget whose bus is suspended (gadget/suspended reads
+ * 1) does not count; a kernel without that file counts on `state` alone. */
+static bool udc_configured(const char *dir, char *name, size_t cap)
+{
+	DIR *dh = opendir(dir);
+	if (!dh)
+		return false;
+	struct dirent *de;
+	bool configured = false;
+	while (!configured && (de = readdir(dh)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char p[PATH_MAX];
+		char buf[64];
+		if (snprintf(p, sizeof(p), "%s/%s/state", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "configured") != 0)
+			continue;
+		if (snprintf(p, sizeof(p), "%s/%s/gadget/suspended", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "1") != 0) {
+			configured = true;
+			snprintf(name, cap, "%s", de->d_name);
+		}
+	}
+	closedir(dh);
+	return configured;
+}
+
+/* A sleep asked for while an active host has configured the gadget would be
+ * ended within seconds by the next packet the host sends (IPv6 multicast,
+ * mDNS): the UDC is a wake source (every A7 to A12 board describes it as
+ * one, so a host can wake a retained USB session). Waking and sleeping again
+ * every ~13 s for hours, an iPhone 6 Plus (N56) never came back from its
+ * 163rd suspend. So for this one sleep the UDC's wake is turned off, and
+ * turned on again when the sleep ends (or is not entered); the buttons and
+ * every other wake source still wake it. A wake the kernel did not enable is
+ * left alone. Not a board quirk: any device with a UDC that a host
+ * configured. */
+static void udc_disarm_wake(struct daemon *d)
+{
+	char udc[256] = "";
+	if (!udc_configured(d->udc_dir, udc, sizeof(udc)) || !udc[0])
+		return;
+	char p[PATH_MAX];
+	char buf[32];
+	if (snprintf(p, sizeof(p), "%s/%s/device/power/wakeup", d->udc_dir, udc) >= (int)sizeof(p))
+		return;
+	if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "enabled") != 0)
+		return;
+	if (!write_text_file(p, "disabled")) {
+		log_msg("usb-host: %s: the host's wake could not be turned off: %s", udc, strerror(errno));
+		return;
+	}
+	pthread_mutex_lock(&d->lock);
+	snprintf(d->udc_wake_off, sizeof(d->udc_wake_off), "%s", p);
+	pthread_mutex_unlock(&d->lock);
+	log_msg("usb-host: %s: the host's wake is off for this sleep", udc);
+}
+
+static void udc_rearm_wake(struct daemon *d)
+{
+	char p[PATH_MAX];
+	pthread_mutex_lock(&d->lock);
+	snprintf(p, sizeof(p), "%s", d->udc_wake_off);
+	d->udc_wake_off[0] = '\0';
+	pthread_mutex_unlock(&d->lock);
+	if (!p[0])
+		return;
+	if (write_text_file(p, "enabled"))
+		log_msg("usb-host: the host's wake is on again");
+	else
+		log_msg("usb-host: the host's wake could not be turned on again: %s", strerror(errno));
+}
+
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
@@ -2721,9 +2805,11 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_TIMEOUT);
 		return NULL;
 	}
+	udc_disarm_wake(d);
 	char *argv[] = { "systemctl", "suspend", NULL };
 	if (run_cmd(argv, NULL, NULL, 10.0, NULL, NULL) != 0) {
 		log_msg("systemctl suspend failed");
+		udc_rearm_wake(d);
 		daemon_post_event(d, EV_SUSPEND_BUSY);
 	}
 	return NULL;
@@ -3489,6 +3575,7 @@ static void sleep_finished(struct daemon *d, const char *how)
 		trim_ws(irq);
 	log_msg("sleep-ended result=%s seconds=%.3f wakeup_irq=%s end=%s awake=%.1f",
 		result, boottime_now() - d->sleep_started, irq, how, d->awake);
+	udc_rearm_wake(d);
 	if (strcmp(how, "logind") != 0 && d->logind_asleep)
 		d->logind_busy_until = monotonic_now() + LOGIND_END_WAIT_SECONDS;
 	daemon_feed(d, strcmp(result, "aborted") == 0 ? EV_SLEEP_ABORTED : EV_SLEEP_ENDED,
@@ -4430,6 +4517,7 @@ static void count_awake(struct daemon *d, double now)
 	d->awake += step;
 	if (!d->sleep_begun && d->awake > SUSPEND_AWAKE_SECONDS) {
 		log_msg("suspend did not happen: not begun in %.1f s awake", d->awake);
+		udc_rearm_wake(d);
 		daemon_feed(d, EV_TIMEOUT, false, 0.0);
 	} else if (d->sleep_begun && d->awake > SLEEP_END_AWAKE_SECONDS) {
 		log_msg("no end of the sleep seen in %.1f s awake", d->awake);
@@ -4873,6 +4961,7 @@ static void daemon_run(struct daemon *d)
 
 	if (g_sigterm)
 		stop_brightness(d);
+	udc_rearm_wake(d);
 	release_inhibitor(d);
 	close(server_fd);
 #ifdef HAVE_SD_BUS
