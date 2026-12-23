@@ -2014,6 +2014,8 @@ ShellRoot {
       // Home is the bottom swipe's whole way: the windows into the overview
       // and on, out of the way of the home screen (labwc). The stamp stays:
       // a second press that took longer to get here is still a double.
+      // With no window in front it turns the home screen to its home page.
+      IpcRegistry.call("omarchy.home", "homePage", [])
       Quickshell.execDetached(["labwc", "--home"])
     }
   }

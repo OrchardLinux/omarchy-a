@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Pressing Home on the Today page, or on a later page of apps, goes to the
+  first page of apps. Coming from an app, Home still returns to the page
+  the app was opened from.
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every

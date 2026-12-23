@@ -22,7 +22,7 @@ def block(start):
     return SHELL_QML[first:end - 1]
 
 
-def harness(presses):
+def harness(presses, result='opened'):
     """Run PRESSES, (time pressed, time it reaches the shell) in ms."""
     timer = SHELL_QML.index('id: homePress\n')
     interval = int(re.search(r'interval: (\d+)', SHELL_QML[timer:]).group(1))
@@ -32,6 +32,8 @@ def harness(presses):
 let now = 0, due = null;
 const opened = [];
 const Quickshell = { execDetached: (args) => opened.push(args[1] + '@' + now) };
+const pages = [];
+const IpcRegistry = { call: (target, method) => pages.push(target + '.' + method) };
 const center = () => ({ opened: false, close() {} });
 const shell = { homeLocked: () => false, controlCenter: center(), notificationCenter: center() };
 const homePress = { stamp: 0, dismissedCenter: false,
@@ -45,8 +47,8 @@ function until(time) {
 }
 for (const [pressed, arrives] of %s) { until(arrives); home('0', String(1000000 + pressed)); }
 until(100000);
-console.log(opened.join(' '));
-''' % (interval, fired, home, [list(p) for p in presses])
+console.log(%s.join(' '));
+''' % (interval, fired, home, [list(p) for p in presses], result)
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is required to run the QML JavaScript')
@@ -74,6 +76,11 @@ class HomePressTests(unittest.TestCase):
 
     def test_one_press_goes_home(self):
         self.assertEqual(self.opened((0, 100)), ['--home'])
+
+    def test_one_press_asks_for_the_home_page_and_a_double_does_not(self):
+        for presses, pages in ((((0, 100),), 'omarchy.home.homePage'), (((0, 100), (200, 300)), '')):
+            result = subprocess.run(['node', '-e', harness(presses, 'pages')], capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.strip(), pages)
 
 
 if __name__ == '__main__':
