@@ -608,7 +608,7 @@ Item {
   readonly property int powerdScreenOffSeconds: root.stayAwake ? 0 : root.screenOffTimeoutSeconds
   // Whichever of the two comes first is what an inhibitor has to hold off.
   readonly property int powerdFirstSeconds: IdleModel.firstIdleTimeout(root.powerdIdleSeconds, root.powerdScreenOffSeconds)
-  readonly property int holdSeconds: Math.max(5, Math.min(30, Math.floor(root.powerdFirstSeconds / 2)))
+  readonly property int holdSeconds: IdleModel.powerdHoldSeconds(root.powerdFirstSeconds)
   readonly property bool powerdHeld: holdMonitor.enabled && !holdMonitor.isIdle
   onPowerdIdleSecondsChanged: if (root.stayAwakeStateLoaded) root.tellPowerd()
   onPowerdScreenOffSecondsChanged: if (root.stayAwakeStateLoaded) root.tellPowerd()
