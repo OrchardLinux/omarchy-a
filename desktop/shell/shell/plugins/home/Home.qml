@@ -207,7 +207,7 @@ Item {
           if (url) setSource(url, { host: todayHost, bar: todayHost, moduleName: modelData })
         }
         onLoaded: {
-          item.hostShown = Qt.binding(function() { return root.todayShown })
+          item.hostShown = Qt.binding(function() { return root.todayShown && !SessionStatus.screenLocked })
           root.setTodayContent(modelData, item.pageContent || null)
         }
         onStatusChanged: if (status === Loader.Error) console.warn("home: the " + modelData + " panel did not load")
