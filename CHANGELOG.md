@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- A phone or tablet plugged into a computer no longer wakes up again and
+  again from the computer's network traffic over USB: a sleep while the
+  computer is there turns off the USB wake for that sleep. Before, every
+  packet ended the sleep within seconds, hundreds of times, until an
+  iPhone 6 Plus never came back from a suspend. The buttons still wake it.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
   back to the speakers when they are pulled out (needs orchard's kernel and
   ALSA profile with the headphone jack).

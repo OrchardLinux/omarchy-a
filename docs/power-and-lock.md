@@ -273,6 +273,24 @@ again every 10 s. If pw-dump ends (no session, PipeWire restarting), it
 starts again 10 s later, and only the inhibitor counts meanwhile. Test
 without audio: `systemd-inhibit --what=sleep sleep 60`.
 
+A suspend that powerd asks for while a **USB host** has configured the
+gadget (a computer the tablet is plugged into: a `/sys/class/udc/NAME/state`
+reads `configured` and `gadget/suspended` does not read `1`) turns the
+gadget's wake off for that one sleep: `/sys/class/udc/NAME/device/power/wakeup`
+goes from `enabled` to `disabled` just before `systemctl suspend`, and back to
+`enabled` when the sleep ends, is not entered, fails to start, or powerd
+stops. Every A7 to A12 board describes its USB device controller as a wake
+source, so that a host can wake a retained USB session; with idle suspend that
+made a loop, each packet from the host (IPv6 multicast, mDNS) ending the sleep
+within seconds: an iPhone 6 Plus slept and woke every ~13 s for four hours,
+and never came back from its 163rd suspend. The buttons and every other wake
+source still wake it. A wake the kernel left off is not touched, and nothing
+is turned off without an active host (`state` can stay `configured` after a
+move to a charger, with `gadget/suspended` reading `1`). A host does not keep
+the tablet awake: it suspends as it would unplugged. Logged as
+`usb-host: NAME: the host's wake is off for this sleep` and
+`usb-host: the host's wake is on again`.
+
 During `GRACE`, activity (input on any input device, read by the daemon
 itself, or `omarchy-powerctl input`) wakes without requesting a lock; the grace
 blocks no input. After grace expires, dark-screen taps are ignored (`input` answers
