@@ -73,6 +73,54 @@ class Shipped(unittest.TestCase):
             self.assertNotRegex((MIGRATIONS / name).read_text(), r'(?m)^\s*sudo\b')
 
 
+@unittest.skipUnless(shutil.which('bash'), 'bash is required')
+class MiseAgentPaths(unittest.TestCase):
+    MIGRATION = MIGRATIONS / '1797779687.sh'
+
+    def test_the_migration_builds_mises_agent_wrappers_and_lazy_shims_offline(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home, omarchy, stubs = root / 'home', root / 'omarchy', root / 'bin'
+            home.mkdir()
+            omarchy.mkdir()
+            stubs.mkdir()
+            log = root / 'mise.log'
+            (stubs / 'mise').write_text('#!/bin/sh\nprintf "%s %s\n" "$MISE_OFFLINE" "$*" >>"' + str(log) + '"\n')
+            (stubs / 'omarchy-mise-default-tools').write_text('#!/bin/sh\nexit 0\n')
+            for stub in stubs.iterdir():
+                stub.chmod(0o755)
+            result = run(['bash', '-euo', 'pipefail', str(self.MIGRATION)], home, omarchy,
+                         PATH=f'{stubs}:{os.environ["PATH"]}')
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(log.read_text().splitlines(), ['true reshim --system', 'true reshim'])
+
+    def test_the_migration_keeps_a_preinstall_opt_out_but_builds_the_wrappers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home, omarchy, stubs = root / 'home', root / 'omarchy', root / 'bin'
+            home.mkdir()
+            omarchy.mkdir()
+            stubs.mkdir()
+            log = root / 'mise.log'
+            (stubs / 'mise').write_text('#!/bin/sh\nprintf "%s %s\n" "$MISE_OFFLINE" "$*" >>"' + str(log) + '"\n')
+            (stubs / 'omarchy-mise-default-tools').write_text('#!/bin/sh\nexit 1\n')
+            for stub in stubs.iterdir():
+                stub.chmod(0o755)
+            result = run(['bash', '-euo', 'pipefail', str(self.MIGRATION)], home, omarchy,
+                         PATH=f'{stubs}:{os.environ["PATH"]}')
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(log.read_text().splitlines(), ['true reshim'])
+
+    def test_the_migration_is_done_where_mise_cannot_be_installed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home, omarchy = root / 'home', root / 'omarchy'
+            home.mkdir()
+            omarchy.mkdir()
+            result = run(['bash', '-euo', 'pipefail', str(self.MIGRATION)], home, omarchy, PATH='/usr/bin:/bin')
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+
 @unittest.skipUnless(shutil.which('bash') and shutil.which('pgrep'), 'bash and pgrep are required')
 class MoveToThePackage(unittest.TestCase):
     """1794908306.sh on a home the image made before the package."""

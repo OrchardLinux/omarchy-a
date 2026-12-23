@@ -1,7 +1,9 @@
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from package_tree import PROJECT, mode, tree, upstream
 
@@ -46,14 +48,37 @@ class OmarchyPath(unittest.TestCase):
                                 [shell, *options, '-ec',
                                  '. "$1"; exec "$0" -uc \'printf "%s" "$OMARCHY_PATH"\'',
                                  shell, str(tree() / PROFILE)],
-                                env=env, capture_output=True, text=True, timeout=5)
+                                env={**env, 'HOME': '/tmp/tablet', 'PATH': '/usr/local/bin:/usr/bin'},
+                                capture_output=True, text=True, timeout=5)
                             self.assertEqual(result.returncode, 0, result.stderr)
                             self.assertEqual(result.stdout, expected)
 
-    def test_desktop_imports_omarchy_path_into_the_user_manager(self):
+    def test_login_profile_adds_mise_and_user_tool_paths(self):
+        home = '/tmp/tablet'
+        with tempfile.TemporaryDirectory() as temporary:
+            # The package's scripts use their installed absolute paths; point
+            # the profile at this test's temporary package tree.
+            profile = Path(temporary) / 'omarchy.sh'
+            profile.write_text((tree() / PROFILE).read_text().replace(
+                '/usr/share/omarchy', str(tree() / 'usr/share/omarchy')))
+            result = subprocess.run(
+                ['/bin/sh', '-ec', '. "$1"; printf "%s" "$PATH"', '/bin/sh', str(profile)],
+                env={'HOME': home, 'PATH': '/usr/local/bin:/usr/bin'}, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        mise = home + '/.local/share/mise'
+        self.assertEqual(result.stdout,
+                         mise + '/command-wrappers/bin:/usr/local/bin:/usr/bin:' + mise + '/shims:' + home + '/.local/bin')
+
+    def test_desktop_sources_the_same_bootstrap_and_imports_path_into_the_user_manager(self):
         session = (tree() / 'usr/libexec/arch-ipad-login-session').read_text()
+        self.assertLess(session.index('export PATH=/usr/local/bin:/usr/bin'),
+                        session.index('. /usr/share/omarchy/default/bash/env-bootstrap'))
+        self.assertLess(session.index('. /usr/share/omarchy/default/bash/env-bootstrap'),
+                        session.index('OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate'))
         imports = re.findall(r'^systemctl --user import-environment (.+)$', session, re.MULTILINE)
-        self.assertIn('OMARCHY_PATH', ' '.join(imports).split())
+        imported = ' '.join(imports).split()
+        self.assertIn('OMARCHY_PATH', imported)
+        self.assertIn('PATH', imported)
 
     def test_shipped_upstream_commands_have_the_install_files_they_source(self):
         omarchy = tree() / 'usr/share/omarchy'

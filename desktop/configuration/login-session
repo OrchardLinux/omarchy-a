@@ -221,6 +221,11 @@ for video in /sys/class/video4linux/video*; do
   if [[ ${WLR_RENDERER:-} == gles2 ]]; then export MOZ_DISABLE_RDD_SANDBOX=1; fi
 done
 export PATH=/usr/local/bin:/usr/bin
+# The Agents panel installs Claude, Codex and Grok through mise. As upstream's
+# graphical session, put mise's account-dispatch wrappers first and its shims
+# and user-installed programs last; the fixed base above keeps the session free
+# of whatever PATH greetd was started with.
+. /usr/share/omarchy/default/bash/env-bootstrap
 # Widevine CDM installed system-wide (AsahiLinux/widevine-installer): the
 # installer exports MOZ_GMP_PATH in /etc/profile.d and environment.d, which
 # this greetd session does not read, so add the directory here when present.
@@ -233,7 +238,7 @@ fi
 OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate 2>&1 | logger -t omarchy-migrate || true
 # Services such as PipeWire and WirePlumber use the same user manager/bus as
 # Quickshell. Do not spawn a separate dbus-run-session instance.
-systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ OMARCHY_PATH
+systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL MALLOC_ARENA_MAX MALLOC_TRIM_THRESHOLD_ OMARCHY_PATH PATH
 if [[ -n ${LIBVA_DRIVER_NAME:-} ]]; then systemctl --user import-environment LIBVA_DRIVER_NAME; fi
 if [[ -n ${GST_PLUGIN_FEATURE_RANK+x} ]]; then systemctl --user import-environment GST_PLUGIN_FEATURE_RANK; fi
 if [[ -n ${QT_QPA_PLATFORMTHEME:-} ]]; then systemctl --user import-environment QT_QPA_PLATFORMTHEME; fi

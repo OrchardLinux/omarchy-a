@@ -23,7 +23,9 @@ for input in "$build/xr-hapticsd" "$build/wvkbd-mobintl" "$build/wtype" "$build/
     "$upstream/themes/tokyo-night/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
-    "$upstream/default/themed/qtengine.colors.tpl" "$upstream/config/qtengine/config.json"; do
+    "$upstream/default/themed/qtengine.colors.tpl" "$upstream/config/qtengine/config.json" \
+    "$upstream/default/bash/env-bootstrap" "$upstream/etc/mise/conf.d/omarchy-tools.toml" \
+    "$upstream/etc/mise/conf.d/omarchy-agent-accounts.toml" "$upstream/etc/mise/conf.d/omarchy.toml"; do
   [[ -e $input ]] || { echo "Missing input: $input" >&2; exit 1; }
 done
 umask 022
@@ -78,6 +80,14 @@ done
 # Upstream's Qt theming at the pin: the template qtengine's palette is drawn
 # from, rendered into each theme like the others in default/themed.
 put "$upstream/default/themed/qtengine.colors.tpl" "$omarchy/default/themed/qtengine.colors.tpl"
+# Upstream's environment and mise setup at the pin: the coding agents install
+# through mise, its command wrappers choose the selected subscription account,
+# and the lazy tool declarations keep first-use downloads visible to the panel.
+put "$upstream/default/bash/env-bootstrap" "$omarchy/default/bash/env-bootstrap"
+for name in etc/mise/conf.d/omarchy-tools.toml etc/mise/conf.d/omarchy-agent-accounts.toml \
+    etc/mise/conf.d/omarchy.toml; do
+  put "$upstream/$name" "$root/$name"
+done
 # -L: some are links within upstream's tree (copy-url's icon.png is its
 # icon.png); the extension needs the file itself.
 (cd "$upstream" && find -L default/chromium -type f | LC_ALL=C sort) | while read -r name; do
@@ -181,10 +191,14 @@ EOF
 chmod 755 "$skel/.config/labwc/autostart" "$omarchy/config/labwc/autostart" "$omarchy/default/labwc/autostart"
 # Where a migration takes the terminal's entry from for an existing user.
 put "$upstream/applications/foot.desktop" "$omarchy/applications/foot.desktop"
-# Every migration this package ships is done for a user made from /etc/skel.
+# Every migration this package ships is done for a user made from /etc/skel,
+# except mise's: that one is upstream's user setup too, so a new user's first
+# login builds the agent account wrappers and lazy shims offline. It changes
+# nothing the skel could ship already made.
 mkdir -p "$skel/.local/state/omarchy/migrations"
 for migration in "$omarchy"/migrations/*.sh; do
   [[ -f $migration ]] || continue
+  [[ $migration == */1797779687.sh ]] && continue
   : > "$skel/.local/state/omarchy/migrations/${migration##*/}"
 done
 # So a user made from /etc/skel has the coding agents' skills linked, as
