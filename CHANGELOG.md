@@ -19,6 +19,10 @@ release is checked here and released on by hand.
   computer is there turns off the USB wake for that sleep. Before, every
   packet ended the sleep within seconds, hundreds of times, until an
   iPhone 6 Plus never came back from a suspend. The buttons still wake it.
+- Passwordless sudo, as in Omarchy: `omarchy sudo passwordless` (or Settings >
+  Security > Passwordless Sudo) lets sudo run without the password for 15
+  minutes, an hour, a day or for good, and turns it off again. Installing a
+  package from the menu no longer asks for the password while it is on.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
   back to the speakers when they are pulled out (needs orchard's kernel and
   ALSA profile with the headphone jack).

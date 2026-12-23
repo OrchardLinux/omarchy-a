@@ -98,6 +98,31 @@ enable_fstrim() {
   fi
 }
 
+# Upstream's passwordless sudo (omarchy-sudo-passwordless) grants sudo for a
+# time only while no transaction of this package is under way: its pacman hook
+# (05-omarchy-passwordless-revoke.hook) revokes the timed grants and leaves a
+# marker before omarchy-a changes, and the package clears it again once its
+# files are in place. Upstream's omarchy-settings.install does this
+# (_passwordless_package_transition installed); the same here, under the same
+# lock, so that after an update Passwordless Sudo can be turned on again
+# without a restart. Permanent grants (99-omarchy-permanent-nopasswd-*) stay.
+passwordless_sudo_ready() (
+  local blocker=/run/omarchy-sudo-passwordless-package-removing lock_fd rule
+  # An image build has no /run of its own: no grant, no marker.
+  [[ -d /run/lock && ! -L /run/lock ]] || return 0
+  umask 077
+  # Refused while sweeping: a failure leaves new timed grants refused.
+  : >"$blocker" || return 1
+  exec {lock_fd}>/run/lock/omarchy-sudo-passwordless.lock || return 1
+  flock -x -w 60 "$lock_fd" || return 1
+  rm -f -- /etc/sudoers.d/99-omarchy-nopasswd-* || return 1
+  for rule in /etc/sudoers.d/99-omarchy-nopasswd-*; do
+    [[ ! -e $rule && ! -L $rule ]] || return 1
+  done
+  [[ -f /etc/tmpfiles.d/omarchy-nopasswd-sudo.conf ]] || return 1
+  rm -f -- "$blocker"
+)
+
 post_install() {
   # A tablet installed before this package had the desktop copied into the
   # tablet user's home, its commands linked from /usr/local/bin and its helpers
@@ -127,6 +152,8 @@ post_install() {
   enable_fstrim
   sign_repositories
   move_to_edge
+  passwordless_sudo_ready ||
+    echo "omarchy-a: timed passwordless sudo stays off until omarchy-a installs cleanly: timed grants remain, or their boot cleanup is missing" >&2
 }
 
 # A tablet on the retired nightly channel ([omarchy-a-nightly]) gets the edge
@@ -190,6 +217,8 @@ post_upgrade() {
   enable_fstrim
   sign_repositories
   move_to_edge
+  passwordless_sudo_ready ||
+    echo "omarchy-a: timed passwordless sudo stays off until omarchy-a installs cleanly: timed grants remain, or their boot cleanup is missing" >&2
 }
 
 case "${1:-}" in

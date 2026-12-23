@@ -306,7 +306,7 @@ class Install(unittest.TestCase):
             (root / 'arch-ipad-ui-manifest.json').write_text('{}')
             script = INSTALL.read_text().replace('/usr/local', str(local)).replace(
                 '/arch-ipad-ui-manifest.json', str(root / 'arch-ipad-ui-manifest.json')).replace(
-                '/run/systemd/system', str(root / 'no-systemd'))
+                '/run/systemd/system', str(root / 'no-systemd')).replace('/run/lock', str(root / 'no-run-lock'))
             path = root / 'package-install'
             path.write_text(script)
             subprocess.run(['bash', str(path), 'post-install', '1-1'], check=True)
@@ -315,7 +315,7 @@ class Install(unittest.TestCase):
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
     def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, big_cores_done=False,
-                 powerprofilesd_done=False, fstrim_done=False):
+                 powerprofilesd_done=False, fstrim_done=False, run_lock=False):
         """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
@@ -362,7 +362,12 @@ class Install(unittest.TestCase):
             '/var/lib/omarchy-a/powerprofilesd.enabled', str(ppd_stamp)).replace(
             '/var/lib/omarchy-a/fstrim.enabled', str(fstrim_stamp)).replace(
             # The computer's own pacman.conf (an Arch one) would move it to edge.
-            '/etc/pacman.conf', str(root / 'pacman.conf'))
+            '/etc/pacman.conf', str(root / 'pacman.conf')).replace(
+            # Passwordless sudo's marker, lock and grants: the computer's own are not touched.
+            '/run/omarchy-sudo-passwordless-package-removing', str(root / 'passwordless-removing')).replace(
+            '/run/lock', str(root / ('run-lock' if run_lock else 'no-run-lock'))).replace(
+            '/etc/sudoers.d/', str(root / 'sudoers.d') + '/').replace(
+            '/etc/tmpfiles.d/', str(root / 'tmpfiles.d') + '/')
         path = root / 'package-install'
         path.write_text(script)
         result = subprocess.run(['bash', str(path), *argv], capture_output=True, text=True, check=True,
@@ -441,6 +446,46 @@ class Install(unittest.TestCase):
             self.assertTrue((root / 'fstrim.enabled').exists())
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.6.1-1', '0.6.0-1', fstrim_done=True, **kept)[0],
                              restart)
+
+    @unittest.skipUnless(shutil.which('flock'), 'package-install takes the grant lock with util-linux flock')
+    def test_an_update_lets_passwordless_sudo_grant_for_a_time_again(self):
+        # The pacman hook revoked the timed grants and left its marker before
+        # omarchy-a changed (#551); once the package is in place, a timed grant
+        # can be had again without a restart. A permanent grant stays.
+        kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True}
+        for argv in (('post-install', '1-1'), ('post-upgrade', '0.6.4-1', '0.6.3-1')):
+            with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'local/bin').mkdir(parents=True)
+                (root / 'run-lock').mkdir()
+                sudoers, tmpfiles = root / 'sudoers.d', root / 'tmpfiles.d'
+                sudoers.mkdir()
+                tmpfiles.mkdir()
+                (sudoers / '99-omarchy-nopasswd-1000').write_text(
+                    'tablet ALL=(ALL) NOTAFTER=20261223120000Z NOPASSWD: ALL\n')
+                (sudoers / '99-omarchy-permanent-nopasswd-1000').write_text('tablet ALL=(ALL) NOPASSWD: ALL\n')
+                (sudoers / '90-tablet').write_text('tablet ALL=(ALL:ALL) ALL\n')
+                marker = root / 'passwordless-removing'
+                marker.write_text('')
+                # Without its boot cleanup no timed grant may be had: the marker stays.
+                _, result = self.run_hook(root, *argv, run_lock=True, **kept)
+                self.assertTrue(marker.exists())
+                self.assertIn('timed passwordless sudo stays off', result.stderr)
+                self.assertFalse((sudoers / '99-omarchy-nopasswd-1000').exists())
+                (tmpfiles / 'omarchy-nopasswd-sudo.conf').write_text('r! /etc/sudoers.d/99-omarchy-nopasswd-*\n')
+                _, result = self.run_hook(root, *argv, run_lock=True, **kept)
+                self.assertFalse(marker.exists())
+                self.assertNotIn('passwordless', result.stderr)
+                self.assertEqual(sorted(p.name for p in sudoers.iterdir()),
+                                 ['90-tablet', '99-omarchy-permanent-nopasswd-1000'])
+
+    def test_an_image_build_has_no_passwordless_sudo_marker_to_clear(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            _, result = self.run_hook(root, 'post-install', '1-1', booted=False)
+            self.assertNotIn('passwordless', result.stderr)
+            self.assertFalse((root / 'passwordless-removing').exists())
 
     def test_the_restarted_services_are_the_long_running_ones_the_package_ships(self):
         units = PROJECT / 'system/overlay/usr/lib/systemd/system'

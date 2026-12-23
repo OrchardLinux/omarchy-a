@@ -25,7 +25,9 @@ for input in "$build/xr-hapticsd" "$build/wvkbd-mobintl" "$build/wtype" "$build/
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
     "$upstream/default/themed/qtengine.colors.tpl" "$upstream/config/qtengine/config.json" \
     "$upstream/default/bash/env-bootstrap" "$upstream/etc/mise/conf.d/omarchy-tools.toml" \
-    "$upstream/etc/mise/conf.d/omarchy-agent-accounts.toml" "$upstream/etc/mise/conf.d/omarchy.toml"; do
+    "$upstream/etc/mise/conf.d/omarchy-agent-accounts.toml" "$upstream/etc/mise/conf.d/omarchy.toml" \
+    "$upstream/bin/omarchy-sudo-passwordless" "$upstream/default/libalpm/hooks/05-omarchy-passwordless-revoke.hook" \
+    "$upstream/etc/tmpfiles.d/omarchy-nopasswd-sudo.conf"; do
   [[ -e $input ]] || { echo "Missing input: $input" >&2; exit 1; }
 done
 umask 022
@@ -246,6 +248,27 @@ xpi=$here/arm64/inputs/@omafox.xpi
 pin=$(sed -n 's/.*"omafox_xpi": *"\([0-9a-f]*\)".*/\1/p' "$here/arm64/inputs.json")
 [[ $(sha256 "$xpi") == "$pin" ]] || { echo 'The Omafox extension differs from its pin' >&2; exit 1; }
 put "$xpi" "$root/usr/lib/firefox/distribution/extensions/@omafox.xpi"
+
+# Upstream's passwordless sudo (`omarchy sudo passwordless`, Setup > Security >
+# Passwordless Sudo) with the two files it checks word for word before it
+# grants sudo for a time: the boot cleanup of timed grants, and the pacman hook
+# that revokes them before the package that ships it changes. Upstream's
+# package is omarchy-settings; the tablet's is omarchy-a, or omarchy-a-dev
+# (package-install clears the hook's marker again after the update).
+for name in bin/omarchy-sudo-passwordless default/libalpm/hooks/05-omarchy-passwordless-revoke.hook; do
+  case $name in
+    bin/*) target=$omarchy/$name mode=755 ;;
+    *) target=$root/usr/share/libalpm/hooks/${name##*/} mode=644 ;;
+  esac
+  mkdir -p "$(dirname "$target")"
+  rm -f "$target"
+  sed -e 's/^Target = omarchy-settings$/Target = omarchy-a/' -e 's/^Target = omarchy-settings-dev$/Target = omarchy-a-dev/' \
+    "$upstream/$name" > "$target"
+  chmod "$mode" "$target"
+  [[ $(grep -cx 'Target = omarchy-a' "$target") == 1 && $(grep -cx 'Target = omarchy-a-dev' "$target") == 1 ]] ||
+    { echo "Upstream's $name names its package other than omarchy-settings and omarchy-settings-dev" >&2; exit 1; }
+done
+put "$upstream/etc/tmpfiles.d/omarchy-nopasswd-sudo.conf" "$root/etc/tmpfiles.d/omarchy-nopasswd-sudo.conf"
 
 # system/overlay: power, sleep, sudo, polkit, USB access and the package's own hook.
 (cd "$project/system/overlay" &&
