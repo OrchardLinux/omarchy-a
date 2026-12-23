@@ -29,6 +29,11 @@ release is checked here and released on by hand.
 
 - On 64-bit devices, holding a volume button on the side keeps changing the volume
   until it is let go. Before, each 5 % step needed its own press.
+
+- Sound no longer has short pauses when the tablet vibrates while it plays,
+  or a few seconds later, on devices where Omarchy A plays the vibration
+  through the sound card. While sound plays, a vibration starts a little
+  later there, by up to 75 ms (measured on an iPhone 7 Plus).
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every
