@@ -104,7 +104,9 @@ measured as 3.36 s); the key timestamps can. It:
   the Apple SMC's, a USB or Bluetooth keyboard, also one that connects later)
   and changes the volume itself, at once, in every state, locked or not: Volume
   Up and Down step the default output by 5 % (on multiples of 5, at most
-  100 %), also on a held key's repeats; Mute toggles its mute. Volume Down
+  100 %), also while the key is held: on the kernel's repeats, or, for a device
+  that sends none (the side buttons of 64-bit boards), every 0.11 s after
+  0.4 s, at most 20 times; Mute toggles its mute. Volume Down
   pressed while Power is held is the screenshot instead. A volume key never
   touches the panel or the state. The keys are counted in the key loop and
   applied by a worker thread of their own, through `wpctl` as the session's
