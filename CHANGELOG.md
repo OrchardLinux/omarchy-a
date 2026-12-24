@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- More memory for apps on every tablet with a USB host controller (about
+  20 MB on an iPad mini 2): the program that mounts USB sticks no longer waits
+  in memory for one. A stick is mounted when it is plugged in, as before.
+
 - The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
   in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
   the same path once their GPU passes the start-up check; that is untested.
