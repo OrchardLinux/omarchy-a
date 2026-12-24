@@ -58,6 +58,7 @@ class DesktopHeldUntilTheLockHolds(unittest.TestCase):
     def test_the_wallpaper_is_not_held(self):
         # The lock draws the same wallpaper, and Labwc's cover waits for the
         # background layer: holding it would only keep the splash up longer.
+        # Where Home draws the wallpaper, Home is that layer and is held.
         self.assertNotIn('desktopHeld', (SHELL / 'plugins/background/Background.qml').read_text())
 
     def test_released_when_the_compositor_confirms_the_lock(self):

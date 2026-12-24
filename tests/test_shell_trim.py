@@ -13,6 +13,15 @@ class ShellTrimTests(unittest.TestCase):
         self.assertIn('layer.enabled: root.incomingBackground !== ""', mask)
         self.assertNotIn('layer.enabled: true', mask)
 
+    def test_home_and_the_wallpaper_share_one_window(self):
+        background = (SHELL / 'plugins/background/Background.qml').read_text(encoding='utf-8')
+        home = (SHELL / 'plugins/home/Home.qml').read_text(encoding='utf-8')
+        self.assertIn('visible: !root.suspended && !slot', background)
+        self.assertIn('parent: panel.slot || panel.contentItem', background)
+        self.assertIn('Item { id: wallpaperSlot; anchors.fill: parent; z: -1 }', home)
+        # Labwc's rotation cover waits for the background layer.
+        self.assertIn('WlrLayershell.layer: wallpaperSlot.visibleChildren.length > 0 ? WlrLayer.Background : WlrLayer.Bottom', home)
+
     def test_app_library_skips_redundant_icon_rescan_unless_forced(self):
         text = (SHELL / 'services/AppLibrary.qml').read_text(encoding='utf-8')
         self.assertIn('function refreshIcons(force)', text)

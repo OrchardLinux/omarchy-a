@@ -45,6 +45,16 @@ Item {
   property string pendingColorsRaw: ""
   property string pendingShellRaw: ""
   property real revealProgress: 1
+  // Where a home screen shows, the wallpaper is drawn in its window: a window
+  // of its own costs two more full-screen buffers.
+  readonly property var homeService: shell && shell.services ? shell.firstPartyServiceFor("omarchy.home") : null
+  function homeSlot(screen) {
+    var windows = homeService && homeService.windows ? homeService.windows : []
+    for (var home of windows)
+      if (home.modelData === screen) return home.wallpaperSlot
+    return null
+  }
+
   readonly property bool ready: {
     if (isVideo(displayedBackground)) return true
     if (backgrounds.instances.length === 0) return false
@@ -408,8 +418,10 @@ Item {
       id: panel
       required property var modelData
 
+      readonly property Item slot: root.homeSlot(modelData)
+
       screen: modelData
-      visible: !root.suspended
+      visible: !root.suspended && !slot
       anchors { top: true; bottom: true; left: true; right: true }
 
       color: "transparent"
@@ -456,18 +468,18 @@ Item {
       // the window's size and the wallpaper's native size so nothing is ever
       // decoded at native size first, and a wallpaper smaller than the screen
       // is decoded at its own size rather than scaled up to cover the screen.
-      readonly property bool sized: width > 0 && height > 0
+      readonly property bool sized: wall.width > 0 && wall.height > 0
       // On a tablet, swapping width/height must not clear and asynchronously
       // decode the wallpaper again. Keep one orientation-independent decode.
       // A high-water mark also ignores intermediate geometry during rotation.
       readonly property bool tabletRotation: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
-      readonly property int requestedDecodeEdge: sized ? Math.ceil(Math.max(width, height) * screen.devicePixelRatio) : 0
+      readonly property int requestedDecodeEdge: sized ? Math.ceil(Math.max(wall.width, wall.height) * screen.devicePixelRatio) : 0
       property int stableDecodeEdge: 0
       onRequestedDecodeEdgeChanged: {
         if (requestedDecodeEdge > stableDecodeEdge) stableDecodeEdge = requestedDecodeEdge
       }
-      readonly property int decodeWidth: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(width * screen.devicePixelRatio)) : 0
-      readonly property int decodeHeight: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(height * screen.devicePixelRatio)) : 0
+      readonly property int decodeWidth: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(wall.width * screen.devicePixelRatio)) : 0
+      readonly property int decodeHeight: sized ? (tabletRotation ? Math.max(stableDecodeEdge, requestedDecodeEdge) : Math.ceil(wall.height * screen.devicePixelRatio)) : 0
 
       function decodeSize(path) {
         if (!sized || !path) return Qt.size(0, 0)
@@ -490,110 +502,6 @@ Item {
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
       exclusionMode: ExclusionMode.Ignore
 
-      // OWE owns video backgrounds. This layer draws stills, and stays empty
-      // behind a video so OWE's own layer shows through.
-      BackgroundMedia {
-        id: base
-        anchors.fill: parent
-        // The screen-sized copy (Wallpaper.display); a copy that fails gives
-        // way to the original before the background is resolved again.
-        path: Wallpaper.display(root.displayedBackground)
-        version: Wallpaper.revision
-        cached: true
-        constrainDecode: true
-        grabbed: Quickshell.env("QT_QUICK_BACKEND") !== "software"
-        decodeSize: panel.decodeSize(root.displayedBackground)
-        onFailedChanged: {
-          if (!failed) return
-          if (path !== root.displayedBackground) Wallpaper.dropCopy(path)
-          else root.recoverBackground(path)
-        }
-        onReadyChanged: panel.readyFrames = 0
-      }
-
-      Image {
-        id: oldFrame
-        anchors.fill: parent
-        readonly property size decode: panel.decodeSize(root.oldBackground)
-        readonly property string file: Wallpaper.display(root.oldBackground)
-        source: decode.width > 0 && file ? root.imageUrl(file) : ""
-        sourceSize.width: decode.width
-        sourceSize.height: decode.height
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: false
-        smooth: true
-        mipmap: true
-        visible: root.oldBackground !== "" && root.revealProgress < 1
-        onStatusChanged: panel.maybeStartReveal()
-      }
-
-      Item {
-        id: incomingLayer
-        anchors.fill: parent
-        visible: root.incomingBackground !== "" && incomingFrame.status === Image.Ready && (root.revealProgress >= 1 || panel.maskReady)
-        // The mask stays on until the base takes over: turning the layer off
-        // as the reveal ends redraws the frame unmasked mid-transition.
-        layer.enabled: root.incomingBackground !== "" && panel.maskReady
-        layer.smooth: true
-        layer.effect: MultiEffect {
-          maskEnabled: true
-          maskSource: revealMask
-          maskThresholdMin: 0.5
-          maskSpreadAtMin: 0.02
-        }
-
-        Image {
-          id: incomingFrame
-          anchors.fill: parent
-          // The same URL and size as a prepared frame keeps its decoded
-          // image, so a transition to it can reveal at once.
-          readonly property string framePath: root.incomingBackground || root.preparedBackground
-          readonly property size decode: panel.decodeSize(framePath)
-          readonly property string file: Wallpaper.display(framePath)
-          source: decode.width > 0 && file ? root.imageUrl(file) : ""
-          sourceSize.width: decode.width
-          sourceSize.height: decode.height
-          fillMode: Image.PreserveAspectCrop
-          asynchronous: true
-          cache: false
-          smooth: true
-          mipmap: true
-          onStatusChanged: panel.maybeStartReveal()
-        }
-      }
-
-      Item {
-        id: revealMask
-        anchors.fill: parent
-        visible: false
-        // Only allocate the offscreen mask FBO while a wallpaper transition is
-        // actually running; keeping layer.enabled unconditionally pins an extra
-        // full-screen GPU texture at idle.
-        layer.enabled: root.incomingBackground !== ""
-
-        readonly property real slant: -0.18
-        readonly property real centerTop: width / 2 - slant * height / 2
-        readonly property real centerBottom: width / 2 + slant * height / 2
-        readonly property real reach: width / 2 + Math.abs(slant) * height / 2 + 4
-        readonly property real spread: reach * root.revealProgress
-
-        Shape {
-          anchors.fill: parent
-          antialiasing: true
-          preferredRendererType: Shape.CurveRenderer
-          ShapePath {
-            fillColor: "white"
-            strokeColor: "transparent"
-            startX: revealMask.centerTop - revealMask.spread; startY: 0
-            PathLine { x: revealMask.centerTop + revealMask.spread; y: 0 }
-            PathLine { x: revealMask.centerBottom + revealMask.spread; y: revealMask.height }
-            PathLine { x: revealMask.centerBottom - revealMask.spread; y: revealMask.height }
-            PathLine { x: revealMask.centerTop - revealMask.spread; y: 0 }
-          }
-        }
-      }
-
       Connections {
         target: root
         function onIncomingBackgroundChanged() {
@@ -602,7 +510,119 @@ Item {
         }
       }
 
-      DesktopClicks { service: root }
+      Item {
+        id: wall
+        parent: panel.slot || panel.contentItem
+        anchors.fill: parent
+        visible: !root.suspended
+
+        // OWE owns video backgrounds. This layer draws stills, and stays empty
+        // behind a video so OWE's own layer shows through.
+        BackgroundMedia {
+          id: base
+          anchors.fill: parent
+          // The screen-sized copy (Wallpaper.display); a copy that fails gives
+          // way to the original before the background is resolved again.
+          path: Wallpaper.display(root.displayedBackground)
+          version: Wallpaper.revision
+          cached: true
+          constrainDecode: true
+          grabbed: Quickshell.env("QT_QUICK_BACKEND") !== "software"
+          decodeSize: panel.decodeSize(root.displayedBackground)
+          onFailedChanged: {
+            if (!failed) return
+            if (path !== root.displayedBackground) Wallpaper.dropCopy(path)
+            else root.recoverBackground(path)
+          }
+          onReadyChanged: panel.readyFrames = 0
+        }
+
+        Image {
+          id: oldFrame
+          anchors.fill: parent
+          readonly property size decode: panel.decodeSize(root.oldBackground)
+          readonly property string file: Wallpaper.display(root.oldBackground)
+          source: decode.width > 0 && file ? root.imageUrl(file) : ""
+          sourceSize.width: decode.width
+          sourceSize.height: decode.height
+          fillMode: Image.PreserveAspectCrop
+          asynchronous: true
+          cache: false
+          smooth: true
+          mipmap: true
+          visible: root.oldBackground !== "" && root.revealProgress < 1
+          onStatusChanged: panel.maybeStartReveal()
+        }
+
+        Item {
+          id: incomingLayer
+          anchors.fill: parent
+          visible: root.incomingBackground !== "" && incomingFrame.status === Image.Ready && (root.revealProgress >= 1 || panel.maskReady)
+          // The mask stays on until the base takes over: turning the layer off
+          // as the reveal ends redraws the frame unmasked mid-transition.
+          layer.enabled: root.incomingBackground !== "" && panel.maskReady
+          layer.smooth: true
+          layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: revealMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 0.02
+          }
+
+          Image {
+            id: incomingFrame
+            anchors.fill: parent
+            // The same URL and size as a prepared frame keeps its decoded
+            // image, so a transition to it can reveal at once.
+            readonly property string framePath: root.incomingBackground || root.preparedBackground
+            readonly property size decode: panel.decodeSize(framePath)
+            readonly property string file: Wallpaper.display(framePath)
+            source: decode.width > 0 && file ? root.imageUrl(file) : ""
+            sourceSize.width: decode.width
+            sourceSize.height: decode.height
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: false
+            smooth: true
+            mipmap: true
+            onStatusChanged: panel.maybeStartReveal()
+          }
+        }
+
+        Item {
+          id: revealMask
+          anchors.fill: parent
+          visible: false
+          // Only allocate the offscreen mask FBO while a wallpaper transition is
+          // actually running; keeping layer.enabled unconditionally pins an extra
+          // full-screen GPU texture at idle.
+          layer.enabled: root.incomingBackground !== ""
+
+          readonly property real slant: -0.18
+          readonly property real centerTop: width / 2 - slant * height / 2
+          readonly property real centerBottom: width / 2 + slant * height / 2
+          readonly property real reach: width / 2 + Math.abs(slant) * height / 2 + 4
+          readonly property real spread: reach * root.revealProgress
+
+          Shape {
+            anchors.fill: parent
+            antialiasing: true
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+              fillColor: "white"
+              strokeColor: "transparent"
+              startX: revealMask.centerTop - revealMask.spread; startY: 0
+              PathLine { x: revealMask.centerTop + revealMask.spread; y: 0 }
+              PathLine { x: revealMask.centerBottom + revealMask.spread; y: revealMask.height }
+              PathLine { x: revealMask.centerBottom - revealMask.spread; y: revealMask.height }
+              PathLine { x: revealMask.centerTop - revealMask.spread; y: 0 }
+            }
+          }
+        }
+
+        // The home screen has its own double tap.
+        DesktopClicks { service: root; enabled: !panel.slot }
+      }
     }
   }
 

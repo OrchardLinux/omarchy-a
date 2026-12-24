@@ -15,7 +15,7 @@ Timer {
   // cover at all, so a slow shell showed Home before the PIN was asked. The
   // lock service (plugins/lock/Service.qml) lets them map once the lock
   // holds, or once the session starts without one. The wallpaper, the lock's
-  // own, is not held.
+  // own, is held only where Home draws it.
   property bool desktopHeld: Quickshell.env("OMARCHY_START_LOCKED") === "1"
   interval: 2000
   running: !drawingLock && !ready

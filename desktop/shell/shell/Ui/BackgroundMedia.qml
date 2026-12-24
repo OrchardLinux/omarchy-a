@@ -74,7 +74,8 @@ Item {
     }
   }
 
-  // A new scene graph has lost the frame.
+  // Another window, or a new scene graph, has lost the frame.
+  Window.onWindowChanged: still.held = false
   Connections {
     target: root.Window.window
     function onSceneGraphInitialized() { still.held = false }
