@@ -1887,6 +1887,14 @@ class HotPlug(InstantLockFixture):
         self.secure.touch()
         self.wait(lambda: f'release {node}' in self.evdev())
 
+    def test_a_device_sleeps_only_with_a_key_that_wakes_it(self):
+        # A TV stick has no button: asleep, nothing would wake it again.
+        h = shared_harness()
+        for code in (116, 172, 114, 143):  # KEY_POWER, HOMEPAGE, VOLUMEDOWN, WAKEUP
+            self.assertEqual(h.ask('reports_wake_key ' + key_capabilities(code)), 'VAL 1')
+        self.assertEqual(h.ask('reports_wake_key ' + key_capabilities(115, 113)), 'VAL 0')  # volume up, mute
+        self.assertEqual(h.ask('reports_wake_key ' + key_capabilities(30)), 'VAL 0')  # KEY_A
+
     def test_an_accelerometer_or_a_switch_alone_is_no_input(self):
         h = shared_harness()
         self.assertEqual(h.ask('gives_input 3|0'), 'VAL 1')

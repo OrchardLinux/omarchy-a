@@ -853,7 +853,24 @@ static const int watched_keys[] = { KEY_POWER, KEY_HOMEPAGE, KEY_VOLUMEDOWN, KEY
 				     KEY_VOLUMEUP, KEY_MUTE };
 #define BITS_PER_WORD (sizeof(unsigned long) * 8)
 
+/* The watched keys that wake the device from sleep: the first of them. */
+#define WAKE_KEYS 4
+
+static bool reports_some(const char *cap_key, size_t first);
+
 static bool reports_keys(const char *cap_key)
+{
+	return reports_some(cap_key, sizeof(watched_keys) / sizeof(watched_keys[0]));
+}
+
+/* A device with one of these can be woken by hand. One with none (a TV
+ * stick: no button at all) would sleep for good. */
+static bool reports_wake_key(const char *cap_key)
+{
+	return reports_some(cap_key, WAKE_KEYS);
+}
+
+static bool reports_some(const char *cap_key, size_t first)
 {
 	unsigned long words[32];
 	int count = 0;
@@ -873,7 +890,7 @@ static bool reports_keys(const char *cap_key)
 	if (count == 0)
 		return false;
 
-	for (size_t i = 0; i < sizeof(watched_keys) / sizeof(watched_keys[0]); i++) {
+	for (size_t i = 0; i < first; i++) {
 		int idx_from_right = watched_keys[i] / BITS_PER_WORD;
 		int bit = watched_keys[i] % BITS_PER_WORD;
 		if (idx_from_right < count) {
@@ -1808,6 +1825,7 @@ struct input_dev {
 	bool dropped;
 	bool grabbed;     /* held with EVIOCGRAB: its events reach nobody else */
 	bool mute_switch; /* its KEY_MUTE is the side switch (mute_is_switch) */
+	bool wake_key;    /* has a key that wakes the device (reports_wake_key) */
 	/* Held since the idle dim, so the tap that takes the dim back only
 	 * lights the screen: let go once lit and nothing on it is pressed. */
 	bool dim_held;
@@ -2710,6 +2728,19 @@ static void udc_rearm_wake(struct daemon *d)
 		log_msg("usb-host: the host's wake is on again");
 	else
 		log_msg("usb-host: the host's wake could not be turned on again: %s", strerror(errno));
+}
+
+/* Whether a key is there to wake the device once it sleeps. Without the
+ * scan (tests hand their keys in) nothing is known: yes. */
+static bool has_wake_key(const struct daemon *d)
+{
+	if (getenv("OMARCHY_POWERD_NO_SCAN"))
+		return true;
+	for (int i = 0; i < d->key_count; i++) {
+		if (d->keys[i].wake_key)
+			return true;
+	}
+	return false;
 }
 
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
@@ -3730,6 +3761,11 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 				 * CanSuspend "na" does. */
 				log_msg("no suspend on this kernel: no %s", d->wakeup_count_path);
 				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
+			} else if (!has_wake_key(d)) {
+				/* Nothing could wake it again. Dark and locked until
+				 * input, as on a kernel without suspend. */
+				log_msg("no suspend: no key on this device to wake it");
+				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
 			} else {
 				/* request_suspend_thread arms wakeup_count once logind
 				 * would really suspend. */
@@ -4056,6 +4092,7 @@ static void scan_keys(struct daemon *d)
 				add_input(d->keys, &d->key_count, fd, path);
 				struct input_dev *key = &d->keys[d->key_count - 1];
 				key->mute_switch = mute_is_switch(trim_ws(name), trim_ws(phys));
+				key->wake_key = reports_wake_key(key_buf);
 				log_msg("keys: %s", path);
 				if (d->input_blocked) {
 					/* Held through the keys fd from now on. */
@@ -4593,6 +4630,7 @@ static void daemon_run(struct daemon *d)
 		d->keys[d->key_count].fd = kfd;
 		snprintf(d->keys[d->key_count].path, sizeof(d->keys[0].path), "fake");
 		d->keys[d->key_count].partial_len = 0;
+		d->keys[d->key_count].wake_key = true;
 		d->key_count++;
 	}
 	const char *ifd_s = getenv("OMARCHY_POWERD_INPUT_FD");
@@ -5140,6 +5178,8 @@ static int run_test_mode(void)
 			printf("VAL %d\n", reports_keys(line + 13) ? 1 : 0);
 		} else if (strcmp(line, "reports_keys") == 0) {
 			printf("VAL 0\n");
+		} else if (strncmp(line, "reports_wake_key ", 17) == 0) {
+			printf("VAL %d\n", reports_wake_key(line + 17) ? 1 : 0);
 		} else if (strncmp(line, "gives_input ", 12) == 0) {
 			/* EV|PROPERTIES */
 			char *buf = line + 12;
