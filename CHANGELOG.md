@@ -14,6 +14,14 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
+  in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
+  the same path once their GPU passes the start-up check; that is untested.
+
+- A device with no button that could wake it (the Fire TV Stick) no longer
+  goes to sleep: its screen goes dark and locks, and it stays reachable.
+  Before, it slept after a while and nothing brought it back.
+
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every
