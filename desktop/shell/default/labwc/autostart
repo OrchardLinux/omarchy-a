@@ -32,21 +32,12 @@ printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
 : > "$XDG_RUNTIME_DIR/omarchy-shell.log"
 "$OMARCHY_PATH/bin/omarchy-launch-shell" &
 
-# Removable storage mounts for the user through udisks (no programs run from
-# it; omarchy-powerd keeps new USB devices off while the screen is locked).
-# Skip on peripheral-only boards without a USB host controller, and where the
-# kernel has no driver for a USB disk (omarchy-usb-disks): udiskie and
-# udisksd then mount nothing, and held 21 MB of RAM and 14 MB of compressed
-# swap on an iPad mini 1 (2026-12-18), whose host controller only carries
-# the internal Wi-Fi.
-for _usb_hub in /sys/bus/usb/devices/usb*; do
-  if [ -e "$_usb_hub" ] && "$OMARCHY_PATH/bin/omarchy-usb-disks"; then
-    (
-      udiskie --no-notify --no-tray &
-      media=$!
-      trap 'kill "$media" 2>/dev/null || true; wait "$media" 2>/dev/null || true' EXIT
-      while kill -0 "$LABWC_PID" 2>/dev/null && kill -0 "$media" 2>/dev/null; do sleep 2; done
-    ) > "$XDG_RUNTIME_DIR/omarchy-media.log" 2>&1 &
-    break
-  fi
+# USB storage is mounted when it appears (90-omarchy-usb-mount.rules); a disk
+# that was there before the login has to be asked for.
+for _disk in /sys/class/block/sd*; do
+  [ -e "$_disk" ] || continue
+  _mount=$(udevadm info --query=property --property=SYSTEMD_USER_WANTS --value "$_disk") || continue
+  case $_mount in
+    omarchy-usb-mount@*) systemctl --user start --no-block "$_mount" || true ;;
+  esac
 done

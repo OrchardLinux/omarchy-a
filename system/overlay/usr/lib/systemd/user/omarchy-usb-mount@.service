@@ -1,0 +1,15 @@
+[Unit]
+Description=Mount the USB storage on /dev/%I
+# Every user manager sees the disk: root's (an SSH login) and the greeter's
+# would mount it for themselves.
+ConditionUser=!@system
+# Once per disk: the unit stays active until the disk goes. An unmount makes
+# udev announce the disk again, which would mount it right after an eject.
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# A disk that cannot be mounted is not tried again either.
+ExecStart=-/usr/bin/udisksctl mount --no-user-interaction --block-device /dev/%I

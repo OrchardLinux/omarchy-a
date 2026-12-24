@@ -1,0 +1,9 @@
+# Removable storage: a file system on a USB disk, stick or card reader starts
+# its mount in the user's session (omarchy-usb-mount@.service) when it appears.
+# Nothing waits for one in memory, and udisksd starts with the first mount.
+# omarchy-powerd keeps new USB devices off while the screen is locked.
+# UDISKS_IGNORE and UDISKS_AUTO are udisks' own marks for disks to leave alone.
+ACTION!="remove", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_IGNORE}!="1", ENV{UDISKS_AUTO}!="0", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="omarchy-usb-mount@%k.service"
+
+# An empty card reader keeps its disk: gone for systemd until the next card.
+ACTION!="remove", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{DEVTYPE}=="disk", ATTR{size}=="0", ENV{SYSTEMD_READY}="0"
