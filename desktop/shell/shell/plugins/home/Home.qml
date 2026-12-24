@@ -443,7 +443,7 @@ Item {
         }
         Connections {
           target: root
-          function onHomeRequested() { pages.currentIndex = root.homeIndex }
+          function onHomeRequested() { pages.goHome() }
           // Today came or went: the home page moved with it.
           function onHomeIndexChanged() { pages.goHome() }
         }
@@ -491,6 +491,7 @@ Item {
             anchors.margins: 10
             // Clear of the bottom edge, where labwc's swipe starts.
             anchors.bottomMargin: 18
+            flickableDirection: Flickable.VerticalFlick
             contentHeight: todayColumn.height
             boundsBehavior: Flickable.StopAtBounds
             clip: true

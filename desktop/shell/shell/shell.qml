@@ -2014,7 +2014,9 @@ ShellRoot {
       // Home is the bottom swipe's whole way: the windows into the overview
       // and on, out of the way of the home screen (labwc). The stamp stays:
       // a second press that took longer to get here is still a double.
-      Quickshell.execDetached(["labwc", "--home"])
+      var r = IpcRegistry.call("omarchy.home", "goHome", [])
+      if (!r.ran || r.output === "inactive")
+        Quickshell.execDetached(["labwc", "--home"])
     }
   }
 
@@ -2031,7 +2033,9 @@ ShellRoot {
         // In the overview, as in an iPhone's app switcher: on to the home screen.
         homePress.stop()
         homePress.stamp = 0
-        Quickshell.execDetached(["labwc", "--home"])
+        var r = IpcRegistry.call("omarchy.home", "goHome", [])
+        if (!r.ran || r.output === "inactive")
+          Quickshell.execDetached(["labwc", "--home"])
       } else if (overview === "1" || (homePress.stamp > 0 && stamp >= homePress.stamp && stamp - homePress.stamp < 300)) {
         homePress.stop()
         homePress.stamp = 0
