@@ -194,13 +194,12 @@ chmod 755 "$skel/.config/labwc/autostart" "$omarchy/config/labwc/autostart" "$om
 # Where a migration takes the terminal's entry from for an existing user.
 put "$upstream/applications/foot.desktop" "$omarchy/applications/foot.desktop"
 # Every migration this package ships is done for a user made from /etc/skel,
-# except mise's: that one is upstream's user setup too, so a new user's first
-# login builds the agent account wrappers and lazy shims offline. It changes
-# nothing the skel could ship already made.
+# except one that is a new user's first-login setup too, which says so with a
+# line of its own (release/audit.py's FIRST_LOGIN checks the same line).
 mkdir -p "$skel/.local/state/omarchy/migrations"
 for migration in "$omarchy"/migrations/*.sh; do
   [[ -f $migration ]] || continue
-  [[ $migration == */1797779687.sh ]] && continue
+  grep -qxF '# omarchy:first-login=true' "$migration" && continue
   : > "$skel/.local/state/omarchy/migrations/${migration##*/}"
 done
 # So a user made from /etc/skel has the coding agents' skills linked, as

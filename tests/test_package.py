@@ -136,12 +136,33 @@ class Contents(unittest.TestCase):
     def test_skel_marks_shipped_migrations_done_except_user_setup(self):
         root = tree()
         markers = root / 'etc/skel/.local/state/omarchy/migrations'
-        migrations = sorted(p.name for p in (PROJECT / 'desktop/shell/migrations').glob('*.sh'))
+        scripts = sorted((PROJECT / 'desktop/shell/migrations').glob('*.sh'))
+        # A migration that is a new user's first-login setup too says so, and
+        # install-tree leaves exactly those pending, as the release audit expects.
+        first_login = {p.name for p in scripts if audit.runs_at_first_login(p.read_bytes())}
         # Mise's is upstream's first-user setup as well as a migration: a new
         # user's first login runs it to build the account wrappers and lazy
         # shims, which /etc/skel cannot carry already made.
-        migrations.remove('1797779687.sh')
-        self.assertEqual(sorted(p.name for p in markers.iterdir()), migrations)
+        self.assertEqual(first_login, {'1797779687.sh'})
+        self.assertEqual(sorted(p.name for p in markers.iterdir()),
+                         [p.name for p in scripts if p.name not in first_login])
+        # The release audit accepts the tree as install-tree made it: the
+        # package's files, the hook's overrides, and the tablet user made from /etc/skel.
+        entries, hashes = {}, {}
+        for path in root.rglob('*'):
+            name = path.relative_to(root).as_posix()
+            if path.is_file() and not path.is_symlink():
+                entries[name] = {'type': 'file', 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+                hashes[name] = entries[name]['sha256']
+                hashes[name.removeprefix('usr/share/omarchy/etc-overrides/')] = entries[name]['sha256']
+        for marker in markers.iterdir():
+            hashes['home/tablet/.local/state/omarchy/migrations/' + marker.name] = hashes[
+                marker.relative_to(root).as_posix()]
+        shipped = {name.removeprefix(audit.MIGRATIONS) for name in entries
+                   if name.startswith(audit.MIGRATIONS) and name.endswith('.sh')}
+        self.assertTrue(shipped)
+        audit.verify_package_setup(entries, hashes, {
+            name for name in shipped if audit.runs_at_first_login((root / audit.MIGRATIONS / name).read_bytes())})
         self.assertEqual(mode(root / 'etc/skel/.local'), 0o700)
         self.assertEqual(mode(root / 'etc/skel'), 0o755)
 
@@ -525,7 +546,27 @@ class Audit(unittest.TestCase):
     def test_a_root_as_pacman_installed_the_package_passes(self):
         hashes, links, modes, owners, directories = self.root()
         audit.verify_package(self.ENTRIES, hashes, links, modes, owners, directories)
-        audit.verify_package_setup(self.ENTRIES, hashes)
+        audit.verify_package_setup(self.ENTRIES, hashes, set())
+
+    def test_a_first_login_migration_is_the_one_left_unmarked(self):
+        hashes = self.root()[0]
+        entries = dict(self.ENTRIES)
+        entries['usr/share/omarchy/migrations/2.sh'] = entries['usr/share/omarchy/migrations/1.sh']
+        # Unmarked without saying it is first-login setup: the build of #550 failed so.
+        with self.assertRaises(ValueError):
+            audit.verify_package_setup(entries, hashes, set())
+        audit.verify_package_setup(entries, hashes, {'2.sh'})
+        # One that says so but is marked done, or that the package does not ship, is no first-login setup.
+        with self.assertRaises(ValueError):
+            audit.verify_package_setup(self.ENTRIES, hashes, {'1.sh'})
+        with self.assertRaises(ValueError):
+            audit.verify_package_setup(self.ENTRIES, hashes, {'3.sh'})
+
+    def test_a_migration_says_it_is_first_login_setup_with_a_line_of_its_own(self):
+        self.assertTrue(audit.runs_at_first_login(b'echo "x"\n\n# omarchy:first-login=true\nmise reshim\n'))
+        for script in (b'echo "x"\n', b'# omarchy:first-login=false\n', b'echo "# omarchy:first-login=true"\n'):
+            with self.subTest(script=script):
+                self.assertFalse(audit.runs_at_first_login(script))
 
     def test_changed_files_links_modes_and_a_missing_install_step_fail(self):
         for change in ('content', 'link', 'mode', 'owner', 'override', 'marker'):
@@ -546,7 +587,7 @@ class Audit(unittest.TestCase):
                     del hashes['home/tablet/.local/state/omarchy/migrations/1.sh']
                 with self.assertRaises(ValueError):
                     audit.verify_package(self.ENTRIES, hashes, links, modes, owners, directories)
-                    audit.verify_package_setup(self.ENTRIES, hashes)
+                    audit.verify_package_setup(self.ENTRIES, hashes, set())
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
         self.assertEqual(set(audit.HELPERS), {'usr/libexec/xr-hapticsd', 'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',

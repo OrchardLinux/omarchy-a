@@ -36,6 +36,17 @@ HELPERS = {'usr/libexec/xr-hapticsd': 'Taptic Engine force-feedback bridge',
            'usr/libexec/omarchy-render-labwc-buttons': 'labwc button renderer',
            'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state': 'on-screen keyboard'}
 
+# A migration with this line of its own is a new user's first-login setup too:
+# desktop/install-tree leaves it unmarked in /etc/skel, so it runs for them.
+FIRST_LOGIN = '# omarchy:first-login=true'
+MIGRATIONS = 'usr/share/omarchy/migrations/'
+
+
+def runs_at_first_login(script):
+    """Whether a migration's script says it also runs at a new user's first login."""
+    return FIRST_LOGIN in script.decode(errors='replace').splitlines()
+
+
 def private_firmware(orchard=None):
     """Where any board of the orchard snapshot puts its private firmware; none of it may be public."""
     return snapshot.private_firmware(snapshot.directory(orchard))
@@ -73,6 +84,7 @@ def audit(manifest, orchard=None):
     desktop, desktop_package = None, None
     privileges = None
     headers = {}
+    first_login = set()
     with subprocess.Popen(['zstd', '-d', '-q', '-c', str(root_path)], stdout=subprocess.PIPE) as decoder:
         with tarfile.open(fileobj=decoder.stdout, mode='r|') as archive:
             for member in archive:
@@ -99,6 +111,8 @@ def audit(manifest, orchard=None):
                                                    every=True))
                     if name in HELPERS:
                         headers[name] = data[:64]
+                    if name.startswith(MIGRATIONS) and name.endswith('.sh') and runs_at_first_login(data):
+                        first_login.add(name.removeprefix(MIGRATIONS))
                     if name == 'etc/omarchy/package-privileges.json':
                         privileges = json.loads(data)
                 elif member.isdir():
@@ -146,7 +160,7 @@ def audit(manifest, orchard=None):
         raise ValueError('Missing startup cursor helper license')
     if 'usr/share/omarchy/shell/bluetooth-pairing/shell.qml' not in desktop:
         raise ValueError('Pairing UI is absent from the omarchy-a package')
-    verify_package_setup(desktop, hashes)
+    verify_package_setup(desktop, hashes, first_login)
     for name in ('omarchy-desktop-ready', 'omarchy-wtype', 'omarchy-powerd', 'omarchy-powerprofilesd', 'omarchy-powerctl', 'omarchy-bluetooth-pair'):
         if modes.get('usr/libexec/' + name) != 0o755:
             raise ValueError('Required helper is not executable: ' + name)
@@ -189,9 +203,10 @@ def verify_package(entries, hashes, links, modes, owners, directories):
             raise ValueError('Unexpected omarchy-a package entry: ' + name)
 
 
-def verify_package_setup(entries, hashes):
+def verify_package_setup(entries, hashes, first_login):
     """What the package's install did: its versions of other packages' files are in place, and the
-    tablet user, made from /etc/skel, has every migration it ships marked done."""
+    tablet user, made from /etc/skel, has every migration it ships marked done but the ones that
+    are a new user's first-login setup too (first_login, the names of those that say so)."""
     overrides = 'usr/share/omarchy/etc-overrides/'
     markers = 'etc/skel/.local/state/omarchy/migrations/'
     for name, entry in entries.items():
@@ -201,10 +216,10 @@ def verify_package_setup(entries, hashes):
         if name.startswith(markers) and entry['type'] == 'file':
             if 'home/tablet/.local/state/omarchy/migrations/' + name.removeprefix(markers) not in hashes:
                 raise ValueError('The tablet user would run a migration meant for older installs: ' + name)
-    migrations = {name.removeprefix('usr/share/omarchy/migrations/') for name in entries
-                  if name.startswith('usr/share/omarchy/migrations/') and name.endswith('.sh')}
+    migrations = {name.removeprefix(MIGRATIONS) for name in entries
+                  if name.startswith(MIGRATIONS) and name.endswith('.sh')}
     marked = {name.removeprefix(markers) for name in entries if name.startswith(markers)} - {''}
-    if migrations != marked:
+    if not set(first_login) <= migrations or migrations - set(first_login) != marked:
         raise ValueError('/etc/skel does not mark exactly the package\'s migrations as done')
 
 
