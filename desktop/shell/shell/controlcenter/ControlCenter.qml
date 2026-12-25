@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Wayland
+import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
 import qs.Commons
@@ -246,7 +247,7 @@ Item {
     { key: "keyboard", glyph: "󰌌", label: Commons.I18n.t("controlCenter.keyboard"),
       on: root.keyboardShown, enabled: true, act: root.showKeyboard }
   ]
-  // Live once their backend exists (media); power profiles, Focus and Night Light are.
+  // Power profiles, Focus, Night Light and Media are live.
   // Focus is live: the notifications' Do Not Disturb, as the notification
   // center's header switches it.
   readonly property var batteryService: shell ? shell.firstPartyServiceFor("omarchy.battery") : null
@@ -268,6 +269,36 @@ Item {
   readonly property var nightlight: shell ? shell.firstPartyServiceFor("omarchy.nightlight") : null
   readonly property bool nightOn: !!nightlight && nightlight.enabled === true
   function toggleNight() { if (nightlight) nightlight.setNightlight(!root.nightOn) }
+
+  // Media is live while the Control Center is open: use omarchy.media if the
+  // user enabled that plugin, otherwise query Mpris.players only while mapped
+  // so no media service stays resident at idle.
+  readonly property var mediaService: shell ? shell.firstPartyServiceFor("omarchy.media") : null
+  readonly property var mprisPlayers: !mediaService && root.mapped && Mpris.players ? Mpris.players.values : []
+  readonly property var mediaPlayer: {
+    if (mediaService) return mediaService.activePlayer || null
+    var list = mprisPlayers
+    if (!list || list.length === 0) return null
+    var fallback = null
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i]
+      if (!p) continue
+      if (!(p.canTogglePlaying || p.canPlay || p.canPause || p.canControl)) continue
+      if (p.isPlaying) return p
+      if (!fallback) fallback = p
+    }
+    return fallback
+  }
+  readonly property bool mediaAvailable: !!mediaPlayer
+  readonly property bool mediaPlaying: !!(mediaPlayer && mediaPlayer.isPlaying)
+  function toggleMedia() {
+    if (mediaService) { mediaService.runAction("playPause", true); return }
+    var p = mediaPlayer
+    if (!p) return
+    if (p.isPlaying && p.canPause) p.pause()
+    else if (!p.isPlaying && p.canPlay) p.play()
+    else if (p.canTogglePlaying) p.togglePlaying()
+  }
   readonly property var later: [
     { key: "power-profile",
       glyph: PowerModel.profileIcon(root.activePowerProfile || "balanced"),
@@ -280,7 +311,8 @@ Item {
     { key: "night", glyph: "󰽟", label: Commons.I18n.t("controlCenter.night"),
       on: root.nightOn, enabled: !!root.nightlight && root.nightlight.available === true,
       act: root.toggleNight },
-    { glyph: "󰝚", label: Commons.I18n.t("controlCenter.media") }
+    { key: "media", glyph: "󰝚", label: Commons.I18n.t("controlCenter.media"),
+      on: root.mediaPlaying, enabled: root.mediaAvailable, act: root.toggleMedia }
   ]
 
   // Keyboard: the focused cell, by its name, or none until the keyboard is
