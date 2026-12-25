@@ -304,7 +304,10 @@ Item {
 
   // ----------------------------------------------------------------- window
 
+  readonly property var windows: homes.instances
+
   Variants {
+    id: homes
     model: root.screens
 
     PanelWindow {
@@ -360,7 +363,10 @@ Item {
         return size > 0 ? size : bar.barSize
       }
       WlrLayershell.namespace: "omarchy-home"
-      WlrLayershell.layer: WlrLayer.Bottom
+      // With the wallpaper in it, this is the background layer: Labwc's covers
+      // (the start, a turned screen) wait for that one to be drawn. Without it
+      // (a video wallpaper) it stays above the layer that has the wallpaper.
+      WlrLayershell.layer: wallpaperSlot.visibleChildren.length > 0 ? WlrLayer.Background : WlrLayer.Bottom
       // Today's cards have text fields (an agent's name, a sign-in code), and
       // a field gets no typing unless the surface has the keyboard. Only
       // Exclusive gives it: labwc moves focus to a layer surface on a pointer
@@ -372,6 +378,10 @@ Item {
         && !!focusItem && focusItem.cursorPosition !== undefined && !focusItem.readOnly
         && !ToplevelManager.toplevels.values.some(function(window) { return !window.minimized })
       WlrLayershell.keyboardFocus: typing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+      // The background service draws the wallpaper in here (Background.qml).
+      readonly property alias wallpaperSlot: wallpaperSlot
+      Item { id: wallpaperSlot; anchors.fill: parent; z: -1 }
 
       // A pull down on the home screen opens search: the pages follow the
       // finger down, and letting go far enough opens it; less, and they

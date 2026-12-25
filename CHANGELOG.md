@@ -56,6 +56,11 @@ release is checked here and released on by hand.
   or a few seconds later, on devices where Omarchy A plays the vibration
   through the sound card. While sound plays, a vibration starts a little
   later there, by up to 75 ms (measured on an iPhone 7 Plus).
+
+- The home screen and the wallpaper share one window on phones and tablets, so
+  the shell no longer keeps two full-screen buffers for the wallpaper alone:
+  24 MiB less GPU memory on an iPad mini 2.
+
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every
