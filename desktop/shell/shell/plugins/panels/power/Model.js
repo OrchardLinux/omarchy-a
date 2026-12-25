@@ -83,15 +83,19 @@ function smoothBattery(state, raw, flow, plugged, nowMs) {
   var farSince = Math.abs(gap) > smoothFarPoints
       ? (state.farSince === null ? nowMs : state.farSince) : null
   var minutes = Math.max(0, nowMs - state.at) / 60000
-  var rate = farSince !== null && nowMs - farSince >= smoothFarMs ? smoothCatchUpPerMinute : smoothRatePerMinute
+  var sustainedFar = farSince !== null && nowMs - farSince >= smoothFarMs
+  var rate = sustainedFar ? smoothCatchUpPerMinute : smoothRatePerMinute
   var step = rate * minutes
-  if (gap < 0 && flow !== "charging") value = Math.max(raw, value - step)
-  else if (gap > 0 && flow !== "discharging") value = Math.min(raw, value + step)
+  if (gap < 0 && (flow !== "charging" || sustainedFar)) value = Math.max(raw, value - step)
+  else if (gap > 0 && (flow !== "discharging" || sustainedFar)) value = Math.min(raw, value + step)
 
   var shown = Math.round(value)
-  // Rounding never takes the shown value against the flow either.
-  if (flow === "discharging" && shown > state.shown) shown = state.shown
-  if (flow === "charging" && shown < state.shown) shown = state.shown
+  // Rounding never takes the shown value against the flow unless catching up
+  // from a large, sustained discrepancy.
+  if (!sustainedFar) {
+    if (flow === "discharging" && shown > state.shown) shown = state.shown
+    if (flow === "charging" && shown < state.shown) shown = state.shown
+  }
   return { value: value, shown: shown, plugged: plugged, at: nowMs, farSince: farSince }
 }
 

@@ -7,6 +7,7 @@ import "../plugins/status" as Status
 
 Singleton {
   id: root
+  property bool screenLocked: false
   readonly property Network.Status network: Network.Status {}
   readonly property Status.RotationLock rotation: Status.RotationLock {}
 

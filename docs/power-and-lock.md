@@ -17,7 +17,8 @@ orchard `docs/bring-up/suspend.md`); this model decides when.
    Held longer (the DFU
    and restart combination), they do nothing. Sleep follows
    only after the screen stayed dark for a short while. Idle
-   screen-off has an eight-second grace period before requesting lock.
+   screen-off has an eight-second grace period before requesting lock, or,
+   with an earlier screen-off time (`idle.blank`), until the lock's time.
 2. **The first press always wakes.** No press is lost or replayed.
 3. **Press to lit well under 1 s** (target ≤ 0.5 s), measured and logged per wake.
 4. Every input has one defined effect in every state, and a press causes exactly
@@ -52,8 +53,29 @@ prompt (its `initial_session`), and the session starts locked: the shell takes
 the lock as soon as its PIN check (`/etc/pam.d/omarchy-lock-password`) is
 known, and Labwc's startup cover lifts only once the lock is drawn, so nothing
 of the desktop is seen before the PIN. Without a PIN check the lock cannot be
-taken and the cover stays. The lock's drawn first frame is also the installer's
+taken and the desktop stays hidden. Labwc lifts its cover after a bounded wait
+(6 s, 60 s over the boot splash), and a shell started again in a running
+session has none: so the shell itself maps none of the desktop's windows
+(Home, the dock, the bar, notifications, overlays) until the compositor
+confirms the lock (`secure`), or the session starts without one
+(`Startup.desktopHeld`, `Commons/Startup.qml`). Only the wallpaper, the
+lock's own, is drawn before. The lock's drawn first frame is also the installer's
 "ready" (`/run/omarchy-session/ready.json`).
+
+**Without a PIN.** Settings › Privacy & Security › Lock & PIN › *Require PIN
+on wake* (`security.requirePin` in the user's `shell.json`, true unless set to
+`false`) turned off means no session lock is taken: the session starts on the
+desktop (the shell decides once it has read `shell.json`, behind the startup
+cover), and a lock request (Power, the idle lock, the Smart Cover, the menu's
+Lock, a suspend from elsewhere) is answered `ok` with `status` reporting
+`secure`, the state the user chose. Nothing changes here: the daemon darkens,
+holds input until that answer, sleeps after the settle time, and a press lights
+the desktop. A lock already held when the setting is turned off stays until it
+is unlocked. The PIN itself is kept (Sign-in), and SSH and the serial console
+never used it. Turning the setting off takes the current PIN: the session
+locks, and only an unlock by PIN on the lock screen (not a fingerprint)
+turns it off; a wrong PIN changes nothing and counts as on any lock. Turning
+it on takes effect at once.
 
 Logout ends Labwc, and `arch-ipad-login-session` starts it again behind the
 lock, in the same login session; so does a crash. A desktop that ends within
@@ -82,7 +104,9 @@ measured as 3.36 s); the key timestamps can. It:
   the Apple SMC's, a USB or Bluetooth keyboard, also one that connects later)
   and changes the volume itself, at once, in every state, locked or not: Volume
   Up and Down step the default output by 5 % (on multiples of 5, at most
-  100 %), also on a held key's repeats; Mute toggles its mute. Volume Down
+  100 %), also while the key is held: on the kernel's repeats, or, for a device
+  that sends none (the side buttons of 64-bit boards), every 0.11 s after
+  0.4 s, at most 20 times; Mute toggles its mute. Volume Down
   pressed while Power is held is the screenshot instead. A volume key never
   touches the panel or the state. The keys are counted in the key loop and
   applied by a worker thread of their own, through `wpctl` as the session's
@@ -136,18 +160,25 @@ measured as 3.36 s); the key timestamps can. It:
   The on-screen keyboard is hidden after the lock, not before it. No session
   (or greetd's fallback) has nothing to lock;
 - runs the idle timer: no input on any input device for the user's timeout
-  while lit (`idle.lock`, 5 min; 0 or Stay Awake: never) is `idle`, and ten
+  while lit (`idle.lock`, 5 min; 0 or Stay Awake, Settings › Display › *Always on display*: never) is `idle`, and ten
   seconds before it the panel dims to half its range (never brighter than it
-  is), which any input takes back. During the dim the daemon holds every
+  is), which any input takes back. A screen-off time before it (`idle.blank`,
+  Settings › Display › *Screen off after*; 0, the default, or not before
+  `idle.lock`: with the lock) makes `idle` come that much sooner: the screen
+  goes off unlocked, and the idle grace then lasts until `idle.lock` is due
+  (at least its eight seconds), or until input when `idle.lock` is 0, so the
+  tablet stays awake with the screen off. Any input in that grace lights the
+  desktop; the daemon holds the input devices as in the dim (also when the
+  panel was too low to dim), so that tap reaches no app. During the dim the daemon holds every
   input device except its own keys, so the tap that takes the dim back only
   lights the screen and reaches no app; each device goes back to the session
   once its touch ends (a device with a finger already resting on it stays
   with the session). The devices are drained once a second, and watched event
   by event during the dim, the idle grace and until those held devices are
   let go. The shell tells
-  it the timeout (`idle-config SECONDS`) and, while an idle inhibitor holds
-  the screen up (a video, a game: only the compositor knows), says `active`
-  every 30 s or less. A shell that stops sending changes nothing but that:
+  it the times (`idle-config SECONDS [SCREEN-OFF]`) and, while an idle
+  inhibitor holds the screen up (a video, a game: only the compositor knows),
+  says `active` every 30 s or less. A shell that stops sending changes nothing but that:
   the timer runs out as usual. Until the shell has said otherwise, the
   timeout is 5 min;
 - requests sleep through logind, and holds a logind delay inhibitor so that a
@@ -180,7 +211,7 @@ the last lit level.
 | State | Panel | System | Invariants |
 |---|---|---|---|
 | `ON` | lit or fading in | running | `inflight` may still be true right after a wake. |
-| `GRACE` | fading out, then dark | running | Idle only; no lock or suspend requested until the eight-second grace expires. |
+| `GRACE` | fading out, then dark | running | Idle only; no lock or suspend requested until the grace expires: eight seconds, or until the lock's time after an earlier screen-off (`idle.blank`), or never when `idle.lock` is 0. |
 | `SETTLING` | dark | running | Lock requested; settle timer armed or expired. Nothing suspended yet. Input blocked until the lock holds. |
 | `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a sleep inhibitor (SSH, serial console, `pacman`, or `logind`), or a board that cannot suspend. |
 | `SUSPENDING` | dark | entering, asleep, or leaving sleep | Entered only from `SETTLING` with the lock confirmed, or from a logind signal. `inflight` is true. |
@@ -197,7 +228,10 @@ with `inflight`), because the press lights the panel without waiting for it.
 
 **A dark screen never silently means running indefinitely.** Power enters
 `SETTLING` immediately. Idle first enters `GRACE`, then `SETTLING` if no input
-arrives within eight seconds. Only the reasons listed for `DARK` hold it there. A
+arrives within eight seconds (or by the lock's time after an earlier
+screen-off). Only the reasons listed for `DARK` hold it there, and a
+screen-off the user chose with no idle lock (`idle.blank` set, `idle.lock` 0)
+holds it in `GRACE`. A
 suspend that did not happen is tried again after the settle time. After three
 attempts in a row that the kernel aborted with nothing pressed, it backs off:
 dark and locked in `SETTLING`, it asks again only after ten minutes
@@ -214,7 +248,7 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 |---|---|
 | `power`, `home` | gpio-keys, with the kernel timestamp: Home and a Power on a dark screen on key **down**; Power on a lit screen on key **up** after a short lone press. Home + Power and Volume Down + Power are no machine event: they run the screenshot in the session |
 | `idle` | the daemon's idle timer; the lock screen's blank timeout |
-| `idle-config SECONDS`, `active [SECONDS]` | shell: the user's idle timeout (0: never), and an idle inhibitor holding the screen up. Not machine events |
+| `idle-config SECONDS [SCREEN-OFF]`, `active [SECONDS [SCREEN-OFF]]` | shell: the user's idle lock (0: never) and screen-off time (0 or absent: with the lock), and an idle inhibitor holding the screen up. Not machine events |
 | `dim`, `undim` | the daemon's idle timer, ten seconds before `idle` (also still a request); any input restores the level from before. Not machine events: the state stays `ON` |
 | `brightness PANEL LEVEL EXPECTED`, `als-state` | automatic brightness (`docs/tablet-sensors.md`): a write is accepted only while lit, not dimmed or fading, and only if the panel still holds `EXPECTED`, so a manual change or a dark screen stops it |
 | `lock` | the menu's Lock (`omarchy-system-lock`): lock at once, no grace; closing the Smart Cover |
@@ -267,6 +301,24 @@ happens; it rechecks local blockers and `logind` every 10 s and logs
 when the active reason changes. If `pw-dump` ends (no session, PipeWire
 restarting), it starts again 10 s later, and only the sleep inhibitors count
 meanwhile. Test without audio: `systemd-inhibit --what=sleep sleep 60`.
+
+A suspend that powerd asks for while a **USB host** has configured the
+gadget (a computer the tablet is plugged into: a `/sys/class/udc/NAME/state`
+reads `configured` and `gadget/suspended` does not read `1`) turns the
+gadget's wake off for that one sleep: `/sys/class/udc/NAME/device/power/wakeup`
+goes from `enabled` to `disabled` just before `systemctl suspend`, and back to
+`enabled` when the sleep ends, is not entered, fails to start, or powerd
+stops. Every A7 to A12 board describes its USB device controller as a wake
+source, so that a host can wake a retained USB session; with idle suspend that
+made a loop, each packet from the host (IPv6 multicast, mDNS) ending the sleep
+within seconds: an iPhone 6 Plus slept and woke every ~13 s for four hours,
+and never came back from its 163rd suspend. The buttons and every other wake
+source still wake it. A wake the kernel left off is not touched, and nothing
+is turned off without an active host (`state` can stay `configured` after a
+move to a charger, with `gadget/suspended` reading `1`). A host does not keep
+the tablet awake: it suspends as it would unplugged. Logged as
+`usb-host: NAME: the host's wake is off for this sleep` and
+`usb-host: the host's wake is on again`.
 
 During `GRACE`, activity (input on any input device, read by the daemon
 itself, or `omarchy-powerctl input`) wakes without requesting a lock; the grace
@@ -340,6 +392,7 @@ left it dark.
 | Desktop idle → lower refresh rate | 5 s | the shell's `idle.refreshRate` (`0` disables); multi-rate internal panels only, respects idle inhibitors and Stay Awake; in the `power-saver` profile also ≥ 30 Hz during hands-off media playback / Stay Awake |
 | Desktop idle → dim | 10 s before dark | the daemon's idle timer |
 | Desktop idle → dark | 5 min | the daemon's idle timer, set from the shell's `idle.lock` (`idle-config`) |
+| Desktop idle → screen off, unlocked | with the lock | `idle.blank` when it is before `idle.lock` (`idle-config`'s second number); the lock follows at `idle.lock` |
 | Lock screen idle → dark | 30 s | the lock's blank timer, sent as `idle` |
 | Playback check | 1 s, only while dark | `SETTLING` is longer, so it is seen first |
 | Suspend never began | 30 s awake | time the loop ran: a gap between two turns counts at most 1 s; once logind or the kernel began the sleep, only its end ends it (last resort: 120 s awake) |

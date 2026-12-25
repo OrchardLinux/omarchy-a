@@ -163,6 +163,7 @@ Item {
   QtObject {
     id: todayHost
     readonly property color foreground: Commons.Color.foreground
+    readonly property color background: Commons.Color.popups.background
     readonly property color barForeground: Commons.Color.foreground
     readonly property color urgent: Commons.Color.urgent
     readonly property string fontFamily: Style.font.family
@@ -206,7 +207,7 @@ Item {
           if (url) setSource(url, { host: todayHost, bar: todayHost, moduleName: modelData })
         }
         onLoaded: {
-          item.hostShown = true
+          item.hostShown = Qt.binding(function() { return root.todayShown && !SessionStatus.screenLocked })
           root.setTodayContent(modelData, item.pageContent || null)
         }
         onStatusChanged: if (status === Loader.Error) console.warn("home: the " + modelData + " panel did not load")
@@ -309,6 +310,8 @@ Item {
     PanelWindow {
       id: home
       required property var modelData
+      // Home is not seen before the start lock holds (Commons/Startup.qml).
+      visible: !Startup.desktopHeld
 
       readonly property int columns: root.columnsOn(modelData)
       readonly property bool phone: LauncherModel.isPhone(modelData.width, modelData.height)
@@ -444,13 +447,23 @@ Item {
           // Today came or went: the home page moved with it.
           function onHomeIndexChanged() { pages.goHome() }
         }
-        // Start on the home page, not Today, once the view has its pages
-        // (it has no size until the surface is configured).
-        Timer {
-          running: true
-          interval: 300
-          onTriggered: pages.goHome()
+        // Start on the home page, not Today, once the view has its size and
+        // its pages: it has no size until the surface is configured, which
+        // on a slow device, or while the start lock holds the desktop back,
+        // comes long after the view is made. Until a finger moves the view,
+        // a later recount (it puts the view back on the first page) goes
+        // home again.
+        property bool startedHome: false
+        property bool moved: false
+        function startHome() {
+          if (moved || width <= 0 || count <= root.homeIndex) return
+          startedHome = true
+          goHome()
         }
+        onWidthChanged: startHome()
+        onCountChanged: startHome()
+        onMovementStarted: if (startedHome) moved = true
+        Component.onCompleted: startHome()
 
         delegate: Item {
           id: page

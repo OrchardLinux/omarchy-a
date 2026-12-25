@@ -137,6 +137,7 @@
 #define DEFAULT_BACKLIGHTS    "/sys/class/backlight"
 #define DEFAULT_BRIGHTNESS    "/var/lib/omarchy-powerd/brightness"
 #define DEFAULT_USB_DEVICES   "/sys/bus/usb/devices"
+#define DEFAULT_UDC_DIR       "/sys/class/udc"
 #define DEFAULT_POWER_SUPPLIES "/sys/class/power_supply"
 #define DEFAULT_WPCTL         "/usr/bin/wpctl"
 #define DEFAULT_USER_RUNTIME  "/run/user"
@@ -149,6 +150,12 @@
 #define VOLUME_CMD_SECONDS    2.0
 /* Presses that arrive while one is being applied add up, to this many steps. */
 #define VOLUME_MAX_STEPS      20
+/* A volume key held down on a device whose driver sends no repeats (the side
+ * buttons of 64-bit boards: macsmc-input, and the arm64 gpio-keys nodes) steps
+ * again after the delay, then each period. The delay is longer than the
+ * kernel's own 250 ms, so a device that does repeat is known by then. */
+#define VOLUME_HOLD_DELAY     0.4
+#define VOLUME_HOLD_PERIOD    0.11
 /* The shell's OSD connection is kept this long, so the shell can answer. */
 #define VOLUME_NOTIFY_SECONDS 2.0
 
@@ -885,7 +892,24 @@ static const int watched_keys[] = { KEY_POWER, KEY_HOMEPAGE, KEY_VOLUMEDOWN, KEY
 				     KEY_VOLUMEUP, KEY_MUTE };
 #define BITS_PER_WORD (sizeof(unsigned long) * 8)
 
+/* The watched keys that wake the device from sleep: the first of them. */
+#define WAKE_KEYS 4
+
+static bool reports_some(const char *cap_key, size_t first);
+
 static bool reports_keys(const char *cap_key)
+{
+	return reports_some(cap_key, sizeof(watched_keys) / sizeof(watched_keys[0]));
+}
+
+/* A device with one of these can be woken by hand. One with none (a TV
+ * stick: no button at all) would sleep for good. */
+static bool reports_wake_key(const char *cap_key)
+{
+	return reports_some(cap_key, WAKE_KEYS);
+}
+
+static bool reports_some(const char *cap_key, size_t first)
 {
 	unsigned long words[32];
 	int count = 0;
@@ -905,7 +929,7 @@ static bool reports_keys(const char *cap_key)
 	if (count == 0)
 		return false;
 
-	for (size_t i = 0; i < sizeof(watched_keys) / sizeof(watched_keys[0]); i++) {
+	for (size_t i = 0; i < first; i++) {
 		int idx_from_right = watched_keys[i] / BITS_PER_WORD;
 		int bit = watched_keys[i] % BITS_PER_WORD;
 		if (idx_from_right < count) {
@@ -1111,9 +1135,9 @@ static enum button_result buttons_hold(struct buttons *b, double now)
  * leaves every timer alone.
  *
  * Steps a volume key edge asks for, read before the edge reaches
- * buttons_edge: Volume Up and Down step on the press and on the kernel's
- * repeats; Volume Down pressed while Power is held is the screenshot chord
- * instead, and its repeats then change nothing either. */
+ * buttons_edge: Volume Up and Down step on the press and on its repeats (the
+ * kernel's or volume_hold's); Volume Down pressed while Power is held is the
+ * screenshot chord instead, and its repeats then change nothing either. */
 static int volume_key_steps(const struct buttons *b, int key_code, int value)
 {
 	if (value != 1 && value != 2)
@@ -1125,6 +1149,37 @@ static int volume_key_steps(const struct buttons *b, int key_code, int value)
 	if (value == 1 ? b->has_held : b->has_combo)
 		return 0;
 	return -1;
+}
+
+/* The volume key held down, for the repeats its device does not send. */
+struct volume_hold {
+	int key;     /* 0: none */
+	int steps;   /* repeats so far: the whole range, then no more wake-ups */
+	double due;  /* the next one, CLOCK_MONOTONIC */
+};
+
+/* A press starts the hold; the key's release, or a repeat from the kernel
+ * itself (a keyboard), ends it. */
+static void volume_hold_edge(struct volume_hold *h, int key_code, int value, double now)
+{
+	if (key_code != KEY_VOLUMEUP && key_code != KEY_VOLUMEDOWN)
+		return;
+	if (value == 1)
+		*h = (struct volume_hold){ .key = key_code, .due = now + VOLUME_HOLD_DELAY };
+	else if (key_code == h->key)
+		h->key = 0;
+}
+
+/* The key to repeat now, or 0. */
+static int volume_hold_repeat(struct volume_hold *h, double now)
+{
+	int key_code = h->key;
+	if (key_code == 0 || now < h->due)
+		return 0;
+	h->due = now + VOLUME_HOLD_PERIOD;
+	if (++h->steps >= VOLUME_MAX_STEPS)
+		h->key = 0;
+	return key_code;
 }
 
 /* The side ring/silent switch reports KEY_MUTE, held down on silent: from
@@ -1840,6 +1895,7 @@ struct input_dev {
 	bool dropped;
 	bool grabbed;     /* held with EVIOCGRAB: its events reach nobody else */
 	bool mute_switch; /* its KEY_MUTE is the side switch (mute_is_switch) */
+	bool wake_key;    /* has a key that wakes the device (reports_wake_key) */
 	/* Held since the idle dim, so the tap that takes the dim back only
 	 * lights the screen: let go once lit and nothing on it is pressed. */
 	bool dim_held;
@@ -1932,6 +1988,7 @@ struct daemon {
 	const char *backlights_dir;
 	const char *brightness_path;
 	const char *usb_devices_dir;
+	const char *udc_dir;
 	const char *power_supplies_dir;
 	double settle_seconds;
 	double fade_seconds;
@@ -1974,8 +2031,12 @@ struct daemon {
 	bool input_blocked;
 	bool covers_resync;
 
-	/* Idle: no input for idle_seconds while lit (0: never). */
+	/* Idle: no input for idle_seconds while lit (0: never) locks, after
+	 * the grace. blank_seconds (0: with the lock) turns the screen off
+	 * sooner, unlocked: the grace then lasts until idle_seconds, or until
+	 * input when idle_seconds is 0. */
 	double idle_seconds;
+	double blank_seconds;
 	double last_activity;
 	double last_sample;
 	bool idle_dim; /* the dim before the idle timeout is ours */
@@ -2034,6 +2095,7 @@ struct daemon {
 	pthread_cond_t volume_cv;
 	int vol_steps;
 	int vol_toggles;
+	struct volume_hold vol_hold; /* the key loop's own, no lock */
 	/* Wakes the playback worker when the screen lights or the daemon stops. */
 	int playback_wake_read;
 	int playback_wake_write;
@@ -2047,6 +2109,9 @@ struct daemon {
 	bool inflight_shared;
 	bool playing_shared;
 	bool urgent_sleep_shared;
+	/* Under lock: the UDC wake turned off for one sleep (udc_disarm_wake),
+	 * to turn on again when it ends; "" when nothing was turned off. */
+	char udc_wake_off[PATH_MAX];
 	bool kernel_attempted_shared;
 	pid_t playback_pid;
 	int sleep_record_shared;
@@ -2077,6 +2142,7 @@ static void daemon_init(struct daemon *d)
 	d->backlights_dir = env_str("OMARCHY_POWERD_BACKLIGHTS", DEFAULT_BACKLIGHTS);
 	d->brightness_path = env_str("OMARCHY_POWERD_BRIGHTNESS", DEFAULT_BRIGHTNESS);
 	d->usb_devices_dir = env_str("OMARCHY_POWERD_USB_DEVICES", DEFAULT_USB_DEVICES);
+	d->udc_dir = env_str("OMARCHY_POWERD_UDC_DIR", DEFAULT_UDC_DIR);
 	d->power_supplies_dir = env_str("OMARCHY_POWERD_POWER_SUPPLIES", DEFAULT_POWER_SUPPLIES);
 	d->settle_seconds = env_double("OMARCHY_POWERD_SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS);
 	d->fade_seconds = env_double("OMARCHY_POWERD_FADE_SECONDS", DEFAULT_FADE_SECONDS);
@@ -2895,6 +2961,97 @@ static const char *sleep_inhibit_reason(const struct daemon *d, bool ignore_loca
 	return query_block_inhibited(d) ? "logind" : NULL;
 }
 
+/* A gadget configured by an active USB host: a computer the tablet is
+ * plugged into has set it up and talks to it (`state` reads "configured"
+ * and the bus is not suspended). `state` can stay "configured" after a move
+ * to a charger, so a gadget whose bus is suspended (gadget/suspended reads
+ * 1) does not count; a kernel without that file counts on `state` alone. */
+static bool udc_configured(const char *dir, char *name, size_t cap)
+{
+	DIR *dh = opendir(dir);
+	if (!dh)
+		return false;
+	struct dirent *de;
+	bool configured = false;
+	while (!configured && (de = readdir(dh)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char p[PATH_MAX];
+		char buf[64];
+		if (snprintf(p, sizeof(p), "%s/%s/state", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "configured") != 0)
+			continue;
+		if (snprintf(p, sizeof(p), "%s/%s/gadget/suspended", dir, de->d_name) >= (int)sizeof(p))
+			continue;
+		if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "1") != 0) {
+			configured = true;
+			snprintf(name, cap, "%s", de->d_name);
+		}
+	}
+	closedir(dh);
+	return configured;
+}
+
+/* A sleep asked for while an active host has configured the gadget would be
+ * ended within seconds by the next packet the host sends (IPv6 multicast,
+ * mDNS): the UDC is a wake source (every A7 to A12 board describes it as
+ * one, so a host can wake a retained USB session). Waking and sleeping again
+ * every ~13 s for hours, an iPhone 6 Plus (N56) never came back from its
+ * 163rd suspend. So for this one sleep the UDC's wake is turned off, and
+ * turned on again when the sleep ends (or is not entered); the buttons and
+ * every other wake source still wake it. A wake the kernel did not enable is
+ * left alone. Not a board quirk: any device with a UDC that a host
+ * configured. */
+static void udc_disarm_wake(struct daemon *d)
+{
+	char udc[256] = "";
+	if (!udc_configured(d->udc_dir, udc, sizeof(udc)) || !udc[0])
+		return;
+	char p[PATH_MAX];
+	char buf[32];
+	if (snprintf(p, sizeof(p), "%s/%s/device/power/wakeup", d->udc_dir, udc) >= (int)sizeof(p))
+		return;
+	if (!read_text_file(p, buf, sizeof(buf)) || strcmp(trim_ws(buf), "enabled") != 0)
+		return;
+	if (!write_text_file(p, "disabled")) {
+		log_msg("usb-host: %s: the host's wake could not be turned off: %s", udc, strerror(errno));
+		return;
+	}
+	pthread_mutex_lock(&d->lock);
+	snprintf(d->udc_wake_off, sizeof(d->udc_wake_off), "%s", p);
+	pthread_mutex_unlock(&d->lock);
+	log_msg("usb-host: %s: the host's wake is off for this sleep", udc);
+}
+
+static void udc_rearm_wake(struct daemon *d)
+{
+	char p[PATH_MAX];
+	pthread_mutex_lock(&d->lock);
+	snprintf(p, sizeof(p), "%s", d->udc_wake_off);
+	d->udc_wake_off[0] = '\0';
+	pthread_mutex_unlock(&d->lock);
+	if (!p[0])
+		return;
+	if (write_text_file(p, "enabled"))
+		log_msg("usb-host: the host's wake is on again");
+	else
+		log_msg("usb-host: the host's wake could not be turned on again: %s", strerror(errno));
+}
+
+/* Whether a key is there to wake the device once it sleeps. Without the
+ * scan (tests hand their keys in) nothing is known: yes. */
+static bool has_wake_key(const struct daemon *d)
+{
+	if (getenv("OMARCHY_POWERD_NO_SCAN"))
+		return true;
+	for (int i = 0; i < d->key_count; i++) {
+		if (d->keys[i].wake_key)
+			return true;
+	}
+	return false;
+}
+
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
@@ -2993,9 +3150,11 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_TIMEOUT);
 		return NULL;
 	}
+	udc_disarm_wake(d);
 	char *argv[] = { "systemctl", "suspend", NULL };
 	if (run_cmd(argv, NULL, NULL, 10.0, NULL, NULL) != 0) {
 		log_msg("systemctl suspend failed");
+		udc_rearm_wake(d);
 		daemon_post_event(d, EV_SUSPEND_BUSY);
 	}
 	return NULL;
@@ -3418,13 +3577,8 @@ static void *volume_worker_thread(void *arg)
 }
 
 /* From the key loop: count the press for the worker and go on at once. */
-static void volume_key(struct daemon *d, const struct input_dev *dev, int key_code, int value)
+static void volume_queue(struct daemon *d, int steps, int toggles)
 {
-	int steps = 0, toggles = 0;
-	if (key_code == KEY_MUTE)
-		toggles = (value == 1 && !dev->mute_switch) ? 1 : 0;
-	else
-		steps = volume_key_steps(&d->buttons, key_code, value);
 	if (steps == 0 && toggles == 0)
 		return;
 	pthread_mutex_lock(&d->lock);
@@ -3436,6 +3590,14 @@ static void volume_key(struct daemon *d, const struct input_dev *dev, int key_co
 	d->vol_toggles += toggles;
 	pthread_cond_signal(&d->volume_cv);
 	pthread_mutex_unlock(&d->lock);
+}
+
+static void volume_key(struct daemon *d, const struct input_dev *dev, int key_code, int value)
+{
+	if (key_code == KEY_MUTE)
+		volume_queue(d, 0, (value == 1 && !dev->mute_switch) ? 1 : 0);
+	else
+		volume_queue(d, volume_key_steps(&d->buttons, key_code, value), 0);
 }
 
 /* `pw-dump --monitor` as the session's user, for as long as the screen is
@@ -3767,6 +3929,7 @@ static void sleep_finished(struct daemon *d, const char *how)
 		trim_ws(irq);
 	log_msg("sleep-ended result=%s seconds=%.3f wakeup_irq=%s end=%s awake=%.1f",
 		result, boottime_now() - d->sleep_started, irq, how, d->awake);
+	udc_rearm_wake(d);
 	if (strcmp(how, "logind") != 0 && d->logind_asleep)
 		d->logind_busy_until = monotonic_now() + LOGIND_END_WAIT_SECONDS;
 	daemon_feed(d, strcmp(result, "aborted") == 0 ? EV_SLEEP_ABORTED : EV_SLEEP_ENDED,
@@ -3926,6 +4089,11 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 				 * Unavailable keeps it dark and locked until a key, as
 				 * CanSuspend "na" does. */
 				log_msg("no suspend on this kernel: no %s", d->wakeup_count_path);
+				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
+			} else if (!has_wake_key(d)) {
+				/* Nothing could wake it again. Dark and locked until
+				 * input, as on a kernel without suspend. */
+				log_msg("no suspend: no key on this device to wake it");
 				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
 			} else {
 				/* request_suspend_thread arms wakeup_count once logind
@@ -4253,6 +4421,7 @@ static void scan_keys(struct daemon *d)
 				add_input(d->keys, &d->key_count, fd, path);
 				struct input_dev *key = &d->keys[d->key_count - 1];
 				key->mute_switch = mute_is_switch(trim_ws(name), trim_ws(phys));
+				key->wake_key = reports_wake_key(key_buf);
 				log_msg("keys: %s", path);
 				if (d->input_blocked) {
 					/* Held through the keys fd from now on. */
@@ -4414,10 +4583,39 @@ static void note_activity(struct daemon *d, double now, bool wakes)
 		daemon_feed(d, EV_WAKE, false, 0.0);
 }
 
-/* The idle timer, the daemon's own: no input on any device for idle_seconds
- * while lit is `idle` (dark, and the lock after the grace), and
- * IDLE_DIM_AHEAD_SECONDS before it the dim. Input devices are drained once a
- * second, at once while the grace or the dim wait for input (READY). */
+/* Seconds without input until the screen goes off (0: never): the user's
+ * screen-off time when it comes before the lock, else the lock's. */
+static double screen_off_seconds(const struct daemon *d)
+{
+	if (d->blank_seconds > 0.0 && (d->idle_seconds <= 0.0 || d->blank_seconds < d->idle_seconds))
+		return d->blank_seconds;
+	return d->idle_seconds > 0.0 ? d->idle_seconds : 0.0;
+}
+
+/* The screen went off at the screen-off time, before the lock's: the idle
+ * grace lasts until the lock is due (at least the usual grace), or with no
+ * lock until input. Input is held as in the dim, so the tap that lights the
+ * screen reaches no app; with the panel already below half (no dim), the
+ * dim held nothing yet. */
+static void blank_grace(struct daemon *d, double now)
+{
+	if (d->idle_seconds > 0.0) {
+		double lock_at = d->last_activity + d->idle_seconds;
+		d->has_grace_at = true;
+		d->grace_at = fmax(lock_at, now + d->idle_grace_seconds);
+		log_msg("screen off: locks in %.0f s", d->grace_at - now);
+	} else {
+		d->has_grace_at = false;
+		log_msg("screen off: no lock (idle lock never)");
+	}
+	dim_hold_inputs(d);
+}
+
+/* The idle timer, the daemon's own: no input on any device for the
+ * screen-off time while lit is `idle` (dark; the lock follows after the
+ * grace), and IDLE_DIM_AHEAD_SECONDS before it the dim. Input devices are
+ * drained once a second, at once while the grace or the dim wait for input
+ * (READY). */
 static void idle_tick(struct daemon *d, double now, bool ready)
 {
 	if (ready || now - d->last_sample >= ACTIVITY_SAMPLE_SECONDS) {
@@ -4427,13 +4625,17 @@ static void idle_tick(struct daemon *d, double now, bool ready)
 			note_activity(d, now, true);
 	}
 	dim_release_inputs(d);
-	if (d->machine.state != ST_ON || d->idle_seconds <= 0.0)
+	double off = screen_off_seconds(d);
+	if (d->machine.state != ST_ON || off <= 0.0)
 		return;
-	if (now >= d->last_activity + d->idle_seconds) {
-		log_msg("idle: no input for %.0f s", now - d->last_activity);
+	if (now >= d->last_activity + off) {
+		bool blank = off < d->idle_seconds || d->idle_seconds <= 0.0;
+		log_msg("idle: no input for %.0f s%s", now - d->last_activity, blank ? " (screen off)" : "");
 		daemon_feed(d, EV_IDLE, false, 0.0);
+		if (blank && d->machine.state == ST_GRACE)
+			blank_grace(d, now);
 	} else if (!d->has_dim && !d->fade.active &&
-		   now >= d->last_activity + fmax(1.0, d->idle_seconds - IDLE_DIM_AHEAD_SECONDS)) {
+		   now >= d->last_activity + fmax(1.0, off - IDLE_DIM_AHEAD_SECONDS)) {
 		dim(d);
 	}
 }
@@ -4441,11 +4643,12 @@ static void idle_tick(struct daemon *d, double now, bool ready)
 /* Seconds until the idle timer has something to do, or -1. */
 static double idle_due(const struct daemon *d, double now)
 {
-	if (d->machine.state != ST_ON || d->idle_seconds <= 0.0)
+	double off = screen_off_seconds(d);
+	if (d->machine.state != ST_ON || off <= 0.0)
 		return -1.0;
-	double at = d->last_activity + d->idle_seconds;
+	double at = d->last_activity + off;
 	if (!d->has_dim) {
-		double dim_at = d->last_activity + fmax(1.0, d->idle_seconds - IDLE_DIM_AHEAD_SECONDS);
+		double dim_at = d->last_activity + fmax(1.0, off - IDLE_DIM_AHEAD_SECONDS);
 		if (dim_at < at) at = dim_at;
 	}
 	return at > now ? at - now : 0.0;
@@ -4539,19 +4742,34 @@ static void handle_control(struct daemon *d, int server_fd)
 		reply = "ok\n";
 	} else if (strncmp(req, "idle-config ", 12) == 0 || strcmp(req, "active") == 0 ||
 		   strncmp(req, "active ", 7) == 0) {
-		/* From the session's shell: `idle-config SECONDS`, the user's idle
-		 * timeout (0: never, Stay Awake); `active [SECONDS]`, an idle
-		 * inhibitor holds the screen up (a video): activity, sent while it
-		 * lasts. Should the shell stop sending (hung, gone), the timer runs
-		 * on its own: the idle lock never depends on it. */
+		/* From the session's shell: `idle-config SECONDS [OFF]`, the
+		 * user's idle lock (0: never, Stay Awake) and screen-off time
+		 * (0 or absent: with the lock); `active [SECONDS [OFF]]`, an idle
+		 * inhibitor holds the screen up (a video): activity, sent while
+		 * it lasts. Should the shell stop sending (hung, gone), the timer
+		 * runs on its own: the idle lock never depends on it. */
 		bool active = req[0] == 'a';
 		const char *num = active ? (req[6] ? req + 7 : NULL) : req + 12;
-		int seconds = 0;
-		if (!num || parse_ascii_digits(num, &seconds)) {
+		char nums[64] = "";
+		const char *off_num = NULL;
+		if (num) {
+			snprintf(nums, sizeof(nums), "%s", num);
+			char *space = strchr(nums, ' ');
+			if (space) {
+				*space = '\0';
+				off_num = space + 1;
+			}
+			num = nums;
+		}
+		int seconds = 0, off = 0;
+		if (!num || (parse_ascii_digits(num, &seconds) &&
+			     (!off_num || parse_ascii_digits(off_num, &off)))) {
 			double now = monotonic_now();
-			if (num && (double)seconds != d->idle_seconds) {
-				log_msg("idle: %d s%s", seconds, seconds == 0 ? " (never)" : "");
+			if (num && ((double)seconds != d->idle_seconds || (double)off != d->blank_seconds)) {
+				log_msg("idle: %d s%s, screen off: %d s%s", seconds, seconds == 0 ? " (never)" : "",
+					off, off == 0 ? " (with the lock)" : "");
 				d->idle_seconds = seconds;
+				d->blank_seconds = off;
 				d->last_activity = now;
 			}
 			if (active)
@@ -4665,6 +4883,7 @@ static void count_awake(struct daemon *d, double now)
 	d->awake += step;
 	if (!d->sleep_begun && d->awake > SUSPEND_AWAKE_SECONDS) {
 		log_msg("suspend did not happen: not begun in %.1f s awake", d->awake);
+		udc_rearm_wake(d);
 		daemon_feed(d, EV_TIMEOUT, false, 0.0);
 	} else if (d->sleep_begun && d->awake > SLEEP_END_AWAKE_SECONDS) {
 		log_msg("no end of the sleep seen in %.1f s awake", d->awake);
@@ -4740,6 +4959,7 @@ static void daemon_run(struct daemon *d)
 		d->keys[d->key_count].fd = kfd;
 		snprintf(d->keys[d->key_count].path, sizeof(d->keys[0].path), "fake");
 		d->keys[d->key_count].partial_len = 0;
+		d->keys[d->key_count].wake_key = true;
 		d->key_count++;
 	}
 	const char *ifd_s = getenv("OMARCHY_POWERD_INPUT_FD");
@@ -4811,6 +5031,11 @@ static void daemon_run(struct daemon *d)
 		{
 			double rem = idle_due(d, now);
 			if (rem >= 0.0 && rem < delay) delay = rem;
+		}
+		if (d->vol_hold.key != 0) {
+			double rem = d->vol_hold.due - now;
+			if (rem < 0.0) rem = 0.0;
+			if (rem < delay) delay = rem;
 		}
 
 		struct pollfd pfds[MAX_INPUT_FDS * 3 + 5];
@@ -4891,6 +5116,7 @@ static void daemon_run(struct daemon *d)
 				log_msg("keys lost: %s", strerror(errno));
 				close(d->keys[i].fd);
 				d->keys[i] = d->keys[--d->key_count];
+				d->vol_hold.key = 0; /* its release will not come */
 				continue;
 			}
 			for (size_t j = 0; j < count; j++) {
@@ -4898,6 +5124,7 @@ static void daemon_run(struct daemon *d)
 					d->keys[i].dropped = true;
 					/* Cancel pending holds and chords: an edge may have been lost. */
 					d->buttons = (struct buttons){0};
+					d->vol_hold.key = 0;
 				}
 				if (d->keys[i].dropped) {
 					if (evs[j].type == EV_SYN && evs[j].code == SYN_REPORT)
@@ -4911,6 +5138,7 @@ static void daemon_run(struct daemon *d)
 				    (evs[j].code == KEY_VOLUMEUP || evs[j].code == KEY_VOLUMEDOWN ||
 				     evs[j].code == KEY_MUTE)) {
 					volume_key(d, &d->keys[i], evs[j].code, evs[j].value);
+					volume_hold_edge(&d->vol_hold, evs[j].code, evs[j].value, monotonic_now());
 					if (evs[j].code != KEY_VOLUMEDOWN)
 						continue;
 				}
@@ -4959,6 +5187,11 @@ static void daemon_run(struct daemon *d)
 				}
 			}
 		}
+
+		/* After the keys, so a release that waited is seen first. */
+		int held_key = volume_hold_repeat(&d->vol_hold, monotonic_now());
+		if (held_key != 0)
+			volume_queue(d, volume_key_steps(&d->buttons, held_key, 2), 0);
 
 		/* Smart Cover switches */
 		for (int i = d->cover_count - 1; i >= 0; i--) {
@@ -5108,6 +5341,7 @@ static void daemon_run(struct daemon *d)
 
 	if (g_sigterm)
 		stop_brightness(d);
+	udc_rearm_wake(d);
 	release_inhibitor(d);
 	close(server_fd);
 #ifdef HAVE_SD_BUS
@@ -5286,6 +5520,8 @@ static int run_test_mode(void)
 			printf("VAL %d\n", reports_keys(line + 13) ? 1 : 0);
 		} else if (strcmp(line, "reports_keys") == 0) {
 			printf("VAL 0\n");
+		} else if (strncmp(line, "reports_wake_key ", 17) == 0) {
+			printf("VAL %d\n", reports_wake_key(line + 17) ? 1 : 0);
 		} else if (strncmp(line, "gives_input ", 12) == 0) {
 			/* EV|PROPERTIES */
 			char *buf = line + 12;

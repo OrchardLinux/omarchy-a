@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from release import audit, package
-from package_tree import elf, mode, tree
+from package_tree import elf, mode, tree, upstream
 
 PROJECT = Path(__file__).resolve().parents[1]
 HOOK = PROJECT / 'system/overlay/usr/share/libalpm/hooks/omarchy-a-etc-overrides.hook'
@@ -101,6 +101,16 @@ class Contents(unittest.TestCase):
         self.assertTrue((root / 'usr/share/libalpm/hooks/omarchy-a-etc-overrides.hook').is_file())
         self.assertFalse((root / 'home').exists())
 
+    def test_the_agents_mise_setup_ships_at_the_upstream_pin(self):
+        root = tree()
+        self.assertEqual((root / 'usr/share/omarchy/default/bash/env-bootstrap').read_bytes(),
+                         (upstream() / 'default/bash/env-bootstrap').read_bytes())
+        for name in ('omarchy-tools.toml', 'omarchy-agent-accounts.toml', 'omarchy.toml'):
+            with self.subTest(name=name):
+                self.assertEqual((root / 'etc/mise/conf.d' / name).read_bytes(),
+                                 (upstream() / 'etc/mise/conf.d' / name).read_bytes())
+                self.assertEqual(mode(root / 'etc/mise/conf.d' / name), 0o644)
+
     def test_overlay_programs_stay_executable(self):
         # A program in system/overlay that is installed without its execute bit fails where it is run (a unit's
         # ExecStart= gets "Permission denied"), so every executable overlay file is installed executable.
@@ -123,11 +133,36 @@ class Contents(unittest.TestCase):
                 self.assertEqual((root / 'usr/share/omarchy/etc-overrides' / name).read_bytes(),
                                  (PROJECT / 'system/overlay' / name).read_bytes())
 
-    def test_skel_marks_exactly_the_shipped_migrations_done(self):
+    def test_skel_marks_shipped_migrations_done_except_user_setup(self):
         root = tree()
         markers = root / 'etc/skel/.local/state/omarchy/migrations'
+        scripts = sorted((PROJECT / 'desktop/shell/migrations').glob('*.sh'))
+        # A migration that is a new user's first-login setup too says so, and
+        # install-tree leaves exactly those pending, as the release audit expects.
+        first_login = {p.name for p in scripts if audit.runs_at_first_login(p.read_bytes())}
+        # Mise's is upstream's first-user setup as well as a migration: a new
+        # user's first login runs it to build the account wrappers and lazy
+        # shims, which /etc/skel cannot carry already made.
+        self.assertEqual(first_login, {'1797779687.sh'})
         self.assertEqual(sorted(p.name for p in markers.iterdir()),
-                         sorted(p.name for p in (PROJECT / 'desktop/shell/migrations').glob('*.sh')))
+                         [p.name for p in scripts if p.name not in first_login])
+        # The release audit accepts the tree as install-tree made it: the
+        # package's files, the hook's overrides, and the tablet user made from /etc/skel.
+        entries, hashes = {}, {}
+        for path in root.rglob('*'):
+            name = path.relative_to(root).as_posix()
+            if path.is_file() and not path.is_symlink():
+                entries[name] = {'type': 'file', 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+                hashes[name] = entries[name]['sha256']
+                hashes[name.removeprefix('usr/share/omarchy/etc-overrides/')] = entries[name]['sha256']
+        for marker in markers.iterdir():
+            hashes['home/tablet/.local/state/omarchy/migrations/' + marker.name] = hashes[
+                marker.relative_to(root).as_posix()]
+        shipped = {name.removeprefix(audit.MIGRATIONS) for name in entries
+                   if name.startswith(audit.MIGRATIONS) and name.endswith('.sh')}
+        self.assertTrue(shipped)
+        audit.verify_package_setup(entries, hashes, {
+            name for name in shipped if audit.runs_at_first_login((root / audit.MIGRATIONS / name).read_bytes())})
         self.assertEqual(mode(root / 'etc/skel/.local'), 0o700)
         self.assertEqual(mode(root / 'etc/skel'), 0o755)
 
@@ -292,7 +327,7 @@ class Install(unittest.TestCase):
             (root / 'arch-ipad-ui-manifest.json').write_text('{}')
             script = INSTALL.read_text().replace('/usr/local', str(local)).replace(
                 '/arch-ipad-ui-manifest.json', str(root / 'arch-ipad-ui-manifest.json')).replace(
-                '/run/systemd/system', str(root / 'no-systemd'))
+                '/run/systemd/system', str(root / 'no-systemd')).replace('/run/lock', str(root / 'no-run-lock'))
             path = root / 'package-install'
             path.write_text(script)
             subprocess.run(['bash', str(path), 'post-install', '1-1'], check=True)
@@ -301,7 +336,7 @@ class Install(unittest.TestCase):
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
     def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, big_cores_done=False,
-                 powerprofilesd_done=False, fstrim_done=False):
+                 powerprofilesd_done=False, fstrim_done=False, run_lock=False):
         """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
@@ -348,7 +383,12 @@ class Install(unittest.TestCase):
             '/var/lib/omarchy-a/powerprofilesd.enabled', str(ppd_stamp)).replace(
             '/var/lib/omarchy-a/fstrim.enabled', str(fstrim_stamp)).replace(
             # The computer's own pacman.conf (an Arch one) would move it to edge.
-            '/etc/pacman.conf', str(root / 'pacman.conf'))
+            '/etc/pacman.conf', str(root / 'pacman.conf')).replace(
+            # Passwordless sudo's marker, lock and grants: the computer's own are not touched.
+            '/run/omarchy-sudo-passwordless-package-removing', str(root / 'passwordless-removing')).replace(
+            '/run/lock', str(root / ('run-lock' if run_lock else 'no-run-lock'))).replace(
+            '/etc/sudoers.d/', str(root / 'sudoers.d') + '/').replace(
+            '/etc/tmpfiles.d/', str(root / 'tmpfiles.d') + '/')
         path = root / 'package-install'
         path.write_text(script)
         result = subprocess.run(['bash', str(path), *argv], capture_output=True, text=True, check=True,
@@ -428,6 +468,46 @@ class Install(unittest.TestCase):
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.6.1-1', '0.6.0-1', fstrim_done=True, **kept)[0],
                              restart)
 
+    @unittest.skipUnless(shutil.which('flock'), 'package-install takes the grant lock with util-linux flock')
+    def test_an_update_lets_passwordless_sudo_grant_for_a_time_again(self):
+        # The pacman hook revoked the timed grants and left its marker before
+        # omarchy-a changed (#551); once the package is in place, a timed grant
+        # can be had again without a restart. A permanent grant stays.
+        kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True}
+        for argv in (('post-install', '1-1'), ('post-upgrade', '0.6.4-1', '0.6.3-1')):
+            with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'local/bin').mkdir(parents=True)
+                (root / 'run-lock').mkdir()
+                sudoers, tmpfiles = root / 'sudoers.d', root / 'tmpfiles.d'
+                sudoers.mkdir()
+                tmpfiles.mkdir()
+                (sudoers / '99-omarchy-nopasswd-1000').write_text(
+                    'tablet ALL=(ALL) NOTAFTER=20261223120000Z NOPASSWD: ALL\n')
+                (sudoers / '99-omarchy-permanent-nopasswd-1000').write_text('tablet ALL=(ALL) NOPASSWD: ALL\n')
+                (sudoers / '90-tablet').write_text('tablet ALL=(ALL:ALL) ALL\n')
+                marker = root / 'passwordless-removing'
+                marker.write_text('')
+                # Without its boot cleanup no timed grant may be had: the marker stays.
+                _, result = self.run_hook(root, *argv, run_lock=True, **kept)
+                self.assertTrue(marker.exists())
+                self.assertIn('timed passwordless sudo stays off', result.stderr)
+                self.assertFalse((sudoers / '99-omarchy-nopasswd-1000').exists())
+                (tmpfiles / 'omarchy-nopasswd-sudo.conf').write_text('r! /etc/sudoers.d/99-omarchy-nopasswd-*\n')
+                _, result = self.run_hook(root, *argv, run_lock=True, **kept)
+                self.assertFalse(marker.exists())
+                self.assertNotIn('passwordless', result.stderr)
+                self.assertEqual(sorted(p.name for p in sudoers.iterdir()),
+                                 ['90-tablet', '99-omarchy-permanent-nopasswd-1000'])
+
+    def test_an_image_build_has_no_passwordless_sudo_marker_to_clear(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            _, result = self.run_hook(root, 'post-install', '1-1', booted=False)
+            self.assertNotIn('passwordless', result.stderr)
+            self.assertFalse((root / 'passwordless-removing').exists())
+
     def test_the_restarted_services_are_the_long_running_ones_the_package_ships(self):
         units = PROJECT / 'system/overlay/usr/lib/systemd/system'
         restarted = re.search(r'^SERVICES=\((.*)\)$', INSTALL.read_text(), re.M).group(1).split()
@@ -466,7 +546,27 @@ class Audit(unittest.TestCase):
     def test_a_root_as_pacman_installed_the_package_passes(self):
         hashes, links, modes, owners, directories = self.root()
         audit.verify_package(self.ENTRIES, hashes, links, modes, owners, directories)
-        audit.verify_package_setup(self.ENTRIES, hashes)
+        audit.verify_package_setup(self.ENTRIES, hashes, set())
+
+    def test_a_first_login_migration_is_the_one_left_unmarked(self):
+        hashes = self.root()[0]
+        entries = dict(self.ENTRIES)
+        entries['usr/share/omarchy/migrations/2.sh'] = entries['usr/share/omarchy/migrations/1.sh']
+        # Unmarked without saying it is first-login setup: the build of #550 failed so.
+        with self.assertRaises(ValueError):
+            audit.verify_package_setup(entries, hashes, set())
+        audit.verify_package_setup(entries, hashes, {'2.sh'})
+        # One that says so but is marked done, or that the package does not ship, is no first-login setup.
+        with self.assertRaises(ValueError):
+            audit.verify_package_setup(self.ENTRIES, hashes, {'1.sh'})
+        with self.assertRaises(ValueError):
+            audit.verify_package_setup(self.ENTRIES, hashes, {'3.sh'})
+
+    def test_a_migration_says_it_is_first_login_setup_with_a_line_of_its_own(self):
+        self.assertTrue(audit.runs_at_first_login(b'echo "x"\n\n# omarchy:first-login=true\nmise reshim\n'))
+        for script in (b'echo "x"\n', b'# omarchy:first-login=false\n', b'echo "# omarchy:first-login=true"\n'):
+            with self.subTest(script=script):
+                self.assertFalse(audit.runs_at_first_login(script))
 
     def test_changed_files_links_modes_and_a_missing_install_step_fail(self):
         for change in ('content', 'link', 'mode', 'owner', 'override', 'marker'):
@@ -487,7 +587,7 @@ class Audit(unittest.TestCase):
                     del hashes['home/tablet/.local/state/omarchy/migrations/1.sh']
                 with self.assertRaises(ValueError):
                     audit.verify_package(self.ENTRIES, hashes, links, modes, owners, directories)
-                    audit.verify_package_setup(self.ENTRIES, hashes)
+                    audit.verify_package_setup(self.ENTRIES, hashes, set())
 
     def test_the_compiled_helpers_are_of_the_roots_architecture(self):
         self.assertEqual(set(audit.HELPERS), {'usr/libexec/xr-hapticsd', 'usr/libexec/omarchy-shell-ipc', 'usr/libexec/omarchy-wtype',

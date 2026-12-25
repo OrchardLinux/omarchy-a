@@ -20,6 +20,96 @@ release is checked here and released on by hand.
   tablet stays awake with its screen dimmed, blanked and locked as usual; a
   session left idle for 10 minutes lets it sleep. Under 10 % battery, and
   not charging, it sleeps anyway.
+
+- On a touch screen the password dialog no longer covers the on-screen
+  keyboard. When the keyboard was already up, as after typing `pkexec` in a
+  terminal, it showed dimmed under the dialog and a tap on a key closed the
+  dialog instead of typing. The keyboard now stays above the dialog.
+
+- The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
+  in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
+  the same path once their GPU passes the start-up check; that is untested.
+
+- A device with no button that could wake it (the Fire TV Stick) no longer
+  goes to sleep: its screen goes dark and locks, and it stays reachable.
+  Before, it slept after a while and nothing brought it back.
+
+- On 64-bit devices, holding a volume button on the side keeps changing the volume
+  until it is let go. Before, each 5 % step needed its own press.
+- A phone or tablet plugged into a computer no longer wakes up again and
+  again from the computer's network traffic over USB: a sleep while the
+  computer is there turns off the USB wake for that sleep. Before, every
+  packet ended the sleep within seconds, hundreds of times, until an
+  iPhone 6 Plus never came back from a suspend. The buttons still wake it.
+- Passwordless sudo, as in Omarchy: `omarchy sudo passwordless` (or Settings >
+  Security > Passwordless Sudo) lets sudo run without the password for 15
+  minutes, an hour, a day or for good, and turns it off again. Installing a
+  package from the menu no longer asks for the password while it is on.
+- The desktop no longer looks every 15 minutes for the usage of AI agents that
+  were never used on the device. It started 23 small programs each time, 17
+  seconds of processor time on an iPad mini 2. An agent without anything to
+  show is now looked for every two hours, and at once when a new one makes its
+  directory or the agents panel is opened.
+- iPad Air 2: sound moves to wired headphones when they are plugged in, and
+  back to the speakers when they are pulled out (needs orchard's kernel and
+  ALSA profile with the headphone jack).
+- The Today page stops drawing while the screen is locked. Locked on
+  Today, its cards (the agents panel among them) kept redrawing behind the
+  dark lock screen, which kept the GPU and the display awake and used
+  battery; now both stay idle while locked (measured on an iPhone 8 Plus:
+  no GPU or display interrupts while locked and idle).
+- On 64-bit tablets, Agents → Add account can install Claude, Codex and Grok
+  instead of stopping at "installing the CLI failed": the `omarchy-a` package
+  brings mise, the desktop and login shells have its account-dispatch wrappers,
+  shims and user programs on `PATH`, and upstream's mise configuration ships.
+  A CLI installed another way in `~/.local/bin` is visible to the panel too.
+  Existing tablets build the wrappers at their next login (omarchy-a#403).
+- The home screen is no longer seen before the PIN at boot. On a slow
+  device (a Galaxy S5) Home and its panels showed for a while before the
+  lock screen came up; nothing of the desktop is shown now until the lock
+  holds, also when the shell starts again after a crash or a restart.
+- After the first unlock the home screen opens on its home page, not on the
+  Today panel: on a slow device, and now that Home waits for the lock, the
+  view got its size after its start timer had run.
+- The battery percentage in the top bar no longer stays stuck far off from the
+  real charge when the battery status disagrees with the gauge reading: after a
+  sustained gap of more than 5 points for 2 minutes, it converges toward the
+  actual charge instead of freezing.
+- With Always On Display (both screen-off and lock timers disabled), the shell
+  now keeps its 30-second keepalive interval to `omarchy-powerd` instead of
+  spawning `omarchy-powerctl` every 5 seconds.
+- The iPad 8's two built-in microphones are one "Internal Microphone" input,
+  as the 2020 iPad Pros' five are (with the kernel's iPad 8 microphones).
+- The Internal Microphone of the iPad Pros (A12X, A12Z) and the iPad 8 no
+  longer goes missing now and then after login: it waits until the
+  microphones are set up.
+
+## [0.6.3] - 2026-12-21
+
+- The Rotation lock switch in Settings › Display works again.
+- The home screen no longer keeps drawing while the tablet is locked, so it
+  drains less battery while locked.
+- The Agents panel's fields for adding a subscription keep Tab, Return and
+  the arrow keys again, and the Wi-Fi password field gets the focus back when
+  the on-screen keyboard comes up.
+- The desktop starts again after the systemd 262.3 update. That update made
+  /run read-only for seatd, so it could not open its socket and the tablet
+  stayed on the boot logo; Omarchy A now lets seatd write there.
+- Settings has the screen and lock times. Display: *Always on display* (the
+  menu's Stay Awake: never dims, turns off or sleeps by itself) and *Screen
+  off after*, which turns the screen off before the lock, unlocked: a tap
+  lights the desktop again, without the PIN. Privacy & Security › Lock &
+  PIN: *Lock after* (Never to 30 minutes) and *Require PIN on wake*. Turning
+  it off asks for the current PIN on the lock screen. Off, the tablet starts
+  and wakes straight to the desktop; it still turns off and
+  sleeps on Power and after *Lock after*. The defaults are as before: lock
+  and screen off after 5 minutes, PIN required.
+- Settings › Sound has a microphone test: the default input's live level, the
+  same meter as in the control center's audio page, with whether it hears
+  sound and how loud (dBFS). It runs only while shown and records nothing.
+- On boards with less than 1.5 GiB of RAM, omarchy-a-lru-min-ttl no longer
+  shows as a failed unit after some boots: it ran again for every early boot
+  job until systemd refused the fifth start, although each run had worked.
 - System updates and package installs are protected from OOM kills and
   low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
   `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM

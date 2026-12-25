@@ -23,7 +23,11 @@ for input in "$build/xr-hapticsd" "$build/wvkbd-mobintl" "$build/wtype" "$build/
     "$upstream/themes/tokyo-night/colors.toml" "$upstream/icons/papercraft" "$upstream/applications/foot.desktop" "$upstream/default/hypr/toggles/bar-glassy.lua" \
     "$upstream/default/i18n/en/cli.json" "$upstream/install/helpers/as-root.sh" "$upstream/install/helpers/browser-policy.sh" \
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
-    "$upstream/default/themed/qtengine.colors.tpl" "$upstream/config/qtengine/config.json"; do
+    "$upstream/default/themed/qtengine.colors.tpl" "$upstream/config/qtengine/config.json" \
+    "$upstream/default/bash/env-bootstrap" "$upstream/etc/mise/conf.d/omarchy-tools.toml" \
+    "$upstream/etc/mise/conf.d/omarchy-agent-accounts.toml" "$upstream/etc/mise/conf.d/omarchy.toml" \
+    "$upstream/bin/omarchy-sudo-passwordless" "$upstream/default/libalpm/hooks/05-omarchy-passwordless-revoke.hook" \
+    "$upstream/etc/tmpfiles.d/omarchy-nopasswd-sudo.conf"; do
   [[ -e $input ]] || { echo "Missing input: $input" >&2; exit 1; }
 done
 umask 022
@@ -78,6 +82,14 @@ done
 # Upstream's Qt theming at the pin: the template qtengine's palette is drawn
 # from, rendered into each theme like the others in default/themed.
 put "$upstream/default/themed/qtengine.colors.tpl" "$omarchy/default/themed/qtengine.colors.tpl"
+# Upstream's environment and mise setup at the pin: the coding agents install
+# through mise, its command wrappers choose the selected subscription account,
+# and the lazy tool declarations keep first-use downloads visible to the panel.
+put "$upstream/default/bash/env-bootstrap" "$omarchy/default/bash/env-bootstrap"
+for name in etc/mise/conf.d/omarchy-tools.toml etc/mise/conf.d/omarchy-agent-accounts.toml \
+    etc/mise/conf.d/omarchy.toml; do
+  put "$upstream/$name" "$root/$name"
+done
 # -L: some are links within upstream's tree (copy-url's icon.png is its
 # icon.png); the extension needs the file itself.
 (cd "$upstream" && find -L default/chromium -type f | LC_ALL=C sort) | while read -r name; do
@@ -181,10 +193,13 @@ EOF
 chmod 755 "$skel/.config/labwc/autostart" "$omarchy/config/labwc/autostart" "$omarchy/default/labwc/autostart"
 # Where a migration takes the terminal's entry from for an existing user.
 put "$upstream/applications/foot.desktop" "$omarchy/applications/foot.desktop"
-# Every migration this package ships is done for a user made from /etc/skel.
+# Every migration this package ships is done for a user made from /etc/skel,
+# except one that is a new user's first-login setup too, which says so with a
+# line of its own (release/audit.py's FIRST_LOGIN checks the same line).
 mkdir -p "$skel/.local/state/omarchy/migrations"
 for migration in "$omarchy"/migrations/*.sh; do
   [[ -f $migration ]] || continue
+  grep -qxF '# omarchy:first-login=true' "$migration" && continue
   : > "$skel/.local/state/omarchy/migrations/${migration##*/}"
 done
 # So a user made from /etc/skel has the coding agents' skills linked, as
@@ -220,6 +235,7 @@ $config/auto-brightness/ipad-2.conf usr/share/omarchy/auto-brightness/ipad-2.con
 $config/touch-output usr/libexec/arch-ipad-touch-output 755
 $config/login-session usr/libexec/arch-ipad-login-session 755
 $here/login/greetd-seatd.conf etc/systemd/system/greetd.service.d/seatd.conf 644
+$here/login/seatd-run-socket.conf etc/systemd/system/seatd.service.d/run-socket.conf 644
 $here/login/session-failed usr/libexec/omarchy-session-failed 755
 $config/networkmanager.rules etc/polkit-1/rules.d/40-arch-ipad-networkmanager.rules 644
 $config/firefox-policies.json usr/lib/firefox/distribution/policies.json 644
@@ -231,6 +247,27 @@ xpi=$here/arm64/inputs/@omafox.xpi
 pin=$(sed -n 's/.*"omafox_xpi": *"\([0-9a-f]*\)".*/\1/p' "$here/arm64/inputs.json")
 [[ $(sha256 "$xpi") == "$pin" ]] || { echo 'The Omafox extension differs from its pin' >&2; exit 1; }
 put "$xpi" "$root/usr/lib/firefox/distribution/extensions/@omafox.xpi"
+
+# Upstream's passwordless sudo (`omarchy sudo passwordless`, Setup > Security >
+# Passwordless Sudo) with the two files it checks word for word before it
+# grants sudo for a time: the boot cleanup of timed grants, and the pacman hook
+# that revokes them before the package that ships it changes. Upstream's
+# package is omarchy-settings; the tablet's is omarchy-a, or omarchy-a-dev
+# (package-install clears the hook's marker again after the update).
+for name in bin/omarchy-sudo-passwordless default/libalpm/hooks/05-omarchy-passwordless-revoke.hook; do
+  case $name in
+    bin/*) target=$omarchy/$name mode=755 ;;
+    *) target=$root/usr/share/libalpm/hooks/${name##*/} mode=644 ;;
+  esac
+  mkdir -p "$(dirname "$target")"
+  rm -f "$target"
+  sed -e 's/^Target = omarchy-settings$/Target = omarchy-a/' -e 's/^Target = omarchy-settings-dev$/Target = omarchy-a-dev/' \
+    "$upstream/$name" > "$target"
+  chmod "$mode" "$target"
+  [[ $(grep -cx 'Target = omarchy-a' "$target") == 1 && $(grep -cx 'Target = omarchy-a-dev' "$target") == 1 ]] ||
+    { echo "Upstream's $name names its package other than omarchy-settings and omarchy-settings-dev" >&2; exit 1; }
+done
+put "$upstream/etc/tmpfiles.d/omarchy-nopasswd-sudo.conf" "$root/etc/tmpfiles.d/omarchy-nopasswd-sudo.conf"
 
 # system/overlay: power, sleep, sudo, polkit, USB access and the package's own hook.
 (cd "$project/system/overlay" &&

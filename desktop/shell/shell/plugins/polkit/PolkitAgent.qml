@@ -234,11 +234,16 @@ Item {
     Binding { target: panel.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
     Binding { target: panel.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
 
-    visible: root.dialogVisible
+    // Not before the start lock holds (Commons/Startup.qml).
+    visible: root.dialogVisible && !Startup.desktopHeld
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     WlrLayershell.namespace: "omarchy-polkit"
-    WlrLayershell.layer: WlrLayer.Overlay
+    // Under the on-screen keyboard on a touch screen, as OverlayWindow is: the
+    // keyboard is an Overlay surface too, and one already up when the dialog
+    // maps would stay hidden under it, open but out of reach, with no way to
+    // type the password.
+    WlrLayershell.layer: Quickshell.env("OMARCHY_TOUCH_MODE") === "1" ? WlrLayer.Top : WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
     exclusionMode: ExclusionMode.Ignore
 

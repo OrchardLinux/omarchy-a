@@ -75,7 +75,8 @@ PanelWindow {
   readonly property color onScrimDim: Qt.rgba(1, 1, 1, 0.55)
   readonly property color onScrimUrgent: "#ff6b6b"
 
-  visible: open
+  // Not before the start lock holds (Commons/Startup.qml).
+  visible: open && !Startup.desktopHeld
   // The window is instantiated hidden, so re-acquire focus after mapping and
   // fire the ignition sweep once the surface is actually on screen.
   onOpenChanged: {

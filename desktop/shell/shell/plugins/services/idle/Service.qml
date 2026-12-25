@@ -16,11 +16,15 @@ Item {
   readonly property string stayAwakeStatePath: stayAwakeStateDir + "/stay-awake"
   readonly property int defaultScreensaverSeconds: 150
   readonly property int defaultLockSeconds: 300
+  // idle.blank: the screen goes off this long without input, before the lock
+  // and without it (0: with the lock, as before).
+  readonly property int defaultScreenOffSeconds: 0
   readonly property int defaultIdleRefreshSeconds: 5
   readonly property var idleConfig: shell && shell.shellConfig && shell.shellConfig.idle
     ? shell.shellConfig.idle : (shell && shell.idleConfig ? shell.idleConfig : ({}))
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(idleConfig.screensaver, defaultScreensaverSeconds)
   readonly property int lockTimeoutSeconds: secondsFromConfig(idleConfig.lock, defaultLockSeconds)
+  readonly property int screenOffTimeoutSeconds: secondsFromConfig(idleConfig.blank, defaultScreenOffSeconds)
   readonly property int idleRefreshTimeoutSeconds: secondsFromConfig(idleConfig.refreshRate, defaultIdleRefreshSeconds)
   readonly property bool screensaverEnabled: screensaverTimeoutSeconds > 0
   readonly property bool lockEnabled: lockTimeoutSeconds > 0
@@ -495,7 +499,9 @@ Item {
       screensaver: root.screensaverTimeoutSeconds,
       lock: root.lockTimeoutSeconds,
       screensaverDelay: root.screensaverDelaySeconds,
+      screenOff: root.screenOffTimeoutSeconds,
       powerdIdle: root.powerdIdleSeconds,
+      powerdScreenOff: root.powerdScreenOffSeconds,
       powerdHeld: root.powerdHeld,
       timers: {
         idleMonitorRearm: idleMonitorRearmTimer.running,
@@ -595,10 +601,17 @@ Item {
   // the compositor knows, so while one holds this monitor up the shell says
   // `active` every holdSeconds. Should the shell hang or go, the pings stop
   // and the timer runs out as usual: the idle lock never waits for it.
+  // The screen-off time (idle.blank) goes with it: the screen goes off that
+  // long without input, unlocked, and locks at the lock's time (never, with
+  // idle.lock 0). powerd keeps both timers; this only tells it the times.
   readonly property int powerdIdleSeconds: root.stayAwake || !root.lockEnabled ? 0 : root.lockTimeoutSeconds
-  readonly property int holdSeconds: Math.max(5, Math.min(30, Math.floor(root.lockTimeoutSeconds / 2)))
+  readonly property int powerdScreenOffSeconds: root.stayAwake ? 0 : root.screenOffTimeoutSeconds
+  // Whichever of the two comes first is what an inhibitor has to hold off.
+  readonly property int powerdFirstSeconds: IdleModel.firstIdleTimeout(root.powerdIdleSeconds, root.powerdScreenOffSeconds)
+  readonly property int holdSeconds: IdleModel.powerdHoldSeconds(root.powerdFirstSeconds)
   readonly property bool powerdHeld: holdMonitor.enabled && !holdMonitor.isIdle
   onPowerdIdleSecondsChanged: if (root.stayAwakeStateLoaded) root.tellPowerd()
+  onPowerdScreenOffSecondsChanged: if (root.stayAwakeStateLoaded) root.tellPowerd()
 
   property bool powerdTellPending: false
   function tellPowerd() {
@@ -608,7 +621,7 @@ Item {
     }
     root.powerdTellPending = false
     powerdProcess.command = ["/usr/libexec/omarchy-powerctl",
-      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]
+      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds + " " + root.powerdScreenOffSeconds]
     powerdProcess.running = true
   }
 
@@ -616,7 +629,7 @@ Item {
     id: holdMonitor
     timeout: root.holdSeconds
     respectInhibitors: true
-    enabled: root.powerdIdleSeconds > 0
+    enabled: root.powerdFirstSeconds > 0
   }
 
   // Also repeats the timeout, for a daemon restarted since (an update).

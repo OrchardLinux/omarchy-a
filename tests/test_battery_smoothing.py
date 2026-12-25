@@ -128,6 +128,21 @@ assert.equal(model.smoothBattery(s, 55, '', true, 2 * MIN).shown, 52);
 assert.equal(model.smoothBattery(s, 45, '', true, 2 * MIN).shown, 48);
 ''')
 
+    def test_sustained_large_discrepancy_converges_against_flow(self):
+        self.node(r'''
+// omarchy-a#543: shown stuck at 3% while raw stays at 54% while discharging.
+let s = model.smoothBattery(null, 3, 'discharging', false, 0);
+const r = run(s, Array(28).fill(54), 'discharging', false, MIN / 2);
+// Held during the first 2 minutes of divergence, then converges toward raw.
+assert.equal(r.shown[2], 3, String(r.shown));
+assert.ok(r.shown[r.shown.length - 1] >= 49, String(r.shown));
+// Opposite direction: shown stuck at 15% while raw drops to 4% while charging.
+let c = model.smoothBattery(null, 15, 'charging', true, 0);
+const rc = run(c, Array(16).fill(4), 'charging', true, MIN / 2);
+assert.equal(rc.shown[2], 15, String(rc.shown));
+assert.ok(rc.shown[rc.shown.length - 1] <= 9, String(rc.shown));
+''')
+
     def test_the_icon_and_the_warning_use_the_shown_value(self):
         self.node(r'''
 const states = {Charging: 1, Discharging: 2, FullyCharged: 4, PendingCharge: 5};

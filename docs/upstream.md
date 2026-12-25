@@ -27,7 +27,8 @@ Every change carries a comment at the place it differs (`// Orchard:`,
 `# Labwc port`, or a comment that says what the tablet needs). In short:
 
 **Ported to labwc, upstream's name and arguments, own implementation.**
-`bin/omarchy` (only `version`, `update`, `migrate`, `hook install`),
+`bin/omarchy` (only `version`, `update`, `migrate`, `hook install`,
+`sudo passwordless`),
 `omarchy-theme-set` (theme switch backend), `omarchy-launch-about`,
 `omarchy-capture-screenshot` (grim), `omarchy-brightness-display`,
 `omarchy-monitor-state`, `omarchy-hyprland-monitor-scaling` and `-persist`
@@ -48,7 +49,13 @@ apps need Chromium).
 
 **Upstream's with one change:** `omarchy-update-firmware` ends well when
 fwupd has nothing to update (its exit status 2); `omarchy-update-confirm`
-links Omarchy A's changelog as what's new.
+links Omarchy A's changelog as what's new; `omarchy-sudo-keepalive` asks with
+`sudo true`, not `sudo -v` (which asks for the password even with passwordless
+sudo on, as upstream's `omarchy-update` notes); `omarchy-sudo-passwordless`
+and its pacman hook name the tablet's package (omarchy-a, omarchy-a-dev)
+where upstream's name omarchy-settings (`desktop/install-tree`), and
+`package-install` clears the hook's marker after an update, as upstream's
+omarchy-settings.install does.
 
 **Taken unchanged** for the launcher's Uninstall: `omarchy-remove-launcher-entry`.
 
@@ -103,9 +110,12 @@ browser policy helper (`install/helpers/as-root.sh`, `browser-policy.sh`) and
 what it installs (`default/chromium/`, `default/firefox/policies.json`,
 `config/chromium-flags.conf`), for Install > Browser. Upstream's other
 `install/helpers` serve its installer and pacman channels and stay out.
-The package sets `OMARCHY_PATH` for login shells in `/etc/profile.d/omarchy.sh`,
-as upstream does. Omarchy A needs neither `/etc/omarchy.conf` nor mise, so
-its profile does not load upstream's `env-bootstrap`.
+The package sets `OMARCHY_PATH` for login shells in `/etc/profile.d/omarchy.sh`
+through upstream's `env-bootstrap`, which also gives the desktop and login
+shells mise's account-dispatch wrappers, its shims and `~/.local/bin`. The
+pinned `/etc/mise/conf.d` files ship with it: the Agents panel installs and
+runs Claude, Codex and Grok as upstream does. Omarchy A still has no
+`/etc/omarchy.conf` or dev checkout link of its own.
 
 **Power profiles.** Upstream installs power-profiles-daemon. Its drivers
 work through ACPI platform profiles, amd-pstate, intel_pstate or the CPU's

@@ -1846,7 +1846,8 @@ Item {
       readonly property bool hasSomethingToShow: showingNotifications && toasts.count > 0
       // Under the open notification center no banner shows: it is listed there.
       readonly property bool centerOpen: !!service.shell && !!service.shell.notificationCenter && service.shell.notificationCenter.mapped
-      visible: hasSomethingToShow && !centerOpen
+      // No notification before the start lock holds (Commons/Startup.qml).
+      visible: hasSomethingToShow && !centerOpen && !Startup.desktopHeld
       color: "transparent"
 
       WlrLayershell.namespace: "omarchy-notifications"

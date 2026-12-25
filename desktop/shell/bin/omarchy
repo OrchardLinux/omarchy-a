@@ -25,6 +25,14 @@ case "${1:-}" in
     echo 'Only hook install is supported by this labwc port' >&2
     exit 2
     ;;
+  sudo)
+    if [[ ${2:-} == passwordless ]]; then
+      shift 2
+      exec omarchy-sudo-passwordless "$@"
+    fi
+    echo 'Only sudo passwordless is supported by this labwc port' >&2
+    exit 2
+    ;;
   *)
     echo 'Unsupported Omarchy CLI command in this labwc port' >&2
     exit 2

@@ -158,13 +158,33 @@ class ShellSingletonTests(unittest.TestCase):
         self.assertIn('parentDirWatcher', rotation_singleton)
         self.assertNotIn('repeat: true', rotation_singleton)
 
-        # Both callers route through rotation.toggle() rather than writing read-only locked.
+        # Both callers route through the lock's toggle() rather than writing
+        # the read-only locked property. DisplayPage calls its alias
+        # rotationLock: a property named rotation on its Item would collide
+        # with Item.rotation and never reach the lock object.
         display_page = (PROJECT / 'desktop/shell/shell/settings/DisplayPage.qml').read_text()
-        self.assertIn('rotation.toggle()', display_page)
-        self.assertNotIn('rotation.locked =', display_page)
+        self.assertIn('rotationLock.toggle()', display_page)
+        self.assertNotIn('rotationLock.locked =', display_page)
+        self.assertNotIn('property var rotation:', display_page)
         control_center = (PROJECT / 'desktop/shell/shell/controlcenter/ControlCenter.qml').read_text()
         self.assertIn('rotation.toggle()', control_center)
         self.assertNotIn('rotation.locked =', control_center)
+
+    def test_disabled_idle_keeps_thirty_second_powerd_keepalive(self):
+        idle_service = (PROJECT / 'desktop/shell/shell/plugins/services/idle/Service.qml').read_text()
+        self.assertIn('IdleModel.powerdHoldSeconds(root.powerdFirstSeconds)', idle_service)
+        idle_model = PROJECT / 'desktop/shell/shell/plugins/services/idle/IdleModel.js'
+        res = subprocess.run(
+            ['node', '-e',
+             'const assert = require("node:assert/strict");'
+             'const m = require(process.argv[1]);'
+             'assert.equal(m.powerdHoldSeconds(0), 30);'
+             'assert.equal(m.powerdHoldSeconds(6), 5);'
+             'assert.equal(m.powerdHoldSeconds(30), 15);'
+             'assert.equal(m.powerdHoldSeconds(300), 30);',
+             str(idle_model)],
+            capture_output=True, text=True, check=True, timeout=15)
+        self.assertEqual(res.returncode, 0)
 
 
 if __name__ == '__main__':

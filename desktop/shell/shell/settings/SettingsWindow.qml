@@ -11,7 +11,8 @@ FloatingWindow {
   implicitWidth: 980
   implicitHeight: 700
   minimumSize: Qt.size(320, 420)
-  visible: true
+  // Not before the start lock holds (Commons/Startup.qml).
+  visible: !Commons.Startup.desktopHeld
   onClosed: host.close()
 
   Text {

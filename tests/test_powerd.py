@@ -841,7 +841,12 @@ class Integration(unittest.TestCase):
         # The idle lock is the daemon's own timer: the shell only sends the
         # user's timeout and holds it off for idle inhibitors. It never sends
         # `idle` or locks itself, so nothing can lock twice.
-        self.assertIn(f'["{client}",\n      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds]', idle)
+        self.assertIn(f'["{client}",\n      (root.powerdHeld ? "active " : "idle-config ") + root.powerdIdleSeconds + " " + root.powerdScreenOffSeconds]', idle)
+        # The screen-off time (Settings › Display) is the daemon's too, and an
+        # inhibitor holds off whichever of the two comes first.
+        self.assertIn('secondsFromConfig(idleConfig.blank, defaultScreenOffSeconds)', idle)
+        self.assertIn('enabled: root.powerdFirstSeconds > 0', idle)
+        self.assertNotIn('blank-config', idle)
         self.assertNotIn('"idle"]', idle)
         self.assertNotIn('omarchy-system-lock', idle)
         self.assertNotIn(' dim"', idle)
@@ -1102,6 +1107,7 @@ class EventLoopFixture(unittest.TestCase):
             'OMARCHY_POWERD_BACKLIGHTS': str(self.work / 'backlight'),
             'OMARCHY_POWERD_BRIGHTNESS': str(self.remembered),
             'OMARCHY_POWERD_USB_DEVICES': str(self.work / 'usb'),
+            'OMARCHY_POWERD_UDC_DIR': str(self.work / 'udc'),
             'OMARCHY_POWERD_POWER_SUPPLIES': str(self.work / 'supplies'),
             'OMARCHY_POWERD_PROC': str(self.proc_dir),
             'OMARCHY_POWERD_LOGIND_RUN': str(self.logind_run),
@@ -1276,6 +1282,38 @@ esac
         self.key(KEY_MUTE)
         self.assertEqual(self.osd()['icon'], 'volume-high')
         self.assertEqual(self.calls(), ['set-mute @DEFAULT_AUDIO_SINK@ 1', 'set-mute @DEFAULT_AUDIO_SINK@ 0'])
+
+    def test_a_held_volume_key_steps_until_it_is_let_go(self):
+        # The side buttons send one press and one release, no repeats.
+        self.key(KEY_VOLUMEUP, 1)
+        self.wait(lambda: float(self.level.read_text() or 0) >= 0.60)
+        self.key(KEY_VOLUMEUP, 0)
+        time.sleep(0.3)
+        level = self.level.read_text()
+        time.sleep(0.5)
+        self.assertEqual(self.level.read_text(), level)
+
+    def test_a_short_press_is_one_step(self):
+        self.key(KEY_VOLUMEUP, 1)
+        time.sleep(0.15)
+        self.key(KEY_VOLUMEUP, 0)
+        time.sleep(0.7)
+        self.assertEqual(self.level.read_text().strip(), '0.50')
+
+    def test_a_device_that_repeats_by_itself_is_not_repeated_twice(self):
+        self.key(KEY_VOLUMEUP, 1)
+        self.key(KEY_VOLUMEUP, 2)
+        time.sleep(0.8)
+        self.assertEqual(self.level.read_text().strip(), '0.55')
+        self.key(KEY_VOLUMEUP, 0)
+
+    def test_volume_down_held_into_the_screenshot_chord_stops_stepping(self):
+        self.key(KEY_VOLUMEDOWN, 1)
+        self.key(KEY_POWER, 1)
+        time.sleep(0.8)
+        self.key(KEY_POWER, 0)
+        self.key(KEY_VOLUMEDOWN, 0)
+        self.assertEqual(self.level.read_text().strip(), '0.40')
 
     def test_volume_down_with_power_held_takes_the_screenshot_and_keeps_the_volume(self):
         self.key(KEY_POWER, 1)
@@ -1808,6 +1846,54 @@ class InstantLock(InstantLockFixture):
         self.wait(lambda: 'release fake-touch' in self.evdev())
         self.assertEqual(self.state_tuple()['state'], ON)
 
+    def test_the_screen_goes_off_unlocked_at_its_own_time_and_a_tap_lights_it(self):
+        # Settings › Display › Screen off after, with Lock after Never.
+        self.start()
+        self.assertEqual(self.ask('idle-config 0 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        self.assertEqual(self.brightness(), '0')
+        # Held as in the dim: the tap that lights it reaches no app.
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        # No lock is ever due: it stays off, awake and unlocked.
+        time.sleep(2.0)
+        self.assertEqual(self.state_tuple()['state'], GRACE)
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.touch()
+        self.wait(lambda: self.state_tuple()['state'] == ON)
+        self.wait(lambda: self.brightness() == '1563')
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+        self.lift()
+        self.wait(lambda: 'release fake-touch' in self.evdev())
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.assertIn('screen off: no lock', self.daemon_log.read_text())
+
+    def test_a_panel_too_low_to_dim_is_held_when_the_screen_goes_off(self):
+        self.start()
+        (self.panel / 'brightness').write_text('900\n')
+        self.assertEqual(self.ask('idle-config 0 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        self.assertEqual(self.evdev(), ['grab fake-touch'])
+
+    def test_after_the_screen_off_the_lock_comes_at_its_own_time(self):
+        self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='1')
+        self.assertEqual(self.ask('idle-config 5 2'), 'ok')
+        self.wait(lambda: self.state_tuple()['state'] == GRACE, seconds=4)
+        # The usual one-second grace is not the end: the lock waits for its time.
+        time.sleep(1.5)
+        self.assertEqual(self.state_tuple()['state'], GRACE)
+        self.assertFalse(any(line.startswith('lock lock') for line in self.shell_calls()))
+        self.wait(lambda: any(line.startswith('lock lock') for line in self.shell_calls()), seconds=4)
+        self.assertIn('screen off: locks in', self.daemon_log.read_text())
+
+    def test_a_screen_off_time_not_before_the_lock_is_the_lock(self):
+        self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='1')
+        self.assertEqual(self.ask('idle-config 2 5'), 'ok')
+        self.wait(lambda: any(line.startswith('lock lock') for line in self.shell_calls()), seconds=6)
+        self.assertNotIn('(screen off)', self.daemon_log.read_text())
+        self.assertNotIn('screen off: locks in', self.daemon_log.read_text())
+        self.assertEqual(self.ask('idle-config 2 x'), 'unknown')
+        self.assertEqual(self.ask('active 2 1'), 'ok')
+
     def test_a_tap_during_the_idle_grace_lights_without_a_lock(self):
         self.start(OMARCHY_POWERD_IDLE_GRACE_SECONDS='5')
         self.assertEqual(self.ask('idle'), 'ok')
@@ -1843,6 +1929,14 @@ class HotPlug(InstantLockFixture):
         self.wait(lambda: f'grab {node}' in self.evdev())
         self.secure.touch()
         self.wait(lambda: f'release {node}' in self.evdev())
+
+    def test_a_device_sleeps_only_with_a_key_that_wakes_it(self):
+        # A TV stick has no button: asleep, nothing would wake it again.
+        h = shared_harness()
+        for code in (116, 172, 114, 143):  # KEY_POWER, HOMEPAGE, VOLUMEDOWN, WAKEUP
+            self.assertEqual(h.ask('reports_wake_key ' + key_capabilities(code)), 'VAL 1')
+        self.assertEqual(h.ask('reports_wake_key ' + key_capabilities(115, 113)), 'VAL 0')  # volume up, mute
+        self.assertEqual(h.ask('reports_wake_key ' + key_capabilities(30)), 'VAL 0')  # KEY_A
 
     def test_an_accelerometer_or_a_switch_alone_is_no_input(self):
         h = shared_harness()
@@ -2033,6 +2127,71 @@ class PlaybackMonitor(EventLoopFixture):
         self.wait(lambda: 'systemctl suspend' in self.requests())
         # One monitor the whole time, not a pw-dump per second.
         self.assertEqual(self.starts.read_text().splitlines(), ['started'])
+
+
+class UsbHost(EventLoopFixture):
+    """A sleep with a USB host still there turns the gadget's wake off for that sleep."""
+
+    def setUp(self):
+        self._prepare()
+        self.udc = self.work / 'udc/20c100000.usbdev'
+        self.udc.mkdir(parents=True)
+        (self.udc / 'state').write_text('configured\n')
+        self._start_daemon()
+
+    def udc_wake(self, value):
+        wakeup = self.udc / 'device/power/wakeup'
+        wakeup.parent.mkdir(parents=True, exist_ok=True)
+        wakeup.write_text(f'{value}\n')
+        return wakeup
+
+    def test_a_sleep_with_the_host_still_there_turns_its_wake_off_until_it_ends(self):
+        # Seen on the iPhone 6 Plus: each packet from the host woke it, ~13 s
+        # apart, until its 163rd suspend never came back.
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertIn("usb-host: 20c100000.usbdev: the host's wake is off for this sleep",
+                      self.daemon_log.read_text())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: wakeup.read_text().strip() == 'enabled')
+        self.assertIn("usb-host: the host's wake is on again", self.daemon_log.read_text())
+
+    def test_a_wake_the_kernel_left_off_stays_off(self):
+        wakeup = self.udc_wake('disabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.set_stats(4, 0)
+        self.unit_state_file.write_text('inactive\n')
+        self.wait(lambda: not self.state_tuple()['inflight'])
+        self.assertEqual(wakeup.read_text().strip(), 'disabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
+    def test_without_a_host_the_wake_is_left_alone(self):
+        (self.udc / 'state').write_text('not attached\n')
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'enabled')
+        self.assertNotIn("the host's wake", self.daemon_log.read_text())
+
+    def test_on_a_suspended_bus_the_wake_is_left_alone(self):
+        # Moved to a charger: `state` stays "configured", the bus is suspended.
+        (self.udc / 'gadget').mkdir()
+        (self.udc / 'gadget/suspended').write_text('1\n')
+        wakeup = self.udc_wake('enabled')
+        self.assertEqual(self.ask('idle'), 'ok')
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertEqual(wakeup.read_text().strip(), 'enabled')
+        self.assertNotIn('usb-host', self.daemon_log.read_text())
+
+    def test_without_a_udc_directory_it_suspends_as_before(self):
+        shutil.rmtree(self.work / 'udc')
+        self.press()
+        self.wait(lambda: 'systemctl suspend' in self.requests())
+        self.assertNotIn('usb-host', self.daemon_log.read_text())
 
 
 class LogindOverDbus(EventLoopFixture):

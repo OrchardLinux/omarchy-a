@@ -1,10 +1,13 @@
 """The agents panel's own commands: opening an agent in a terminal, signing
 in, and the usage records the panel reads."""
+import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -83,6 +86,66 @@ echo '{{"ok": true}}'
         records, most, names = self.usage_update(0)
         self.assertEqual(records, sorted(names))
         self.assertGreater(most, 2)
+
+    def rested(self, record, *args, before=None):
+        """Whether a second refresh leaves out a collector that printed
+        `record` in the first."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / 'home'
+            for name in ('.config', '.local/share'):
+                (home / name).mkdir(parents=True)
+            old = time.time() - 60
+            for path in (home, home / '.config', home / '.local/share'):
+                os.utime(path, (old, old))
+            write(root / 'omarchy/bin/omarchy-agent-usage-alpha',
+                  f'#!/bin/bash\necho run >>{root}/runs\necho {shlex.quote(json.dumps(record))}\n')
+            env = dict(os.environ, HOME=str(home), OMARCHY_PATH=str(root / 'omarchy'), XDG_STATE_HOME=str(root / 'state'))
+            for name in ('XDG_CONFIG_HOME', 'XDG_DATA_HOME'):
+                env.pop(name, None)
+            refresh = lambda *given: subprocess.run(['bash', str(BIN / 'omarchy-agent-usage-update'), *given],
+                                                    env=env, check=True, timeout=15)
+            refresh()
+            written = root / 'state/omarchy/agents/usage/alpha.json'
+            self.assertEqual(json.loads(written.read_text()), record)
+            if before:
+                before(home, written)
+            refresh(*args)
+            return (root / 'runs').read_text().count('run') == 1
+
+    UNUSED = {'id': 'alpha', 'ready': False, 'tierLabel': '', 'usageStatusText': '', 'authHelpText': '', 'limits': [],
+              'todayPrompts': 0, 'todaySessions': 0, 'todayTotalTokens': 0, 'totalPrompts': 0, 'totalSessions': 0,
+              'activeDays': 0}
+
+    def test_the_timer_rests_a_collector_that_found_nothing(self):
+        self.assertTrue(self.rested(self.UNUSED))
+        for asked in ('--force', '--limits-only', 'alpha'):
+            self.assertFalse(self.rested(self.UNUSED, asked), asked)
+
+    def test_a_collector_with_something_to_say_never_rests(self):
+        for field, value in {'ready': True, 'totalPrompts': 3, 'activeDays': 1, 'limits': [{'percent': 4}],
+                             'accounts': [{'id': 'a'}], 'balance': {'amount': 1}, 'spend': {'total': 1},
+                             'authHelpText': 'Sign in', 'usageStatusText': 'Offline', 'retryAdvised': True}.items():
+            self.assertFalse(self.rested({**self.UNUSED, field: value}), field)
+
+    def test_a_rest_ends_with_time_or_a_new_agent_directory(self):
+        def aged(seconds):
+            def change(home, written):
+                when = time.time() + seconds
+                os.utime(written, (when, when))
+            return change
+
+        def appears(name):
+            def change(home, written):
+                aged(-10)(home, written)
+                (home / name).mkdir()
+            return change
+
+        self.assertTrue(self.rested(self.UNUSED, before=aged(-30)))
+        self.assertFalse(self.rested(self.UNUSED, before=aged(-3 * 3600)))
+        self.assertFalse(self.rested(self.UNUSED, before=aged(3600)))
+        for name in ('.claude', '.config/cursor', '.local/share/opencode'):
+            self.assertFalse(self.rested(self.UNUSED, before=appears(name)), name)
 
     def collector_affinity(self, allowed, capacities, *, jobs=None, taskset_status=0):
         # Exercise the real refresh against a private proc/sys view. Neither
