@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * xr-hapticsd: a force-feedback input device for the A12 iPhones' Taptic Engine
- * (iPhone XR, XS and XS Max: every board whose speaker card carries it).
+ * (iPhone XR, XS and XS Max: every board whose speaker card carries it; the
+ * iPhone 6s and 6s Plus carry theirs the same way with OrchardLinux/linux#520).
  *
  * The Taptic Engine is an audio actuator: it vibrates with whatever its
  * amplifier plays. With OrchardLinux/linux#380 it has a channel of its own on
@@ -63,12 +64,81 @@ static struct {
 	double max_db;		/* level of a full-scale effect, dBFS */
 	double idle_s;		/* close the stream after this long without effects */
 	int verbose;
+	char board[128];	/* the compatible whose settings file was read */
 } cfg = {
 	.name = "xr-taptic-engine",
 	.freq = 165,
 	.max_db = -10,
 	.idle_s = 5,
 };
+
+/* ---- per-board settings ------------------------------------------------ */
+
+/*
+ * Actuators differ, so a board may ship settings of its own: like feedbackd's
+ * board themes, the file of the first device tree compatible that has one,
+ * BOARD_CONF_DIR/<compatible>.conf. Lines are "key = value" with the keys
+ * freq, level and idle (the options' units); "#" starts a comment. Options
+ * on the command line win over the file.
+ */
+#define BOARD_CONF_DIR	"/usr/share/xr-hapticsd"
+#define DT_COMPATIBLE	"/proc/device-tree/compatible"
+
+static bool board_conf_load(const char *path)
+{
+	FILE *f = fopen(path, "re");
+	char line[256];
+	int n = 0;
+
+	if (!f)
+		return false;
+	while (fgets(line, sizeof(line), f)) {
+		char key[16], *hash = strchr(line, '#');
+		double v;
+
+		n++;
+		if (hash)
+			*hash = '\0';
+		if (line[strspn(line, " \t\r\n")] == '\0')
+			continue;
+		if (sscanf(line, " %15[a-z] = %lf", key, &v) != 2)
+			fprintf(stderr, "xr-hapticsd: %s:%d: not \"key = value\"\n", path, n);
+		else if (!strcmp(key, "freq"))
+			cfg.freq = v;
+		else if (!strcmp(key, "level"))
+			cfg.max_db = v;
+		else if (!strcmp(key, "idle"))
+			cfg.idle_s = v;
+		else
+			fprintf(stderr, "xr-hapticsd: %s:%d: unknown key %s\n", path, n, key);
+	}
+	fclose(f);
+	return true;
+}
+
+static void board_conf(void)
+{
+	char buf[1024], path[sizeof(BOARD_CONF_DIR) + 160];
+	int fd = open(DT_COMPATIBLE, O_RDONLY | O_CLOEXEC);
+	ssize_t len;
+
+	if (fd < 0)
+		return;
+	len = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (len <= 0)
+		return;
+	buf[len] = '\0';
+	for (char *c = buf; c < buf + len; c += strlen(c) + 1) {
+		if (!*c || strchr(c, '/') || strlen(c) >= sizeof(cfg.board))
+			continue;
+		snprintf(path, sizeof(path), BOARD_CONF_DIR "/%s.conf", c);
+		if (board_conf_load(path)) {
+			snprintf(cfg.board, sizeof(cfg.board), "%s", c);
+			return;
+		}
+	}
+}
 
 struct effect {
 	bool used;
@@ -681,6 +751,7 @@ static void on_signal(void *data, int sig)
 static void usage(void)
 {
 	printf("usage: xr-hapticsd [options]\n"
+	       "  (a board's settings come first: " BOARD_CONF_DIR "/<compatible>.conf)\n"
 	       "  -t, --target NODE   play into the last channel of this node (default: the\n"
 	       "                      internal node of a card with " HAPTIC_COMPONENT ")\n"
 	       "  -f, --freq HZ       carrier frequency (default %.0f)\n"
@@ -705,6 +776,7 @@ int main(int argc, char **argv)
 	};
 	int c;
 
+	board_conf();
 	while ((c = getopt_long(argc, argv, "t:f:l:i:n:vh", opts, NULL)) != -1) {
 		switch (c) {
 		case 't': cfg.target = optarg; break;
@@ -747,7 +819,8 @@ int main(int argc, char **argv)
 	pw_loop_add_signal(l, SIGINT, on_signal, NULL);
 	pw_loop_add_signal(l, SIGTERM, on_signal, NULL);
 
-	fprintf(stderr, "xr-hapticsd: %s, %.0f Hz, %.0f dBFS\n", cfg.name, cfg.freq, cfg.max_db);
+	fprintf(stderr, "xr-hapticsd: %s, %.0f Hz, %.0f dBFS%s%s%s\n", cfg.name, cfg.freq, cfg.max_db,
+		cfg.board[0] ? " (" : "", cfg.board, cfg.board[0] ? ".conf)" : "");
 	pw_main_loop_run(st.loop);
 
 	stream_stop();
