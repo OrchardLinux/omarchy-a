@@ -38,6 +38,11 @@ release is checked here and released on by hand.
   Security > Passwordless Sudo) lets sudo run without the password for 15
   minutes, an hour, a day or for good, and turns it off again. Installing a
   package from the menu no longer asks for the password while it is on.
+- The desktop no longer looks every 15 minutes for the usage of AI agents that
+  were never used on the device. It started 23 small programs each time, 17
+  seconds of processor time on an iPad mini 2. An agent without anything to
+  show is now looked for every two hours, and at once when a new one makes its
+  directory or the agents panel is opened.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
   back to the speakers when they are pulled out (needs orchard's kernel and
   ALSA profile with the headphone jack).
