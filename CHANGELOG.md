@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Short vibrations, such as a key press or a window closing, are felt now on
+  devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
+  a repeated vibration for a message, call or alarm no longer runs on for a minute.
+
 - On a touch screen the password dialog no longer covers the on-screen
   keyboard. When the keyboard was already up, as after typing `pkexec` in a
   terminal, it showed dimmed under the dialog and a tap on a key closed the
