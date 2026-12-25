@@ -40,6 +40,9 @@ release is checked here and released on by hand.
 - On 64-bit devices, holding a volume button on the side keeps changing the volume
   until it is let go. Before, each 5 % step needed its own press.
 
+- Locking works while a second desktop or compositor runs inside the session.
+  Before, the lock asked that one, got no answer, and after 10 seconds the
+  whole desktop was started again, closing every open app.
 - When a program runs the tablet out of memory, only that program ends, not
   everything opened with it: a build or a script that grows too big in a
   terminal no longer closes the terminal and the other programs in it.
