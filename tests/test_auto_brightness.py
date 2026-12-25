@@ -257,6 +257,19 @@ class AutoBrightness(unittest.TestCase):
             got = float(self.run_harness(f'goal {x}')[0].split()[1])
             self.assertAlmostEqual(got, nits / 465 * 100, delta=1.0)
 
+    def test_the_iphone_8_plus_takes_its_profile_on_both_models(self):
+        profile = PROJECT / 'desktop/configuration/auto-brightness/iphone-8-plus.conf'
+        for board in ('apple,d21', 'apple,d211'):
+            self.with_board(board, 'apple,t8015', 'apple,arm-platform')
+            self.assertEqual(self.run_harness('profile')[0], f'VAL {profile}')
+        # iOS's curve as levels of the logarithmic backlight: 2.8 nits dark,
+        # 41.7 at 12 lux, 100 at 30, 155 at 450, 253 at 1200, 358 at 2000 and
+        # the 650-nit maximum from 5000 lux.
+        lux = (0, 12, 30, 450, 1200, 2000, 100000)
+        goals = [float(v.split()[1]) for v in self.run_harness(*(f'goal {x}' for x in lux))]
+        for got, level in zip(goals, (229, 1067, 1352, 1498, 1670, 1790, 1991)):
+            self.assertAlmostEqual(got, level / 2047 * 100, delta=0.5)
+
     def test_other_boards_keep_the_generic_curve(self):
         self.with_board('apple,j71bap', 'apple,t8010', 'apple,arm-platform')
         self.assertEqual(self.run_harness('profile', 'curve_pct 80'), ['VAL ', 'VAL 58.000000000'])
