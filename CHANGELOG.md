@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Pressing Home on the Today page, or on a later page of apps, goes to the
+  first page of apps. Coming from an app, Home still returns to the page
+  the app was opened from.
 - An SSH connection or serial console login in use, or a `pacman` update,
   no longer gets cut off by idle sleep. While something was typed or shown
   in the session within the last 10 minutes, or while `pacman` runs, the

@@ -261,6 +261,15 @@ Item {
   ShellIpc {
     target: "omarchy.home"
     function goHome(): string { return root.goHome() }
+    // Home pressed: from Today or a later page to the home page. With a
+    // window in front Home only sends that away, and the page stays the one
+    // the app was opened from.
+    function homePage(): string {
+      if (!root.active) return "inactive"
+      if (ToplevelManager.toplevels.values.some(function(window) { return !window.minimized })) return "window"
+      root.homeRequested()
+      return "ok"
+    }
     function active(): string { return root.active ? "true" : "false" }
     function powerMenu(): string { powerSheet.toggle(); return "ok" }
     function closeSearch(): string { search.close(); return "ok" }
