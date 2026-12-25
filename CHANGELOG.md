@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
+  the screen turns. Their panel is driven landscape, so the four speakers'
+  routing was a quarter turn off: held upright, or with the connector on the
+  left, left and right were crossed. Heard on an iPad Pro 11-inch (J317) in
+  the four positions; needs the kernel that names their speaker card for the
+  routing (OrchardLinux/linux#589).
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.

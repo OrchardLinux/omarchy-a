@@ -18,6 +18,35 @@ SLOT_CHANNELS = {
     '180': ('R', 'L', 'R', 'L'),
     '270': ('R', 'R', 'L', 'L'),
 }
+# A panel driven landscape (the 2018 iPad Pros: 2388x1668 on the 11-inch) is
+# upright portrait at transform 90, not at normal: unturned, the connector is
+# on the viewer's right. Heard on a J317, whose speakers at transform 180 (the
+# connector on the left) were left and right crossed within each end. Such a
+# panel's transform is a quarter turn ahead of the table above.
+QUARTER_TURN_BACK = {'normal': '270', '90': 'normal', '180': '90', '270': '180'}
+DRM = Path('/sys/class/drm')
+INTERNAL = ('eDP-', 'DSI-', 'LVDS-')
+
+
+def panel_is_landscape(drm=DRM):
+    """Whether the internal panel's own mode is wider than it is tall."""
+    for connector in sorted(drm.glob('card*-*')):
+        if not connector.name.split('-', 1)[1].startswith(INTERNAL):
+            continue
+        try:
+            mode = (connector / 'modes').read_text().split()[0]
+            width, height = (int(n) for n in mode.rstrip('i').split('x'))
+        except (OSError, IndexError, ValueError):
+            continue
+        return width > height
+    return False
+
+
+def slot_channels(transform, landscape):
+    channels = SLOT_CHANNELS.get(transform)
+    if channels is None:
+        raise ValueError(f'unexpected speaker transform {transform!r}')
+    return SLOT_CHANNELS[QUARTER_TURN_BACK[transform]] if landscape else channels
 
 
 def find_filter():
@@ -31,9 +60,7 @@ def find_filter():
 
 def set_channels(path, node):
     transform = path.read_text().strip() if path.exists() else 'normal'
-    channels = SLOT_CHANNELS.get(transform)
-    if channels is None:
-        raise ValueError(f'unexpected speaker transform {transform!r}')
+    channels = slot_channels(transform, panel_is_landscape())
 
     params = []
     for slot, channel in zip(SLOTS, channels, strict=True):
