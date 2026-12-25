@@ -19,6 +19,9 @@ release is checked here and released on by hand.
   terminal, it showed dimmed under the dialog and a tap on a key closed the
   dialog instead of typing. The keyboard now stays above the dialog.
 
+- Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
+  off works. The switch did nothing; it now asks for the PIN and turns off.
+
 - The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
   in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
   the same path once their GPU passes the start-up check; that is untested.

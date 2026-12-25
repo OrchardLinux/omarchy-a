@@ -6,6 +6,7 @@ screen while status said locked, and every later lock (powerd's) then failed
 waiting for "secure". powerd asks until the lock holds, with input blocked and
 the panel dark meanwhile (docs/power-and-lock.md).
 """
+import json
 from pathlib import Path
 import re
 import unittest
@@ -96,7 +97,9 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         setter = body(page, 'function setRequirePin(on)')
         self.assertIn('Model.setRequirePin(cfg, true)', setter)
         self.assertNotIn('Model.setRequirePin(cfg, false)', page)
-        self.assertIn('page.lockService.requestPinOff()', setter)
+        self.assertIn('page.shell.requestPinOff()', setter)
+        shell = (ROOT / 'desktop/shell/shell/shell.qml').read_text()
+        self.assertIn('AuthServiceStore.services["omarchy.lock"]', body(shell, 'function requestPinOff()'))
         request = body(self.text, 'function requestPinOff()')
         self.assertIn('if (!beginLock()) return "failed"', request)
         self.assertLess(request.index('beginLock()'), request.index('root.pinOffPending = true'))
@@ -114,6 +117,17 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         self.assertIn('if (!locked) root.pinOffPending = false', self.text)
         apply = body(self.text, 'function applyPinOff()')
         self.assertIn('config.security.requirePin = false', apply)
+
+    def test_nothing_looks_the_lock_up_as_a_public_service(self):
+        # shell.qml keeps authentication services out of its service map, so
+        # firstPartyServiceFor() answers null for them.
+        shell = ROOT / 'desktop/shell/shell'
+        hidden = [m['id'] for m in map(json.loads, (p.read_text() for p in shell.glob('plugins/**/manifest.json')))
+                  if 'authentication' in m.get('omarchy', {}).get('capabilities', [])]
+        self.assertIn('omarchy.lock', hidden)
+        for path in shell.rglob('*.qml'):
+            for name in hidden:
+                self.assertNotRegex(path.read_text(), rf'[sS]erviceFor\("{re.escape(name)}"\)', str(path))
 
     def test_the_session_start_waits_for_the_users_pin_setting(self):
         # The default is "PIN required": the start lock is decided only once
