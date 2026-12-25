@@ -14,14 +14,14 @@
         { "event-name" : "timeout-completed","type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 120 },
         { "event-name" : "message-new-instant",  "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 150 },
         { "event-name" : "message-sent-instant", "type" : "VibraRumble", "magnitude" : 0.6, "duration" : 40 },
-        { "event-name" : "message-new-sms",  "type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 250, "count" : 2, "pause" : 150 },
-        { "event-name" : "message-new-email","type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 120, "count" : 2, "pause" : 120 },
+        { "event-name" : "message-new-sms",  "type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 800, "count" : 2, "pause" : 150 },
+        { "event-name" : "message-new-email","type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 480, "count" : 2, "pause" : 120 },
         { "event-name" : "notification-new-generic", "type" : "VibraPattern",
           "magnitudes" : [ 1.0, 0.0, 1.0 ], "durations" : [ 60, 120, 60 ] },
         { "event-name" : "message-new-cellbroadcast", "type" : "VibraPattern",
           "magnitudes" : [ 1.0, 0.0 ], "durations" : [ 400, 200 ] },
-        { "event-name" : "phone-incoming-call", "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 700, "count" : 40, "pause" : 600 },
-        { "event-name" : "alarm-clock-elapsed", "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 500, "count" : 60, "pause" : 500 },
+        { "event-name" : "phone-incoming-call", "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 52000, "count" : 40, "pause" : 600 },
+        { "event-name" : "alarm-clock-elapsed", "type" : "VibraRumble", "magnitude" : 1.0, "duration" : 60000, "count" : 60, "pause" : 500 },
         { "event-name" : "theme-demo",       "type" : "VibraRumble",  "magnitude" : 1.0, "duration" : 300 }
       ]
     }

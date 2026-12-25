@@ -104,7 +104,7 @@
  * at once. */
 #define ACTIVITY_SAMPLE_SECONDS     1.0
 #define RETRY_SECONDS               60.0
-/* While dark: how often logind's block inhibitors are asked again, and how
+/* While dark: how often sleep inhibitors are asked again, and how
  * long after `pw-dump --monitor` ended (no session, PipeWire restarting) it
  * starts again. Playback itself arrives as PipeWire reports it. */
 #define PLAYBACK_RECHECK_SECONDS    10.0
@@ -121,6 +121,13 @@
  * it is up about 1.5 s after the press. Shorter is a press. */
 #define POWER_HOLD_SECONDS          1.0
 #define EMPTY_PERCENT               2
+/* Powerd's own holds on sleep (an SSH or serial session in use, a pacman
+ * transaction) keep the tablet awake only while it can afford it: under this
+ * charge, discharging, it sleeps as if nothing held it. */
+#define HOLD_MIN_PERCENT            10
+/* An SSH or serial session holds sleep only while it was used (anything typed
+ * or shown in it) within this long; an idle one lets the tablet sleep. */
+#define SESSION_IDLE_SECONDS        600
 #define INPUT_EVENT_BATCH          64
 
 #define DEFAULT_SOCKET        "/run/omarchy-powerd.sock"
@@ -135,11 +142,20 @@
 #define DEFAULT_WPCTL         "/usr/bin/wpctl"
 #define DEFAULT_USER_RUNTIME  "/run/user"
 #define DEFAULT_LOGIND_RUN    "/run/systemd"
+#define DEFAULT_PROC          "/proc"
+#define DEFAULT_DEV           "/dev"
+#define DEFAULT_PACMAN_LOCK   "/var/lib/pacman/db.lck"
 /* One wpctl call: PipeWire answers in milliseconds; a hung one costs this
  * much of the volume worker's time, never the key loop's. */
 #define VOLUME_CMD_SECONDS    2.0
 /* Presses that arrive while one is being applied add up, to this many steps. */
 #define VOLUME_MAX_STEPS      20
+/* A volume key held down on a device whose driver sends no repeats (the side
+ * buttons of 64-bit boards: macsmc-input, and the arm64 gpio-keys nodes) steps
+ * again after the delay, then each period. The delay is longer than the
+ * kernel's own 250 ms, so a device that does repeat is known by then. */
+#define VOLUME_HOLD_DELAY     0.4
+#define VOLUME_HOLD_PERIOD    0.11
 /* The shell's OSD connection is kept this long, so the shell can answer. */
 #define VOLUME_NOTIFY_SECONDS 2.0
 
@@ -220,7 +236,7 @@ static char *trim_ws(char *s)
 
 static bool read_text_file(const char *path, char *buf, size_t cap)
 {
-	int fd = open(path, O_RDONLY);
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return false;
 	size_t total = 0;
@@ -699,9 +715,21 @@ static struct action_list machine_handle(struct machine *m, enum pevent ev)
  * Pure helpers: battery, supplies, USB, evdev bitmaps, Cover, Buttons, JSON
  * -------------------------------------------------------------------------- */
 
-static bool battery_empty(const char *supplies_dir)
+static DIR *opendir_cloexec(const char *path)
 {
-	DIR *d = opendir(supplies_dir);
+	int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	DIR *dir = fdopendir(fd);
+	if (!dir)
+		close(fd);
+	return dir;
+}
+
+/* A battery discharging at max_percent or less. */
+static bool battery_discharging_at_most(const char *supplies_dir, int max_percent)
+{
+	DIR *d = opendir_cloexec(supplies_dir);
 	if (!d)
 		return false;
 	struct dirent *de;
@@ -722,13 +750,24 @@ static bool battery_empty(const char *supplies_dir)
 		int cap = 0;
 		if (snprintf(p, sizeof(p), "%s/%s/capacity", supplies_dir, de->d_name) >= (int)sizeof(p))
 			continue;
-		if (read_int_file(p, &cap) && cap <= EMPTY_PERCENT) {
+		if (read_int_file(p, &cap) && cap <= max_percent) {
 			empty = true;
 			break;
 		}
 	}
 	closedir(d);
 	return empty;
+}
+
+static bool battery_empty(const char *supplies_dir)
+{
+	return battery_discharging_at_most(supplies_dir, EMPTY_PERCENT);
+}
+
+/* Under HOLD_MIN_PERCENT and discharging: powerd's own holds let go. */
+static bool battery_too_low_for_holds(const char *supplies_dir)
+{
+	return battery_discharging_at_most(supplies_dir, HOLD_MIN_PERCENT - 1);
 }
 
 static bool parse_supply_uevent(const char *msg, size_t len,
@@ -853,7 +892,24 @@ static const int watched_keys[] = { KEY_POWER, KEY_HOMEPAGE, KEY_VOLUMEDOWN, KEY
 				     KEY_VOLUMEUP, KEY_MUTE };
 #define BITS_PER_WORD (sizeof(unsigned long) * 8)
 
+/* The watched keys that wake the device from sleep: the first of them. */
+#define WAKE_KEYS 4
+
+static bool reports_some(const char *cap_key, size_t first);
+
 static bool reports_keys(const char *cap_key)
+{
+	return reports_some(cap_key, sizeof(watched_keys) / sizeof(watched_keys[0]));
+}
+
+/* A device with one of these can be woken by hand. One with none (a TV
+ * stick: no button at all) would sleep for good. */
+static bool reports_wake_key(const char *cap_key)
+{
+	return reports_some(cap_key, WAKE_KEYS);
+}
+
+static bool reports_some(const char *cap_key, size_t first)
 {
 	unsigned long words[32];
 	int count = 0;
@@ -873,7 +929,7 @@ static bool reports_keys(const char *cap_key)
 	if (count == 0)
 		return false;
 
-	for (size_t i = 0; i < sizeof(watched_keys) / sizeof(watched_keys[0]); i++) {
+	for (size_t i = 0; i < first; i++) {
 		int idx_from_right = watched_keys[i] / BITS_PER_WORD;
 		int bit = watched_keys[i] % BITS_PER_WORD;
 		if (idx_from_right < count) {
@@ -1079,9 +1135,9 @@ static enum button_result buttons_hold(struct buttons *b, double now)
  * leaves every timer alone.
  *
  * Steps a volume key edge asks for, read before the edge reaches
- * buttons_edge: Volume Up and Down step on the press and on the kernel's
- * repeats; Volume Down pressed while Power is held is the screenshot chord
- * instead, and its repeats then change nothing either. */
+ * buttons_edge: Volume Up and Down step on the press and on its repeats (the
+ * kernel's or volume_hold's); Volume Down pressed while Power is held is the
+ * screenshot chord instead, and its repeats then change nothing either. */
 static int volume_key_steps(const struct buttons *b, int key_code, int value)
 {
 	if (value != 1 && value != 2)
@@ -1093,6 +1149,37 @@ static int volume_key_steps(const struct buttons *b, int key_code, int value)
 	if (value == 1 ? b->has_held : b->has_combo)
 		return 0;
 	return -1;
+}
+
+/* The volume key held down, for the repeats its device does not send. */
+struct volume_hold {
+	int key;     /* 0: none */
+	int steps;   /* repeats so far: the whole range, then no more wake-ups */
+	double due;  /* the next one, CLOCK_MONOTONIC */
+};
+
+/* A press starts the hold; the key's release, or a repeat from the kernel
+ * itself (a keyboard), ends it. */
+static void volume_hold_edge(struct volume_hold *h, int key_code, int value, double now)
+{
+	if (key_code != KEY_VOLUMEUP && key_code != KEY_VOLUMEDOWN)
+		return;
+	if (value == 1)
+		*h = (struct volume_hold){ .key = key_code, .due = now + VOLUME_HOLD_DELAY };
+	else if (key_code == h->key)
+		h->key = 0;
+}
+
+/* The key to repeat now, or 0. */
+static int volume_hold_repeat(struct volume_hold *h, double now)
+{
+	int key_code = h->key;
+	if (key_code == 0 || now < h->due)
+		return 0;
+	h->due = now + VOLUME_HOLD_PERIOD;
+	if (++h->steps >= VOLUME_MAX_STEPS)
+		h->key = 0;
+	return key_code;
 }
 
 /* The side ring/silent switch reports KEY_MUTE, held down on silent: from
@@ -1808,6 +1895,7 @@ struct input_dev {
 	bool dropped;
 	bool grabbed;     /* held with EVIOCGRAB: its events reach nobody else */
 	bool mute_switch; /* its KEY_MUTE is the side switch (mute_is_switch) */
+	bool wake_key;    /* has a key that wakes the device (reports_wake_key) */
 	/* Held since the idle dim, so the tap that takes the dim back only
 	 * lights the screen: let go once lit and nothing on it is pressed. */
 	bool dim_held;
@@ -1918,6 +2006,10 @@ struct daemon {
 	const char *wpctl;
 	const char *user_runtime;
 	const char *logind_run;
+	const char *proc_dir;
+	const char *dev_dir;
+	const char *pacman_lock_path;
+	double playback_recheck_seconds;
 	bool no_dbus;
 	bool no_chown;
 
@@ -1992,6 +2084,7 @@ struct daemon {
 	bool has_lit_at;
 	double lit_at;
 	bool watching_unit;
+	bool urgent_sleep;
 
 	/* Shared with worker threads (protected by lock) */
 	pthread_mutex_t lock;
@@ -2002,6 +2095,7 @@ struct daemon {
 	pthread_cond_t volume_cv;
 	int vol_steps;
 	int vol_toggles;
+	struct volume_hold vol_hold; /* the key loop's own, no lock */
 	/* Wakes the playback worker when the screen lights or the daemon stops. */
 	int playback_wake_read;
 	int playback_wake_write;
@@ -2014,6 +2108,7 @@ struct daemon {
 	bool cancel_flag;
 	bool inflight_shared;
 	bool playing_shared;
+	bool urgent_sleep_shared;
 	/* Under lock: the UDC wake turned off for one sleep (udc_disarm_wake),
 	 * to turn on again when it ends; "" when nothing was turned off. */
 	char udc_wake_off[PATH_MAX];
@@ -2065,6 +2160,13 @@ static void daemon_init(struct daemon *d)
 	d->wpctl = env_str("OMARCHY_POWERD_WPCTL", DEFAULT_WPCTL);
 	d->user_runtime = env_str("OMARCHY_POWERD_USER_RUNTIME", DEFAULT_USER_RUNTIME);
 	d->logind_run = env_str("OMARCHY_POWERD_LOGIND_RUN", DEFAULT_LOGIND_RUN);
+	d->proc_dir = env_str("OMARCHY_POWERD_PROC", DEFAULT_PROC);
+	d->dev_dir = env_str("OMARCHY_POWERD_DEV", DEFAULT_DEV);
+	d->pacman_lock_path = env_str("OMARCHY_POWERD_PACMAN_LOCK", DEFAULT_PACMAN_LOCK);
+	d->playback_recheck_seconds = env_double("OMARCHY_POWERD_PLAYBACK_RECHECK_SECONDS",
+						 PLAYBACK_RECHECK_SECONDS);
+	if (d->playback_recheck_seconds < 1.0)
+		d->playback_recheck_seconds = 1.0;
 	d->no_dbus = getenv("OMARCHY_POWERD_NO_DBUS") != NULL;
 	d->no_chown = getenv("OMARCHY_POWERD_NO_CHOWN") != NULL;
 
@@ -2634,6 +2736,231 @@ static bool query_block_inhibited(const struct daemon *d)
 	return blocked;
 }
 
+static bool is_numeric_name(const char *s)
+{
+	if (!s || !*s)
+		return false;
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		if (!isdigit(*p))
+			return false;
+	}
+	return true;
+}
+
+static bool read_proc_stat(const char *proc_dir, const char *pid_str,
+			   char *comm_out, size_t comm_cap,
+			   char *state_out, long *ppid_out)
+{
+	char path[PATH_MAX];
+	int n = snprintf(path, sizeof(path), "%s/%s/stat", proc_dir, pid_str);
+	if (n < 0 || (size_t)n >= sizeof(path))
+		return false;
+	char buf[1024];
+	if (!read_text_file(path, buf, sizeof(buf)))
+		return false;
+	char *lp = strchr(buf, '(');
+	char *rp = strrchr(buf, ')');
+	if (!lp || !rp || rp <= lp)
+		return false;
+	char state = '\0';
+	long ppid = -1;
+	if (sscanf(rp + 1, " %c %ld", &state, &ppid) != 2)
+		return false;
+	size_t clen = (size_t)(rp - (lp + 1));
+	if (comm_out && comm_cap > 0) {
+		if (clen >= comm_cap)
+			clen = comm_cap - 1;
+		memcpy(comm_out, lp + 1, clen);
+		comm_out[clen] = '\0';
+	}
+	if (state_out)
+		*state_out = state;
+	if (ppid_out)
+		*ppid_out = ppid;
+	return true;
+}
+
+static bool is_dropbear_session_child(const char *proc_dir, long ppid)
+{
+	if (ppid <= 1)
+		return false;
+	char pid_s[32], comm[64];
+	char state = '\0';
+	long gppid = -1;
+	snprintf(pid_s, sizeof(pid_s), "%ld", ppid);
+	if (!read_proc_stat(proc_dir, pid_s, comm, sizeof(comm), &state, &gppid) ||
+	    state == 'Z' || strcmp(comm, "dropbear") != 0 || gppid <= 1)
+		return false;
+	snprintf(pid_s, sizeof(pid_s), "%ld", gppid);
+	char gpcomm[64], gpstate = '\0';
+	long ggppid = -1;
+	return read_proc_stat(proc_dir, pid_s, gpcomm, sizeof(gpcomm), &gpstate, &ggppid) &&
+	       gpstate != 'Z' && strcmp(gpcomm, "dropbear") == 0;
+}
+
+static bool read_key_value(const char *path, const char *key, char *out, size_t cap);
+
+/* When an SSH or serial session was last used: the newest access or change
+ * time of the files a session process reads and writes (its stdin, stdout and
+ * stderr), or of its terminal.
+ *
+ * The kernel stamps a terminal's inode on every read (atime) and write
+ * (mtime), to 8 seconds (tty_update_time, drivers/tty/tty_io.c): what `w`
+ * shows as IDLE. So a terminal's times say when something was last typed in
+ * the session or shown in it, whether over SSH (/dev/pts/N) or the serial
+ * console (/dev/ttyGS0, a UART). A command dropbear runs without a terminal
+ * (ssh HOST CMD, scp, sftp, orchard shell CMD) talks over pipes instead, and
+ * a pipe's inode gets its mtime on every write (pipe_write, fs/pipe.c): the
+ * same answer for those. SSH keepalives never reach the session's files, so
+ * a connection left open and unused does not count as use. */
+static time_t newer_time(time_t a, const struct stat *st)
+{
+	if (st->st_atime > a)
+		a = st->st_atime;
+	if (st->st_mtime > a)
+		a = st->st_mtime;
+	return a;
+}
+
+static time_t process_io_time(const char *proc_dir, const char *pid_str)
+{
+	time_t newest = 0;
+	for (int fd = 0; fd <= 2; fd++) {
+		char path[PATH_MAX];
+		int n = snprintf(path, sizeof(path), "%s/%s/fd/%d", proc_dir, pid_str, fd);
+		struct stat st;
+		if (n > 0 && (size_t)n < sizeof(path) && stat(path, &st) == 0)
+			newest = newer_time(newest, &st);
+	}
+	return newest;
+}
+
+/* Used within SESSION_IDLE_SECONDS. A time ahead of the clock (the clock set
+ * back since) counts as used. */
+static bool used_recently(time_t last, time_t now)
+{
+	return last > 0 && now - last < SESSION_IDLE_SECONDS;
+}
+
+/* A logind session's last use: its terminal (TTY=ttyGS0, pts/3), else its
+ * leader's files. */
+static time_t session_io_time(const char *session_path, const char *proc_dir,
+			      const char *dev_dir)
+{
+	char tty[64], leader[32];
+	if (read_key_value(session_path, "TTY", tty, sizeof(tty)) && tty[0] != '\0' &&
+	    strstr(tty, "..") == NULL) {
+		char path[PATH_MAX];
+		struct stat st;
+		int n = snprintf(path, sizeof(path), "%s/%s", dev_dir, tty);
+		if (n > 0 && (size_t)n < sizeof(path) && stat(path, &st) == 0)
+			return newer_time(0, &st);
+		return 0;
+	}
+	if (proc_dir && *proc_dir &&
+	    read_key_value(session_path, "LEADER", leader, sizeof(leader)) &&
+	    is_numeric_name(leader))
+		return process_io_time(proc_dir, leader);
+	return 0;
+}
+
+/* Powerd's own holds on idle sleep, or NULL: an SSH session or serial console
+ * login used within SESSION_IDLE_SECONDS, or a running pacman transaction. */
+static const char *sleep_inhibit_local(const char *proc_dir, const char *logind_run,
+				       const char *pacman_lock_path, const char *dev_dir,
+				       time_t now)
+{
+	bool has_pacman_lock = pacman_lock_path && *pacman_lock_path &&
+			       access(pacman_lock_path, F_OK) == 0;
+	bool found_pacman = false;
+
+	if (proc_dir && *proc_dir) {
+		DIR *dir = opendir_cloexec(proc_dir);
+		if (dir) {
+			struct dirent *de;
+			while ((de = readdir(dir)) != NULL) {
+				if (!is_numeric_name(de->d_name))
+					continue;
+				char comm[64], state = '\0';
+				long ppid = -1;
+				if (!read_proc_stat(proc_dir, de->d_name, comm, sizeof(comm),
+						    &state, &ppid))
+					continue;
+				if (state == 'Z')
+					continue;
+				if (is_dropbear_session_child(proc_dir, ppid) &&
+				    used_recently(process_io_time(proc_dir, de->d_name), now)) {
+					closedir(dir);
+					return "dropbear";
+				}
+				if (has_pacman_lock && strcmp(comm, "pacman") == 0)
+					found_pacman = true;
+			}
+			closedir(dir);
+		}
+	}
+	if (found_pacman)
+		return "pacman";
+
+	if (logind_run && *logind_run) {
+		char sdir_path[PATH_MAX];
+		int n = snprintf(sdir_path, sizeof(sdir_path), "%s/sessions", logind_run);
+		if (n > 0 && (size_t)n < sizeof(sdir_path)) {
+			DIR *sdir = opendir_cloexec(sdir_path);
+			if (sdir) {
+				struct dirent *de;
+				while ((de = readdir(sdir)) != NULL) {
+					if (de->d_name[0] == '.' || strchr(de->d_name, '.') != NULL)
+						continue;
+					char spath[PATH_MAX];
+					int sn = snprintf(spath, sizeof(spath), "%s/sessions/%s",
+							  logind_run, de->d_name);
+					if (sn < 0 || (size_t)sn >= sizeof(spath))
+						continue;
+					struct stat st;
+					if (stat(spath, &st) != 0 || !S_ISREG(st.st_mode))
+						continue;
+					char cls[32], state[32], remote[16], seat[64], tty[64];
+					if (!read_key_value(spath, "CLASS", cls, sizeof(cls)) ||
+					    (strcmp(cls, "user") != 0 &&
+					     strcmp(cls, "user-early") != 0))
+						continue;
+					if (!read_key_value(spath, "STATE", state, sizeof(state)) ||
+					    strcmp(state, "active") != 0)
+						continue;
+					bool remote_session =
+						read_key_value(spath, "REMOTE", remote, sizeof(remote)) &&
+						strcmp(remote, "1") == 0;
+					bool has_seat = read_key_value(spath, "SEAT", seat, sizeof(seat)) &&
+							seat[0] != '\0';
+					bool console = !has_seat &&
+						       read_key_value(spath, "TTY", tty, sizeof(tty)) &&
+						       tty[0] != '\0';
+					if ((remote_session || console) &&
+					    used_recently(session_io_time(spath, proc_dir, dev_dir), now)) {
+						closedir(sdir);
+						return "session";
+					}
+				}
+				closedir(sdir);
+			}
+		}
+	}
+	return NULL;
+}
+
+static const char *sleep_inhibit_reason(const struct daemon *d, bool ignore_local)
+{
+	if (!ignore_local && !battery_too_low_for_holds(d->power_supplies_dir)) {
+		const char *local = sleep_inhibit_local(d->proc_dir, d->logind_run,
+							d->pacman_lock_path, d->dev_dir,
+							time(NULL));
+		if (local)
+			return local;
+	}
+	return query_block_inhibited(d) ? "logind" : NULL;
+}
+
 /* A gadget configured by an active USB host: a computer the tablet is
  * plugged into has set it up and talks to it (`state` reads "configured"
  * and the bus is not suspended). `state` can stay "configured" after a move
@@ -2712,6 +3039,19 @@ static void udc_rearm_wake(struct daemon *d)
 		log_msg("usb-host: the host's wake could not be turned on again: %s", strerror(errno));
 }
 
+/* Whether a key is there to wake the device once it sleeps. Without the
+ * scan (tests hand their keys in) nothing is known: yes. */
+static bool has_wake_key(const struct daemon *d)
+{
+	if (getenv("OMARCHY_POWERD_NO_SCAN"))
+		return true;
+	for (int i = 0; i < d->key_count; i++) {
+		if (d->keys[i].wake_key)
+			return true;
+	}
+	return false;
+}
+
 static bool query_can_suspend(const struct daemon *d, char *out, size_t cap)
 {
 	out[0] = '\0';
@@ -2778,7 +3118,12 @@ static void *request_suspend_thread(void *arg)
 		daemon_post_event(d, EV_SUSPEND_REFUSED);
 		return NULL;
 	}
-	if (query_block_inhibited(d)) {
+	pthread_mutex_lock(&d->lock);
+	bool urgent = d->urgent_sleep_shared;
+	pthread_mutex_unlock(&d->lock);
+	const char *reason = sleep_inhibit_reason(d, urgent);
+	if (reason) {
+		log_msg("sleep inhibited: %s", reason);
 		daemon_post_event(d, EV_SUSPEND_BLOCKED);
 		return NULL;
 	}
@@ -3232,13 +3577,8 @@ static void *volume_worker_thread(void *arg)
 }
 
 /* From the key loop: count the press for the worker and go on at once. */
-static void volume_key(struct daemon *d, const struct input_dev *dev, int key_code, int value)
+static void volume_queue(struct daemon *d, int steps, int toggles)
 {
-	int steps = 0, toggles = 0;
-	if (key_code == KEY_MUTE)
-		toggles = (value == 1 && !dev->mute_switch) ? 1 : 0;
-	else
-		steps = volume_key_steps(&d->buttons, key_code, value);
 	if (steps == 0 && toggles == 0)
 		return;
 	pthread_mutex_lock(&d->lock);
@@ -3250,6 +3590,14 @@ static void volume_key(struct daemon *d, const struct input_dev *dev, int key_co
 	d->vol_toggles += toggles;
 	pthread_cond_signal(&d->volume_cv);
 	pthread_mutex_unlock(&d->lock);
+}
+
+static void volume_key(struct daemon *d, const struct input_dev *dev, int key_code, int value)
+{
+	if (key_code == KEY_MUTE)
+		volume_queue(d, 0, (value == 1 && !dev->mute_switch) ? 1 : 0);
+	else
+		volume_queue(d, volume_key_steps(&d->buttons, key_code, value), 0);
 }
 
 /* `pw-dump --monitor` as the session's user, for as long as the screen is
@@ -3447,12 +3795,14 @@ static void *playback_worker_thread(void *arg)
 		while (d->playback_wake_read >= 0 && read(d->playback_wake_read, drain, sizeof(drain)) > 0)
 			;
 		bool blocked = false, audio = false;
+		const char *last_reason = NULL;
 		double next_inhibit = 0.0, next_watch = 0.0;
 		streams->count = 0;
 		for (;;) {
 			/* A new dark period starts with playing unknown again. */
 			pthread_mutex_lock(&d->lock);
 			bool same = d->dark_flag && d->dark_periods == period;
+			bool urgent = d->urgent_sleep_shared;
 			stop = d->stopping;
 			pthread_mutex_unlock(&d->lock);
 			if (!same || stop)
@@ -3460,8 +3810,12 @@ static void *playback_worker_thread(void *arg)
 
 			double now = monotonic_now();
 			if (now >= next_inhibit) {
-				blocked = query_block_inhibited(d);
-				next_inhibit = now + PLAYBACK_RECHECK_SECONDS;
+				const char *reason = sleep_inhibit_reason(d, urgent);
+				blocked = reason != NULL;
+				if (reason && (!last_reason || strcmp(reason, last_reason) != 0))
+					log_msg("sleep inhibited: %s", reason);
+				last_reason = reason;
+				next_inhibit = now + d->playback_recheck_seconds;
 			}
 			if (w.pid < 0 && now >= next_watch) {
 				struct user_info u;
@@ -3469,7 +3823,7 @@ static void *playback_worker_thread(void *arg)
 				streams->count = 0;
 				audio = false;
 				if (!watch_start(d, &w, has_user ? &u : NULL))
-					next_watch = now + PLAYBACK_RECHECK_SECONDS;
+					next_watch = now + d->playback_recheck_seconds;
 			}
 
 			/* Silence counts once pw-dump has shown the whole graph, or
@@ -3502,11 +3856,11 @@ static void *playback_worker_thread(void *arg)
 					audio = stream_table_playing(streams);
 				} else {
 					log_msg("playback: pw-dump --monitor ended; again in %.0f s",
-						PLAYBACK_RECHECK_SECONDS);
+						d->playback_recheck_seconds);
 					watch_stop(d, &w);
 					streams->count = 0;
 					audio = false;
-					next_watch = monotonic_now() + PLAYBACK_RECHECK_SECONDS;
+					next_watch = monotonic_now() + d->playback_recheck_seconds;
 				}
 			}
 		}
@@ -3630,6 +3984,11 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 	d->key_time = now;
 	struct action_list al = machine_handle(&d->machine, ev);
 
+	if (ev == EV_SLEEP_SIGNAL && d->machine.state == ST_SUSPENDING)
+		d->urgent_sleep = true;
+	else if (d->machine.state == ST_ON)
+		d->urgent_sleep = false;
+
 	if (al.count > 0 || before != d->machine.state || ev != EV_WAKE) {
 		char abuf[256] = "";
 		size_t pos = 0;
@@ -3647,6 +4006,7 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 	pthread_mutex_lock(&d->lock);
 	d->inflight_shared = d->machine.inflight;
 	d->playing_shared = d->machine.playing;
+	d->urgent_sleep_shared = d->urgent_sleep;
 	pthread_mutex_unlock(&d->lock);
 
 	for (int i = 0; i < al.count; i++) {
@@ -3729,6 +4089,11 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 				 * Unavailable keeps it dark and locked until a key, as
 				 * CanSuspend "na" does. */
 				log_msg("no suspend on this kernel: no %s", d->wakeup_count_path);
+				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
+			} else if (!has_wake_key(d)) {
+				/* Nothing could wake it again. Dark and locked until
+				 * input, as on a kernel without suspend. */
+				log_msg("no suspend: no key on this device to wake it");
 				daemon_post_event(d, EV_SUSPEND_UNAVAILABLE);
 			} else {
 				/* request_suspend_thread arms wakeup_count once logind
@@ -4056,6 +4421,7 @@ static void scan_keys(struct daemon *d)
 				add_input(d->keys, &d->key_count, fd, path);
 				struct input_dev *key = &d->keys[d->key_count - 1];
 				key->mute_switch = mute_is_switch(trim_ws(name), trim_ws(phys));
+				key->wake_key = reports_wake_key(key_buf);
 				log_msg("keys: %s", path);
 				if (d->input_blocked) {
 					/* Held through the keys fd from now on. */
@@ -4593,6 +4959,7 @@ static void daemon_run(struct daemon *d)
 		d->keys[d->key_count].fd = kfd;
 		snprintf(d->keys[d->key_count].path, sizeof(d->keys[0].path), "fake");
 		d->keys[d->key_count].partial_len = 0;
+		d->keys[d->key_count].wake_key = true;
 		d->key_count++;
 	}
 	const char *ifd_s = getenv("OMARCHY_POWERD_INPUT_FD");
@@ -4664,6 +5031,11 @@ static void daemon_run(struct daemon *d)
 		{
 			double rem = idle_due(d, now);
 			if (rem >= 0.0 && rem < delay) delay = rem;
+		}
+		if (d->vol_hold.key != 0) {
+			double rem = d->vol_hold.due - now;
+			if (rem < 0.0) rem = 0.0;
+			if (rem < delay) delay = rem;
 		}
 
 		struct pollfd pfds[MAX_INPUT_FDS * 3 + 5];
@@ -4744,6 +5116,7 @@ static void daemon_run(struct daemon *d)
 				log_msg("keys lost: %s", strerror(errno));
 				close(d->keys[i].fd);
 				d->keys[i] = d->keys[--d->key_count];
+				d->vol_hold.key = 0; /* its release will not come */
 				continue;
 			}
 			for (size_t j = 0; j < count; j++) {
@@ -4751,6 +5124,7 @@ static void daemon_run(struct daemon *d)
 					d->keys[i].dropped = true;
 					/* Cancel pending holds and chords: an edge may have been lost. */
 					d->buttons = (struct buttons){0};
+					d->vol_hold.key = 0;
 				}
 				if (d->keys[i].dropped) {
 					if (evs[j].type == EV_SYN && evs[j].code == SYN_REPORT)
@@ -4764,6 +5138,7 @@ static void daemon_run(struct daemon *d)
 				    (evs[j].code == KEY_VOLUMEUP || evs[j].code == KEY_VOLUMEDOWN ||
 				     evs[j].code == KEY_MUTE)) {
 					volume_key(d, &d->keys[i], evs[j].code, evs[j].value);
+					volume_hold_edge(&d->vol_hold, evs[j].code, evs[j].value, monotonic_now());
 					if (evs[j].code != KEY_VOLUMEDOWN)
 						continue;
 				}
@@ -4812,6 +5187,11 @@ static void daemon_run(struct daemon *d)
 				}
 			}
 		}
+
+		/* After the keys, so a release that waited is seen first. */
+		int held_key = volume_hold_repeat(&d->vol_hold, monotonic_now());
+		if (held_key != 0)
+			volume_queue(d, volume_key_steps(&d->buttons, held_key, 2), 0);
 
 		/* Smart Cover switches */
 		for (int i = d->cover_count - 1; i >= 0; i--) {
@@ -5140,6 +5520,8 @@ static int run_test_mode(void)
 			printf("VAL %d\n", reports_keys(line + 13) ? 1 : 0);
 		} else if (strcmp(line, "reports_keys") == 0) {
 			printf("VAL 0\n");
+		} else if (strncmp(line, "reports_wake_key ", 17) == 0) {
+			printf("VAL %d\n", reports_wake_key(line + 17) ? 1 : 0);
 		} else if (strncmp(line, "gives_input ", 12) == 0) {
 			/* EV|PROPERTIES */
 			char *buf = line + 12;
@@ -5200,6 +5582,26 @@ static int run_test_mode(void)
 				printf("ERR\n");
 		} else if (strncmp(line, "battery_empty ", 14) == 0) {
 			printf("VAL %d\n", battery_empty(line + 14) ? 1 : 0);
+		} else if (strncmp(line, "hold_battery_low ", 17) == 0) {
+			printf("VAL %d\n", battery_too_low_for_holds(line + 17) ? 1 : 0);
+		} else if (strncmp(line, "inhibit_check ", 14) == 0) {
+			/* PROC|LOGIND_RUN|PACMAN_LOCK[|DEV] */
+			char *p1 = line + 14;
+			char *bar1 = strchr(p1, '|');
+			char *bar2 = bar1 ? strchr(bar1 + 1, '|') : NULL;
+			char *bar3 = bar2 ? strchr(bar2 + 1, '|') : NULL;
+			if (bar1 && bar2) {
+				*bar1 = '\0';
+				*bar2 = '\0';
+				if (bar3)
+					*bar3 = '\0';
+				const char *reason = sleep_inhibit_local(p1, bar1 + 1, bar2 + 1,
+									 bar3 ? bar3 + 1 : DEFAULT_DEV,
+									 time(NULL));
+				printf("VAL %s\n", reason ? reason : "none");
+			} else {
+				printf("ERR\n");
+			}
 		} else if (strncmp(line, "usb ", 4) == 0) {
 			int allow = 0;
 			char path[PATH_MAX];

@@ -1096,6 +1096,13 @@ ShellRoot {
     return serviceFor(shell.pluginRegistry.resolveEnabledId(pluginId))
   }
 
+  // Settings › Lock & PIN. The lock is never in _services, so Settings cannot
+  // look it up: this passes on the one request, and the lock asks for the PIN.
+  function requestPinOff() {
+    var lock = AuthServiceStore.services["omarchy.lock"]
+    return lock ? lock.requestPinOff() : "unavailable"
+  }
+
   function isAuthenticationService(manifest, pluginId) {
     var key = String(pluginId || (manifest && manifest.id) || "")
     return AuthServiceStore.isTrusted(key)

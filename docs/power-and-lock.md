@@ -104,7 +104,9 @@ measured as 3.36 s); the key timestamps can. It:
   the Apple SMC's, a USB or Bluetooth keyboard, also one that connects later)
   and changes the volume itself, at once, in every state, locked or not: Volume
   Up and Down step the default output by 5 % (on multiples of 5, at most
-  100 %), also on a held key's repeats; Mute toggles its mute. Volume Down
+  100 %), also while the key is held: on the kernel's repeats, or, for a device
+  that sends none (the side buttons of 64-bit boards), every 0.11 s after
+  0.4 s, at most 20 times; Mute toggles its mute. Volume Down
   pressed while Power is held is the screenshot instead. A volume key never
   touches the panel or the state. The keys are counted in the key loop and
   applied by a worker thread of their own, through `wpctl` as the session's
@@ -211,7 +213,7 @@ the last lit level.
 | `ON` | lit or fading in | running | `inflight` may still be true right after a wake. |
 | `GRACE` | fading out, then dark | running | Idle only; no lock or suspend requested until the grace expires: eight seconds, or until the lock's time after an earlier screen-off (`idle.blank`), or never when `idle.lock` is 0. |
 | `SETTLING` | dark | running | Lock requested; settle timer armed or expired. Nothing suspended yet. Input blocked until the lock holds. |
-| `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a block inhibitor, or a board that cannot suspend. |
+| `DARK` | dark | running | Dark and awake with no timer, **only** for playback, a sleep inhibitor (SSH, serial console, `pacman`, or `logind`), or a board that cannot suspend. |
 | `SUSPENDING` | dark | entering, asleep, or leaving sleep | Entered only from `SETTLING` with the lock confirmed, or from a logind signal. `inflight` is true. |
 
 **Can screen-off and sleep conflict? No.** Every non-`ON` state targets dark;
@@ -254,24 +256,51 @@ part of `SUSPENDING` it does not run in; the log tells them apart (below).
 | `settle` | settle timer |
 | `grace-ended` | eight-second idle grace timer |
 | `lock-ok` | the session lock holds (`secure`); asked for until it does, so there is no failed answer |
-| `playing`, `not-playing` | playback watch while dark: PipeWire's changes as they come, logind's inhibitors every 10 s |
+| `playing`, `not-playing` | playback watch while dark: PipeWire's changes as they come, local and `logind` sleep inhibitors every 10 s |
 | `sleep-signal` | logind `PrepareForSleep(true)`, someone else's suspend |
 | `sleep-ended` | logind's `PrepareForSleep(false)`, or `systemd-suspend.service` finished; the kernel's `suspend_stats` say how it went |
 | `sleep-aborted` | as `sleep-ended`, but `suspend_stats` counted only failed kernel attempts |
 | `suspend-refused` | `CanSuspend` is not yes, `na` or `no`: not now, asked again after `RETRY_SECONDS` (60 s) |
 | `suspend-unavailable` | `CanSuspend` is `na` or `no`: this board cannot sleep |
-| `suspend-blocked` | a block inhibitor appeared just before asking |
+| `suspend-blocked` | a sleep inhibitor appeared just before asking |
 | `suspend-busy` | a wakeup event was in progress at the `wakeup_count` handshake, or the request failed |
 | `timeout` | the suspend never began: no `PrepareForSleep(true)`, no kernel attempt, in 30 s awake |
 
-**Playing** means: logind reports a **block** inhibitor for `sleep`
-(`BlockInhibited`; also what a package update or a test takes), or PipeWire
-has a `Stream/Output/*` node in state `running`. While the screen is dark,
-powerd keeps one `pw-dump --monitor` open as the session's user, which
-prints the whole graph and then each change as it happens; it asks logind
-again every 10 s. If pw-dump ends (no session, PipeWire restarting), it
-starts again 10 s later, and only the inhibitor counts meanwhile. Test
-without audio: `systemd-inhibit --what=sleep sleep 60`.
+**Playing** means any of:
+
+- an SSH session in use: a live process under a forked `dropbear` child whose
+  parent is `dropbear`, or an active remote `systemd-logind` `user` or
+  `user-early` session with `REMOTE=1`,
+- a serial console login in use: an active `systemd-logind` `user` or
+  `user-early` session with a non-empty `TTY` and no `SEAT`, such as `ttyGS0`
+  or a hardware UART,
+- a `pacman` transaction: `/var/lib/pacman/db.lck` exists and a non-zombie
+  `pacman` process is running, however long it stays quiet,
+- a `logind` **block** inhibitor for `sleep` (`BlockInhibited`), or
+- a PipeWire `Stream/Output/*` node in state `running`.
+
+**In use** means something was typed in the session or shown in it within the
+last 10 minutes (`SESSION_IDLE_SECONDS`). powerd reads it from the newest
+access or change time of the session's terminal (`/dev/pts/N`, `/dev/ttyGS0`:
+the kernel stamps it on each read and write, to 8 s, which is also what `w`
+shows as idle) or, for a command run without a terminal (`ssh HOST CMD`,
+`scp`, `sftp`), of its pipes. A connection left open and unused, keepalives
+and all, lets the tablet sleep 10 minutes after its last use, as if nobody
+were connected.
+
+These three holds are powerd's own (`dropbear`, `session`, `pacman`), and
+they let go whenever a battery is discharging under 10 % (`HOLD_MIN_PERCENT`):
+then the tablet sleeps as usual, whatever runs. They also do not override an
+empty-battery or external (`PrepareForSleep`) sleep, including its retries
+after a kernel wake, until the screen lights again.
+
+While the screen is dark, powerd keeps one `pw-dump --monitor` open as the
+session's user, which prints the whole graph and then each change as it
+happens; it rechecks local blockers and `logind` every 10 s and logs
+`sleep inhibited: <reason>` (`dropbear`, `pacman`, `session`, or `logind`)
+when the active reason changes. If `pw-dump` ends (no session, PipeWire
+restarting), it starts again 10 s later, and only the sleep inhibitors count
+meanwhile. Test without audio: `systemd-inhibit --what=sleep sleep 60`.
 
 A suspend that powerd asks for while a **USB host** has configured the
 gadget (a computer the tablet is plugged into: a `/sys/class/udc/NAME/state`

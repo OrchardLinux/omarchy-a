@@ -17,6 +17,48 @@ release is checked here and released on by hand.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.
+- An SSH connection or serial console login in use, or a `pacman` update,
+  no longer gets cut off by idle sleep. While something was typed or shown
+  in the session within the last 10 minutes, or while `pacman` runs, the
+  tablet stays awake with its screen dimmed, blanked and locked as usual; a
+  session left idle for 10 minutes lets it sleep. Under 10 % battery, and
+  not charging, it sleeps anyway.
+- The iPhone 6s Plus vibrates strongly enough to feel, with key taps and
+  message, call and alarm patterns tuned for its Taptic Engine.
+
+- Short vibrations, such as a key press or a window closing, are felt now on
+  devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
+  a repeated vibration for a message, call or alarm no longer runs on for a minute.
+
+- On a touch screen the password dialog no longer covers the on-screen
+  keyboard. When the keyboard was already up, as after typing `pkexec` in a
+  terminal, it showed dimmed under the dialog and a tap on a key closed the
+  dialog instead of typing. The keyboard now stays above the dialog.
+
+- Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
+  off works. The switch did nothing; it now asks for the PIN and turns off.
+
+- The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
+  in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
+  the same path once their GPU passes the start-up check; that is untested.
+
+- A device with no button that could wake it (the Fire TV Stick) no longer
+  goes to sleep: its screen goes dark and locks, and it stays reachable.
+  Before, it slept after a while and nothing brought it back.
+
+- On 64-bit devices, holding a volume button on the side keeps changing the volume
+  until it is let go. Before, each 5 % step needed its own press.
+
+- Locking works while a second desktop or compositor runs inside the session.
+  Before, the lock asked that one, got no answer, and after 10 seconds the
+  whole desktop was started again, closing every open app.
+- When a program runs the tablet out of memory, only that program ends, not
+  everything opened with it: a build or a script that grows too big in a
+  terminal no longer closes the terminal and the other programs in it.
+- Sound no longer has short pauses when the tablet vibrates while it plays,
+  or a few seconds later, on devices where Omarchy A plays the vibration
+  through the sound card. While sound plays, a vibration starts a little
+  later there, by up to 75 ms (measured on an iPhone 7 Plus).
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every
@@ -26,6 +68,11 @@ release is checked here and released on by hand.
   Security > Passwordless Sudo) lets sudo run without the password for 15
   minutes, an hour, a day or for good, and turns it off again. Installing a
   package from the menu no longer asks for the password while it is on.
+- The desktop no longer looks every 15 minutes for the usage of AI agents that
+  were never used on the device. It started 23 small programs each time, 17
+  seconds of processor time on an iPad mini 2. An agent without anything to
+  show is now looked for every two hours, and at once when a new one makes its
+  directory or the agents panel is opened.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
   back to the speakers when they are pulled out (needs orchard's kernel and
   ALSA profile with the headphone jack).
@@ -86,7 +133,6 @@ release is checked here and released on by hand.
 - On boards with less than 1.5 GiB of RAM, omarchy-a-lru-min-ttl no longer
   shows as a failed unit after some boots: it ran again for every early boot
   job until systemd refused the fifth start, although each run had worked.
-
 - System updates and package installs are protected from OOM kills and
   low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
   `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM
