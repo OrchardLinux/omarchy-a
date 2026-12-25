@@ -20,11 +20,20 @@ release is checked here and released on by hand.
   tablet stays awake with its screen dimmed, blanked and locked as usual; a
   session left idle for 10 minutes lets it sleep. Under 10 % battery, and
   not charging, it sleeps anyway.
+- The iPhone 6s Plus vibrates strongly enough to feel, with key taps and
+  message, call and alarm patterns tuned for its Taptic Engine.
+
+- Short vibrations, such as a key press or a window closing, are felt now on
+  devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
+  a repeated vibration for a message, call or alarm no longer runs on for a minute.
 
 - On a touch screen the password dialog no longer covers the on-screen
   keyboard. When the keyboard was already up, as after typing `pkexec` in a
   terminal, it showed dimmed under the dialog and a tap on a key closed the
   dialog instead of typing. The keyboard now stays above the dialog.
+
+- Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
+  off works. The switch did nothing; it now asks for the PIN and turns off.
 
 - The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
   in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
@@ -36,6 +45,17 @@ release is checked here and released on by hand.
 
 - On 64-bit devices, holding a volume button on the side keeps changing the volume
   until it is let go. Before, each 5 % step needed its own press.
+
+- Locking works while a second desktop or compositor runs inside the session.
+  Before, the lock asked that one, got no answer, and after 10 seconds the
+  whole desktop was started again, closing every open app.
+- When a program runs the tablet out of memory, only that program ends, not
+  everything opened with it: a build or a script that grows too big in a
+  terminal no longer closes the terminal and the other programs in it.
+- Sound no longer has short pauses when the tablet vibrates while it plays,
+  or a few seconds later, on devices where Omarchy A plays the vibration
+  through the sound card. While sound plays, a vibration starts a little
+  later there, by up to 75 ms (measured on an iPhone 7 Plus).
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every

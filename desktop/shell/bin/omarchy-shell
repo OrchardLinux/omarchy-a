@@ -51,9 +51,15 @@ runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 display_socket=${WAYLAND_DISPLAY:-}
 [[ $display_socket == /* ]] || display_socket="$runtime_dir/$display_socket"
 if [[ -z ${WAYLAND_DISPLAY:-} || ! -e $display_socket ]]; then
+  # The newest display with a shell comes first: a second compositor (nested, a
+  # test's) has none, and omarchy-powerd could never lock through it.
   socket=
-  for candidate in "$runtime_dir"/wayland-[0-9]*; do
-    [[ -S $candidate && ( -z $socket || $candidate -nt $socket ) ]] && socket=$candidate
+  for with_shell in 1 0; do
+    for candidate in "$runtime_dir"/wayland-[0-9]*; do
+      (( with_shell )) && [[ ! -S $runtime_dir/omarchy-shell-display-${candidate##*/}.sock ]] && continue
+      [[ -S $candidate && ( -z $socket || $candidate -nt $socket ) ]] && socket=$candidate
+    done
+    [[ -n $socket ]] && break
   done
   [[ -n $socket ]] && export WAYLAND_DISPLAY=${socket##*/}
 fi
