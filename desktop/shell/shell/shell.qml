@@ -1096,6 +1096,14 @@ ShellRoot {
     return serviceFor(shell.pluginRegistry.resolveEnabledId(pluginId))
   }
 
+  // Settings › Lock & PIN turns the PIN off here. The lock service is an
+  // authentication service, kept out of _services (ensureService), so
+  // firstPartyServiceFor("omarchy.lock") never finds it: the request is passed
+  // on, and only its answer ("asked", "ok", "locked", "failed") comes back.
+  function requestPinOff() {
+    return AuthServiceStore.requestPinOff(shell.pluginRegistry.resolveEnabledId("omarchy.lock"))
+  }
+
   function isAuthenticationService(manifest, pluginId) {
     var key = String(pluginId || (manifest && manifest.id) || "")
     return AuthServiceStore.isTrusted(key)

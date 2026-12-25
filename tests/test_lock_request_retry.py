@@ -96,7 +96,17 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         setter = body(page, 'function setRequirePin(on)')
         self.assertIn('Model.setRequirePin(cfg, true)', setter)
         self.assertNotIn('Model.setRequirePin(cfg, false)', page)
-        self.assertIn('page.lockService.requestPinOff()', setter)
+        self.assertIn('page.shell.requestPinOff()', setter)
+        # The lock service is an authentication service, which the shell keeps
+        # out of firstPartyServiceFor(): asked that way, the switch did nothing.
+        self.assertNotIn('firstPartyServiceFor("omarchy.lock")', page)
+        shell = (ROOT / 'desktop/shell/shell/shell.qml').read_text()
+        forward = body(shell, 'function requestPinOff()')
+        self.assertIn('AuthServiceStore.requestPinOff(', forward)
+        self.assertIn('resolveEnabledId("omarchy.lock")', forward)
+        store = (ROOT / 'desktop/shell/shell/services/AuthServiceStore.js').read_text()
+        relay = body(store, 'function requestPinOff(id)')
+        self.assertIn('return String(service.requestPinOff())', relay)
         request = body(self.text, 'function requestPinOff()')
         self.assertIn('if (!beginLock()) return "failed"', request)
         self.assertLess(request.index('beginLock()'), request.index('root.pinOffPending = true'))

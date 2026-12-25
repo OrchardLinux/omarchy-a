@@ -23,6 +23,16 @@ function isTrusted(id) {
   return trustedIds[String(id || "")] === true
 }
 
+// Settings › Lock & PIN › Require PIN on wake, switched off: the lock service
+// asks for the current PIN on its lock screen before it turns the setting off.
+// Only this request crosses over, and only its answer comes back, never the
+// service itself.
+function requestPinOff(id) {
+  var service = services[String(id || "")]
+  if (!service || typeof service.requestPinOff !== "function") return "unavailable"
+  return String(service.requestPinOff())
+}
+
 function ids() {
   return Object.keys(services)
 }
