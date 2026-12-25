@@ -21,8 +21,14 @@ if [[ ${1:-} == mute-key ]]; then
   fi
   set -- mute-toggle
 fi
-# The volume in whole percent, from "Volume: 0.45 [MUTED]".
-percent() { awk '{ printf "%d", $2 * 100 + 0.5 }' <<< "$1"; }
+# The volume in whole percent of the slider, from "Volume: 0.45 [MUTED]": the
+# shell's volume curve (Commons/VolumeCurve.js), volume = position ^ (2/3).
+# wpctl rounds to 0.01, so a level a step has set can read 1 % off: within 1 %
+# of a multiple of 5 it is that multiple.
+percent() {
+  awk '{ p = int(($2 > 1 ? 1 : $2) ^ 1.5 * 100 + 0.5); n = int((p + 2) / 5) * 5; d = p - n; print (d >= -1 && d <= 1 ? n : p) }' <<< "$1"
+}
+level() { awk -v p="$1" 'BEGIN { printf "%.4f", (p / 100) ^ (2 / 3) }'; }
 state=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 1
 percent=$(percent "$state")
 # Steps land on multiples of 5%: 12% goes up to 15% and down to 10%.
@@ -39,7 +45,7 @@ case $1 in
   mute-toggle) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
   mute-on) wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 ;;
   mute-off) wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 ;;
-  *) wpctl set-volume @DEFAULT_AUDIO_SINK@ "$percent%" ;;
+  *) wpctl set-volume @DEFAULT_AUDIO_SINK@ "$(level "$percent")" ;;
 esac || exit 1
 state=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 0
 percent=$(percent "$state")

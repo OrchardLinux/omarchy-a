@@ -30,6 +30,12 @@ release is checked here and released on by hand.
   devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
   a repeated vibration for a message, call or alarm no longer runs on for a minute.
 
+- The lower half of the volume slider is audible on small speakers. Half the
+  slider was 18 dB below full and a quarter 36 dB, almost silent on an iPad 7;
+  they are now 12 and 24 dB below. The sliders, the volume keys and the
+  volume display use the same curve. The loudness stays where it was; the
+  percentage shown for it is lower (the first-boot volume shows 35%, not 50%).
+
 - On a touch screen the password dialog no longer covers the on-screen
   keyboard. When the keyboard was already up, as after typing `pkexec` in a
   terminal, it showed dimmed under the dialog and a tap on a key closed the

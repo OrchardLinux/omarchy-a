@@ -1,6 +1,8 @@
 """The volume keys control the volume, and a new output starts at a usable volume."""
 from pathlib import Path
+import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -8,6 +10,29 @@ import xml.etree.ElementTree as ET
 
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / 'desktop/shell/bin/omarchy-volume'
+
+
+CURVE = PROJECT / 'desktop/shell/shell/Commons/VolumeCurve.js'
+
+
+def level(percent):
+    """PipeWire's volume at PERCENT of the slider, as the scripts pass it to wpctl."""
+    return f"{(int(percent.rstrip('%')) / 100) ** (2 / 3):.4f}"
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class VolumeCurve(unittest.TestCase):
+    def test_the_sliders_use_the_keys_curve(self):
+        script = (f'const c = require({json.dumps(str(CURVE))});'
+                  'const steps = [...Array(21).keys()].map(i => i * 5);'
+                  'console.log(JSON.stringify([steps.map(p => c.toVolume(p / 100).toFixed(4)),'
+                  ' steps.map(p => Math.round(c.toPosition(c.toVolume(p / 100)) * 100)),'
+                  ' [-1, 2, NaN, undefined].map(c.toVolume)]))')
+        volumes, positions, odd = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True,
+                                                            check=True).stdout)
+        self.assertEqual(volumes, [level(f'{p}%') for p in range(0, 101, 5)])
+        self.assertEqual(positions, list(range(0, 101, 5)))
+        self.assertEqual(odd, [0, 1, 0, 0])
 
 
 class VolumeKeys(unittest.TestCase):
@@ -24,12 +49,12 @@ class VolumeKeys(unittest.TestCase):
             bin_dir, log, level = Path(directory), Path(directory) / 'calls', Path(directory) / 'level'
             level.write_text(volume)
             (bin_dir / 'omarchy-shell').write_text(f'#!/bin/sh\necho "shell $*" >> {log}\n')
-            # A fake wpctl that keeps the level: set-volume N% stores N/100.
+            # A fake wpctl that keeps the level, to 0.01 as the real one prints it.
             (bin_dir / 'wpctl').write_text(f"""#!/bin/sh
 echo "wpctl $*" >> {log}
 case $1 in
   get-volume) echo "Volume: $(cat {level})" ;;
-  set-volume) awk -v v="${{3%\\%}}" 'BEGIN {{ printf "%.2f", v / 100 }}' > {level} ;;
+  set-volume) awk -v v="$3" 'BEGIN {{ printf "%.2f", v }}' > {level} ;;
 esac
 """)
             for name in ('omarchy-shell', 'wpctl'):
@@ -40,15 +65,24 @@ esac
             return result.returncode, [line for line in calls if 'get-volume' not in line]
 
     def test_steps_land_on_multiples_of_5(self):
-        for action, volume, expected in (('raise', '0.45', '50%'), ('raise', '0.12', '15%'),
-                                         ('lower', '0.12', '10%'), ('lower', '0.45', '40%'),
-                                         ('raise', '0.98', '100%'), ('lower', '0.03', '0%')):
+        # Percent of the slider, not of PipeWire's volume (Commons/VolumeCurve.js):
+        # 0.59 is 45 %, 0.24 is 12 %, 0.10 is 3 %.
+        for action, volume, expected in (('raise', '0.59', '50%'), ('raise', '0.24', '15%'),
+                                         ('lower', '0.24', '10%'), ('lower', '0.59', '40%'),
+                                         ('raise', '0.98', '100%'), ('lower', '0.10', '0%')):
             with self.subTest(action=action, volume=volume):
                 code, calls = self.run_keys(action, volume)
                 self.assertEqual(code, 0)
-                self.assertEqual(calls[0], f'wpctl set-volume @DEFAULT_AUDIO_SINK@ {expected}')
+                self.assertEqual(calls[0], f'wpctl set-volume @DEFAULT_AUDIO_SINK@ {level(expected)}')
                 self.assertTrue(calls[-1].startswith('shell -q shell summon omarchy.osd '))
                 self.assertIn(f'"progressText":"{expected}"', calls[-1])
+
+    def test_every_step_moves_one_step(self):
+        """wpctl prints 0.01 steps: no press may be lost to that rounding."""
+        for percent in range(0, 100, 5):
+            with self.subTest(percent=percent):
+                volume = f'{float(level(str(percent))):.2f}'
+                self.assertIn(f'"progressText":"{percent + 5}%"', self.run_keys('raise', volume)[1][-1])
 
     def test_mute_toggles(self):
         code, calls = self.run_keys('mute-toggle')
