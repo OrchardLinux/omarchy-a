@@ -25,6 +25,11 @@
  * coming, so taps after the first start at once; it closes after an idle
  * time and PipeWire then suspends the sink and powers the amplifier down.
  *
+ * The stream asks for short cycles, but sound that plays on the same PCM skips
+ * whenever its cycle changes. So while the speakers play, the stream takes the
+ * cycle they have, and one that had asked for short cycles before they started
+ * stays open until they stop.
+ *
  * Nothing runs at idle: the daemon sleeps in poll() on the uinput device and
  * the PipeWire socket. The idle timer is one-shot, armed when the last effect
  * ends and disarmed when the next one plays.
@@ -56,6 +61,7 @@
 #define HAPTIC_CHANNELS	4			/* its channels; the last is the actuator */
 #define MAX_EFFECTS	16
 #define QUANTUM		256	/* frames per cycle when the graph doesn't say */
+#define SHORT_CYCLES	"256/48000"
 
 static struct {
 	const char *name;
@@ -174,6 +180,8 @@ static struct {
 	/* the node that carries the actuator's channel */
 	uint32_t node_id;
 	char node_name[256];
+	char node_path[64];	/* its PCM */
+	bool short_cycles;	/* the stream asked for them */
 	uint32_t position;	/* the actuator's channel position on it */
 } st = { .gain = 1.0, .node_id = SPA_ID_INVALID };
 
@@ -302,12 +310,16 @@ static bool haptic_node(const struct spa_dict *props, uint32_t *position)
 /*
  * A registry global carries only a few of a node's properties: bind each new
  * node once, read its full properties from the first info event, and let it
- * go again, so later state changes of nodes don't wake us.
+ * go again, so later state changes of nodes don't wake us. Only the speakers
+ * of a card with the haptics layout stay bound, for when they start and stop.
  */
 struct probe {
 	struct spa_list link;
 	uint32_t id;
 	bool done;
+	bool speakers;
+	bool running;
+	char path[64];		/* the speakers' PCM */
 	struct pw_proxy *proxy;
 	struct spa_hook listener;
 };
@@ -340,19 +352,49 @@ static const struct pw_core_events core_events = {
 	.done = on_core_done,
 };
 
+/* Whether sound plays on the PCM that carries the actuator. */
+static bool speakers_playing(void)
+{
+	struct probe *pr;
+
+	spa_list_for_each(pr, &probes, link)
+		if (pr->speakers && pr->running && !strcmp(pr->path, st.node_path))
+			return true;
+	return false;
+}
+
+static bool speakers_node(const struct spa_dict *props)
+{
+	const char *class = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
+	const char *comp = spa_dict_lookup(props, "alsa.components");
+
+	return class && !strcmp(class, "Audio/Sink") && comp && strstr(comp, HAPTIC_COMPONENT) &&
+	       spa_dict_lookup(props, "api.alsa.path");
+}
+
 static void on_node_info(void *data, const struct pw_node_info *info)
 {
 	struct probe *pr = data;
-	const char *name;
+	const char *name, *path;
 	uint32_t position;
 
+	pr->running = info->state == PW_NODE_STATE_RUNNING;
+	if (pr->speakers)
+		return;
 	if (info->props && haptic_node(info->props, &position) &&
 	    (name = spa_dict_lookup(info->props, PW_KEY_NODE_NAME))) {
 		st.node_id = pr->id;
 		st.position = position;
 		snprintf(st.node_name, sizeof(st.node_name), "%s", name);
+		path = spa_dict_lookup(info->props, "api.alsa.path");
+		snprintf(st.node_path, sizeof(st.node_path), "%s", path ? path : "");
 		fprintf(stderr, "xr-hapticsd: playing into %s, channel %s\n", name,
 			spa_type_audio_channel_to_short_name(position));
+	} else if (info->props && speakers_node(info->props)) {
+		snprintf(pr->path, sizeof(pr->path), "%s",
+			 spa_dict_lookup(info->props, "api.alsa.path"));
+		pr->speakers = true;
+		return;
 	}
 	probe_done(pr);
 }
@@ -386,6 +428,16 @@ static void on_global(void *data, uint32_t id, uint32_t permissions, const char 
 
 static void on_global_remove(void *data, uint32_t id)
 {
+	struct probe *pr, *t;
+
+	spa_list_for_each_safe(pr, t, &probes, link) {
+		if (pr->id != id || !pr->speakers)
+			continue;
+		spa_hook_remove(&pr->listener);
+		spa_list_remove(&pr->link);
+		pw_proxy_destroy(pr->proxy);
+		free(pr);
+	}
 	if (id != st.node_id)
 		return;
 	dbg("%s is gone\n", st.node_name);
@@ -504,7 +556,6 @@ static int stream_create(void)
 				  PW_KEY_APP_NAME, "xr-hapticsd",
 				  PW_KEY_NODE_NAME, "xr-hapticsd",
 				  PW_KEY_NODE_DESCRIPTION, "Taptic Engine",
-				  PW_KEY_NODE_LATENCY, "256/48000",
 				  /* our level is the vibration strength: don't let
 				   * stream-restore or the role change it */
 				  "state.restore-props", "false",
@@ -517,6 +568,9 @@ static int stream_create(void)
 	/* only ever the actuator, never the speakers */
 	pw_properties_set(props, "node.dont-fallback", "true");
 	pw_properties_set(props, "node.dont-move", "true");
+	st.short_cycles = !speakers_playing();
+	if (st.short_cycles)
+		pw_properties_set(props, PW_KEY_NODE_LATENCY, SHORT_CYCLES);
 	st.channels = info.channels;
 
 	st.stream = pw_stream_new(st.core, "Taptic Engine", props);
@@ -544,6 +598,12 @@ static void stream_start(void)
 	if (!st.stream && stream_create() < 0) {
 		fprintf(stderr, "xr-hapticsd: can't create the stream\n");
 		return;
+	}
+	if (!st.short_cycles && !speakers_playing()) {
+		/* the sound it was opened next to has stopped */
+		pw_stream_update_properties(st.stream,
+			&SPA_DICT_ITEMS(SPA_DICT_ITEM(PW_KEY_NODE_LATENCY, SHORT_CYCLES)));
+		st.short_cycles = true;
 	}
 	pw_stream_set_active(st.stream, true);
 	st.last_active = st.now;
@@ -577,6 +637,9 @@ static void idle_arm(bool on)
 static void on_idle_timer(void *data, uint64_t expirations)
 {
 	st.idle_armed = false;
+	/* the next silent cycle arms the timer again */
+	if (st.short_cycles && speakers_playing())
+		return;
 	if (!any_playing())
 		stream_stop();
 }
