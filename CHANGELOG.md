@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- An SSH connection or serial console login in use, or a `pacman` update,
+  no longer gets cut off by idle sleep. While something was typed or shown
+  in the session within the last 10 minutes, or while `pacman` runs, the
+  tablet stays awake with its screen dimmed, blanked and locked as usual; a
+  session left idle for 10 minutes lets it sleep. Under 10 % battery, and
+  not charging, it sleeps anyway.
 - The iPhone 6s Plus vibrates strongly enough to feel, with key taps and
   message, call and alarm patterns tuned for its Taptic Engine.
 
@@ -124,7 +130,6 @@ release is checked here and released on by hand.
 - On boards with less than 1.5 GiB of RAM, omarchy-a-lru-min-ttl no longer
   shows as a failed unit after some boots: it ran again for every early boot
   job until systemd refused the fifth start, although each run had worked.
-
 - System updates and package installs are protected from OOM kills and
   low-headroom commits on 512 MB to 2 GB devices. `omarchy-update` (through
   `omarchy-update-pacman`) runs in a `systemd-oomd`-exempt system scope at OOM
