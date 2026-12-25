@@ -27,6 +27,8 @@ release is checked here and released on by hand.
   goes to sleep: its screen goes dark and locks, and it stays reachable.
   Before, it slept after a while and nothing brought it back.
 
+- On 64-bit devices, holding a volume button on the side keeps changing the volume
+  until it is let go. Before, each 5 % step needed its own press.
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every

@@ -140,6 +140,12 @@
 #define VOLUME_CMD_SECONDS    2.0
 /* Presses that arrive while one is being applied add up, to this many steps. */
 #define VOLUME_MAX_STEPS      20
+/* A volume key held down on a device whose driver sends no repeats (the side
+ * buttons of 64-bit boards: macsmc-input, and the arm64 gpio-keys nodes) steps
+ * again after the delay, then each period. The delay is longer than the
+ * kernel's own 250 ms, so a device that does repeat is known by then. */
+#define VOLUME_HOLD_DELAY     0.4
+#define VOLUME_HOLD_PERIOD    0.11
 /* The shell's OSD connection is kept this long, so the shell can answer. */
 #define VOLUME_NOTIFY_SECONDS 2.0
 
@@ -1096,9 +1102,9 @@ static enum button_result buttons_hold(struct buttons *b, double now)
  * leaves every timer alone.
  *
  * Steps a volume key edge asks for, read before the edge reaches
- * buttons_edge: Volume Up and Down step on the press and on the kernel's
- * repeats; Volume Down pressed while Power is held is the screenshot chord
- * instead, and its repeats then change nothing either. */
+ * buttons_edge: Volume Up and Down step on the press and on its repeats (the
+ * kernel's or volume_hold's); Volume Down pressed while Power is held is the
+ * screenshot chord instead, and its repeats then change nothing either. */
 static int volume_key_steps(const struct buttons *b, int key_code, int value)
 {
 	if (value != 1 && value != 2)
@@ -1110,6 +1116,37 @@ static int volume_key_steps(const struct buttons *b, int key_code, int value)
 	if (value == 1 ? b->has_held : b->has_combo)
 		return 0;
 	return -1;
+}
+
+/* The volume key held down, for the repeats its device does not send. */
+struct volume_hold {
+	int key;     /* 0: none */
+	int steps;   /* repeats so far: the whole range, then no more wake-ups */
+	double due;  /* the next one, CLOCK_MONOTONIC */
+};
+
+/* A press starts the hold; the key's release, or a repeat from the kernel
+ * itself (a keyboard), ends it. */
+static void volume_hold_edge(struct volume_hold *h, int key_code, int value, double now)
+{
+	if (key_code != KEY_VOLUMEUP && key_code != KEY_VOLUMEDOWN)
+		return;
+	if (value == 1)
+		*h = (struct volume_hold){ .key = key_code, .due = now + VOLUME_HOLD_DELAY };
+	else if (key_code == h->key)
+		h->key = 0;
+}
+
+/* The key to repeat now, or 0. */
+static int volume_hold_repeat(struct volume_hold *h, double now)
+{
+	int key_code = h->key;
+	if (key_code == 0 || now < h->due)
+		return 0;
+	h->due = now + VOLUME_HOLD_PERIOD;
+	if (++h->steps >= VOLUME_MAX_STEPS)
+		h->key = 0;
+	return key_code;
 }
 
 /* The side ring/silent switch reports KEY_MUTE, held down on silent: from
@@ -2020,6 +2057,7 @@ struct daemon {
 	pthread_cond_t volume_cv;
 	int vol_steps;
 	int vol_toggles;
+	struct volume_hold vol_hold; /* the key loop's own, no lock */
 	/* Wakes the playback worker when the screen lights or the daemon stops. */
 	int playback_wake_read;
 	int playback_wake_write;
@@ -3263,13 +3301,8 @@ static void *volume_worker_thread(void *arg)
 }
 
 /* From the key loop: count the press for the worker and go on at once. */
-static void volume_key(struct daemon *d, const struct input_dev *dev, int key_code, int value)
+static void volume_queue(struct daemon *d, int steps, int toggles)
 {
-	int steps = 0, toggles = 0;
-	if (key_code == KEY_MUTE)
-		toggles = (value == 1 && !dev->mute_switch) ? 1 : 0;
-	else
-		steps = volume_key_steps(&d->buttons, key_code, value);
 	if (steps == 0 && toggles == 0)
 		return;
 	pthread_mutex_lock(&d->lock);
@@ -3281,6 +3314,14 @@ static void volume_key(struct daemon *d, const struct input_dev *dev, int key_co
 	d->vol_toggles += toggles;
 	pthread_cond_signal(&d->volume_cv);
 	pthread_mutex_unlock(&d->lock);
+}
+
+static void volume_key(struct daemon *d, const struct input_dev *dev, int key_code, int value)
+{
+	if (key_code == KEY_MUTE)
+		volume_queue(d, 0, (value == 1 && !dev->mute_switch) ? 1 : 0);
+	else
+		volume_queue(d, volume_key_steps(&d->buttons, key_code, value), 0);
 }
 
 /* `pw-dump --monitor` as the session's user, for as long as the screen is
@@ -4703,6 +4744,11 @@ static void daemon_run(struct daemon *d)
 			double rem = idle_due(d, now);
 			if (rem >= 0.0 && rem < delay) delay = rem;
 		}
+		if (d->vol_hold.key != 0) {
+			double rem = d->vol_hold.due - now;
+			if (rem < 0.0) rem = 0.0;
+			if (rem < delay) delay = rem;
+		}
 
 		struct pollfd pfds[MAX_INPUT_FDS * 3 + 5];
 		int nfds = 0;
@@ -4782,6 +4828,7 @@ static void daemon_run(struct daemon *d)
 				log_msg("keys lost: %s", strerror(errno));
 				close(d->keys[i].fd);
 				d->keys[i] = d->keys[--d->key_count];
+				d->vol_hold.key = 0; /* its release will not come */
 				continue;
 			}
 			for (size_t j = 0; j < count; j++) {
@@ -4789,6 +4836,7 @@ static void daemon_run(struct daemon *d)
 					d->keys[i].dropped = true;
 					/* Cancel pending holds and chords: an edge may have been lost. */
 					d->buttons = (struct buttons){0};
+					d->vol_hold.key = 0;
 				}
 				if (d->keys[i].dropped) {
 					if (evs[j].type == EV_SYN && evs[j].code == SYN_REPORT)
@@ -4802,6 +4850,7 @@ static void daemon_run(struct daemon *d)
 				    (evs[j].code == KEY_VOLUMEUP || evs[j].code == KEY_VOLUMEDOWN ||
 				     evs[j].code == KEY_MUTE)) {
 					volume_key(d, &d->keys[i], evs[j].code, evs[j].value);
+					volume_hold_edge(&d->vol_hold, evs[j].code, evs[j].value, monotonic_now());
 					if (evs[j].code != KEY_VOLUMEDOWN)
 						continue;
 				}
@@ -4850,6 +4899,11 @@ static void daemon_run(struct daemon *d)
 				}
 			}
 		}
+
+		/* After the keys, so a release that waited is seen first. */
+		int held_key = volume_hold_repeat(&d->vol_hold, monotonic_now());
+		if (held_key != 0)
+			volume_queue(d, volume_key_steps(&d->buttons, held_key, 2), 0);
 
 		/* Smart Cover switches */
 		for (int i = d->cover_count - 1; i >= 0; i--) {

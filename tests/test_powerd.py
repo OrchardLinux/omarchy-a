@@ -1272,6 +1272,38 @@ esac
         self.assertEqual(self.osd()['icon'], 'volume-high')
         self.assertEqual(self.calls(), ['set-mute @DEFAULT_AUDIO_SINK@ 1', 'set-mute @DEFAULT_AUDIO_SINK@ 0'])
 
+    def test_a_held_volume_key_steps_until_it_is_let_go(self):
+        # The side buttons send one press and one release, no repeats.
+        self.key(KEY_VOLUMEUP, 1)
+        self.wait(lambda: float(self.level.read_text() or 0) >= 0.60)
+        self.key(KEY_VOLUMEUP, 0)
+        time.sleep(0.3)
+        level = self.level.read_text()
+        time.sleep(0.5)
+        self.assertEqual(self.level.read_text(), level)
+
+    def test_a_short_press_is_one_step(self):
+        self.key(KEY_VOLUMEUP, 1)
+        time.sleep(0.15)
+        self.key(KEY_VOLUMEUP, 0)
+        time.sleep(0.7)
+        self.assertEqual(self.level.read_text().strip(), '0.50')
+
+    def test_a_device_that_repeats_by_itself_is_not_repeated_twice(self):
+        self.key(KEY_VOLUMEUP, 1)
+        self.key(KEY_VOLUMEUP, 2)
+        time.sleep(0.8)
+        self.assertEqual(self.level.read_text().strip(), '0.55')
+        self.key(KEY_VOLUMEUP, 0)
+
+    def test_volume_down_held_into_the_screenshot_chord_stops_stepping(self):
+        self.key(KEY_VOLUMEDOWN, 1)
+        self.key(KEY_POWER, 1)
+        time.sleep(0.8)
+        self.key(KEY_POWER, 0)
+        self.key(KEY_VOLUMEDOWN, 0)
+        self.assertEqual(self.level.read_text().strip(), '0.40')
+
     def test_volume_down_with_power_held_takes_the_screenshot_and_keeps_the_volume(self):
         self.key(KEY_POWER, 1)
         self.key(KEY_VOLUMEDOWN, 1)
