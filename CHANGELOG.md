@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
+  clearly brighter in a dim room, where it turned the screen down too far,
+  and less bright in ordinary indoor light (BLTs-Ice).
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.
