@@ -14,10 +14,20 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The iPhone 6s Plus vibrates strongly enough to feel, with key taps and
+  message, call and alarm patterns tuned for its Taptic Engine.
+
+- Short vibrations, such as a key press or a window closing, are felt now on
+  devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
+  a repeated vibration for a message, call or alarm no longer runs on for a minute.
+
 - On a touch screen the password dialog no longer covers the on-screen
   keyboard. When the keyboard was already up, as after typing `pkexec` in a
   terminal, it showed dimmed under the dialog and a tap on a key closed the
   dialog instead of typing. The keyboard now stays above the dialog.
+
+- Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
+  off works. The switch did nothing; it now asks for the PIN and turns off.
 
 - The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
   in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
@@ -33,6 +43,10 @@ release is checked here and released on by hand.
 - When a program runs the tablet out of memory, only that program ends, not
   everything opened with it: a build or a script that grows too big in a
   terminal no longer closes the terminal and the other programs in it.
+- Sound no longer has short pauses when the tablet vibrates while it plays,
+  or a few seconds later, on devices where Omarchy A plays the vibration
+  through the sound card. While sound plays, a vibration starts a little
+  later there, by up to 75 ms (measured on an iPhone 7 Plus).
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every
