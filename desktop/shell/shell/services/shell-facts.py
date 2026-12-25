@@ -40,9 +40,10 @@ def main():
     result = {"missing": {}, "hyprland": {}}
     if sys.argv[1] == "session":
         result["hardware"] = hardware(hypr)
-    # Optional readers used by the bar even if the corresponding tool has
-    # been withheld from this installation. They need no source inspection.
-    for name in ("omarchy-audio-sink-availability", "omarchy-audio-output-sink",
+    # Optional commands the shell's panels call even if the tool has been
+    # withheld from this installation: only whether each is on PATH, no
+    # source inspection.
+    for name in ("omarchy-agent-make", "omarchy-audio-sink-availability", "omarchy-audio-output-sink",
                  "omarchy-bar-text-color", "omarchy-capture-screenrecording", "omarchy-reminder",
                  "omarchy-sudo-passwordless", "omarchy-update-available", "powerprofilesctl"):
         if not shutil.which(name):

@@ -11,6 +11,9 @@ Singleton {
   property bool settled: false
   property var unavailableReaders: ({})
   function hasReader(name) { return settled && !unavailableReaders[name] }
+  // Only on an answer: for a command whose absence leaves a button that does nothing.
+  property bool probed: false
+  function hasCommand(name) { return probed && !unavailableReaders[name] }
   property var missing: ({})
   property var hyprland: ({})
   readonly property bool hypr: !!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
@@ -43,6 +46,7 @@ Singleton {
       if (code === 0) {
         var facts = JSON.parse(result.text)
         root.unavailableReaders = facts.unavailableReaders || {}
+        root.probed = true
         root.missing = facts.missing
         root.hyprland = facts.hyprland
         if (facts.hardware) root.hardware = facts.hardware

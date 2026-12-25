@@ -96,7 +96,8 @@ and the plugins it turns off).
 
 **Menu.** `default/omarchy/omarchy-menu.jsonc`: Activity opens Omactivity, Setup > Monitors opens the Display panel, Maximize
 Windows toggles, the Agent section shows only once the agent commands are
-installed, Screensaver only where a screensaver is, and each Setup > Defaults list only where its
+installed, Agent > Make something only once omarchy-agent-make is,
+Screensaver only where a screensaver is, and each Setup > Defaults list only where its
 command is. `desktop/install-tree` also points Suspend at the kernel's
 charger PM readiness.
 

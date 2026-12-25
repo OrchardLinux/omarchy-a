@@ -35,9 +35,10 @@
 
   // Agent
   "agent.make": {"icon":"󰙴","label":"Make something"},
-  "agent.make.theme": {"icon":"󰏘","label":"Make a theme","action":"omarchy-agent-make theme"},
-  "agent.make.plugin": {"icon":"󰐱","label":"Make a plugin","action":"omarchy-agent-make plugin"},
-  "agent.make.app": {"icon":"󰣆","label":"Make an app","action":"omarchy-agent-make app"},
+  // Orchard: omarchy-agent-make is held back (upstream-commands-held); its rows, and Make something with them, show once it is installed.
+  "agent.make.theme": {"icon":"󰏘","label":"Make a theme","action":"omarchy-agent-make theme","when":"omarchy-cmd-present omarchy-agent-make"},
+  "agent.make.plugin": {"icon":"󰐱","label":"Make a plugin","action":"omarchy-agent-make plugin","when":"omarchy-cmd-present omarchy-agent-make"},
+  "agent.make.app": {"icon":"󰣆","label":"Make an app","action":"omarchy-agent-make app","when":"omarchy-cmd-present omarchy-agent-make"},
   "agent.harness": {"icon":"󰆍","label":"Harness","title":"Default Harness"},
   "agent.harness.amp": {"icon":"","iconFont":"omarchy","label":"Amp","checked":"[[ \"$(omarchy-default-agent)\" == \"amp\" ]]","action":"omarchy-default-agent amp"},
   "agent.harness.agy": {"icon":"","iconFont":"omarchy","label":"Antigravity","checked":"[[ \"$(omarchy-default-agent)\" == \"agy\" ]]","action":"omarchy-default-agent agy"},
