@@ -83,7 +83,7 @@ only by Home and Power), the idle service (omarchy-powerd's idle), the keyboard
 panel, menu and overlays (below the on-screen keyboard), the app grid (a text
 field for the on-screen keyboard, and no version under the selected app; the
 shell itself opens the launcher instead), the menu's bar logo (opens the
-launcher), the image picker (fits a phone's width), `Commons/Color.qml` (cyan, blue and yellow from the theme, `lock.scrim`), the network, power and Bluetooth panels (the
+launcher), the image picker (fits a phone's width), `Commons/Color.qml` (cyan, blue and yellow from the theme, `lock.scrim`, dark dims on light themes), the network, power and Bluetooth panels (the
 state behind their bar icon in each one's `Status.qml`, shared with the status
 cluster), network rows (long press for Forget and
 Change passphrase), Bluetooth pairing feedback, the background (no Hyprland
