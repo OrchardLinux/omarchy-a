@@ -8,8 +8,9 @@ SHARE = Path(__file__).resolve().parent.parent / 'system/overlay/usr/share'
 CONF = SHARE / 'xr-hapticsd'
 THEMES = SHARE / 'feedbackd/themes'
 SOURCE = Path(__file__).resolve().parent.parent / 'desktop/configuration/xr-hapticsd.c'
-# xr-hapticsd's limits (main(): the level stops at -3 dBFS, the carrier must lie in 40-500 Hz).
-RANGES = {'freq': (40, 500), 'level': (-60, -3), 'idle': (0.001, 600)}
+# xr-hapticsd's limits (main(): the level stops at -3 dBFS, the carrier must lie in 40-500 Hz,
+# a fade takes at most 8 periods).
+RANGES = {'freq': (40, 500), 'level': (-60, -3), 'idle': (0.001, 600), 'fade': (0, 8)}
 
 
 def settings(path):

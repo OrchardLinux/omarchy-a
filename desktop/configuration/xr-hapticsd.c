@@ -69,6 +69,7 @@ static struct {
 	double freq;		/* carrier, Hz */
 	double max_db;		/* level of a full-scale effect, dBFS */
 	double idle_s;		/* close the stream after this long without effects */
+	double fade;		/* periods an effect's start and end take; 0: at once */
 	int verbose;
 	char board[128];	/* the compatible whose settings file was read */
 } cfg = {
@@ -84,7 +85,7 @@ static struct {
  * Actuators differ, so a board may ship settings of its own: like feedbackd's
  * board themes, the file of the first device tree compatible that has one,
  * BOARD_CONF_DIR/<compatible>.conf. Lines are "key = value" with the keys
- * freq, level and idle (the options' units); "#" starts a comment. Options
+ * freq, level, idle and fade (the options' units); "#" starts a comment. Options
  * on the command line win over the file.
  */
 #define BOARD_CONF_DIR	"/usr/share/xr-hapticsd"
@@ -115,6 +116,8 @@ static bool board_conf_load(const char *path)
 			cfg.max_db = v;
 		else if (!strcmp(key, "idle"))
 			cfg.idle_s = v;
+		else if (!strcmp(key, "fade"))
+			cfg.fade = v;
 		else
 			fprintf(stderr, "xr-hapticsd: %s:%d: unknown key %s\n", path, n, key);
 	}
@@ -273,6 +276,61 @@ static double mix_level(void)
 	}
 	sum *= st.gain;
 	return sum > 1 ? 1 : sum;
+}
+
+/*
+ * A carrier that starts or stops at once gives the actuator a knock, which
+ * sounds metallic. So the level passes through two moving averages, which turn
+ * every step into an S-curve and end it exactly. Integers, so that nothing
+ * remains of an effect.
+ */
+#define FADE_MAX	2400	/* samples of one average */
+
+static struct {
+	int64_t first[FADE_MAX], second[FADE_MAX], sum1, sum2;
+	int pos;
+} fade;
+
+static double fade_level(double level)
+{
+	int len = fmin(cfg.fade * RATE / cfg.freq / 2, FADE_MAX);
+	int64_t in = llrint(level * 65536);
+
+	if (len < 1)
+		return level;
+	fade.sum1 += in - fade.first[fade.pos];
+	fade.first[fade.pos] = in;
+	fade.sum2 += fade.sum1 - fade.second[fade.pos];
+	fade.second[fade.pos] = fade.sum1;
+	fade.pos = (fade.pos + 1) % len;
+	return fade.sum2 / (65536.0 * len * len);
+}
+
+/* The next sample of the effects, for a full-scale effect's amplitude `amp`. */
+static double effects_sample(double amp)
+{
+	double l = mix_level(), a = fade_level(l), w = 2 * M_PI * cfg.freq / RATE, prev = st.phase, v;
+
+	if (l > 0)
+		st.last_active = st.now;
+	if (a > 0) {
+		st.tail_amp = amp * a;
+		v = st.tail_amp * sin(st.phase);
+		st.phase += w;
+		if (st.phase > 2 * M_PI)
+			st.phase -= 2 * M_PI;
+		return v;
+	}
+	/* Without a fade, end on a zero crossing: let the current half cycle finish. */
+	if (cfg.fade <= 0 && st.phase != 0 && st.now - st.last_active < RATE / cfg.freq) {
+		v = st.tail_amp * sin(st.phase);
+		st.phase += w;
+		if ((prev < M_PI && st.phase >= M_PI) || st.phase >= 2 * M_PI)
+			st.phase = 0;
+		return v;
+	}
+	st.phase = 0;
+	return 0;
 }
 
 /* ---- finding the actuator's channel ---------------------------------- */
@@ -460,7 +518,7 @@ static void idle_arm(bool on);
 static void on_process(void *data)
 {
 	struct pw_buffer *b = pw_stream_dequeue_buffer(st.stream);
-	double amp = pow(10, cfg.max_db / 20), w = 2 * M_PI * cfg.freq / RATE;
+	double amp = pow(10, cfg.max_db / 20);
 	struct spa_buffer *buf;
 	uint32_t n, stride;
 	float *out;
@@ -487,32 +545,8 @@ static void on_process(void *data)
 	dbg_once_n(n, b->requested);
 
 	for (uint32_t i = 0; i < n; i++) {
-		double l = mix_level();
-		float v;
+		float v = effects_sample(amp);
 
-		/* Ramp the carrier's amplitude per sample would need state; the
-		 * effect levels change slowly, envelopes handle the edges. */
-		if (l > 0) {
-			st.last_active = st.now;
-			st.tail_amp = amp * l;
-			v = (float)(st.tail_amp * sin(st.phase));
-			st.phase += w;
-			if (st.phase > 2 * M_PI)
-				st.phase -= 2 * M_PI;
-		} else {
-			/* End on a zero crossing: let the current half cycle finish. */
-			if (st.phase != 0 && st.now - st.last_active < RATE / cfg.freq) {
-				double prev = st.phase;
-
-				v = (float)(st.tail_amp * sin(st.phase));
-				st.phase += w;
-				if ((prev < M_PI && st.phase >= M_PI) || st.phase >= 2 * M_PI)
-					st.phase = 0;
-			} else {
-				st.phase = 0;
-				v = 0;
-			}
-		}
 		for (int c = 0; c < st.channels; c++)
 			out[i * st.channels + c] = c == 0 ? v : 0;
 		st.now++;
@@ -617,6 +651,8 @@ static void stream_stop(void)
 		return;
 	pw_stream_destroy(st.stream);
 	st.stream = NULL;
+	memset(&fade, 0, sizeof(fade));
+	st.phase = 0;
 	dbg("stream closed\n");
 }
 
@@ -822,9 +858,10 @@ static void usage(void)
 	       "  -f, --freq HZ       carrier frequency (default %.0f)\n"
 	       "  -l, --level DBFS    level of a full-scale effect (default %.0f, max -3)\n"
 	       "  -i, --idle S        close the stream after S idle seconds (default %.0f)\n"
+	       "  -F, --fade PERIODS  let effects start and end over this many periods (default %.0f)\n"
 	       "  -n, --name NAME     input device name (default %s)\n"
 	       "  -v, --verbose\n",
-	       cfg.freq, cfg.max_db, cfg.idle_s, cfg.name);
+	       cfg.freq, cfg.max_db, cfg.idle_s, cfg.fade, cfg.name);
 }
 
 int main(int argc, char **argv)
@@ -834,6 +871,7 @@ int main(int argc, char **argv)
 		{ "freq", required_argument, NULL, 'f' },
 		{ "level", required_argument, NULL, 'l' },
 		{ "idle", required_argument, NULL, 'i' },
+		{ "fade", required_argument, NULL, 'F' },
 		{ "name", required_argument, NULL, 'n' },
 		{ "verbose", no_argument, NULL, 'v' },
 		{ "help", no_argument, NULL, 'h' },
@@ -842,12 +880,13 @@ int main(int argc, char **argv)
 	int c;
 
 	board_conf();
-	while ((c = getopt_long(argc, argv, "t:f:l:i:n:vh", opts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "t:f:l:i:F:n:vh", opts, NULL)) != -1) {
 		switch (c) {
 		case 't': cfg.target = optarg; break;
 		case 'f': cfg.freq = atof(optarg); break;
 		case 'l': cfg.max_db = atof(optarg); break;
 		case 'i': cfg.idle_s = atof(optarg); break;
+		case 'F': cfg.fade = atof(optarg); break;
 		case 'n': cfg.name = optarg; break;
 		case 'v': cfg.verbose++; break;
 		case 'h': usage(); return 0;
@@ -856,6 +895,7 @@ int main(int argc, char **argv)
 	}
 	if (cfg.max_db > -3)
 		cfg.max_db = -3;
+	cfg.fade = fmin(fmax(cfg.fade, 0), 8);
 	if (cfg.idle_s <= 0)
 		cfg.idle_s = 0.001;
 	if (cfg.freq < 40 || cfg.freq > 500) {
