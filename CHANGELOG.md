@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- An SSH connection the computer gave up on while the tablet slept ends by
+  itself within about half a minute of waking, and frees its forwarded ports.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.

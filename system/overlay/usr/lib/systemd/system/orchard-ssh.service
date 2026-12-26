@@ -6,9 +6,10 @@ StartLimitIntervalSec=0
 [Service]
 # -R: host keys generated on first boot into /etc/dropbear and kept.
 # -s -g: no password logins. -W: a 4 MiB window keeps the USB link full.
+# -K: a session whose computer vanished while the tablet slept ends, and frees its forwarded ports.
 # -p 0.0.0.0:22 -p [::]:22: explicit wildcard bind survives delayed usb0 connect/reconnect.
 ExecStartPre=/usr/bin/install -d -m 700 /etc/dropbear
-ExecStart=/usr/bin/dropbear -F -E -R -s -g -W 4194304 -p 0.0.0.0:22 -p [::]:22 -P /run/dropbear.pid
+ExecStart=/usr/bin/dropbear -F -E -R -s -g -W 4194304 -K 30 -p 0.0.0.0:22 -p [::]:22 -P /run/dropbear.pid
 Restart=always
 RestartSec=2
 
