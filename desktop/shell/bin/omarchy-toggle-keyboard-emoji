@@ -1,0 +1,12 @@
+#!/bin/bash
+
+# omarchy:summary=Enable the adaptive emoji layer on the on-screen keyboard, or not
+# Off by default. Turned on, the keyboard-emoji-on flag tells omarchy-keyboard
+# to pass --emoji to wvkbd-mobintl (Super+123 in portrait, Super+Fn in landscape).
+set -euo pipefail
+[[ $# == 0 ]] || { echo 'Usage: omarchy-toggle-keyboard-emoji' >&2; exit 2; }
+toggles=$HOME/.local/state/omarchy/toggles
+on=$toggles/keyboard-emoji-on
+mkdir -p "$toggles"
+if [[ -e $on ]]; then rm -f "$on"; else : >"$on"; fi
+omarchy-keyboard restart >/dev/null 2>&1 || true

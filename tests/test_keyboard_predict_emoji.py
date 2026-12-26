@@ -55,6 +55,10 @@ class KeyboardPredictAndEmoji(unittest.TestCase):
         self.assertIn('strcmp(k->label, "Fn") == 0', patch)
         self.assertIn('case EmojiPage:', patch)
         self.assertIn('orchard_predict_reset(&keyboard.predict);', patch)
+        self.assertIn('"--predict"', patch)
+        self.assertIn('"--emoji"', patch)
+        self.assertIn('ORCHARD_PREDICT_BAR_H', patch)
+        self.assertIn('zwp_input_method_v2_commit_string', patch)
 
 
 if __name__ == '__main__':

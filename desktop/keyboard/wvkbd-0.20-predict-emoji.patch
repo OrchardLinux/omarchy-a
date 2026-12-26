@@ -1,10 +1,46 @@
 diff -ruN a/keyboard.c b/keyboard.c
 --- a/keyboard.c
 +++ b/keyboard.c
-@@ -159,6 +159,51 @@
+@@ -1,4 +1,5 @@
+ #include "proto/virtual-keyboard-unstable-v1-client-protocol.h"
++#include "proto/input-method-unstable-v2-client-protocol.h"
+ #include <linux/input-event-codes.h>
+ #include <stddef.h>
+ #include <stdio.h>
+@@ -159,6 +160,81 @@
      return layers;
  }
  
++static int
++orchard_utf8_encode(uint32_t cp, char out[5])
++{
++    if (cp == 0 || cp > 0x10ffff)
++        return 0;
++    if (cp < 0x80) {
++        out[0] = (char)cp;
++        out[1] = '\0';
++        return 1;
++    } else if (cp < 0x800) {
++        out[0] = (char)(0xc0 | (cp >> 6));
++        out[1] = (char)(0x80 | (cp & 0x3f));
++        out[2] = '\0';
++        return 2;
++    } else if (cp < 0x10000) {
++        out[0] = (char)(0xe0 | (cp >> 12));
++        out[1] = (char)(0x80 | ((cp >> 6) & 0x3f));
++        out[2] = (char)(0x80 | (cp & 0x3f));
++        out[3] = '\0';
++        return 3;
++    } else {
++        out[0] = (char)(0xf0 | (cp >> 18));
++        out[1] = (char)(0x80 | ((cp >> 12) & 0x3f));
++        out[2] = (char)(0x80 | ((cp >> 6) & 0x3f));
++        out[3] = (char)(0x80 | (cp & 0x3f));
++        out[4] = '\0';
++        return 4;
++    }
++}
++
 +static void
 +kbd_apply_emoji_page(struct kbd *kb)
 +{
@@ -53,7 +89,7 @@ diff -ruN a/keyboard.c b/keyboard.c
  void
  kbd_init(struct kbd *kb, struct layout *layouts, char *layer_names_list,
           char *landscape_layer_names_list)
-@@ -198,6 +243,21 @@
+@@ -198,6 +274,21 @@
      kb->layout = &kb->layouts[layer];
      kb->last_abc_layout = &kb->layouts[layer];
  
@@ -75,23 +111,33 @@ diff -ruN a/keyboard.c b/keyboard.c
      /* upload keymap */
      create_and_upload_keymap(kb, kb->layout->keymap_name, 0);
  }
-@@ -250,9 +310,121 @@
+@@ -250,9 +341,120 @@
      return l;
  }
  
++#define ORCHARD_PREDICT_BAR_H 36
++
++static uint32_t
++kbd_predict_bar_h(const struct kbd *kb, const struct layout *l)
++{
++    if (!kb->predict_enabled || !l || !l->abc || !l->toolbar)
++        return 0;
++    return (kb->h > ORCHARD_PREDICT_BAR_H + 64) ? ORCHARD_PREDICT_BAR_H : 0;
++}
++
 +static bool
 +kbd_predict_shown(const struct kbd *kb)
 +{
-+    return kb->layout && kb->layout->abc && kb->layout->toolbar &&
++    return kb->predict_enabled && kb->layout && kb->layout->abc && kb->layout->toolbar &&
 +           orchard_predict_active(&kb->predict);
 +}
 +
 +static void
 +kbd_layout_predict_keys(struct kbd *kb)
 +{
-+    if (!kb->layout || !kb->layout->toolbar)
++    uint32_t h = kbd_predict_bar_h(kb, kb->layout);
++    if (h == 0)
 +        return;
-+    uint32_t h = kb->layout->keys[0].h;
 +    uint32_t left = orchard_left_inset;
 +    uint32_t right = orchard_right_inset;
 +    uint32_t avail = (kb->w > left + right) ? (kb->w - left - right) : kb->w;
@@ -113,26 +159,15 @@ diff -ruN a/keyboard.c b/keyboard.c
 +static void
 +kbd_draw_top_row(struct kbd *kb)
 +{
-+    if (!kb->surf || !kb->surf->surf || !kb->surf->back_buffer ||
-+        !kb->surf->back_buffer->cairo || !kb->layout || !kb->layout->toolbar)
++    uint32_t h = kbd_predict_bar_h(kb, kb->layout);
++    if (h == 0 || !kb->surf || !kb->surf->surf || !kb->surf->back_buffer ||
++        !kb->surf->back_buffer->cairo)
 +        return;
 +    kbd_layout_predict_keys(kb);
-+    uint32_t h = kb->layout->keys[0].h;
 +    drw_fill_rectangle(kb->surf, kb->schemes[0].bg, 0, 0, kb->w, h, 0);
 +    if (kbd_predict_shown(kb)) {
 +        for (int i = 0; i < kb->predict.count && i < ORCHARD_PREDICT_SLOTS; i++)
 +            kbd_draw_key(kb, &kb->predict_keys[i], None);
-+    } else {
-+        for (struct key *k = kb->layout->keys; k->type != Last; k++) {
-+            if (k->type == EndRow)
-+                break;
-+            if (k->type == Pad)
-+                continue;
-+            if (k->type == Mod && (kb->mods & k->code))
-+                kbd_draw_key(kb, k, Press);
-+            else
-+                kbd_draw_key(kb, k, None);
-+        }
 +    }
 +}
 +
@@ -197,7 +232,7 @@ diff -ruN a/keyboard.c b/keyboard.c
      struct layout *l = kb->layout;
      struct key *k = l->keys;
      if (kb->debug)
-@@ -302,6 +474,10 @@
+@@ -302,6 +504,10 @@
      bool unlatch_shift, unlatch_ctrl, unlatch_alt, unlatch_super, unlatch_altgr, unlatch_tab;
      unlatch_shift = unlatch_ctrl = unlatch_alt = unlatch_super = unlatch_altgr = unlatch_tab = false;
      if (kb->last_press) {
@@ -208,11 +243,28 @@ diff -ruN a/keyboard.c b/keyboard.c
          unlatch_shift = (kb->mods & Shift) == Shift;
          unlatch_ctrl = (kb->mods & Ctrl) == Ctrl;
          unlatch_alt = (kb->mods & Alt) == Alt;
-@@ -493,6 +669,35 @@
+@@ -309,9 +515,13 @@
+         unlatch_altgr = (kb->mods & AltGr) == AltGr;
+ 
+         if (kb->last_press->type == Copy) {
+-            if (kb->debug) fprintf(stderr, "release copy key (unlatch_shift=%d, mods=%d)\n", unlatch_shift, kb->mods);
+-            zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
+-                                        WL_KEYBOARD_KEY_STATE_RELEASED);
++            if (kb->im_committed) {
++                kb->im_committed = false;
++            } else {
++                if (kb->debug) fprintf(stderr, "release copy key (unlatch_shift=%d, mods=%d)\n", unlatch_shift, kb->mods);
++                zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
++                                            WL_KEYBOARD_KEY_STATE_RELEASED);
++            }
+         } else {
+             if (kb->debug) fprintf(stderr, "release key %d", kb->last_press->code);
+             if ((kb->shift_space_is_tab) && (kb->last_press->code == KEY_SPACE) && (unlatch_shift)) {
+@@ -493,6 +703,35 @@
                  fprintf(stderr, "pressing composed key\n");
              kb->compose++;
          }
-+        if (kb->layout && kb->layout->abc && kb->layout->toolbar) {
++        if (kb->predict_enabled && kb->layout && kb->layout->abc && kb->layout->toolbar) {
 +            if (kb->mods & (Ctrl | Alt | Super)) {
 +                if (kb->predict.len > 0) {
 +                    orchard_predict_reset(&kb->predict);
@@ -244,33 +296,33 @@ diff -ruN a/keyboard.c b/keyboard.c
          break;
      case Mod:
          if (k->code == Shift) {
-@@ -518,7 +723,7 @@
+@@ -518,7 +757,7 @@
                  fprintf(stderr, "mod released\n");
              zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, k->code, WL_KEYBOARD_KEY_STATE_RELEASED);
          }
 -        if ((k->code == Shift) || (k->code == CapsLock)) {
-+        if ((k->code == Shift) || (k->code == CapsLock) || (k->code == Super)) {
++        if ((k->code == Shift) || (k->code == CapsLock) || (kb->emoji_enabled && k->code == Super)) {
              kbd_draw_layout(kb);
          } else {
              if (kb->mods & k->code) {
-@@ -530,6 +735,11 @@
+@@ -530,6 +769,11 @@
          zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
          break;
      case Layout:
 +        orchard_predict_reset(&kb->predict);
-+        if ((kb->mods & Super) && k->label && strcmp(k->label, "123") == 0) {
++        if (kb->emoji_enabled && (kb->mods & Super) && k->label && strcmp(k->label, "123") == 0) {
 +            kbd_open_emoji(kb, time);
 +            break;
 +        }
          // switch to the layout determined by the key
          kbd_switch_layout(kb, k->layout, kbd_get_layer_index(kb, k->layout));
          // reset previous layout to default/first so we don't get any weird
-@@ -556,9 +766,15 @@
+@@ -556,9 +800,15 @@
          break;
      case NextLayer: //(also handles previous layer when shift modifier is on, or
                      //"first layer" with other modifiers)
 +        orchard_predict_reset(&kb->predict);
-+        if ((kb->mods & Super) && k->label && strcmp(k->label, "Fn") == 0) {
++        if (kb->emoji_enabled && (kb->mods & Super) && k->label && strcmp(k->label, "Fn") == 0) {
 +            kbd_open_emoji(kb, time);
 +            break;
 +        }
@@ -281,7 +333,7 @@ diff -ruN a/keyboard.c b/keyboard.c
          // switch to the last active alphabetical layout
          if (kb->last_abc_layout) {
              kb->compose = 0;
-@@ -573,6 +789,17 @@
+@@ -573,22 +823,45 @@
              }
          }
          break;
@@ -297,28 +349,53 @@ diff -ruN a/keyboard.c b/keyboard.c
 +        kbd_draw_layout(kb);
 +        break;
      case Copy:
-         // copy code as unicode chr by setting a temporary keymap
+-        // copy code as unicode chr by setting a temporary keymap
++        // Commit UTF-8 directly via input-method-v2 when active (avoids 16-bit
++        // XKB keysym truncation of supplementary-plane emojis in Chromium/Brave),
++        // falling back to the temporary COMP keymap for non-IME clients.
          kb->last_swipe = kb->last_press = k;
-@@ -581,10 +808,14 @@
-             if (kb->debug)
-                     fprintf(stderr, "Pressing copy key (with shift)\n");
-             create_and_upload_keymap(kb, kb->layout->keymap_name, k->code_mod);
++        kb->im_committed = false;
+         kbd_draw_key(kb, k, Press);
+-        if (kb->mods & Shift) {
+-            if (kb->debug)
+-                    fprintf(stderr, "Pressing copy key (with shift)\n");
+-            create_and_upload_keymap(kb, kb->layout->keymap_name, k->code_mod);
+-        } else {
+-            if (kb->debug)
+-                    fprintf(stderr, "Pressing copy key\n");
+-            create_and_upload_keymap(kb, kb->layout->keymap_name, k->code);
++        {
++            uint32_t cp = (kb->mods & Shift) ? k->code_mod : k->code;
 +            if (kb->layout == &kb->layouts[Emoji])
-+                orchard_emoji_record(&kb->emoji, k->code_mod);
-         } else {
-             if (kb->debug)
-                     fprintf(stderr, "Pressing copy key\n");
-             create_and_upload_keymap(kb, kb->layout->keymap_name, k->code);
-+            if (kb->layout == &kb->layouts[Emoji])
-+                orchard_emoji_record(&kb->emoji, k->code);
++                orchard_emoji_record(&kb->emoji, cp);
++            if (kb->im && kb->im_active) {
++                char utf8[5];
++                if (orchard_utf8_encode(cp, utf8) > 0) {
++                    zwp_input_method_v2_commit_string(kb->im, utf8);
++                    zwp_input_method_v2_commit(kb->im, kb->im_serial);
++                    kb->im_committed = true;
++                }
++            }
++            if (!kb->im_committed) {
++                if (kb->debug)
++                    fprintf(stderr, "Pressing copy key%s\n", (kb->mods & Shift) ? " (with shift)" : "");
++                create_and_upload_keymap(kb, kb->layout->keymap_name, cp);
++                zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
++                zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
++                                            WL_KEYBOARD_KEY_STATE_PRESSED);
++            }
          }
-         zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
-         zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
-@@ -706,6 +937,14 @@
+-        zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
+-        zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
+-                                    WL_KEYBOARD_KEY_STATE_PRESSED);
+         if (kb->print || kb->print_intersect)
+             kbd_print_key_stdout(kb, k);
+         break;
+@@ -706,6 +979,14 @@
          strlen(k->label) == 1 && isalpha(k->label[0]))) ? k->shift_label : k->label;
      if (k->type == Mod && k->code == Shift && (kb->mods & CapsLock))
          label = "Caps";
-+    if ((kb->mods & Super) && k->label &&
++    if (kb->emoji_enabled && (kb->mods & Super) && k->label &&
 +        ((k->type == Layout && strcmp(k->label, "123") == 0) ||
 +         (k->type == NextLayer && strcmp(k->label, "Fn") == 0)))
 +        label = "😀";
@@ -329,7 +406,7 @@ diff -ruN a/keyboard.c b/keyboard.c
      if (kb->debug)
          fprintf(stderr, "Draw key +%d+%d %dx%d -> %s\n", k->x, k->y, k->w, k->h,
                  label);
-@@ -771,12 +1010,19 @@
+@@ -771,6 +1052,9 @@
          fprintf(stderr, "Draw layout\n");
  
      drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, 0);
@@ -339,17 +416,7 @@ diff -ruN a/keyboard.c b/keyboard.c
  
      while (next_key->type != Last) {
          if ((next_key->type == Pad) || (next_key->type == EndRow)) {
-             next_key++;
-             continue;
-         }
-+        if (show_predict && next_key->y == 0) {
-+            next_key++;
-+            continue;
-+        }
-         if ((next_key->type == Mod && kb->mods & next_key->code) ||
-             (next_key->type == Mod && next_key->code == Shift && (kb->mods & CapsLock)) ||
-             (next_key->type == Compose && kb->compose)) {
-@@ -786,6 +1032,10 @@
+@@ -786,6 +1070,10 @@
          }
          next_key++;
      }
@@ -360,8 +427,21 @@ diff -ruN a/keyboard.c b/keyboard.c
  }
  
  uint32_t orchard_bottom_inset, orchard_side_inset;
-@@ -836,6 +1086,7 @@
-         kbd_init_layout(&layouts[i], kb->w, kb->h - strip);
+@@ -831,11 +1119,18 @@
+                 fprintf(stderr, "Initialising unnamed layout %d, keymap %s\n",
+                         i, layouts[i].keymap_name);
+         }
+-        /* Orchard: the keys keep their height above the strip. */
++        /* Orchard: the keys keep their height above the strip (and below the
++         * optional autocomplete bar). */
+         uint32_t strip = orchard_bottom_inset < kb->h ? orchard_bottom_inset : 0;
+-        kbd_init_layout(&layouts[i], kb->w, kb->h - strip);
++        uint32_t pred_h = kbd_predict_bar_h(kb, &layouts[i]);
++        kbd_init_layout(&layouts[i], kb->w, kb->h - strip - pred_h);
++        if (pred_h > 0) {
++            for (struct key *k = layouts[i].keys; k->type != Last; k++)
++                k->y += pred_h;
++        }
          orchard_narrow_rows(&layouts[i], kb->w);
      }
 +    kbd_layout_predict_keys(kb);
@@ -406,16 +486,29 @@ diff -ruN a/keyboard.h b/keyboard.h
  	uint8_t scheme;          // index of the scheme to use
  	bool reset_mod;          /* reset modifiers when clicked */
  
-@@ -111,6 +115,9 @@
+@@ -111,6 +115,11 @@
  	bool exclusive;
  	uint8_t mods;
  	struct orchard_shift_tap shift_tap;
++	bool predict_enabled;
++	bool emoji_enabled;
 +	struct orchard_predict predict;
 +	struct orchard_emoji emoji;
 +	struct key predict_keys[ORCHARD_PREDICT_SLOTS];
  	uint8_t compose;
  	struct key *last_press;
  	struct key *last_swipe;
+@@ -127,6 +136,10 @@
+ 	struct drwsurf *surf;
+ 	struct drwsurf *popup_surf;
+ 	struct zwp_virtual_keyboard_v1 *vkbd;
++	struct zwp_input_method_v2 *im;
++	uint32_t im_serial;
++	bool im_active;
++	bool im_committed;
+ 
+ 	uint32_t last_popup_x, last_popup_y, last_popup_w, last_popup_h;
+ };
 diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 --- a/layout.mobintl.h
 +++ b/layout.mobintl.h
@@ -440,7 +533,66 @@ diff -ruN a/layout.mobintl.h b/layout.mobintl.h
 diff -ruN a/main.c b/main.c
 --- a/main.c
 +++ b/main.c
-@@ -1298,6 +1298,7 @@
+@@ -942,7 +942,7 @@
+                       zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
+         vkbd_mgr = wl_registry_bind(
+             registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
+-    } else if (im_auto && strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0) {
++    } else if (strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0) {
+         im_mgr = wl_registry_bind(registry, name, &zwp_input_method_manager_v2_interface, 1);
+     }
+ }
+@@ -1008,16 +1008,22 @@
+         .preferred_scale = wp_fractional_scale_preferred_scale,
+ };
+ 
++static bool im_pending_active;
++
+ void
+ im_activate(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
+-    show();
++    im_pending_active = true;
++    if (im_auto)
++        show();
+ }
+ 
+ void
+ im_deactivate(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
+-    request_hide();
++    im_pending_active = false;
++    if (im_auto)
++        request_hide();
+ }
+ 
+ void
+@@ -1039,11 +1045,15 @@
+ void
+ im_done(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
++    keyboard.im_serial++;
++    keyboard.im_active = im_pending_active;
+ }
+ 
+ void
+ im_unavailable(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
++    keyboard.im = NULL;
++    keyboard.im_active = false;
+ }
+ 
+ void
+@@ -1243,6 +1253,8 @@
+     fprintf(stderr, "  --no-highlight         - Don't highlight a key while pressed\n");
+     fprintf(stderr, "  --no-feedback          - Disable all key-press feedback "
+                     "(--no-popup and --no-highlight)\n");
++    fprintf(stderr, "  --predict              - Enable word autocomplete bar above toolbar\n");
++    fprintf(stderr, "  --emoji                - Enable Super+123 / Super+Fn adaptive emoji layer\n");
+     fprintf(
+         stderr,
+         "  --alpha [int]          - Set alpha value for all colors [0-255]\n");
+@@ -1298,6 +1310,7 @@
      pending_preview_visible = false;
      popup_linger_stop();
      release_held_immediately((uint32_t)monotonic_ms());
@@ -448,6 +600,25 @@ diff -ruN a/main.c b/main.c
      drag_offset = 0;
      cur_press = false;
      if (!layer_surface) {
+@@ -1727,6 +1740,10 @@
+         } else if ((!strcmp(argv[i], "-no-popup")) ||
+                    (!strcmp(argv[i], "--no-popup"))) {
+             keyboard.show_popup = false;
++        } else if (!strcmp(argv[i], "--predict")) {
++            keyboard.predict_enabled = true;
++        } else if (!strcmp(argv[i], "--emoji")) {
++            keyboard.emoji_enabled = true;
+         } else if ((!strcmp(argv[i], "-no-highlight")) ||
+                    (!strcmp(argv[i], "--no-highlight"))) {
+             keyboard.show_highlight = false;
+@@ -1826,6 +1843,7 @@
+     if (im_mgr != NULL) {
+         struct zwp_input_method_v2 *input_method =
+             zwp_input_method_manager_v2_get_input_method(im_mgr, seat);
++        keyboard.im = input_method;
+         zwp_input_method_v2_add_listener(input_method, &input_method_listener, NULL);
+     }
+ 
 diff -ruN a/orchard-emoji.h b/orchard-emoji.h
 --- a/orchard-emoji.h
 +++ b/orchard-emoji.h
