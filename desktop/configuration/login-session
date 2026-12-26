@@ -82,6 +82,9 @@ if [[ -n $gpu ]]; then
     elif [[ $(readlink -f "$card/device") != "$(readlink -f "$gpu/device")" ]]; then
       display=/dev/dri/${card##*/}
     fi
+    # An external port can be a card of its own with nothing on it (the A12Z): the first card with a
+    # connected screen is the display, else the last one, as a connector can still read "unknown" here.
+    if [[ $display == "/dev/dri/${card##*/}" ]] && grep -qsx connected "$card"-*/status; then break; fi
   done
   # GTK draws with Vulkan: GTK 4 takes its Vulkan renderer by itself only when the driver offers a dma-buf
   # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which

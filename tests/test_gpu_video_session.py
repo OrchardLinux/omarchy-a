@@ -27,9 +27,11 @@ def detection():
 
 
 class Session(unittest.TestCase):
-    def run_session(self, devices, icd=True, probe=PASS, ticks=None, nodes_late=None, **overrides):
+    def run_session(self, devices, icd=True, probe=PASS, ticks=None, nodes_late=None, connectors=None,
+                    **overrides):
         """devices: {sysfs class path: (device path, driver name[, devicetree compatible])}; probe: the probe's
-        shell text, None for no probe; nodes_late: 0.1 s ticks before udev's device files appear."""
+        shell text, None for no probe; nodes_late: 0.1 s ticks before udev's device files appear;
+        connectors: {DRM connector: its status}."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, (device, driver, *compatible) in devices.items():
@@ -43,6 +45,10 @@ class Session(unittest.TestCase):
                 if not (target / 'driver').exists():
                     (target / 'driver').symlink_to(target / 'driver-dir' / driver)
                 (node / 'device').symlink_to(target)
+            for name, status in (connectors or {}).items():
+                connector = root / 'sys/class/drm' / name
+                connector.mkdir()
+                (connector / 'status').write_text(status + '\n')
             if probe is not None:
                 (root / 'gpu-probe').write_text('#!/bin/sh\necho "$@" > "$FAKE/probe-args"\n'
                                                 'env > "$FAKE/probe-env"\n' + probe + '\n')
@@ -122,6 +128,22 @@ class Session(unittest.TestCase):
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
+
+    def test_gpu_desktop_opens_the_card_with_a_connected_screen(self):
+        # The iPad Pro 12.9" (4th generation): the panel and the external port are a card each.
+        a12z = {'drm/renderD128': ('soc/gpu', 'agx'), 'drm/card0': ('soc/gpu', 'agx'),
+                'drm/card1': ('soc/panel', 'apple-h11p'), 'drm/card2': ('soc/external', 'apple-dispext')}
+        for panel, external, card in (
+                ('connected', 'disconnected', 'card1'),
+                ('connected', 'connected', 'card1'),
+                ('disconnected', 'connected', 'card2'),
+                # No screen known to be connected: the last display card, as with no status at all.
+                ('disconnected', 'disconnected', 'card2'),
+                ('unknown', 'unknown', 'card2')):
+            with self.subTest(panel=panel, external=external):
+                env = self.run_session(a12z, connectors={'card1-eDP-1': panel, 'card2-DP-1': external})
+                self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', f'/dev/dri/{card}'])
+                self.assertEqual(env['WLR_DRM_DEVICES'], f'/dev/dri/{card}')
 
     def test_a12_desktop_draws_on_mesas_own_driver(self):
         # The iPhone XR: agx has a render node and a card without outputs; the screen is simpledrm's.

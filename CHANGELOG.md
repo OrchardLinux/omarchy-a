@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen. With
+  nothing plugged into the USB-C port, it opened on that empty port instead,
+  and the screen stayed on the Omarchy logo.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.
