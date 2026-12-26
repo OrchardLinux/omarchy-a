@@ -72,7 +72,9 @@ release is checked here and released on by hand.
   were never used on the device. It started 23 small programs each time, 17
   seconds of processor time on an iPad mini 2. An agent without anything to
   show is now looked for every two hours, and at once when a new one makes its
-  directory or the agents panel is opened.
+  directory or the agents panel is opened. Swiping to Today leaves those
+  agents out as well: it kept both cores of an iPad mini 2 busy for about 10
+  seconds.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
   back to the speakers when they are pulled out (needs orchard's kernel and
   ALSA profile with the headphone jack).
