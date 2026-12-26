@@ -47,6 +47,8 @@ export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # and mdp4 on other Snapdragons) and the GPU, as on the SGX. The Mali-400 and
 # Mali-450 (lima; the Fire TV Stick's and the Fire 7's MT8127) have Mesa's
 # lima, OpenGL ES 2, on a render node of their own beside the display's card.
+# The Mali-T760 (panfrost; the Galaxy S6's Exynos 7420) has Mesa's panfrost,
+# OpenGL ES 3.1, on a render node too.
 # Every other board, a boot with the GPU's driver blacklisted and a boot whose
 # probe fails or does not finish keep the software desktop above; the journal
 # says which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell
@@ -57,7 +59,7 @@ gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
   driver=$(basename "$(readlink -f "$node/device/driver")")
   case $driver in
-    powervr | agx | apple-sgx | msm_mdp | msm_dpu | mdp4 | lima) gpu=$node gpu_driver=$driver ;;
+    powervr | agx | apple-sgx | msm_mdp | msm_dpu | mdp4 | lima | panfrost) gpu=$node gpu_driver=$driver ;;
   esac
 done
 if [[ -n $gpu ]]; then
@@ -66,12 +68,12 @@ if [[ -n $gpu ]]; then
   # within seconds of the shell's first frames (a black screen).
   gpu_compatible=$(tr '\0' ' ' <"$gpu/device/of_node/compatible" 2>/dev/null || true)
   if [[ $gpu_driver == powervr && " $gpu_compatible " == *' apple,t8015-gpu '* ]]; then gpu_mesa=asahi; else gpu_mesa=; fi
-  # OpenGL ES 2 and no Vulkan driver: the SGX, the Adreno (freedreno) and the
-  # Mali (lima) in this image's Mesa.
-  case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4 | lima) gpu_gles=1 ;; *) gpu_gles= ;; esac
+  # OpenGL ES and no Vulkan driver: the SGX, the Adreno (freedreno) and the
+  # Malis (lima, panfrost) in this image's Mesa.
+  case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4 | lima | panfrost) gpu_gles=1 ;; *) gpu_gles= ;; esac
   gpu_probe=/usr/lib/omarchy-a/gpu-probe
   gpu_log=$XDG_RUNTIME_DIR/omarchy-gpu-probe.log
-  # The PowerVR, agx and lima GPUs have no display outputs: Labwc must open the
+  # The PowerVR, agx and Mali GPUs have no display outputs: Labwc must open the
   # display's card only. The SGX's and msm's own card is the display.
   case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4) gpu_own_display=1 ;; *) gpu_own_display= ;; esac
   display=
@@ -112,6 +114,9 @@ if [[ -n $gpu ]]; then
     gpu_desktop=(WLR_RENDERER=gles2)
     gpu_icd=/usr/lib/dri/${display_driver}_dri.so
     [[ -e $gpu_icd ]] || gpu_icd=/usr/lib/dri/${display_driver%-drm}_dri.so
+  elif [[ $gpu_driver == panfrost ]]; then
+    # Mesa's panfrost on its own render node, as the PowerVR GPUs.
+    gpu_icd=/usr/lib/dri/panfrost_dri.so
   elif [[ -n $gpu_gles ]]; then
     # Mesa's freedreno (OpenGL ES 2 on the Adreno 3xx, no Vulkan in this image)
     # on msm's render node.

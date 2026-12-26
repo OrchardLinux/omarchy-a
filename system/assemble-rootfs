@@ -164,6 +164,9 @@ repositories "$root/etc/pacman.conf" "$root/etc/pacman.conf"
 cat "$root/etc/pacman.conf.new" > "$root/etc/pacman.conf" && rm "$root/etc/pacman.conf.new"
 # Every dependency of every installed package is met.
 pacman --config "$config" --root "$root" --gpgdir "$gpgdir" -Dk
+# No program is left exposed to Cortex-A53 erratum 843419: the package's hook
+# repaired the transaction above. It lists those that are.
+[[ $architecture != aarch64 ]] || "$root/usr/bin/fix-cortex-a53-843419" --check "$root/usr" "$root/opt"
 # OpenGL, the GPU's driver (64-bit: its Vulkan driver) and the GPU probe are the fork's Mesa's.
 mesa_files=("$root/usr/lib/libEGL_mesa.so.0" "$root/usr/lib/libgbm.so.1")
 [[ $architecture != aarch64 ]] || mesa_files+=("$root/usr/lib/libvulkan_powervr_mesa.so")

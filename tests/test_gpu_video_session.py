@@ -265,6 +265,24 @@ class Session(unittest.TestCase):
         self.assertEqual(self.run_session(self.LIMA, icd=False), self.SOFTWARE)
         self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
 
+    # The Galaxy S6 (Exynos 7420): panfrost's render node beside the framebuffer the bootloader set up.
+    PANFROST = {'drm/renderD128': ('soc/gpu', 'panfrost'), 'drm/card1': ('soc/gpu', 'panfrost'),
+                'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}
+
+    def test_panfrost_draws_on_its_render_node(self):
+        env = self.run_session(self.PANFROST, probe='echo "GPU-PROBE PASS renderer=Mali-T760"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card0'])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], '/dev/dri/renderD128')
+        self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        self.assertEqual(env['WLR_SCENE_DISABLE_DIRECT_SCANOUT'], '1')
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
+        for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
+                     'LIBGL_ALWAYS_SOFTWARE'):
+            self.assertNotIn(name, env)
+        self.assertEqual(self.run_session(self.PANFROST, icd=False), self.SOFTWARE)
+        self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
+
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
         # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.

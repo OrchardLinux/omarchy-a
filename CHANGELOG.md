@@ -21,6 +21,13 @@ release is checked here and released on by hand.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.
+- Programs no longer crash at random on devices with Cortex-A53 cores, such as
+  the Samsung Galaxy S6: the image and every update are repaired for a fault of
+  those cores.
+- The desktop runs on Arm Mali graphics chips too, first on the Samsung
+  Galaxy S6.
+- The Samsung Galaxy S6 vibrates at full strength, its Recents key opens the
+  overview, and Back goes to the app.
 - An SSH connection or serial console login in use, or a `pacman` update,
   no longer gets cut off by idle sleep. While something was typed or shown
   in the session within the last 10 minutes, or while `pacman` runs, the
