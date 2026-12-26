@@ -87,6 +87,6 @@ if (( ! no_osd )) && command -v omarchy-osd >/dev/null; then
 fi
 # Update an already-open display panel after physical-button writes too.
 # Quiet IPC changes its value only; it never opens a popup or OSD.
-if [[ ${OMARCHY_TOUCH_MODE:-} == 1 ]] && command -v omarchy-shell >/dev/null; then
+if (( ! no_osd )) && [[ ${OMARCHY_TOUCH_MODE:-} == 1 ]] && command -v omarchy-shell >/dev/null; then
   omarchy-shell -q omarchy.monitor refresh >/dev/null 2>&1 || true
 fi
