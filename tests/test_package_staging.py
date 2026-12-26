@@ -27,6 +27,7 @@ class PackageStagingTests(unittest.TestCase):
         self.assertTrue((target / 'usr/share/feedbackd/themes/apple,n66m.json').is_file())
         self.assertTrue((target / 'usr/share/xr-hapticsd/apple,n66m.conf').is_file())
         self.assertTrue((target / 'usr/share/xr-hapticsd/apple,d111.conf').is_file())
+        self.assertTrue((target / 'usr/share/xr-hapticsd/apple,d10.conf').is_file())
         self.assertTrue((target / 'usr/lib/udev/rules.d/71-xr-haptics.rules').is_file())
 
     def test_modes_whatever_the_umask(self):
