@@ -45,7 +45,10 @@ class BoardSettingsTests(unittest.TestCase):
     def test_each_board_with_settings_has_a_theme_of_its_own(self):
         # A board whose actuator needs settings of its own also gets feedbackd's patterns for it,
         # found the same way: by the device tree compatible, in the system's theme directory.
+        # A board that only sets the frequency and the fade keeps feedbackd's default patterns.
         for path in CONF.glob('*.conf'):
+            if set(settings(path)) <= {'freq', 'fade'}:
+                continue
             theme = json.loads((THEMES / f'{path.stem}.json').read_text())
             self.assertEqual(theme['name'], path.stem)
             self.assertEqual(theme['parent-name'], 'default')
@@ -54,6 +57,8 @@ class BoardSettingsTests(unittest.TestCase):
         # feedbackd plays a VibraRumble as COUNT pulses of DURATION / COUNT - PAUSE ms in unsigned
         # arithmetic: a duration below COUNT * PAUSE wraps to a pulse of about 65 s.
         for path in CONF.glob('*.conf'):
+            if not (THEMES / f'{path.stem}.json').is_file():
+                continue
             theme = json.loads((THEMES / f'{path.stem}.json').read_text())
             for profile in theme['profiles']:
                 for feedback in profile['feedbacks']:

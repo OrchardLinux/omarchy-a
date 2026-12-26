@@ -25,6 +25,8 @@ release is checked here and released on by hand.
   not charging, it sleeps anyway.
 - The iPhone 6s Plus vibrates strongly enough to feel, with key taps and
   message, call and alarm patterns tuned for its Taptic Engine.
+- The iPhone 7 Plus vibrates for notifications, calls and alarms, on an Orchard
+  kernel that drives its Taptic Engine.
 
 - Short vibrations, such as a key press or a window closing, are felt now on
   devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
