@@ -702,6 +702,8 @@
   "settings.maximizeWindows": "Maximize Windows",
   "settings.screensaver": "Screensaver",
   "settings.keyboard": "Keyboard",
+  "settings.keyboardAutocomplete": "Autocomplete",
+  "settings.keyboardEmoji": "Emoji Keyboard",
   "settings.touch": "Touch",
   "settings.touchscreen": "Touchscreen",
   "settings.touchpad": "Touchpad",

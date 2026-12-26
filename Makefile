@@ -111,6 +111,7 @@ $(BUILD)/wvkbd-mobintl:
 	patch --batch --fuzz=0 -d $(BUILD)/wvkbd -p1 < desktop/keyboard/wvkbd-0.20.patch
 	patch --batch --fuzz=0 -d $(BUILD)/wvkbd -p1 < desktop/keyboard/wvkbd-0.20-layout.patch
 	patch --batch --fuzz=0 -d $(BUILD)/wvkbd -p1 < desktop/keyboard/wvkbd-0.20-feedback.patch
+	patch --batch --fuzz=0 -d $(BUILD)/wvkbd -p1 < desktop/keyboard/wvkbd-0.20-predict-emoji.patch
 	$(MAKE) -C $(BUILD)/wvkbd wvkbd-mobintl
 	cp $(BUILD)/wvkbd/wvkbd-mobintl $@
 

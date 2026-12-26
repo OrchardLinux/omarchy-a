@@ -1,0 +1,1144 @@
+diff -ruN a/keyboard.c b/keyboard.c
+--- a/keyboard.c
++++ b/keyboard.c
+@@ -1,4 +1,5 @@
+ #include "proto/virtual-keyboard-unstable-v1-client-protocol.h"
++#include "proto/input-method-unstable-v2-client-protocol.h"
+ #include <linux/input-event-codes.h>
+ #include <stddef.h>
+ #include <stdio.h>
+@@ -159,6 +160,81 @@
+     return layers;
+ }
+ 
++static int
++orchard_utf8_encode(uint32_t cp, char out[5])
++{
++    if (cp == 0 || cp > 0x10ffff)
++        return 0;
++    if (cp < 0x80) {
++        out[0] = (char)cp;
++        out[1] = '\0';
++        return 1;
++    } else if (cp < 0x800) {
++        out[0] = (char)(0xc0 | (cp >> 6));
++        out[1] = (char)(0x80 | (cp & 0x3f));
++        out[2] = '\0';
++        return 2;
++    } else if (cp < 0x10000) {
++        out[0] = (char)(0xe0 | (cp >> 12));
++        out[1] = (char)(0x80 | ((cp >> 6) & 0x3f));
++        out[2] = (char)(0x80 | (cp & 0x3f));
++        out[3] = '\0';
++        return 3;
++    } else {
++        out[0] = (char)(0xf0 | (cp >> 18));
++        out[1] = (char)(0x80 | ((cp >> 12) & 0x3f));
++        out[2] = (char)(0x80 | ((cp >> 6) & 0x3f));
++        out[3] = (char)(0x80 | (cp & 0x3f));
++        out[4] = '\0';
++        return 4;
++    }
++}
++
++static void
++kbd_apply_emoji_page(struct kbd *kb)
++{
++    if (!kb->layouts)
++        return;
++    struct key *keys = kb->layouts[Emoji].keys;
++    int base = kb->emoji.page * ORCHARD_EMOJI_PER_PAGE;
++    int idx = 0;
++    for (struct key *k = keys; k->type != Last; k++) {
++        if (k->type != Copy)
++            continue;
++        if (base + idx < ORCHARD_EMOJI_TOTAL) {
++            const struct orchard_emoji_entry *e = &kb->emoji.pool[base + idx];
++            k->label = e->utf8;
++            k->shift_label = e->utf8;
++            k->code = e->code;
++            k->code_mod = e->code;
++        }
++        idx++;
++    }
++}
++
++void zwp_virtual_keyboard_v1_key_mods(struct zwp_virtual_keyboard_v1 *vkbd, uint32_t time, uint32_t mods, enum wl_keyboard_key_state state);
++
++static void
++kbd_open_emoji(struct kbd *kb, uint32_t time)
++{
++    kb->mods &= ~Super;
++    zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Super, WL_KEYBOARD_KEY_STATE_RELEASED);
++    zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
++    if (kb->emoji.dirty)
++        orchard_emoji_sort(&kb->emoji);
++    kb->emoji.page = 0;
++    snprintf(kb->emoji.page_label, sizeof(kb->emoji.page_label),
++             "1/%d", ORCHARD_EMOJI_PAGES);
++    kbd_apply_emoji_page(kb);
++    kbd_switch_layout(kb, &kb->layouts[Emoji], kbd_get_layer_index(kb, &kb->layouts[Emoji]));
++    kb->last_abc_index = 0;
++    if (kb->landscape) {
++        kb->last_abc_layout = &kb->layouts[kb->landscape_layers[0]];
++    } else {
++        kb->last_abc_layout = &kb->layouts[kb->layers[0]];
++    }
++}
++
+ void
+ kbd_init(struct kbd *kb, struct layout *layouts, char *layer_names_list,
+          char *landscape_layer_names_list)
+@@ -198,6 +274,21 @@
+     kb->layout = &kb->layouts[layer];
+     kb->last_abc_layout = &kb->layouts[layer];
+ 
++    orchard_predict_reset(&kb->predict);
++    orchard_emoji_init(&kb->emoji);
++    kbd_apply_emoji_page(kb);
++    for (int s = 0; s < ORCHARD_PREDICT_SLOTS; s++) {
++        struct key tmpl = {
++            .label = kb->predict.cands[s],
++            .shift_label = kb->predict.cands[s],
++            .width = 1.0,
++            .type = Predict,
++            .code = (uint32_t)s,
++            .scheme = 1,
++        };
++        memcpy(&kb->predict_keys[s], &tmpl, sizeof(tmpl));
++    }
++
+     /* upload keymap */
+     create_and_upload_keymap(kb, kb->layout->keymap_name, 0);
+ }
+@@ -250,9 +341,120 @@
+     return l;
+ }
+ 
++#define ORCHARD_PREDICT_BAR_H 36
++
++static uint32_t
++kbd_predict_bar_h(const struct kbd *kb, const struct layout *l)
++{
++    if (!kb->predict_enabled || !l || !l->abc || !l->toolbar)
++        return 0;
++    return (kb->h > ORCHARD_PREDICT_BAR_H + 64) ? ORCHARD_PREDICT_BAR_H : 0;
++}
++
++static bool
++kbd_predict_shown(const struct kbd *kb)
++{
++    return kb->predict_enabled && kb->layout && kb->layout->abc && kb->layout->toolbar &&
++           orchard_predict_active(&kb->predict);
++}
++
++static void
++kbd_layout_predict_keys(struct kbd *kb)
++{
++    uint32_t h = kbd_predict_bar_h(kb, kb->layout);
++    if (h == 0)
++        return;
++    uint32_t left = orchard_left_inset;
++    uint32_t right = orchard_right_inset;
++    uint32_t avail = (kb->w > left + right) ? (kb->w - left - right) : kb->w;
++    uint32_t x = left;
++    for (int i = 0; i < ORCHARD_PREDICT_SLOTS; i++) {
++        uint32_t w = avail / ORCHARD_PREDICT_SLOTS;
++        if (i == ORCHARD_PREDICT_SLOTS - 1)
++            w = left + avail - x;
++        kb->predict_keys[i].x = x;
++        kb->predict_keys[i].y = 0;
++        kb->predict_keys[i].w = w;
++        kb->predict_keys[i].h = h;
++        kb->predict_keys[i].label = kb->predict.cands[i];
++        kb->predict_keys[i].shift_label = kb->predict.cands[i];
++        x += w;
++    }
++}
++
++static void
++kbd_draw_top_row(struct kbd *kb)
++{
++    uint32_t h = kbd_predict_bar_h(kb, kb->layout);
++    if (h == 0 || !kb->surf || !kb->surf->surf || !kb->surf->back_buffer ||
++        !kb->surf->back_buffer->cairo)
++        return;
++    kbd_layout_predict_keys(kb);
++    drw_fill_rectangle(kb->surf, kb->schemes[0].bg, 0, 0, kb->w, h, 0);
++    if (kbd_predict_shown(kb)) {
++        for (int i = 0; i < kb->predict.count && i < ORCHARD_PREDICT_SLOTS; i++)
++            kbd_draw_key(kb, &kb->predict_keys[i], None);
++    }
++}
++
++static void
++kbd_send_tap(struct kbd *kb, uint32_t code, bool need_shift, uint32_t time)
++{
++    if (need_shift) {
++        zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Shift, WL_KEYBOARD_KEY_STATE_PRESSED);
++        zwp_virtual_keyboard_v1_modifiers(kb->vkbd, Shift, 0, 0, 0);
++    }
++    zwp_virtual_keyboard_v1_key(kb->vkbd, time, code, WL_KEYBOARD_KEY_STATE_PRESSED);
++    zwp_virtual_keyboard_v1_key(kb->vkbd, time, code, WL_KEYBOARD_KEY_STATE_RELEASED);
++    if (need_shift) {
++        zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
++        zwp_virtual_keyboard_v1_modifiers(kb->vkbd, 0, 0, 0, 0);
++    }
++}
++
++static void
++kbd_commit_prediction(struct kbd *kb, int slot, uint32_t time)
++{
++    if (slot < 0 || slot >= kb->predict.count)
++        return;
++    const char *target = kb->predict.cands[slot];
++    size_t tlen = strlen(target);
++    size_t common = 0;
++    while (common < kb->predict.len && common < tlen &&
++           kb->predict.word[common] == target[common])
++        common++;
++
++    if (kb->mods & Shift) {
++        kb->mods &= ~Shift;
++        zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
++        zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
++    }
++
++    for (size_t i = common; i < kb->predict.len; i++)
++        kbd_send_tap(kb, KEY_BACKSPACE, false, time);
++
++    for (size_t i = common; i < tlen; i++) {
++        bool need_shift = false;
++        uint32_t code = orchard_predict_ascii_to_keycode(target[i], &need_shift);
++        if (code)
++            kbd_send_tap(kb, code, need_shift, time);
++    }
++    kbd_send_tap(kb, KEY_SPACE, false, time);
++    orchard_predict_reset(&kb->predict);
++    kbd_draw_top_row(kb);
++}
++
+ struct key *
+ kbd_get_key(struct kbd *kb, uint32_t x, uint32_t y)
+ {
++    if (kbd_predict_shown(kb) && kb->predict_keys[0].h > 0 && y < kb->predict_keys[0].h) {
++        for (int i = 0; i < kb->predict.count && i < ORCHARD_PREDICT_SLOTS; i++) {
++            struct key *pk = &kb->predict_keys[i];
++            if (x >= pk->x && x < pk->x + pk->w)
++                return pk;
++        }
++        return NULL;
++    }
+     struct layout *l = kb->layout;
+     struct key *k = l->keys;
+     if (kb->debug)
+@@ -302,6 +504,10 @@
+     bool unlatch_shift, unlatch_ctrl, unlatch_alt, unlatch_super, unlatch_altgr, unlatch_tab;
+     unlatch_shift = unlatch_ctrl = unlatch_alt = unlatch_super = unlatch_altgr = unlatch_tab = false;
+     if (kb->last_press) {
++        if (kb->last_press->type == Predict) {
++            kb->last_press = NULL;
++            return;
++        }
+         unlatch_shift = (kb->mods & Shift) == Shift;
+         unlatch_ctrl = (kb->mods & Ctrl) == Ctrl;
+         unlatch_alt = (kb->mods & Alt) == Alt;
+@@ -309,9 +515,13 @@
+         unlatch_altgr = (kb->mods & AltGr) == AltGr;
+ 
+         if (kb->last_press->type == Copy) {
+-            if (kb->debug) fprintf(stderr, "release copy key (unlatch_shift=%d, mods=%d)\n", unlatch_shift, kb->mods);
+-            zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
+-                                        WL_KEYBOARD_KEY_STATE_RELEASED);
++            if (kb->im_committed) {
++                kb->im_committed = false;
++            } else {
++                if (kb->debug) fprintf(stderr, "release copy key (unlatch_shift=%d, mods=%d)\n", unlatch_shift, kb->mods);
++                zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
++                                            WL_KEYBOARD_KEY_STATE_RELEASED);
++            }
+         } else {
+             if (kb->debug) fprintf(stderr, "release key %d", kb->last_press->code);
+             if ((kb->shift_space_is_tab) && (kb->last_press->code == KEY_SPACE) && (unlatch_shift)) {
+@@ -493,6 +703,35 @@
+                 fprintf(stderr, "pressing composed key\n");
+             kb->compose++;
+         }
++        if (kb->predict_enabled && kb->layout && kb->layout->abc && kb->layout->toolbar) {
++            if (kb->mods & (Ctrl | Alt | Super)) {
++                if (kb->predict.len > 0) {
++                    orchard_predict_reset(&kb->predict);
++                    kbd_draw_top_row(kb);
++                }
++            } else if (k->code == KEY_BACKSPACE) {
++                if (kb->predict.len > 0) {
++                    orchard_predict_backspace(&kb->predict);
++                    kbd_draw_top_row(kb);
++                }
++            } else {
++                char ch = orchard_predict_keycode_to_ascii(k->code);
++                if (ch && !(k->code_mod & (Ctrl | Alt | Super))) {
++                    orchard_predict_push_char(&kb->predict, ch,
++                                              (kb->mods & Shift) != 0,
++                                              (kb->mods & CapsLock) != 0);
++                    kbd_draw_top_row(kb);
++                } else if (kb->predict.len > 0) {
++                    orchard_predict_reset(&kb->predict);
++                    kbd_draw_top_row(kb);
++                }
++            }
++        }
++        break;
++    case Predict:
++        kb->last_press = k;
++        kbd_draw_key(kb, k, Press);
++        kbd_commit_prediction(kb, (int)k->code, time);
+         break;
+     case Mod:
+         if (k->code == Shift) {
+@@ -518,7 +757,7 @@
+                 fprintf(stderr, "mod released\n");
+             zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, k->code, WL_KEYBOARD_KEY_STATE_RELEASED);
+         }
+-        if ((k->code == Shift) || (k->code == CapsLock)) {
++        if ((k->code == Shift) || (k->code == CapsLock) || (kb->emoji_enabled && k->code == Super)) {
+             kbd_draw_layout(kb);
+         } else {
+             if (kb->mods & k->code) {
+@@ -530,6 +769,11 @@
+         zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
+         break;
+     case Layout:
++        orchard_predict_reset(&kb->predict);
++        if (kb->emoji_enabled && (kb->mods & Super) && k->label && strcmp(k->label, "123") == 0) {
++            kbd_open_emoji(kb, time);
++            break;
++        }
+         // switch to the layout determined by the key
+         kbd_switch_layout(kb, k->layout, kbd_get_layer_index(kb, k->layout));
+         // reset previous layout to default/first so we don't get any weird
+@@ -556,9 +800,15 @@
+         break;
+     case NextLayer: //(also handles previous layer when shift modifier is on, or
+                     //"first layer" with other modifiers)
++        orchard_predict_reset(&kb->predict);
++        if (kb->emoji_enabled && (kb->mods & Super) && k->label && strcmp(k->label, "Fn") == 0) {
++            kbd_open_emoji(kb, time);
++            break;
++        }
+         kbd_next_layer(kb, k, false);
+         break;
+     case BackLayer: // triggered when "Abc" keys are pressed
++        orchard_predict_reset(&kb->predict);
+         // switch to the last active alphabetical layout
+         if (kb->last_abc_layout) {
+             kb->compose = 0;
+@@ -573,22 +823,45 @@
+             }
+         }
+         break;
++    case EmojiPage:
++        if (k->code == 0) {
++            kb->emoji.page = (kb->emoji.page + ORCHARD_EMOJI_PAGES - 1) % ORCHARD_EMOJI_PAGES;
++        } else {
++            kb->emoji.page = (kb->emoji.page + 1) % ORCHARD_EMOJI_PAGES;
++        }
++        snprintf(kb->emoji.page_label, sizeof(kb->emoji.page_label),
++                 "%d/%d", kb->emoji.page + 1, ORCHARD_EMOJI_PAGES);
++        kbd_apply_emoji_page(kb);
++        kbd_draw_layout(kb);
++        break;
+     case Copy:
+-        // copy code as unicode chr by setting a temporary keymap
++        // Commit UTF-8 directly via input-method-v2 when active (avoids 16-bit
++        // XKB keysym truncation of supplementary-plane emojis in Chromium/Brave),
++        // falling back to the temporary COMP keymap for non-IME clients.
+         kb->last_swipe = kb->last_press = k;
++        kb->im_committed = false;
+         kbd_draw_key(kb, k, Press);
+-        if (kb->mods & Shift) {
+-            if (kb->debug)
+-                    fprintf(stderr, "Pressing copy key (with shift)\n");
+-            create_and_upload_keymap(kb, kb->layout->keymap_name, k->code_mod);
+-        } else {
+-            if (kb->debug)
+-                    fprintf(stderr, "Pressing copy key\n");
+-            create_and_upload_keymap(kb, kb->layout->keymap_name, k->code);
++        {
++            uint32_t cp = (kb->mods & Shift) ? k->code_mod : k->code;
++            if (kb->layout == &kb->layouts[Emoji])
++                orchard_emoji_record(&kb->emoji, cp);
++            if (kb->im && kb->im_active) {
++                char utf8[5];
++                if (orchard_utf8_encode(cp, utf8) > 0) {
++                    zwp_input_method_v2_commit_string(kb->im, utf8);
++                    zwp_input_method_v2_commit(kb->im, kb->im_serial);
++                    kb->im_committed = true;
++                }
++            }
++            if (!kb->im_committed) {
++                if (kb->debug)
++                    fprintf(stderr, "Pressing copy key%s\n", (kb->mods & Shift) ? " (with shift)" : "");
++                create_and_upload_keymap(kb, kb->layout->keymap_name, cp);
++                zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
++                zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
++                                            WL_KEYBOARD_KEY_STATE_PRESSED);
++            }
+         }
+-        zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
+-        zwp_virtual_keyboard_v1_key(kb->vkbd, time, 127, // COMP key
+-                                    WL_KEYBOARD_KEY_STATE_PRESSED);
+         if (kb->print || kb->print_intersect)
+             kbd_print_key_stdout(kb, k);
+         break;
+@@ -706,6 +979,14 @@
+         strlen(k->label) == 1 && isalpha(k->label[0]))) ? k->shift_label : k->label;
+     if (k->type == Mod && k->code == Shift && (kb->mods & CapsLock))
+         label = "Caps";
++    if (kb->emoji_enabled && (kb->mods & Super) && k->label &&
++        ((k->type == Layout && strcmp(k->label, "123") == 0) ||
++         (k->type == NextLayer && strcmp(k->label, "Fn") == 0)))
++        label = "😀";
++    if (k->type == Predict)
++        label = k->label ? k->label : "";
++    if (k->type == EmojiPage)
++        label = (k->code == 0) ? "◀" : kb->emoji.page_label;
+     if (kb->debug)
+         fprintf(stderr, "Draw key +%d+%d %dx%d -> %s\n", k->x, k->y, k->w, k->h,
+                 label);
+@@ -771,6 +1052,9 @@
+         fprintf(stderr, "Draw layout\n");
+ 
+     drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, 0);
++    bool show_predict = kbd_predict_shown(kb);
++    if (show_predict)
++        kbd_layout_predict_keys(kb);
+ 
+     while (next_key->type != Last) {
+         if ((next_key->type == Pad) || (next_key->type == EndRow)) {
+@@ -786,6 +1070,10 @@
+         }
+         next_key++;
+     }
++    if (show_predict) {
++        for (int i = 0; i < kb->predict.count && i < ORCHARD_PREDICT_SLOTS; i++)
++            kbd_draw_key(kb, &kb->predict_keys[i], None);
++    }
+ }
+ 
+ uint32_t orchard_bottom_inset, orchard_side_inset;
+@@ -831,11 +1119,18 @@
+                 fprintf(stderr, "Initialising unnamed layout %d, keymap %s\n",
+                         i, layouts[i].keymap_name);
+         }
+-        /* Orchard: the keys keep their height above the strip. */
++        /* Orchard: the keys keep their height above the strip (and below the
++         * optional autocomplete bar). */
+         uint32_t strip = orchard_bottom_inset < kb->h ? orchard_bottom_inset : 0;
+-        kbd_init_layout(&layouts[i], kb->w, kb->h - strip);
++        uint32_t pred_h = kbd_predict_bar_h(kb, &layouts[i]);
++        kbd_init_layout(&layouts[i], kb->w, kb->h - strip - pred_h);
++        if (pred_h > 0) {
++            for (struct key *k = layouts[i].keys; k->type != Last; k++)
++                k->y += pred_h;
++        }
+         orchard_narrow_rows(&layouts[i], kb->w);
+     }
++    kbd_layout_predict_keys(kb);
+     kbd_draw_layout(kb);
+ }
+ 
+diff -ruN a/keyboard.h b/keyboard.h
+--- a/keyboard.h
++++ b/keyboard.h
+@@ -5,6 +5,8 @@
+ 
+ #define MAX_LAYERS 25
+ #include "orchard-shift.h"
++#include "orchard-predict.h"
++#include "orchard-emoji.h"
+ 
+ enum key_type;
+ enum key_modifier_type;
+@@ -25,6 +27,8 @@
+ 	NextLayer, // Layout switch to the next layout in the layers sequence
+ 	Compose,   // Compose modifier key, switches to a specific associated layout
+ 	           // upon next keypress
++	Predict,   // Orchard: autocomplete suggestion pill in toolbar row
++	EmojiPage, // Orchard: step through adaptive emoji pages (0=prev, 1=next)
+ 	EndRow,    // Incidates the end of a key row
+ 	Last,      // Indicated the end of a layout
+ };
+@@ -68,14 +72,14 @@
+ 	const double width;      // relative width (1.0)
+ 	const enum key_type type;
+ 
+-	const uint32_t
++	uint32_t
+ 	  code;                  /* code: key scancode or modifier name (see
+ 	                          *   `/usr/include/linux/input-event-codes.h` for scancode names, and
+ 	                          *   `keyboard.h` for modifiers)
+ 	                          *   XKB keycodes are +8 */
+ 	struct layout *layout;   // pointer back to the parent layout that holds this
+ 	                         // key
+-	const uint32_t code_mod; /* modifier to force when this key is pressed */
++	uint32_t code_mod; /* modifier to force when this key is pressed */
+ 	uint8_t scheme;          // index of the scheme to use
+ 	bool reset_mod;          /* reset modifiers when clicked */
+ 
+@@ -111,6 +115,11 @@
+ 	bool exclusive;
+ 	uint8_t mods;
+ 	struct orchard_shift_tap shift_tap;
++	bool predict_enabled;
++	bool emoji_enabled;
++	struct orchard_predict predict;
++	struct orchard_emoji emoji;
++	struct key predict_keys[ORCHARD_PREDICT_SLOTS];
+ 	uint8_t compose;
+ 	struct key *last_press;
+ 	struct key *last_swipe;
+@@ -127,6 +136,10 @@
+ 	struct drwsurf *surf;
+ 	struct drwsurf *popup_surf;
+ 	struct zwp_virtual_keyboard_v1 *vkbd;
++	struct zwp_input_method_v2 *im;
++	uint32_t im_serial;
++	bool im_active;
++	bool im_committed;
+ 
+ 	uint32_t last_popup_x, last_popup_y, last_popup_w, last_popup_h;
+ };
+diff -ruN a/layout.mobintl.h b/layout.mobintl.h
+--- a/layout.mobintl.h
++++ b/layout.mobintl.h
+@@ -1031,7 +1031,7 @@
+   {"😒", "👀", 1.0, Copy, 0x1f612, 0, 0x1f440},
+   {"😓", "💀", 1.0, Copy, 0x1f613, 0, 0x1f480},
+   {"", "", 0.0, EndRow},
+-  {"⇧", "⇫", 1.0, Mod, Shift, .scheme = 1},
++  {"◀", "◀", 1.0, EmojiPage, 0, .scheme = 1},
+   {"😛", "😜", 1.0, Copy, 0x1f61b, 0, 0x1f61c},
+   {"😮", "😝", 1.0, Copy, 0x1f62e, 0, 0x1f61d},
+   {"😟", "😞", 1.0, Copy, 0x1f61f, 0, 0x1f61e},
+@@ -1043,7 +1043,7 @@
+   {"⌫", "⌫", 1.0, Code, KEY_BACKSPACE, .scheme = 1},
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+-  {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
++  {"1/8", "1/8", 1.0, EmojiPage, 1, .scheme = 1},
+   {"👆", "👊", 1.0, Copy, 0x1f446, 0, 0x1f44a},
+   {"👇", "👌", 1.0, Copy, 0x1f447, 0, 0x1f44c},
+   {"👈", "👏", 1.0, Copy, 0x1f448, 0, 0x1f44f},
+diff -ruN a/main.c b/main.c
+--- a/main.c
++++ b/main.c
+@@ -942,7 +942,7 @@
+                       zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
+         vkbd_mgr = wl_registry_bind(
+             registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
+-    } else if (im_auto && strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0) {
++    } else if (strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0) {
+         im_mgr = wl_registry_bind(registry, name, &zwp_input_method_manager_v2_interface, 1);
+     }
+ }
+@@ -1008,16 +1008,22 @@
+         .preferred_scale = wp_fractional_scale_preferred_scale,
+ };
+ 
++static bool im_pending_active;
++
+ void
+ im_activate(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
+-    show();
++    im_pending_active = true;
++    if (im_auto)
++        show();
+ }
+ 
+ void
+ im_deactivate(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
+-    request_hide();
++    im_pending_active = false;
++    if (im_auto)
++        request_hide();
+ }
+ 
+ void
+@@ -1039,11 +1045,15 @@
+ void
+ im_done(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
++    keyboard.im_serial++;
++    keyboard.im_active = im_pending_active;
+ }
+ 
+ void
+ im_unavailable(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
++    keyboard.im = NULL;
++    keyboard.im_active = false;
+ }
+ 
+ void
+@@ -1243,6 +1253,8 @@
+     fprintf(stderr, "  --no-highlight         - Don't highlight a key while pressed\n");
+     fprintf(stderr, "  --no-feedback          - Disable all key-press feedback "
+                     "(--no-popup and --no-highlight)\n");
++    fprintf(stderr, "  --predict              - Enable word autocomplete bar above toolbar\n");
++    fprintf(stderr, "  --emoji                - Enable Super+123 / Super+Fn adaptive emoji layer\n");
+     fprintf(
+         stderr,
+         "  --alpha [int]          - Set alpha value for all colors [0-255]\n");
+@@ -1298,6 +1310,7 @@
+     pending_preview_visible = false;
+     popup_linger_stop();
+     release_held_immediately((uint32_t)monotonic_ms());
++    orchard_predict_reset(&keyboard.predict);
+     drag_offset = 0;
+     cur_press = false;
+     if (!layer_surface) {
+@@ -1727,6 +1740,10 @@
+         } else if ((!strcmp(argv[i], "-no-popup")) ||
+                    (!strcmp(argv[i], "--no-popup"))) {
+             keyboard.show_popup = false;
++        } else if (!strcmp(argv[i], "--predict")) {
++            keyboard.predict_enabled = true;
++        } else if (!strcmp(argv[i], "--emoji")) {
++            keyboard.emoji_enabled = true;
+         } else if ((!strcmp(argv[i], "-no-highlight")) ||
+                    (!strcmp(argv[i], "--no-highlight"))) {
+             keyboard.show_highlight = false;
+@@ -1826,6 +1843,7 @@
+     if (im_mgr != NULL) {
+         struct zwp_input_method_v2 *input_method =
+             zwp_input_method_manager_v2_get_input_method(im_mgr, seat);
++        keyboard.im = input_method;
+         zwp_input_method_v2_add_listener(input_method, &input_method_listener, NULL);
+     }
+ 
+diff -ruN a/orchard-emoji.h b/orchard-emoji.h
+--- a/orchard-emoji.h
++++ b/orchard-emoji.h
+@@ -0,0 +1,194 @@
++#ifndef ORCHARD_EMOJI_H
++#define ORCHARD_EMOJI_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++
++#define ORCHARD_EMOJI_PER_PAGE 35
++#define ORCHARD_EMOJI_PAGES 8
++#define ORCHARD_EMOJI_TOTAL (ORCHARD_EMOJI_PER_PAGE * ORCHARD_EMOJI_PAGES)
++
++struct orchard_emoji_entry {
++	const char *utf8;
++	uint32_t code;
++	uint32_t freq;
++	uint32_t default_rank;
++};
++
++struct orchard_emoji {
++	struct orchard_emoji_entry pool[ORCHARD_EMOJI_TOTAL];
++	int page;
++	bool dirty;
++	bool loaded;
++	char page_label[16];
++};
++
++static const struct {
++	const char *utf8;
++	uint32_t code;
++} orchard_emoji_defaults[ORCHARD_EMOJI_TOTAL] = {
++	{"😂", 0x1f602}, {"❤", 0x2764}, {"🤣", 0x1f923}, {"👍", 0x1f44d}, {"😭", 0x1f62d},
++	{"🙏", 0x1f64f}, {"😍", 0x1f60d}, {"🥰", 0x1f970}, {"😊", 0x1f60a}, {"🔥", 0x1f525},
++	{"😀", 0x1f600}, {"😁", 0x1f601}, {"😅", 0x1f605}, {"😉", 0x1f609}, {"😎", 0x1f60e},
++	{"😘", 0x1f618}, {"🤔", 0x1f914}, {"🙂", 0x1f642}, {"😢", 0x1f622}, {"🥺", 0x1f97a},
++	{"😮", 0x1f62e}, {"😳", 0x1f633}, {"😴", 0x1f634}, {"😠", 0x1f620}, {"🥳", 0x1f973},
++	{"🤯", 0x1f92f}, {"😱", 0x1f631}, {"😏", 0x1f60f}, {"👋", 0x1f44b}, {"👌", 0x1f44c},
++	{"👏", 0x1f44f}, {"🙌", 0x1f64c}, {"🤝", 0x1f91d}, {"💪", 0x1f4aa}, {"🎉", 0x1f389},
++	{"😃", 0x1f603}, {"😄", 0x1f604}, {"😆", 0x1f606}, {"😇", 0x1f607}, {"😈", 0x1f608},
++	{"😋", 0x1f60b}, {"😌", 0x1f60c}, {"😐", 0x1f610}, {"😑", 0x1f611}, {"😒", 0x1f612},
++	{"😓", 0x1f613}, {"😔", 0x1f614}, {"😕", 0x1f615}, {"😖", 0x1f616}, {"😗", 0x1f617},
++	{"😙", 0x1f619}, {"😚", 0x1f61a}, {"😛", 0x1f61b}, {"😜", 0x1f61c}, {"😝", 0x1f61d},
++	{"😞", 0x1f61e}, {"😟", 0x1f61f}, {"😡", 0x1f621}, {"😣", 0x1f623}, {"😤", 0x1f624},
++	{"😥", 0x1f625}, {"😦", 0x1f626}, {"😧", 0x1f627}, {"😨", 0x1f628}, {"😩", 0x1f629},
++	{"😪", 0x1f62a}, {"😫", 0x1f62b}, {"😬", 0x1f62c}, {"😯", 0x1f62f}, {"😰", 0x1f630},
++	{"😲", 0x1f632}, {"😵", 0x1f635}, {"😶", 0x1f636}, {"😷", 0x1f637}, {"🙁", 0x1f641},
++	{"🙃", 0x1f643}, {"🙄", 0x1f644}, {"🤐", 0x1f910}, {"🤑", 0x1f911}, {"🤒", 0x1f912},
++	{"🤓", 0x1f913}, {"🤕", 0x1f915}, {"🤗", 0x1f917}, {"🤠", 0x1f920}, {"🤡", 0x1f921},
++	{"🤢", 0x1f922}, {"🤤", 0x1f924}, {"🤥", 0x1f925}, {"🤧", 0x1f927}, {"🤨", 0x1f928},
++	{"🤩", 0x1f929}, {"🤪", 0x1f92a}, {"🤫", 0x1f92b}, {"🤬", 0x1f92c}, {"🤭", 0x1f92d},
++	{"🤮", 0x1f92e}, {"🥱", 0x1f971}, {"🥲", 0x1f972}, {"🥴", 0x1f974}, {"🥵", 0x1f975},
++	{"🥶", 0x1f976}, {"🥸", 0x1f978}, {"🫠", 0x1fae0}, {"🫡", 0x1fae1}, {"🫣", 0x1fae3},
++	{"👎", 0x1f44e}, {"👊", 0x1f44a}, {"👆", 0x1f446}, {"👇", 0x1f447}, {"👈", 0x1f448},
++	{"👉", 0x1f449}, {"👐", 0x1f450}, {"✊", 0x270a}, {"✋", 0x270b}, {"✌", 0x270c},
++	{"🤘", 0x1f918}, {"🤙", 0x1f919}, {"🤚", 0x1f91a}, {"🤛", 0x1f91b}, {"🤜", 0x1f91c},
++	{"🤞", 0x1f91e}, {"🤟", 0x1f91f}, {"🤌", 0x1f90c}, {"🤏", 0x1f90f}, {"🫶", 0x1faf6},
++	{"💔", 0x1f494}, {"💕", 0x1f495}, {"💖", 0x1f496}, {"💗", 0x1f497}, {"💘", 0x1f498},
++	{"💙", 0x1f499}, {"💚", 0x1f49a}, {"💛", 0x1f49b}, {"💜", 0x1f49c}, {"🖤", 0x1f5a4},
++	{"🤍", 0x1f90d}, {"🤎", 0x1f90e}, {"💝", 0x1f49d}, {"💞", 0x1f49e}, {"💟", 0x1f49f},
++	{"🐶", 0x1f436}, {"🐱", 0x1f431}, {"🐭", 0x1f42d}, {"🐰", 0x1f430}, {"🦊", 0x1f98a},
++	{"🐻", 0x1f43b}, {"🐼", 0x1f43c}, {"🐨", 0x1f428}, {"🐯", 0x1f42f}, {"🦁", 0x1f981},
++	{"🐮", 0x1f42e}, {"🐷", 0x1f437}, {"🐸", 0x1f438}, {"🐵", 0x1f435}, {"🙈", 0x1f648},
++	{"🙉", 0x1f649}, {"🙊", 0x1f64a}, {"🐔", 0x1f414}, {"🐧", 0x1f427}, {"🐦", 0x1f426},
++	{"🦅", 0x1f985}, {"🦉", 0x1f989}, {"🐝", 0x1f41d}, {"🦋", 0x1f98b}, {"🐢", 0x1f422},
++	{"🐍", 0x1f40d}, {"🐳", 0x1f433}, {"🐬", 0x1f42c}, {"🦈", 0x1f988}, {"🌸", 0x1f338},
++	{"🌹", 0x1f339}, {"🌻", 0x1f33b}, {"🌲", 0x1f332}, {"🌵", 0x1f335}, {"🍀", 0x1f340},
++	{"☕", 0x2615}, {"🍺", 0x1f37a}, {"🍻", 0x1f37b}, {"🍷", 0x1f377}, {"🍸", 0x1f378},
++	{"🍹", 0x1f379}, {"🥂", 0x1f942}, {"🥃", 0x1f943}, {"🍕", 0x1f355}, {"🍔", 0x1f354},
++	{"🍟", 0x1f35f}, {"🌭", 0x1f32d}, {"🌮", 0x1f32e}, {"🌯", 0x1f32f}, {"🍝", 0x1f35d},
++	{"🍜", 0x1f35c}, {"🍣", 0x1f363}, {"🍛", 0x1f35b}, {"🥗", 0x1f957}, {"🍗", 0x1f357},
++	{"🥩", 0x1f969}, {"🥓", 0x1f953}, {"🍳", 0x1f373}, {"🥞", 0x1f95e}, {"🧇", 0x1f9c7},
++	{"🍞", 0x1f35e}, {"🥐", 0x1f950}, {"🥨", 0x1f968}, {"🍩", 0x1f369}, {"🍪", 0x1f36a},
++	{"🎂", 0x1f382}, {"🍰", 0x1f370}, {"🍫", 0x1f36b}, {"🍦", 0x1f366}, {"🍎", 0x1f34e},
++	{"☀", 0x2600}, {"🌙", 0x1f319}, {"⭐", 0x2b50}, {"🌟", 0x1f31f}, {"⚡", 0x26a1},
++	{"🌈", 0x1f308}, {"☁", 0x2601}, {"🌧", 0x1f327}, {"❄", 0x2744}, {"🌊", 0x1f30a},
++	{"🚗", 0x1f697}, {"🚙", 0x1f699}, {"🏍", 0x1f3cd}, {"🚲", 0x1f6b2}, {"🚌", 0x1f68c},
++	{"🚆", 0x1f686}, {"✈", 0x2708}, {"🚀", 0x1f680}, {"🚢", 0x1f6a2}, {"🏠", 0x1f3e0},
++	{"🏖", 0x1f3d6}, {"🏔", 0x1f3d4}, {"🏕", 0x1f3d5}, {"⚽", 0x26bd}, {"🏀", 0x1f3c0},
++	{"🏈", 0x1f3c8}, {"🎾", 0x1f3be}, {"🎮", 0x1f3ae}, {"🎵", 0x1f3b5}, {"🎶", 0x1f3b6},
++	{"🎬", 0x1f3ac}, {"📱", 0x1f4f1}, {"💻", 0x1f4bb}, {"📷", 0x1f4f7}, {"🎧", 0x1f3a7},
++	{"✨", 0x2728}, {"💯", 0x1f4af}, {"✅", 0x2705}, {"❌", 0x274c}, {"❗", 0x2757},
++	{"❓", 0x2753}, {"👀", 0x1f440}, {"💀", 0x1f480}, {"👻", 0x1f47b}, {"🤖", 0x1f916},
++	{"👽", 0x1f47d}, {"💩", 0x1f4a9}, {"🎁", 0x1f381}, {"🎄", 0x1f384}, {"🎅", 0x1f385},
++	{"🎆", 0x1f386}, {"🎈", 0x1f388}, {"🎊", 0x1f38a}, {"🏆", 0x1f3c6}, {"🥇", 0x1f947},
++	{"💰", 0x1f4b0}, {"💵", 0x1f4b5}, {"💳", 0x1f4b3}, {"💎", 0x1f48e}, {"🔑", 0x1f511},
++	{"🔒", 0x1f512}, {"🔓", 0x1f513}, {"🔔", 0x1f514}, {"📧", 0x1f4e7}, {"💬", 0x1f4ac},
++	{"💭", 0x1f4ad}, {"📌", 0x1f4cc}, {"📎", 0x1f4ce}, {"🔧", 0x1f527}, {"🔨", 0x1f528},
++};
++
++static inline bool
++orchard_emoji_state_path(char *buf, size_t sz)
++{
++	const char *xdg = getenv("XDG_STATE_HOME");
++	const char *home = getenv("HOME");
++	char dir[460];
++	if (xdg && *xdg) {
++		snprintf(dir, sizeof(dir), "%s/omarchy", xdg);
++	} else if (home && *home) {
++		snprintf(dir, sizeof(dir), "%s/.local/state", home);
++		mkdir(dir, 0755);
++		snprintf(dir, sizeof(dir), "%s/.local/state/omarchy", home);
++	} else {
++		return false;
++	}
++	mkdir(dir, 0755);
++	int n = snprintf(buf, sz, "%s/keyboard-emoji-freq", dir);
++	return n > 0 && (size_t)n < sz;
++}
++
++static inline int
++orchard_emoji_cmp(const void *a, const void *b)
++{
++	const struct orchard_emoji_entry *ea = a;
++	const struct orchard_emoji_entry *eb = b;
++	if (ea->freq != eb->freq)
++		return (eb->freq > ea->freq) ? 1 : -1;
++	return (ea->default_rank > eb->default_rank) ? 1 :
++	       (ea->default_rank < eb->default_rank) ? -1 : 0;
++}
++
++static inline void
++orchard_emoji_sort(struct orchard_emoji *e)
++{
++	qsort(e->pool, ORCHARD_EMOJI_TOTAL, sizeof(e->pool[0]), orchard_emoji_cmp);
++	e->dirty = false;
++}
++
++static inline void
++orchard_emoji_init(struct orchard_emoji *e)
++{
++	e->page = 0;
++	e->dirty = false;
++	e->loaded = true;
++	snprintf(e->page_label, sizeof(e->page_label), "1/%d", ORCHARD_EMOJI_PAGES);
++	for (int i = 0; i < ORCHARD_EMOJI_TOTAL; i++) {
++		e->pool[i].utf8 = orchard_emoji_defaults[i].utf8;
++		e->pool[i].code = orchard_emoji_defaults[i].code;
++		e->pool[i].freq = 0;
++		e->pool[i].default_rank = (uint32_t)i;
++	}
++	char path[512];
++	if (!orchard_emoji_state_path(path, sizeof(path)))
++		return;
++	FILE *f = fopen(path, "r");
++	if (!f)
++		return;
++	unsigned int code = 0, freq = 0;
++	while (fscanf(f, "%x %u", &code, &freq) == 2) {
++		for (int i = 0; i < ORCHARD_EMOJI_TOTAL; i++) {
++			if (e->pool[i].code == code) {
++				e->pool[i].freq = freq;
++				break;
++			}
++		}
++	}
++	fclose(f);
++	orchard_emoji_sort(e);
++}
++
++static inline void
++orchard_emoji_save(const struct orchard_emoji *e)
++{
++	char path[512], tmp[528];
++	if (!orchard_emoji_state_path(path, sizeof(path)))
++		return;
++	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
++	FILE *f = fopen(tmp, "w");
++	if (!f)
++		return;
++	for (int i = 0; i < ORCHARD_EMOJI_TOTAL; i++) {
++		if (e->pool[i].freq > 0)
++			fprintf(f, "%x %u\n", e->pool[i].code, e->pool[i].freq);
++	}
++	fclose(f);
++	rename(tmp, path);
++}
++
++static inline void
++orchard_emoji_record(struct orchard_emoji *e, uint32_t code)
++{
++	for (int i = 0; i < ORCHARD_EMOJI_TOTAL; i++) {
++		if (e->pool[i].code == code) {
++			if (e->pool[i].freq < 0xffffffffu)
++				e->pool[i].freq++;
++			e->dirty = true;
++			orchard_emoji_save(e);
++			return;
++		}
++	}
++}
++
++#endif
+diff -ruN a/orchard-predict.h b/orchard-predict.h
+--- a/orchard-predict.h
++++ b/orchard-predict.h
+@@ -0,0 +1,321 @@
++#ifndef ORCHARD_PREDICT_H
++#define ORCHARD_PREDICT_H
++
++#include <ctype.h>
++#include <linux/input-event-codes.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define ORCHARD_PREDICT_MAX_WORD 47
++#define ORCHARD_PREDICT_SLOTS 3
++
++struct orchard_predict {
++	char word[ORCHARD_PREDICT_MAX_WORD + 1];
++	size_t len;
++	bool cap_first;
++	bool all_caps;
++	char cands[ORCHARD_PREDICT_SLOTS][ORCHARD_PREDICT_MAX_WORD + 1];
++	int count;
++};
++
++static const char *const orchard_predict_dict[] = {
++	"I'm", "don't", "can't", "won't", "it's", "that's", "what's", "you're",
++	"they're", "we're", "I've", "you've", "we've", "they've", "I'll", "you'll",
++	"we'll", "they'll", "I'd", "you'd", "he's", "she's", "there's", "here's",
++	"where's", "who's", "how's", "let's", "didn't", "doesn't", "isn't", "aren't",
++	"wasn't", "weren't", "haven't", "hasn't", "hadn't", "wouldn't", "couldn't", "shouldn't",
++	"ain't", "y'all", "o'clock", "the", "to", "and", "of", "in",
++	"is", "you", "that", "it", "for", "on", "are", "with",
++	"as", "be", "at", "this", "have", "from", "or", "one",
++	"had", "by", "but", "not", "what", "all", "were", "we",
++	"when", "your", "can", "said", "there", "use", "an", "each",
++	"which", "she", "do", "how", "their", "if", "will", "up",
++	"other", "about", "out", "many", "then", "them", "these", "so",
++	"some", "her", "would", "make", "like", "him", "into", "time",
++	"has", "look", "two", "more", "write", "go", "see", "no",
++	"way", "could", "people", "my", "than", "first", "water", "been",
++	"call", "who", "its", "now", "find", "long", "down", "day",
++	"did", "get", "come", "made", "may", "part", "over", "new",
++	"sound", "take", "only", "little", "work", "know", "place", "year",
++	"live", "me", "back", "give", "most", "very", "after", "thing",
++	"our", "just", "name", "good", "sentence", "man", "think", "say",
++	"great", "where", "help", "through", "much", "before", "line", "right",
++	"too", "mean", "old", "any", "same", "tell", "boy", "follow",
++	"came", "want", "show", "also", "around", "form", "three", "small",
++	"set", "put", "end", "does", "another", "well", "large", "must",
++	"big", "even", "such", "because", "turn", "here", "why", "ask",
++	"went", "men", "read", "need", "land", "different", "home", "us",
++	"move", "try", "kind", "hand", "picture", "again", "change", "off",
++	"play", "spell", "air", "away", "animal", "house", "point", "page",
++	"letter", "mother", "answer", "found", "study", "still", "learn", "should",
++	"world", "high", "every", "near", "add", "food", "between", "own",
++	"below", "country", "plant", "last", "school", "father", "keep", "tree",
++	"never", "start", "city", "earth", "eye", "light", "thought", "head",
++	"under", "story", "saw", "left", "few", "while", "along", "might",
++	"close", "something", "seem", "next", "hard", "open", "example", "begin",
++	"life", "always", "those", "both", "paper", "together", "got", "group",
++	"often", "run", "important", "until", "children", "side", "feet", "car",
++	"mile", "night", "walk", "white", "sea", "began", "grow", "took",
++	"river", "four", "carry", "state", "once", "book", "hear", "stop",
++	"without", "second", "later", "miss", "idea", "enough", "eat", "face",
++	"watch", "far", "really", "almost", "let", "above", "girl", "sometimes",
++	"mountain", "cut", "young", "talk", "soon", "list", "song", "being",
++	"leave", "family", "body", "music", "color", "stand", "sun", "question",
++	"fish", "area", "mark", "dog", "horse", "birds", "problem", "complete",
++	"room", "knew", "since", "ever", "piece", "told", "usually", "friends",
++	"easy", "heard", "order", "red", "door", "sure", "become", "top",
++	"ship", "across", "today", "during", "short", "better", "best", "however",
++	"low", "hours", "black", "products", "happened", "whole", "measure", "remember",
++	"early", "waves", "reached", "listen", "wind", "rock", "space", "covered",
++	"fast", "several", "hold", "himself", "toward", "five", "step", "morning",
++	"passed", "true", "hundred", "against", "pattern", "numeral", "table", "north",
++	"slowly", "money", "map", "farm", "pulled", "draw", "voice", "seen",
++	"cold", "cried", "plan", "notice", "south", "sing", "war", "ground",
++	"fall", "king", "town", "unit", "figure", "certain", "field", "travel",
++	"wood", "fire", "upon", "done", "english", "road", "half", "ten",
++	"fly", "gave", "box", "finally", "wait", "correct", "oh", "quickly",
++	"person", "became", "shown", "minutes", "strong", "verb", "stars", "front",
++	"feel", "fact", "inches", "street", "decided", "contain", "course", "surface",
++	"produce", "building", "ocean", "class", "note", "nothing", "rest", "carefully",
++	"scientists", "inside", "wheels", "stay", "green", "known", "island", "week",
++	"less", "machine", "base", "ago", "stood", "plane", "system", "behind",
++	"ran", "round", "boat", "game", "force", "brought", "understand", "warm",
++	"common", "bring", "explain", "dry", "though", "language", "shape", "deep",
++	"thousands", "yes", "clear", "equation", "yet", "government", "filled", "heat",
++	"full", "hot", "check", "object", "rule", "among", "noun", "power",
++	"cannot", "able", "six", "size", "dark", "ball", "material", "special",
++	"heavy", "fine", "pair", "circle", "include", "built", "matter", "square",
++	"perhaps", "bill", "felt", "suddenly", "test", "direction", "center", "farmers",
++	"ready", "anything", "divided", "general", "energy", "subject", "europe", "moon",
++	"region", "return", "believe", "dance", "members", "picked", "simple", "cells",
++	"paint", "mind", "love", "cause", "rain", "exercise", "eggs", "train",
++	"blue", "wish", "drop", "developed", "window", "difference", "distance", "heart",
++	"sit", "sum", "summer", "wall", "forest", "probably", "legs", "sat",
++	"main", "winter", "wide", "written", "length", "reason", "kept", "interest",
++	"arms", "brother", "race", "present", "beautiful", "store", "job", "edge",
++	"past", "sign", "record", "finished", "discovered", "wild", "happy", "beside",
++	"gone", "sky", "glass", "million", "west", "lay", "weather", "root",
++	"instruments", "meet", "third", "months", "paragraph", "raised", "represent", "soft",
++	"whether", "clothes", "flowers", "shall", "teacher", "held", "describe", "drive",
++	"cross", "speak", "solve", "appear", "metal", "son", "either", "ice",
++	"sleep", "village", "factors", "result", "jumped", "snow", "ride", "care",
++	"floor", "hill", "pushed", "baby", "buy", "century", "outside", "everything",
++	"tall", "already", "instead", "phrase", "soil", "bed", "copy", "free",
++	"hope", "spring", "case", "laughed", "nation", "quite", "type", "themselves",
++	"temperature", "bright", "lead", "everyone", "method", "section", "lake", "iron",
++	"within", "hello", "hey", "hi", "thanks", "thank", "please", "sorry",
++	"okay", "ok", "yeah", "yep", "nope", "cool", "awesome", "nice",
++	"sweet", "amazing", "perfect", "wonderful", "fantastic", "maybe", "definitely", "actually",
++	"literally", "basically", "honestly", "seriously", "totally", "exactly", "obviously", "tomorrow",
++	"tonight", "yesterday", "weekend", "monday", "tuesday", "wednesday", "thursday", "friday",
++	"saturday", "sunday", "gonna", "wanna", "gotta", "kinda", "sorta", "dunno",
++	"btw", "lol", "haha", "hahaha", "omg", "tbh", "imo", "fyi",
++	"asap", "mate", "cheers", "christmas", "birthday", "dinner", "lunch", "breakfast",
++	"coffee", "beer", "drinks", "party", "movie", "movies", "coming", "going",
++	"doing", "making", "getting", "looking", "working", "trying", "thinking", "feeling",
++	"waiting", "watching", "playing", "running", "sleeping", "eating", "driving", "walking",
++	"talking", "calling", "texting", "sending", "reading", "writing", "testing", "fixing",
++	"updating", "loading", "starting", "stopping", "opening", "closing", "checking", "finding",
++	"having", "taking", "giving", "using", "seeing", "wanted", "needed", "called",
++	"asked", "tried", "worked", "looked", "started", "stopped", "changed", "moved",
++	"turned", "helped", "showed", "played", "watched", "checked", "fixed", "updated",
++	"tested", "installed", "restarted", "rebooted", "unplugged", "plugged", "charged", "drained",
++	"phone", "iphone", "linux", "omarchy", "orchard", "screen", "display", "touch",
++	"button", "keyboard", "battery", "charge", "charging", "wake", "waking", "brightness",
++	"volume", "wifi", "bluetooth", "network", "internet", "browser", "brave", "firefox",
++	"video", "videos", "photo", "photos", "camera", "screenshot", "audio", "message",
++	"messages", "email", "chat", "whatsapp", "signal", "telegram", "discord", "github",
++	"commit", "branch", "kernel", "driver", "update", "settings", "config", "default",
++	"custom", "feature", "issue", "solution", "broken", "faster", "slower", "cooler",
++	"warmer", "hotter", "smooth", "instant", "clean", "bad", "worse", "worst",
++	"pretty", "super", "none", "someone", "anyone", "nobody", "somewhere", "anywhere",
++	"everywhere", "nowhere", "rarely", "earlier", "although", "unless", "therefore", "otherwise",
++	"meanwhile", "beneath", "beyond", "towards", "whom", "whose", "friend", "parents",
++	"mom", "mum", "dad", "sister", "kids", "office", "shop", "beach",
++	"minute", "hour", "days", "weeks", "month", "years", "seconds", "moment",
++	"welcome", "excuse", "pardon", "congrats", "congratulations", "goodnight", "goodbye", "bye",
++	"glad", "excited", "tired", "busy", "nearly", "barely", "hardly", "simply",
++	"neither", "final", "entire", "total", "single", "double", "couple", "plenty",
++	"extra", "fewer", "least", "bigger", "smaller", "longer", "shorter", "older",
++	"newer", "higher", "lower", "closer", "further", "easier", "harder", "stronger",
++	"myself", "yourself", "herself", "itself", "ourselves", "things", "stuff", "ideas",
++	"plans", "questions", "answers", "reasons", "points", "parts", "number", "numbers",
++	"names", "word", "words", "text", "link", "file", "files", "folder",
++	"app", "apps", "site", "post", "comment", "reply", "share", "send",
++	"save", "delete", "remove", "edit", "paste", "search", "click", "tap",
++	"swipe", "scroll", "zoom", "forward", "refresh", "reload", "install", "download",
++	"upload", "connect", "disconnect", "enable", "disable", "allow", "block", "accept",
++	"cancel", "confirm", "continue", "finish", "submit", "create", "build", "switch",
++	"choose", "select", "pick", "arrive", "visit", "forget", "wonder", "guess",
++	"suppose", "agree", "disagree", "promise", "decide", "prefer", "enjoy", "hate",
++	"expect", "attempt", "support", "worry", "remain", "taste", "smell", "rise",
++	"jump", "receive", "sell", "pay", "cost", "spend", "earn", "win",
++	"lose", "hit", "catch", "throw", "pull", "push", "break", "fix",
++	"repair", "wash", "cook", "drink", "relax", "smile", "laugh", "cry",
++	"shoot", "emoji", "emojis", "brilliant", "legend", "ripper", "noice", "sorted",
++	"heaps",
++};
++
++static inline bool
++orchard_predict_match_prefix(const char *typed, size_t tlen, const char *cand,
++                             bool *exact_out)
++{
++	/* Match case-insensitively, ignoring apostrophes in cand when typed omits them
++	 * (so "dont" -> "don't", "im" -> "I'm", "youre" -> "you're"). */
++	size_t ti = 0, ci = 0;
++	while (ti < tlen && cand[ci] != '\0') {
++		if (cand[ci] == '\'' && typed[ti] != '\'') {
++			ci++;
++			continue;
++		}
++		if (tolower((unsigned char)typed[ti]) != tolower((unsigned char)cand[ci]))
++			return false;
++		ti++;
++		ci++;
++	}
++	if (ti < tlen)
++		return false;
++	if (exact_out)
++		*exact_out = (cand[ci] == '\0');
++	return true;
++}
++
++static inline void
++orchard_predict_format(const struct orchard_predict *p, const char *src, char *dst, size_t dst_sz)
++{
++	size_t i = 0;
++	for (; src[i] != '\0' && i + 1 < dst_sz; i++) {
++		char c = src[i];
++		if (p->all_caps)
++			c = (char)toupper((unsigned char)c);
++		else if (i == 0 && p->cap_first)
++			c = (char)toupper((unsigned char)c);
++		dst[i] = c;
++	}
++	dst[i] = '\0';
++}
++
++static inline void
++orchard_predict_update(struct orchard_predict *p)
++{
++	p->count = 0;
++	for (int s = 0; s < ORCHARD_PREDICT_SLOTS; s++)
++		p->cands[s][0] = '\0';
++	if (p->len == 0)
++		return;
++
++	size_t n = sizeof(orchard_predict_dict) / sizeof(orchard_predict_dict[0]);
++	/* Pass 1: exact matches (e.g. "im" -> "I'm", "dont" -> "don't") go first */
++	for (size_t i = 0; i < n && p->count < ORCHARD_PREDICT_SLOTS; i++) {
++		bool exact = false;
++		if (orchard_predict_match_prefix(p->word, p->len, orchard_predict_dict[i], &exact) && exact) {
++			orchard_predict_format(p, orchard_predict_dict[i],
++			                       p->cands[p->count], sizeof(p->cands[0]));
++			p->count++;
++		}
++	}
++	/* Pass 2: prefix completions in frequency order */
++	for (size_t i = 0; i < n && p->count < ORCHARD_PREDICT_SLOTS; i++) {
++		bool exact = false;
++		if (orchard_predict_match_prefix(p->word, p->len, orchard_predict_dict[i], &exact) && !exact) {
++			orchard_predict_format(p, orchard_predict_dict[i],
++			                       p->cands[p->count], sizeof(p->cands[0]));
++			p->count++;
++		}
++	}
++}
++
++static inline void
++orchard_predict_reset(struct orchard_predict *p)
++{
++	p->len = 0;
++	p->word[0] = '\0';
++	p->cap_first = false;
++	p->all_caps = false;
++	p->count = 0;
++	for (int s = 0; s < ORCHARD_PREDICT_SLOTS; s++)
++		p->cands[s][0] = '\0';
++}
++
++static inline void
++orchard_predict_push_char(struct orchard_predict *p, char ch, bool shifted, bool capslock)
++{
++	if (p->len >= ORCHARD_PREDICT_MAX_WORD) {
++		orchard_predict_reset(p);
++		return;
++	}
++	if (p->len == 0) {
++		p->cap_first = shifted || capslock;
++		p->all_caps = capslock;
++	} else if (!capslock) {
++		p->all_caps = false;
++	}
++	p->word[p->len++] = (shifted || capslock) ? (char)toupper((unsigned char)ch) : (char)tolower((unsigned char)ch);
++	p->word[p->len] = '\0';
++	orchard_predict_update(p);
++}
++
++static inline void
++orchard_predict_backspace(struct orchard_predict *p)
++{
++	if (p->len == 0)
++		return;
++	p->len--;
++	p->word[p->len] = '\0';
++	if (p->len == 0) {
++		orchard_predict_reset(p);
++	} else {
++		orchard_predict_update(p);
++	}
++}
++
++static inline bool
++orchard_predict_active(const struct orchard_predict *p)
++{
++	return p->len > 0 && p->count > 0;
++}
++
++/* Map ASCII letter or apostrophe to Linux evdev keycode + shift flag. */
++static inline uint32_t
++orchard_predict_ascii_to_keycode(char c, bool *need_shift)
++{
++	static const uint32_t alpha_codes[26] = {
++		KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I,
++		KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R,
++		KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z,
++	};
++	*need_shift = false;
++	if (c >= 'a' && c <= 'z')
++		return alpha_codes[c - 'a'];
++	if (c >= 'A' && c <= 'Z') {
++		*need_shift = true;
++		return alpha_codes[c - 'A'];
++	}
++	if (c == '\'')
++		return KEY_APOSTROPHE;
++	if (c == ' ')
++		return KEY_SPACE;
++	return 0;
++}
++
++static inline char
++orchard_predict_keycode_to_ascii(uint32_t code)
++{
++	switch (code) {
++	case KEY_A: return 'a'; case KEY_B: return 'b'; case KEY_C: return 'c';
++	case KEY_D: return 'd'; case KEY_E: return 'e'; case KEY_F: return 'f';
++	case KEY_G: return 'g'; case KEY_H: return 'h'; case KEY_I: return 'i';
++	case KEY_J: return 'j'; case KEY_K: return 'k'; case KEY_L: return 'l';
++	case KEY_M: return 'm'; case KEY_N: return 'n'; case KEY_O: return 'o';
++	case KEY_P: return 'p'; case KEY_Q: return 'q'; case KEY_R: return 'r';
++	case KEY_S: return 's'; case KEY_T: return 't'; case KEY_U: return 'u';
++	case KEY_V: return 'v'; case KEY_W: return 'w'; case KEY_X: return 'x';
++	case KEY_Y: return 'y'; case KEY_Z: return 'z';
++	case KEY_APOSTROPHE: return '\'';
++	default: return 0;
++	}
++}
++
++#endif

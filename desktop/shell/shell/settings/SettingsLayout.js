@@ -140,6 +140,8 @@ var SECTIONS = [
     iconEntry: "setup.keyboard",
     groups: [
       { label: "settings.keyboard", rows: [
+        { toggle: ["trigger.toggle.keyboard-autocomplete-on", "trigger.toggle.keyboard-autocomplete-off"], label: "settings.keyboardAutocomplete" },
+        { toggle: ["trigger.toggle.keyboard-emoji-on", "trigger.toggle.keyboard-emoji-off"], label: "settings.keyboardEmoji" },
         { page: "shortcuts", label: "settings.shortcuts", icon: "󰌌" },
         { entry: "setup.keyboard.inputs" },
         { entry: "setup.keyboard.input-methods" },
