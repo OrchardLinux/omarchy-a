@@ -381,6 +381,7 @@ Item {
     }
 
     resetAuthenticationState()
+    homeBeforeLock = isOnHomeScreen()
     lockRequested = true
     armBlankTimer()
     logEvent("lock-requested")
@@ -418,15 +419,29 @@ Item {
     logEvent("pin-off: PIN confirmed, no PIN on wake")
   }
 
+  property bool homeBeforeLock: false
+
+  function isOnHomeScreen() {
+    var list = ToplevelManager.toplevels ? ToplevelManager.toplevels.values : null
+    if (!list || list.length === 0) return false
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && !list[i].minimized) return false
+    }
+    return true
+  }
+
   function finishUnlock() {
     if (!root.currentlyLocked()) return
 
+    var returnHome = homeBeforeLock
+    homeBeforeLock = false
     lockRequested = false
     pendingSessionLock = false
     pendingSessionLockTimer.stop()
     resetAuthenticationState()
     idleBlankTimer.stop()
     sessionLock.locked = false
+    if (returnHome) Quickshell.execDetached(["labwc", "--home"])
     root.pinOffPending = false
     logEvent("unlocked")
     if (firstLock) {
