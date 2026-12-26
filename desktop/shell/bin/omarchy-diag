@@ -1,0 +1,124 @@
+#!/bin/bash
+# omarchy:summary=Collect a privacy-scrubbed diagnostic bundle for bug reports
+set -euo pipefail
+
+# Redact sensitive fields (Wi-Fi PSKs, tokens, non-local IPv4s, MACs, ECIDs, emails)
+redact() {
+  sed -E \
+    -e 's/(psk|password|passphrase|secret|token)[[:space:]]*[:=][[:space:]]*[^[:space:]"'\'']+/\1=<REDACTED>/gi' \
+    -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/-]+=*/\1<REDACTED>/g' \
+    -e 's/gh[pousr]_[A-Za-z0-9_]{20,}/<REDACTED_TOKEN>/g' \
+    -e 's/github_pat_[A-Za-z0-9_]{20,}/<REDACTED_TOKEN>/g' \
+    -e 's/(ECID|ecid|serial[-_]?number)[[:space:]]*[:=][[:space:]]*[0-9A-Fa-fxX-]+/\1=<REDACTED>/g' \
+    -e 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/<REDACTED_MAC>/g' \
+    -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<REDACTED_EMAIL>/g' \
+    -e 's/\b(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\b/<REDACTED_IP>/g'
+}
+
+usage() {
+  cat << 'EOF'
+Usage: omarchy-diag [--out PATH] [--stdout-summary] [--redact-stdin]
+Collects a privacy-scrubbed diagnostic bundle (.tar.zst or .tar.gz) and a
+copy-ready Markdown summary for GitHub bug reports.
+EOF
+}
+
+OUT=""
+STDOUT_SUMMARY=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) OUT="${2:-}"; shift 2 ;;
+    --stdout-summary) STDOUT_SUMMARY=1; shift ;;
+    --redact-stdin) redact; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+TS="$(date +%Y%m%d-%H%M%S)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/omarchy-diag.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+BUNDLE="$WORK/omarchy-diag-$TS"
+mkdir -p "$BUNDLE"
+
+MODEL="$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || echo unknown)"
+COMPAT="$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null | sed 's/ *$//' || echo unknown)"
+KERNEL="$(uname -r 2>/dev/null || echo unknown)"
+OS_VER="$(awk -F= '/^PRETTY_NAME=/{gsub(/"/,"",$2); print $2}' /etc/os-release 2>/dev/null || echo unknown)"
+
+pkg_ver() {
+  if command -v pacman >/dev/null 2>&1; then
+    pacman -Q "$1" 2>/dev/null || echo "not-installed"
+  else
+    echo "unknown"
+  fi
+}
+
+OMARCHY_PKG="$(pkg_ver omarchy-a)"
+MESA_PKG="$(pkg_ver mesa)"
+LABWC_PKG="$(pkg_ver labwc)"
+QS_PKG="$(pkg_ver quickshell)"
+BOOT_TIME="$(systemd-analyze 2>/dev/null | head -n 1 || echo unavailable)"
+
+# Collect logs (all piped through redact)
+(dmesg 2>/dev/null || echo "dmesg unavailable (needs root)") | redact > "$BUNDLE/dmesg.txt"
+(journalctl -b -p warning..emerg --no-pager -n 400 2>/dev/null || echo "journalctl unavailable") | redact > "$BUNDLE/journal-warnings.txt"
+(journalctl -b -t omarchy-gpu-probe --no-pager 2>/dev/null || true) | redact > "$BUNDLE/gpu-probe.txt"
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -r "$XDG_RUNTIME_DIR/omarchy-gpu-probe.log" ]; then
+  redact < "$XDG_RUNTIME_DIR/omarchy-gpu-probe.log" >> "$BUNDLE/gpu-probe.txt"
+fi
+
+{
+  echo "=== uname ==="
+  uname -a 2>/dev/null || true
+  echo "=== free ==="
+  free -h 2>/dev/null || true
+  echo "=== swapon ==="
+  swapon --show 2>/dev/null || true
+  echo "=== DRM ==="
+  ls -la /dev/dri 2>/dev/null || true
+  echo "=== V4L2 ==="
+  v4l2-ctl --list-devices 2>/dev/null || ls -la /dev/video* 2>/dev/null || true
+  echo "=== ALSA ==="
+  cat /proc/asound/cards 2>/dev/null || true
+  echo "=== lsmod ==="
+  lsmod 2>/dev/null || true
+} | redact > "$BUNDLE/hardware.txt"
+
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+  {
+    for f in "$XDG_RUNTIME_DIR"/omarchy-shell.log "$XDG_RUNTIME_DIR"/arch-ipad-*.log; do
+      [ -r "$f" ] || continue
+      echo "=== $(basename "$f") ==="
+      tail -n 100 "$f"
+    done
+  } | redact > "$BUNDLE/shell-logs.txt"
+fi
+
+cat > "$BUNDLE/summary.md" << EOF
+### Omarchy A Diagnostic Summary
+- **Device:** $MODEL (\`$COMPAT\`)
+- **OS:** $OS_VER
+- **Kernel:** \`$KERNEL\`
+- **Packages:** \`$OMARCHY_PKG\`, \`$MESA_PKG\`, \`$LABWC_PKG\`, \`$QS_PKG\`
+- **Boot:** $BOOT_TIME
+- **Collected:** $TS (PII/tokens/IPs/MACs redacted)
+EOF
+
+if [ -z "$OUT" ]; then
+  if command -v zstd >/dev/null 2>&1; then
+    OUT="${TMPDIR:-/tmp}/omarchy-diag-$TS.tar.zst"
+  else
+    OUT="${TMPDIR:-/tmp}/omarchy-diag-$TS.tar.gz"
+  fi
+fi
+
+case "$OUT" in
+  *.tar.zst) tar -C "$WORK" -cf - "omarchy-diag-$TS" | zstd -q -T0 -o "$OUT" ;;
+  *)         tar -C "$WORK" -czf "$OUT" "omarchy-diag-$TS" ;;
+esac
+
+echo "Saved diagnostic bundle: $OUT"
+if [ "$STDOUT_SUMMARY" = "1" ]; then
+  cat "$BUNDLE/summary.md"
+fi
