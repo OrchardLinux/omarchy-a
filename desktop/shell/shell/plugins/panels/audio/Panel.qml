@@ -7,6 +7,7 @@ import Quickshell.Services.Pipewire
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
+import "../../../Commons/VolumeCurve.js" as VolumeCurve
 import "Model.js" as Model
 
 Panel {
@@ -197,7 +198,7 @@ Panel {
     onFileChanged: volumeSinkResolveTimer.restart()
   }
 
-  readonly property real outputVolume: volumeSink && volumeSink.audio ? volumeSink.audio.volume : 0
+  readonly property real outputVolume: volumeSink && volumeSink.audio ? VolumeCurve.toPosition(volumeSink.audio.volume) : 0
   readonly property bool outputMuted: volumeSink && volumeSink.audio ? volumeSink.audio.muted : false
   // A virtual source is untyped in Quickshell (see Model.isUntypedSource), so
   // its volume and mute go through wpctl (UntypedInput), and the panel shows no
@@ -501,7 +502,7 @@ Panel {
   function setOutputVolume(v) {
     if (!volumeSink || !volumeSink.audio) return outputVolume
     var volume = Math.max(0, Math.min(1, v))
-    volumeSink.audio.volume = volume
+    volumeSink.audio.volume = VolumeCurve.toVolume(volume)
     return volume
   }
 

@@ -1206,7 +1206,25 @@ static int volume_step(int percent, int steps)
 	return percent;
 }
 
-/* wpctl get-volume: "Volume: 0.45" or "Volume: 0.45 [MUTED]". */
+/*
+ * The shell's volume curve (Commons/VolumeCurve.js): the percent the slider,
+ * the keys and the OSD show is a position, and PipeWire's volume is
+ * position ^ (2/3). wpctl rounds to 0.01, so a level a step has set can read
+ * 1 % off: within 1 % of a multiple of 5 it is that multiple.
+ */
+static int volume_position(double volume)
+{
+	int percent = volume >= 1.0 ? 100 : (int)(pow(volume, 1.5) * 100.0 + 0.5);
+	int near = (percent + 2) / 5 * 5;
+	return abs(percent - near) <= 1 ? near : percent;
+}
+
+static double volume_level(int percent)
+{
+	return pow(percent / 100.0, 2.0 / 3.0);
+}
+
+/* wpctl get-volume: "Volume: 0.45" or "Volume: 0.45 [MUTED]", as a position. */
 static bool parse_wpctl_volume(const char *text, int *percent, bool *muted)
 {
 	const char *p = strstr(text, "Volume:");
@@ -1217,8 +1235,7 @@ static bool parse_wpctl_volume(const char *text, int *percent, bool *muted)
 	double v = strtod(p, &end);
 	if (end == p || !isfinite(v) || v < 0.0)
 		return false;
-	double scaled = v * 100.0 + 0.5;
-	*percent = scaled > 1000.0 ? 1000 : (int)scaled;
+	*percent = volume_position(v);
 	*muted = strstr(end, "[MUTED]") != NULL;
 	return true;
 }
@@ -3519,7 +3536,7 @@ static void apply_volume(const struct daemon *d, int steps, int toggles, int *no
 	if (steps != 0) {
 		int target = volume_step(percent, steps);
 		char arg[16];
-		snprintf(arg, sizeof(arg), "%d%%", target);
+		snprintf(arg, sizeof(arg), "%.4f", volume_level(target));
 		char *set[] = { (char *)d->wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", arg, NULL };
 		if ((rc = run_wpctl(d, &u, set, NULL)) != 0) {
 			log_msg("volume: wpctl set-volume failed (%d)", rc);

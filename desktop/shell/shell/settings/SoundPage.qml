@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Services.Pipewire
 import qs.Commons
 import qs.Commons as Commons
+import "../Commons/VolumeCurve.js" as VolumeCurve
 import "../plugins/panels/audio/Model.js" as AudioModel
 
 // Sound: where it plays and what it listens to, as the control center's audio
@@ -76,6 +77,7 @@ Item {
       visible: page.outputs.length > 0
       VolumeRow {
         node: page.sink
+        output: true
         first: true
       }
       Repeater {
@@ -141,15 +143,17 @@ Item {
   // The level of the device in use, and its mute on the glyph.
   component VolumeRow: SettingsSlider {
     property var node: null
+    // An output's slider follows the shell's volume curve, a microphone's doesn't.
+    property bool output: false
     readonly property bool live: !!node && !!node.audio
     settings: page.settings
     usable: live
-    level: live ? node.audio.volume : 0
+    level: !live ? 0 : output ? VolumeCurve.toPosition(node.audio.volume) : node.audio.volume
     dimmed: live && node.audio.muted
     glyph: dimmed ? "\udb81\udd81" : "\udb81\udd7e"
     onMoved: function(value) {
       if (!live) return
-      node.audio.volume = value
+      node.audio.volume = output ? VolumeCurve.toVolume(value) : value
       if (node.audio.muted && value > 0) node.audio.muted = false
     }
     onGlyphTapped: if (live) node.audio.muted = !node.audio.muted

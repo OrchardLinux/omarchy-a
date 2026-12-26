@@ -724,9 +724,10 @@ class Buttons(unittest.TestCase):
                 self.assertEqual(h.ask(f'v_step {percent} {steps}'), f'VAL {expected}')
 
     def test_wpctls_volume_is_read_in_percent_with_its_mute(self):
+        # As a percent of the slider (Commons/VolumeCurve.js).
         h = shared_harness()
-        self.assertEqual(h.ask('v_parse Volume: 0.45'), 'VAL 45 0')
-        self.assertEqual(h.ask('v_parse Volume: 0.125 [MUTED]'), 'VAL 13 1')
+        self.assertEqual(h.ask('v_parse Volume: 0.59'), 'VAL 45 0')
+        self.assertEqual(h.ask('v_parse Volume: 0.26 [MUTED]'), 'VAL 13 1')
         self.assertEqual(h.ask('v_parse Volume: 1.00'), 'VAL 100 0')
         for bad in ('nothing', 'Volume: x', 'Volume: -1'):
             self.assertEqual(h.ask('v_parse ' + bad), 'ERR')
@@ -1220,14 +1221,14 @@ class VolumeKeys(EventLoopFixture):
     def setUp(self):
         self._prepare()
         self.level = self.work / 'level'
-        self.level.write_text('0.45\n')
+        self.level.write_text('0.59\n')  # 45 % of the slider (Commons/VolumeCurve.js)
         self.wpctl_log = self.work / 'wpctl.log'
         wpctl = self.work / 'bin/wpctl'
         wpctl.write_text(f"""#!/bin/sh
 echo "$*" >> "{self.wpctl_log}"
 case $1 in
   get-volume) if [ -e "{self.work}/muted" ]; then echo "Volume: $(cat "{self.level}") [MUTED]"; else echo "Volume: $(cat "{self.level}")"; fi ;;
-  set-volume) awk -v v="${{3%\\%}}" 'BEGIN {{ printf "%.2f\\n", v / 100 }}' > "{self.level}" ;;
+  set-volume) awk -v v="$3" 'BEGIN {{ printf "%.2f\\n", v }}' > "{self.level}" ;;
   set-mute) if [ "$3" = 1 ]; then touch "{self.work}/muted"; else rm -f "{self.work}/muted"; fi ;;
 esac
 """)
@@ -1268,11 +1269,11 @@ esac
     def test_volume_up_and_down_change_the_volume_then_show_the_osd(self):
         self.key(KEY_VOLUMEUP)
         self.assertEqual(self.osd()['progressText'], '50%')
-        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 50%'])
+        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 0.6300'])
         self.key(KEY_VOLUMEDOWN)
         payload = self.osd()
         self.assertEqual((payload['value'], payload['icon'], payload['max']), ('45', 'volume-high', '100'))
-        self.assertEqual(self.calls()[-1], 'set-volume @DEFAULT_AUDIO_SINK@ 45%')
+        self.assertEqual(self.calls()[-1], 'set-volume @DEFAULT_AUDIO_SINK@ 0.5872')
         # A volume key is no machine event: the screen stays as it was.
         self.assertEqual(self.state_tuple()['state'], ON)
 
@@ -1286,7 +1287,7 @@ esac
     def test_a_held_volume_key_steps_until_it_is_let_go(self):
         # The side buttons send one press and one release, no repeats.
         self.key(KEY_VOLUMEUP, 1)
-        self.wait(lambda: float(self.level.read_text() or 0) >= 0.60)
+        self.wait(lambda: float(self.level.read_text() or 0) >= 0.71)  # 60 %
         self.key(KEY_VOLUMEUP, 0)
         time.sleep(0.3)
         level = self.level.read_text()
@@ -1298,13 +1299,13 @@ esac
         time.sleep(0.15)
         self.key(KEY_VOLUMEUP, 0)
         time.sleep(0.7)
-        self.assertEqual(self.level.read_text().strip(), '0.50')
+        self.assertEqual(self.level.read_text().strip(), '0.63')  # 50 %
 
     def test_a_device_that_repeats_by_itself_is_not_repeated_twice(self):
         self.key(KEY_VOLUMEUP, 1)
         self.key(KEY_VOLUMEUP, 2)
         time.sleep(0.8)
-        self.assertEqual(self.level.read_text().strip(), '0.55')
+        self.assertEqual(self.level.read_text().strip(), '0.67')  # 55 %
         self.key(KEY_VOLUMEUP, 0)
 
     def test_volume_down_held_into_the_screenshot_chord_stops_stepping(self):
@@ -1313,7 +1314,7 @@ esac
         time.sleep(0.8)
         self.key(KEY_POWER, 0)
         self.key(KEY_VOLUMEDOWN, 0)
-        self.assertEqual(self.level.read_text().strip(), '0.40')
+        self.assertEqual(self.level.read_text().strip(), '0.54')  # 40 %
 
     def test_volume_down_with_power_held_takes_the_screenshot_and_keeps_the_volume(self):
         self.key(KEY_POWER, 1)
@@ -1322,7 +1323,7 @@ esac
         self.key(KEY_POWER, 0)
         self.key(KEY_VOLUMEUP)
         self.assertEqual(self.osd()['value'], '50')
-        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 50%'])
+        self.assertEqual(self.calls(), ['set-volume @DEFAULT_AUDIO_SINK@ 0.6300'])
 
     def test_a_volume_key_works_on_a_dark_screen_and_lights_nothing(self):
         self.press(KEY_POWER)
@@ -1338,7 +1339,7 @@ esac
         for _ in range(3):
             self.key(KEY_VOLUMEUP)
             time.sleep(0.2)
-        self.wait(lambda: self.level.read_text().strip() == '0.60')
+        self.wait(lambda: self.level.read_text().strip() == '0.71')  # 60 %
 
 
 class EventLoop(EventLoopFixture):

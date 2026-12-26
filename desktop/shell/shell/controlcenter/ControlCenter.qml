@@ -8,6 +8,7 @@ import Quickshell.Services.UPower
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "../Commons/VolumeCurve.js" as VolumeCurve
 import "../plugins/panels/bluetooth" as BluetoothStatus
 import "../plugins/panels/bluetooth/Model.js" as BluetoothModel
 import "../plugins/panels/power" as PowerPanel
@@ -55,7 +56,7 @@ Item {
   readonly property var sink: Pipewire.defaultAudioSink
   readonly property var source: Pipewire.defaultAudioSource
   PwObjectTracker { objects: [root.sink, root.source].filter(function(n) { return !!n }) }
-  readonly property real volume: sink && sink.audio ? sink.audio.volume : 0
+  readonly property real volume: sink && sink.audio ? VolumeCurve.toPosition(sink.audio.volume) : 0
   // The output's name when it is not the built-in one: Bluetooth, USB or a
   // display's (HDMI, DisplayPort). PipeWire names the node after its bus.
   readonly property string externalOutput: {
@@ -205,7 +206,7 @@ Item {
   function toggleAwake() { if (idleService) idleService.setIdleEnabled(root.stayAwake) }
   function showKeyboard() { root.close(); run([omarchy("omarchy-keyboard"), "toggle"]) }
   function setVolume(value) {
-    if (sink && sink.audio) sink.audio.volume = Math.max(0, Math.min(1, value))
+    if (sink && sink.audio) sink.audio.volume = VolumeCurve.toVolume(value)
   }
   // The screen follows the finger while it drags: one
   // `omarchy-brightness-display --stream` takes every level on its stdin, to
