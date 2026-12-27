@@ -117,6 +117,11 @@ pinned `/etc/mise/conf.d` files ship with it: the Agents panel installs and
 runs Claude, Codex and Grok as upstream does. Omarchy A still has no
 `/etc/omarchy.conf` or dev checkout link of its own.
 
+**QtQuick's version.** `desktop/install-tree` writes `import QtQuick 6.11` for
+`import QtQuick` in the installed shell, so Quickshell has nothing to rewrite
+when it loads it (`OmarchyLoadPatch`), which costs memory. The files in this
+repository keep upstream's line.
+
 **Power profiles.** Upstream installs power-profiles-daemon. Its drivers
 work through ACPI platform profiles, amd-pstate, intel_pstate or the CPU's
 energy preference, none of which an Apple A-chip has, so on a tablet it

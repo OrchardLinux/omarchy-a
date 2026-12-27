@@ -60,6 +60,18 @@ class PackageStagingTests(unittest.TestCase):
         self.assertIn("omafox setup || echo", omafox)
         self.assertNotIn('exit 1', omafox)
 
+    def test_the_shell_ships_with_its_qtquick_version_named(self):
+        # A bare `import QtQuick` is rewritten by Quickshell at load, which keeps the file's text in memory.
+        source, shipped = HERE / 'shell/shell', tree() / 'usr/share/omarchy/shell'
+        files = sorted(path.relative_to(source) for path in source.rglob('*.qml'))
+        self.assertTrue(files)
+        for name in files:
+            text = (shipped / name).read_text()
+            self.assertNotRegex(text, r'(?m)^[ \t]*import[ \t]+QtQuick[ \t]*(?:$|;|//|/\*|as[ \t])', name)
+            self.assertEqual(text.replace('import QtQuick 6.11', 'import QtQuick'),
+                             (source / name).read_text().replace('import QtQuick 6.11', 'import QtQuick'), name)
+        self.assertEqual(list(shipped.rglob('*.orig')), [])
+
     def test_upstream_commands_ship_except_the_held_ones(self):
         target = tree()
         omarchy = target / 'usr/share/omarchy'
