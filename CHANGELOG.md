@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The desktop checks GPU compatibility again when the Apple display changes
+  how it reads GPU buffers or you select a different Vulkan driver at login.
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
 - The PIN screen appears sooner after the tablet starts: about 1.5 seconds
