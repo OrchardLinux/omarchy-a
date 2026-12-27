@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Fixed a Labwc background intro leak that kept a hidden fullscreen wallpaper surface allocated at idle (about 48 MiB GPU memory on iPad 3).
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
 - The PIN screen appears sooner after the tablet starts: about 1.5 seconds

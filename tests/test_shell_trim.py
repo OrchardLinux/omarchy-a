@@ -38,5 +38,12 @@ class ShellTrimTests(unittest.TestCase):
         self.assertIn('if (!root.localToolAvailable) return', text)
 
 
+    def test_background_intro_does_not_leak_cover_on_labwc(self):
+        text = (SHELL / 'services/BackgroundIntro.qml').read_text(encoding='utf-8')
+        self.assertIn('readonly property string sessionId:', text)
+        self.assertIn('sessionId !== ""', text)
+        self.assertIn('property string themeBackground: cover && sessionConsumed', text)
+
+
 if __name__ == '__main__':
     unittest.main()

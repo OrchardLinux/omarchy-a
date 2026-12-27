@@ -14,7 +14,8 @@ Item {
   property var host: null
   // labwc uses swaybg; Omarchy's Hyprland boot cover would hide the session.
   property bool cover: false
-  readonly property bool sessionConsumed: String(sessionMarker.text() || "").trim() === (Quickshell.env("OMARCHY_SESSION_ID") || Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
+  readonly property string sessionId: Quickshell.env("OMARCHY_SESSION_ID") || Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
+  readonly property bool sessionConsumed: sessionId !== "" && String(sessionMarker.text() || "").trim() === sessionId
   property bool startupSettled: sessionConsumed
   property bool startupPending: false
   property bool startupMediaReady: false
@@ -24,7 +25,7 @@ Item {
   property string themeToken: ""
   property string transitionToken: ""
   readonly property string startupBackgroundPath: Quickshell.env("OMARCHY_STARTUP_BACKGROUND")
-  property string themeBackground: sessionConsumed && !Util.isVideoPath(startupBackgroundPath) ? startupBackgroundPath : ""
+  property string themeBackground: cover && sessionConsumed && !Util.isVideoPath(startupBackgroundPath) ? startupBackgroundPath : ""
   property var themeNativeSize: null
   property string themeColors: ""
   property string themeShell: ""
