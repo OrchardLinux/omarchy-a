@@ -193,6 +193,8 @@ Item {
     function showPage(panel) {}
     function leavePage(panel) {}
     readonly property real pageRoom: 560
+    // Shown by a swipe, not asked for: a panel keeps what it refreshes light.
+    readonly property bool passedBy: true
   }
 
   Item {
