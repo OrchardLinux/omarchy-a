@@ -16,10 +16,20 @@ release is checked here and released on by hand.
 
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
+- iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen. With
+  nothing plugged into the USB-C port, it opened on that empty port instead,
+  and the screen stayed on the Omarchy logo.
 - The desktop shell uses less memory: about 8 MB less on the iPad mini 2.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.
+- Programs no longer crash at random on devices with Cortex-A53 cores, such as
+  the Samsung Galaxy S6: the image and every update are repaired for a fault of
+  those cores.
+- The desktop runs on Arm Mali graphics chips too, first on the Samsung
+  Galaxy S6.
+- The Samsung Galaxy S6 vibrates at full strength, its Recents key opens the
+  overview, and Back goes to the app.
 - An SSH connection or serial console login in use, or a `pacman` update,
   no longer gets cut off by idle sleep. While something was typed or shown
   in the session within the last 10 minutes, or while `pacman` runs, the
@@ -42,6 +52,9 @@ release is checked here and released on by hand.
 
 - Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
   off works. The switch did nothing; it now asks for the PIN and turns off.
+- The battery panel shows the time left on battery and the time to full
+  while charging, where the battery's gauge or UPower has an estimate.
+  Before, that row always showed a dash.
 
 - The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
   in software before. Boards with a Mali-400/450 (the Fire TV Stick) take

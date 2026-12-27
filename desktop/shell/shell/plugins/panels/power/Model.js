@@ -150,6 +150,23 @@ function localizeReading(raw, fmt) {
   })
 }
 
+// The time until the battery is empty (discharging) or full (charging), as
+// "2h 31m": the gauge's own estimate from the battery script where it has
+// one, else UPower's. "" without either, or while the battery does neither.
+function batteryTime(info, device, discharging, charging, tr, fmt) {
+  var key = discharging ? "time_to_empty" : charging ? "time_to_full" : ""
+  if (!key) return ""
+  var seconds = Number(info && /^\d+$/.test(String(info[key])) ? info[key] : 0)
+  if (!(seconds > 0)) seconds = Number(device && device.isPresent ? (discharging ? device.timeToEmpty : device.timeToFull) : 0)
+  if (!isFinite(seconds) || !(seconds > 0)) return ""
+  var t = typeof tr === "function" ? tr : function(k, english) { return english }
+  var f = typeof fmt === "function" ? fmt : function(v) { return String(v) }
+  var minutes = Math.max(1, Math.round(seconds / 60))
+  var hours = Math.floor(minutes / 60)
+  if (hours > 0) return t("power.durationHoursMinutes", "%1h %2m").replace("%1", f(hours)).replace("%2", f(minutes % 60))
+  return t("power.durationMinutes", "%1m").replace("%1", f(minutes))
+}
+
 function profileLabel(name, tr) {
   var t = typeof tr === "function" ? tr : function(key, english) { return english }
   var value = String(name || "")
@@ -173,6 +190,7 @@ if (typeof module !== "undefined") {
     batteryIcon: batteryIcon,
     modeLabel: modeLabel,
     profileLabel: profileLabel,
+    batteryTime: batteryTime,
     localizeReading: localizeReading
   }
 }
