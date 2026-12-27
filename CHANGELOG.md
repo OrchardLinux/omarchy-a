@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
+  sleep in the first session after an install.
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
 - The PIN screen appears sooner after the tablet starts: about 1.5 seconds
