@@ -17,6 +17,7 @@ release is checked here and released on by hand.
 - iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen. With
   nothing plugged into the USB-C port, it opened on that empty port instead,
   and the screen stayed on the Omarchy logo.
+- The desktop shell uses less memory: about 8 MB less on the iPad mini 2.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.
@@ -28,6 +29,8 @@ release is checked here and released on by hand.
   not charging, it sleeps anyway.
 - The iPhone 6s Plus vibrates strongly enough to feel, with key taps and
   message, call and alarm patterns tuned for its Taptic Engine.
+- The iPhone 7 Plus vibrates for notifications, calls and alarms, on an Orchard
+  kernel that drives its Taptic Engine.
 
 - Short vibrations, such as a key press or a window closing, are felt now on
   devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
@@ -62,6 +65,15 @@ release is checked here and released on by hand.
   or a few seconds later, on devices where Omarchy A plays the vibration
   through the sound card. While sound plays, a vibration starts a little
   later there, by up to 75 ms (measured on an iPhone 7 Plus).
+
+- The home screen and the wallpaper share one window on phones and tablets, so
+  the shell no longer keeps two full-screen buffers for the wallpaper alone:
+  24 MiB less GPU memory on an iPad mini 2.
+
+- Swiping between home screen pages runs at 60 frames a second on the iPad
+  mini 2 instead of 30. The home screen's window is opaque while the wallpaper
+  is drawn in it, so the compositor copies it instead of blending it.
+
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every
@@ -75,7 +87,9 @@ release is checked here and released on by hand.
   were never used on the device. It started 23 small programs each time, 17
   seconds of processor time on an iPad mini 2. An agent without anything to
   show is now looked for every two hours, and at once when a new one makes its
-  directory or the agents panel is opened.
+  directory or the agents panel is opened. Swiping to Today leaves those
+  agents out as well: it kept both cores of an iPad mini 2 busy for about 10
+  seconds.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
   back to the speakers when they are pulled out (needs orchard's kernel and
   ALSA profile with the headphone jack).

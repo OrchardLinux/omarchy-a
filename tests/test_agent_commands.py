@@ -122,6 +122,11 @@ echo '{{"ok": true}}'
         for asked in ('--force', '--limits-only', 'alpha'):
             self.assertFalse(self.rested(self.UNUSED, asked), asked)
 
+    def test_today_coming_into_view_rests_it_too(self):
+        self.assertTrue(self.rested(self.UNUSED, '--limits-only', '--rest'))
+        self.assertFalse(self.rested(self.UNUSED, '--rest', 'alpha'))
+        self.assertFalse(self.rested({**self.UNUSED, 'ready': True}, '--limits-only', '--rest'))
+
     def test_a_collector_with_something_to_say_never_rests(self):
         for field, value in {'ready': True, 'totalPrompts': 3, 'activeDays': 1, 'limits': [{'percent': 4}],
                              'accounts': [{'id': 'a'}], 'balance': {'amount': 1}, 'spend': {'total': 1},

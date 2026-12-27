@@ -56,6 +56,11 @@ done
 for entry in "$shell"/*; do
   [[ $entry == "$shell/src" ]] || cp -RP "$entry" "$omarchy/"
 done
+# Name the version in the shell's `import QtQuick` lines, as Quickshell's
+# OmarchyLoadPatch does when it loads them: it keeps the whole text of every
+# file it has to rewrite in memory. The files here stay as upstream has them.
+find "$omarchy/shell" -name '*.qml' -exec sed -i.orig -E 's/^(import QtQuick)( as .*)?$/\1 6.11\2/' {} +
+find "$omarchy/shell" -name '*.qml.orig' -exec rm {} +
 # Upstream's command texts at the pin, in each of its languages: the commands
 # above print them through omarchy-i18n, which shows the bare key for a text
 # its catalogs lack. English is upstream's with ours over it, where the
