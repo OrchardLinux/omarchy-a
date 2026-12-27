@@ -16,6 +16,8 @@ release is checked here and released on by hand.
 
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
+- The PIN screen appears sooner after the tablet starts: about 1.5 seconds
+  sooner on an iPhone 8. The lock now loads before the rest of the desktop.
 - iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen. With
   nothing plugged into the USB-C port, it opened on that empty port instead,
   and the screen stayed on the Omarchy logo.
