@@ -61,6 +61,10 @@ release is checked here and released on by hand.
   the shell no longer keeps two full-screen buffers for the wallpaper alone:
   24 MiB less GPU memory on an iPad mini 2.
 
+- Swiping between home screen pages runs at 60 frames a second on the iPad
+  mini 2 instead of 30. The home screen's window is opaque while the wallpaper
+  is drawn in it, so the compositor copies it instead of blending it.
+
 - A phone or tablet plugged into a computer no longer wakes up again and
   again from the computer's network traffic over USB: a sleep while the
   computer is there turns off the USB wake for that sleep. Before, every

@@ -510,6 +510,8 @@ Item {
         }
       }
 
+      Binding { target: panel.slot; property: "filled"; value: !root.suspended; when: !!panel.slot }
+
       Item {
         id: wall
         parent: panel.slot || panel.contentItem
