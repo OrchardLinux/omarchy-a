@@ -61,21 +61,30 @@ function batteryPercentage(device, info) {
 // value at most 1 point a minute, never against the battery's flow (no rise
 // while discharging, no fall while charging), and 5 points a minute once it
 // has been more than 5 points off for 2 minutes. A plug or unplug, a full
-// battery and the first reading take the raw value as it is. The raw value
-// stays what the kernel reports; the empty-battery sleep (UPower, powerd)
-// reads it, never this.
+// battery and the first reading take the raw value as it is. So do the first
+// 90 seconds after a sleep (a gap no reading was made in): the first reading
+// after waking can still be the gauge's value from before it, and the real one
+// that follows is hours of change, not a jump to smooth. The raw value stays
+// what the kernel reports; the empty-battery sleep (UPower, powerd) reads it,
+// never this.
 // state: the last result or null; raw: 0..100 or null; flow: "charging",
 // "discharging", "full" or anything else; plugged: external power present.
 var smoothRatePerMinute = 1
 var smoothCatchUpPerMinute = 5
 var smoothFarPoints = 5
 var smoothFarMs = 120000
+var smoothSleepMs = 120000
+var smoothSettleMs = 90000
 
 function smoothBattery(state, raw, flow, plugged, nowMs) {
   if (typeof raw !== "number" || !isFinite(raw)) return null
   raw = Math.max(0, Math.min(100, raw))
-  var fresh = { value: raw, shown: Math.round(raw), plugged: plugged, at: nowMs, farSince: null }
-  if (!state || state.plugged !== plugged || flow === "full" || (raw >= 100 && flow !== "discharging"))
+  var settleUntil = state && state.settleUntil || null
+  if (state && nowMs - state.at > smoothSleepMs) settleUntil = nowMs + smoothSettleMs
+  // The second test drops an end that a clock set back moved far ahead.
+  else if (settleUntil !== null && (nowMs >= settleUntil || settleUntil - nowMs > smoothSettleMs)) settleUntil = null
+  var fresh = { value: raw, shown: Math.round(raw), plugged: plugged, at: nowMs, farSince: null, settleUntil: settleUntil }
+  if (!state || settleUntil !== null || state.plugged !== plugged || flow === "full" || (raw >= 100 && flow !== "discharging"))
     return fresh
 
   var value = state.value
@@ -96,7 +105,7 @@ function smoothBattery(state, raw, flow, plugged, nowMs) {
     if (flow === "discharging" && shown > state.shown) shown = state.shown
     if (flow === "charging" && shown < state.shown) shown = state.shown
   }
-  return { value: value, shown: shown, plugged: plugged, at: nowMs, farSince: farSince }
+  return { value: value, shown: shown, plugged: plugged, at: nowMs, farSince: farSince, settleUntil: null }
 }
 
 function batteryFraction(device, info) {

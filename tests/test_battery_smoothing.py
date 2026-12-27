@@ -121,6 +121,30 @@ assert.equal(back.shown, 80);
 assert.equal(model.smoothBattery(back, 70, 'discharging', false, MIN).shown, 79);
 ''')
 
+    def test_the_gauge_catching_up_after_a_sleep_shows_at_once(self):
+        self.node(r'''
+// Charging over a sleep: the first reading is still the one from before it.
+let s = model.smoothBattery(null, 57, 'charging', true, 0);
+s = model.smoothBattery(s, 57, 'charging', true, 45 * MIN);
+assert.equal(s.shown, 57);
+s = model.smoothBattery(s, 83, 'charging', true, 45.5 * MIN);
+assert.equal(s.shown, 83);
+// Settled, it is smooth again.
+s = model.smoothBattery(s, 83, 'charging', true, 47 * MIN);
+assert.equal(model.smoothBattery(s, 89, 'charging', true, 47.5 * MIN).shown, 84);
+// Discharging, and unplugged during the sleep.
+for (const before of [false, true]) {
+  let d = model.smoothBattery(null, 100, before ? 'charging' : 'discharging', before, 0);
+  d = model.smoothBattery(d, 100, 'discharging', false, 600 * MIN);
+  assert.equal(model.smoothBattery(d, 80, 'discharging', false, 600.5 * MIN).shown, 80);
+}
+// A clock set back while settling does not leave it unsmoothed.
+let c = model.smoothBattery(null, 80, 'discharging', false, 100 * MIN);
+c = model.smoothBattery(c, 80, 'discharging', false, 200 * MIN);
+c = model.smoothBattery(c, 80, 'discharging', false, 10 * MIN);
+assert.equal(model.smoothBattery(c, 70, 'discharging', false, 11 * MIN).shown, 79);
+''')
+
     def test_neither_charging_nor_discharging_follows_both_ways(self):
         self.node(r'''
 let s = model.smoothBattery(null, 50, '', true, 0);

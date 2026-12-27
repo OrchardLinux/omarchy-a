@@ -126,6 +126,8 @@ release is checked here and released on by hand.
 - The Internal Microphone of the iPad Pros (A12X, A12Z) and the iPad 8 no
   longer goes missing now and then after login: it waits until the
   microphones are set up.
+- The battery percentage is right within about a minute of waking the tablet.
+  After a long sleep it could take ten minutes to catch up.
 
 ## [0.6.3] - 2026-12-21
 
