@@ -43,6 +43,9 @@ release is checked here and released on by hand.
 
 - Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
   off works. The switch did nothing; it now asks for the PIN and turns off.
+- The battery panel shows the time left on battery and the time to full
+  while charging, where the battery's gauge or UPower has an estimate.
+  Before, that row always showed a dash.
 
 - The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
   in software before. Boards with a Mali-400/450 (the Fire TV Stick) take

@@ -2,7 +2,8 @@
 # Labwc/iPad preview: optional measured battery details for the UPower panel.
 # UPower supplies net battery flow. Report physical power separately using
 # standard power_supply online. USB gadget enumeration is NOT power presence.
-# Never infer an adapter rating, charge threshold or time-to-full.
+# Never infer an adapter rating, charge threshold or time-to-full: a time is
+# printed only where the gauge itself measures one.
 set -euo pipefail
 [[ $# == 1 && $1 == --shell ]] || { echo 'Usage: omarchy-battery-status --shell' >&2; exit 2; }
 base=${OMARCHY_POWER_SUPPLY_PATH:-/sys/class/power_supply}
@@ -57,4 +58,23 @@ elif [[ -r $battery/current_now && -r $battery/voltage_now ]] &&
     tenths=$(( (10#$abs_i * 10#$microvolts + 50000000000) / 100000000000 ))
     printf 'rate\t%d.%dW\n' $(( tenths / 10 )) $(( tenths % 10 ))
   fi
+fi
+
+# The gauge's own estimate, in seconds, for the direction the battery flows in:
+# time_to_empty while it discharges, time_to_full while it charges. The value
+# for now comes before the average. Without one the panel asks UPower.
+status=''
+if [[ -r $battery/status ]]; then read -r status < "$battery/status" || status=''; fi
+case "$status" in
+  Discharging) time_key=time_to_empty ;;
+  Charging) time_key=time_to_full ;;
+  *) time_key='' ;;
+esac
+if [[ -n $time_key ]]; then
+  for name in "${time_key}_now" "${time_key}_avg"; do
+    [[ -r $battery/$name ]] && read -r seconds < "$battery/$name" || continue
+    [[ $seconds =~ ^[0-9]{1,7}$ && 10#$seconds -gt 0 ]] || continue
+    printf '%s\t%d\n' "$time_key" $(( 10#$seconds ))
+    break
+  done
 fi
