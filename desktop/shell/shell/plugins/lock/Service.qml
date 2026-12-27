@@ -56,6 +56,9 @@ Item {
   readonly property bool startLocked: Quickshell.env("OMARCHY_START_LOCKED") === "1"
   property bool startLockTaken: false
   property bool startupLifted: false
+  // Nothing of the start is left to draw: the lock is on the screen, or none is
+  // due (no PIN required, a reload). shell.qml then loads the other plugins.
+  readonly property bool startSettled: startupLifted || (startLockTaken && !lockRequested)
   // Orchard: the lock a new install first starts with stays lit for ten minutes,
   // so the first sight of the system is not a panel going dark after 30 s. It
   // lasts until the first unlock, which leaves a mark in the state directory.
