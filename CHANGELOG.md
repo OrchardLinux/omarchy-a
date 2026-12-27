@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Control Center, Notification Center, and Home open without GPU offscreen-layer stalls or first-frame spring jumps.
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.

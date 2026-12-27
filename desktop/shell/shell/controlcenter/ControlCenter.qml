@@ -469,9 +469,11 @@ Item {
   // critically damped on the way out (it simply goes).
   property real springTarget: 0
   property real springVelocity: 0
+  property bool springFirstTick: false
   function settle(target, velocity) {
     root.springTarget = target
     root.springVelocity = velocity
+    root.springFirstTick = true
     spring.running = true
   }
 
@@ -482,9 +484,10 @@ Item {
   FrameAnimation {
     id: spring
     onTriggered: {
-      // The real time since the last frame, in small fixed steps: a slow
-      // frame (software rendering) moves it further rather than slower.
-      var elapsed = Math.min(frameTime, 0.25)
+      // Clamp the first tick so cold window-creation latency does not advance
+      // the whole entrance slide in a single jump.
+      var elapsed = root.springFirstTick ? Math.min(frameTime, 1 / 60) : Math.min(frameTime, 0.05)
+      root.springFirstTick = false
       // Softer going out: it is seen to travel up rather than vanish.
       var stiffness = root.springTarget > 0 ? 260 : 195
       // A touch under critical going in: it lands with a small swing, not a bounce.
@@ -666,10 +669,9 @@ Item {
 
     BorderSurface {
       id: card
-      // While it moves, drawn once into a texture that is only scaled, moved
-      // and faded (cheap on any GPU); at rest drawn directly, sharp.
-      layer.enabled: root.moving && root.gpu
-      layer.smooth: true
+      // Drawn directly without an offscreen layer texture: allocating a
+      // full-card FBO on first movement stalls tile-based GLES2 GPUs (SGX543)
+      // for multiple seconds, just as on NotificationCenter's sheet.
       x: root.phone ? 0 : parent.width - width - Style.gapsOut
       y: root.phone ? root.barInset : root.barInset + Style.gapsOut
       width: root.phone ? parent.width : root.cardWidth

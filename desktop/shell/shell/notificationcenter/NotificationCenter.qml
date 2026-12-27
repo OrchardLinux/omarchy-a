@@ -228,9 +228,11 @@ Item {
 
   property real springTarget: 0
   property real springVelocity: 0
+  property bool springFirstTick: false
   function settle(target, velocity) {
     root.springTarget = target
     root.springVelocity = velocity
+    root.springFirstTick = true
     spring.running = true
   }
   property bool closingFromOpen: false
@@ -238,7 +240,8 @@ Item {
   FrameAnimation {
     id: spring
     onTriggered: {
-      var elapsed = Math.min(frameTime, 0.25)
+      var elapsed = root.springFirstTick ? Math.min(frameTime, 1 / 60) : Math.min(frameTime, 0.05)
+      root.springFirstTick = false
       var stiffness = root.springTarget > 0 ? 260 : 195
       var damping = 2 * Math.sqrt(stiffness) * (root.springTarget > 0 ? 0.86 : 1.0)
       var steps = Math.max(1, Math.ceil(elapsed / (1 / 240)))
