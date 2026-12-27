@@ -555,7 +555,8 @@ Item {
   function updateCommand(kind, agentIds) {
     var command = ["omarchy-agent-usage-update"]
     if (kind === "force") command.push("--force")
-    if (kind === "limits") command.push("--limits-only")
+    if (kind === "limits" || kind === "glance") command.push("--limits-only")
+    if (kind === "glance") command.push("--rest")
     var providers = settings && settings.providers ? settings.providers : {}
     for (var id in providers) {
       if (providers[id] && providers[id].enabled === false) command.push("--except", id)
@@ -569,8 +570,9 @@ Item {
   function runUpdate(kind, agentIds) {
     if (updateProcess.running) {
       // Collapse queued requests to one full rerun; a forced refresh outranks
-      // the cheaper kinds it might have been queued behind.
-      if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = kind
+      // the cheaper kinds it might have been queued behind, and a glance, which
+      // leaves agents out, gives way to any of them.
+      if (kind === "force" || root.pendingUpdateKind === "" || root.pendingUpdateKind === "glance") root.pendingUpdateKind = kind
       return
     }
     updateProcess.command = updateCommand(kind, agentIds)
@@ -584,6 +586,10 @@ Item {
   // another walk over every transcript on disk — the collectors reuse their
   // recent scans in this mode.
   function refreshLimits() { runUpdate("limits") }
+
+  // Today shows the panel to anyone swiping past, so it leaves out the agents
+  // never used here: starting every collector stalls the swipe on a small device.
+  function glance() { runUpdate("glance") }
 
   // ------------------------------------------------------------- providers
 

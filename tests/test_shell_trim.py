@@ -13,6 +13,18 @@ class ShellTrimTests(unittest.TestCase):
         self.assertIn('layer.enabled: root.incomingBackground !== ""', mask)
         self.assertNotIn('layer.enabled: true', mask)
 
+    def test_home_and_the_wallpaper_share_one_window(self):
+        background = (SHELL / 'plugins/background/Background.qml').read_text(encoding='utf-8')
+        home = (SHELL / 'plugins/home/Home.qml').read_text(encoding='utf-8')
+        self.assertIn('visible: !root.suspended && !slot', background)
+        self.assertIn('parent: panel.slot || panel.contentItem', background)
+        self.assertIn('property: "filled"; value: !root.suspended', background)
+        # Labwc's rotation cover waits for the background layer.
+        self.assertIn('readonly property bool opaque: wallpaperSlot.filled', home)
+        self.assertIn('WlrLayershell.layer: opaque ? WlrLayer.Background : WlrLayer.Bottom', home)
+        # A blended full-screen window costs the A7 half its frame rate.
+        self.assertIn('color: opaque ? "black" : "transparent"', home)
+
     def test_app_library_skips_redundant_icon_rescan_unless_forced(self):
         text = (SHELL / 'services/AppLibrary.qml').read_text(encoding='utf-8')
         self.assertIn('function refreshIcons(force)', text)

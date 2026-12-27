@@ -1,7 +1,8 @@
 # Taptic Engine force feedback, on every board whose speaker card carries the
 # actuator. The kernel decides that from the card's TDM slots and then
 # advertises the padded haptics playback as the card component
-# cfg-haptic-pcm:4 (the XR, XS and XS Max today); nothing here names a board.
+# cfg-haptic-pcm:N, N channels (4 on the XR, XS and XS Max, 3 on the iPhone 7);
+# nothing here names a board.
 
 # Such a card: load uinput and start the bridge for an already active
 # session. Re-check uinput's access, in case uinput was there before the card.
