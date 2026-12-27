@@ -14,6 +14,13 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Touch ID: on a tablet whose fingerprint sensor Linux can use, Setup ›
+  Security › Fingerprint appears and enrolls a finger that unlocks the lock
+  screen, and the 6-digit PIN keeps working beside it. Before, the setup did
+  not find the sensor, stopped at its last step for two missing files, and
+  replaced the lock screen's PIN check with a check of the account password.
+  So far the sensor is usable on the first iPad Pro 12.9-inch with a
+  development kernel; see orchard's changelog.
 - iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen. With
   nothing plugged into the USB-C port, it opened on that empty port instead,
   and the screen stayed on the Omarchy logo.
