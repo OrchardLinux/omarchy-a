@@ -426,22 +426,23 @@ Item {
                  && (active || (!pages.dragging && !pages.flicking))
         target: null
         xAxis.enabled: false
-        // A small threshold, counted off the pull, so the column follows the
-        // finger from the start instead of jumping when the drag begins.
-        dragThreshold: Style.space(6)
+        // Higher threshold than Flickable horizontal swipe so diagonal thumb
+        // arcs switch pages instead of locking interactive via pullDown.
+        dragThreshold: Style.space(18)
         // The column follows the finger one to one: fully in when the field
         // has come all the way down.
         readonly property real full: Math.max(Style.space(80), search.travel)
         onTranslationChanged: if (active) {
-          home.pull = Math.max(0, translation.y - dragThreshold)
+          var nextPull = Math.max(0, translation.y - dragThreshold)
+          if (nextPull > 0 && home.pull === 0) {
+            pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
+          }
+          home.pull = nextPull
           search.follow(home.pull / full)
         }
         onActiveChanged: {
-          if (active) {
-            pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
-            return
-          }
-          search.followEnd(home.pull > full * 0.4)
+          if (active) return
+          if (home.pull > 0) search.followEnd(home.pull > full * 0.4)
           home.pull = 0
         }
       }
@@ -462,7 +463,7 @@ Item {
         // pages the dock stays on top, where it is tapped.
         z: home.todayAmount > 0 ? 1 : 0
         // A finger that opened an app's menu moves within the menu, not the pages.
-        interactive: !appMenu.open && dock.dragId === "" && !pullDown.active
+        interactive: !appMenu.open && dock.dragId === "" && !(pullDown.active && home.pull > 0)
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
         boundsBehavior: Flickable.StopAtBounds

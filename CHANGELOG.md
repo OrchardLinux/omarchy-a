@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Home screen: diagonal or slightly upward thumb swipes between app pages are no longer interrupted by the pull-down search gesture.
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
 - The PIN screen appears sooner after the tablet starts: about 1.5 seconds
