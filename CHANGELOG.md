@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Home screen: a page you let go of keeps the finger's speed and slows onto its
+  place. It used to stop for a moment and then set off again.
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,

@@ -68,6 +68,27 @@ class HomeModel(unittest.TestCase):
         self.assertEqual(self.model('[m.homeIndex(true), m.pageCount(true, 2)]'), [1, 3])
         self.assertEqual(self.model('[m.homeIndex(false), m.pageCount(false, 0)]'), [0, 1])
 
+    def test_a_page_let_go_settles_one_page_on_at_most(self):
+        # (page the drag began on, where the view is, pages per ms, pages)
+        def page(*args):
+            return self.model('m.settlePage(%s)' % ', '.join(map(str, args)))
+        self.assertEqual(page(1, 0.7, -0.003, 3), 0)  # a flick, before halfway
+        self.assertEqual(page(1, 1.3, 0.003, 3), 2)
+        self.assertEqual(page(1, 1.3, 0, 3), 1)       # rested: the nearest
+        self.assertEqual(page(1, 1.6, 0, 3), 2)
+        self.assertEqual(page(1, 1.7, -0.003, 3), 1)  # flicked back
+        self.assertEqual(page(0, 1.9, 0.003, 3), 1)   # never two pages
+        self.assertEqual(page(0, 0, -0.003, 3), 0)    # nor past the ends
+        self.assertEqual(page(2, 2, 0.003, 3), 2)
+
+    def test_a_page_let_go_keeps_the_fingers_speed(self):
+        # OutCubic starts at 3 * distance / duration: 1.5 px/ms, as the finger.
+        self.assertEqual(self.model('m.settleDuration(-120, -1.5)'), 240)
+        self.assertEqual(self.model('m.settleDuration(300, 1.5)'), 320)   # bounded
+        self.assertEqual(self.model('m.settleDuration(30, 2)'), 140)
+        self.assertEqual(self.model('m.settleDuration(200, -1)'), 260)    # the other way
+        self.assertEqual(self.model('m.settleDuration(200, 0)'), 260)
+
     def test_an_iphone_page_holds_four_rows(self):
         # 667 high, less the bar (26), the dock, the dots and their margins.
         self.assertEqual(self.model('m.rowsFor(523, 90, 18, 20)'), 4)
