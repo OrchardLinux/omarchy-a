@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The desktop shell uses less memory: about 8 MB less on the iPad mini 2.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
   the app was opened from.
