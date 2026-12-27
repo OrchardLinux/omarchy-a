@@ -804,12 +804,13 @@ Item {
     onFileChanged: root.refreshStayAwakeState()
   }
 
+  AfterStartup { onTriggered: root.startRefreshProbe("detect") }
+
   Component.onCompleted: {
     logEvent("service-ready")
     retimeIdleMonitor()
     retimeRefreshIdleMonitor()
     refreshStayAwakeState()
-    startRefreshProbe("detect")
   }
 
   Component.onDestruction: {

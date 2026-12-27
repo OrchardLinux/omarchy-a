@@ -23,16 +23,25 @@ original() { printf '%s\n' "$source"; exit 0; }
 command -v vips >/dev/null && command -v vipsheader >/dev/null || original
 real=$(realpath -- "$source" 2>/dev/null) || original
 signature=$(stat -Lc '%Y:%s' -- "$real" 2>/dev/null) || original
+
+cache_dir=${XDG_CACHE_HOME:-$HOME/.cache}/omarchy/wallpaper
+key=$(printf '%s\n%s\n%sx%s %s\n' "$real" "$signature" "$width" "$height" "$crop" | sha256sum | cut -c1-32)
+# Fast path: reuse a previously cached copy or no-copy marker without spawning vipsheader.
+if [[ -s $cache_dir/$key.jpg ]]; then printf '%s\n' "$cache_dir/$key.jpg"; exit 0; fi
+if [[ -s $cache_dir/$key.png ]]; then printf '%s\n' "$cache_dir/$key.png"; exit 0; fi
+if [[ -f $cache_dir/$key.orig ]]; then original; fi
+
 image_width=$(vipsheader -f width -- "$real" 2>/dev/null) || original
 image_height=$(vipsheader -f height -- "$real" 2>/dev/null) || original
 bands=$(vipsheader -f bands -- "$real" 2>/dev/null) || original
 [[ $image_width =~ ^[1-9][0-9]*$ && $image_height =~ ^[1-9][0-9]*$ ]] || original
 
 # Already no larger than the box on one side: decoding it costs no more than a copy.
-((image_width > width && image_height > height)) || original
+if ! ((image_width > width && image_height > height)); then
+  mkdir -p -- "$cache_dir" 2>/dev/null && : > "$cache_dir/$key.orig" 2>/dev/null || true
+  original
+fi
 
-cache_dir=${XDG_CACHE_HOME:-$HOME/.cache}/omarchy/wallpaper
-key=$(printf '%s\n%s\n%sx%s %s\n' "$real" "$signature" "$width" "$height" "$crop" | sha256sum | cut -c1-32)
 # Opaque photos as JPEG; an image with transparency keeps it as PNG.
 extension=jpg options='[Q=90]'
 if [[ $bands == 2 || $bands == 4 ]]; then extension=png options=''; fi

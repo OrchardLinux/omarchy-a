@@ -5,6 +5,7 @@ import Quickshell.Networking
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "." as WeatherDir
 import "Model.js" as Model
 
 Panel {
@@ -352,7 +353,7 @@ Panel {
     return Model.iconForCode(code, night)
   }
 
-  WeatherRequest {
+  WeatherDir.WeatherRequest {
     id: forecastProc
     timeoutMs: 10000
     onFinished: function(text) {

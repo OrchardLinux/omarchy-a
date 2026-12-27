@@ -546,7 +546,7 @@ Item {
     else if (row.kind === "menu") root.runEntry(row.entry)
     else if (row.kind === "file") {
       root.close()
-      Quickshell.execDetached(["xdg-open", row.file.path])
+      Quickshell.execDetached(["env", "-u", "QT_NO_XDG_DESKTOP_PORTAL", "xdg-open", row.file.path])
     }
   }
 

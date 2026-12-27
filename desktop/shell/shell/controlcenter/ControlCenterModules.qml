@@ -1,10 +1,5 @@
 import QtQuick
 import Quickshell
-import "../plugins/panels/power" as Power
-import "../plugins/panels/bluetooth" as Bluetooth
-import "../plugins/panels/audio" as Audio
-import "../plugins/panels/network" as Network
-import "../plugins/panels/monitor" as Monitor
 import qs.Commons
 import qs.Ui
 import qs.Commons as Commons
@@ -47,7 +42,7 @@ Item {
     function notePopoutCard() {}
     function popoutCardFor() { return null }
     function targetBelongsToWindow() { return false }
-    function run(command) { Quickshell.execDetached(["sh", "-c", command]) }
+    function run(command) { Quickshell.execDetached(["env", "-u", "QT_NO_XDG_DESKTOP_PORTAL", "sh", "-c", command]) }
     function switchPanelFrom(panel, direction) { return false }
     function showPage(panel) { if (root.center) root.center.showPage(panel) }
     function leavePage(panel) { if (root.center) root.center.leavePage(panel) }
@@ -72,30 +67,35 @@ Item {
   OnDemandLoader {
     id: monitor
     keepAlive: true
-    sourceComponent: Monitor.Panel { host: pageHost; bar: pageHost; moduleName: "omarchy.monitor" }
+    sourceUrl: Qt.resolvedUrl("../plugins/panels/monitor/Panel.qml")
+    initialProperties: ({ host: pageHost, bar: pageHost, moduleName: "omarchy.monitor" })
   }
 
   OnDemandLoader {
     id: network
     keepAlive: true
-    sourceComponent: Network.Panel { host: pageHost; bar: pageHost; moduleName: "omarchy.network" }
+    sourceUrl: Qt.resolvedUrl("../plugins/panels/network/Panel.qml")
+    initialProperties: ({ host: pageHost, bar: pageHost, moduleName: "omarchy.network" })
   }
 
   OnDemandLoader {
     id: audio
     keepAlive: true
-    sourceComponent: Audio.Panel { host: pageHost; bar: pageHost; moduleName: "omarchy.audio" }
+    sourceUrl: Qt.resolvedUrl("../plugins/panels/audio/Panel.qml")
+    initialProperties: ({ host: pageHost, bar: pageHost, moduleName: "omarchy.audio" })
   }
 
   OnDemandLoader {
     id: bluetooth
     keepAlive: true
-    sourceComponent: Bluetooth.Panel { host: pageHost; bar: pageHost; moduleName: "omarchy.bluetooth" }
+    sourceUrl: Qt.resolvedUrl("../plugins/panels/bluetooth/Panel.qml")
+    initialProperties: ({ host: pageHost, bar: pageHost, moduleName: "omarchy.bluetooth" })
   }
 
   OnDemandLoader {
     id: power
     keepAlive: true
-    sourceComponent: Power.Panel { host: pageHost; bar: pageHost; moduleName: "omarchy.power" }
+    sourceUrl: Qt.resolvedUrl("../plugins/panels/power/Panel.qml")
+    initialProperties: ({ host: pageHost, bar: pageHost, moduleName: "omarchy.power" })
   }
 }

@@ -713,7 +713,7 @@ QtObject {
 
   property Process watcherReaper: Process {
     onExited: {
-      registry.rescan()
+      if (registry.hasThirdParty) registry.rescan()
     }
   }
 

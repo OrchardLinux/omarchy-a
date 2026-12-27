@@ -133,6 +133,7 @@ while true; do
   # text of each QML file the shell loads among them, about 8 MB an hour on
   # an idle home screen (omarchy-a#159). Warnings and errors are still kept.
   OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 \
+    QT_NO_XDG_DESKTOP_PORTAL=1 \
     quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
   shell_pid=$!
   watch_device_loss "$shell_pid" &

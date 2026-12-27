@@ -35,10 +35,10 @@ Row {
   Power.Status { id: battery }
   readonly property var rotation: SessionStatus.rotation
 
-  readonly property var source: Pipewire.defaultAudioSource
+  readonly property var source: Startup.ready ? Pipewire.defaultAudioSource : null
   PwObjectTracker { objects: root.source ? [root.source] : [] }
   // A virtual source is untyped in Quickshell; its mute goes through wpctl.
-  readonly property bool micMuted: UntypedInput.active
+  readonly property bool micMuted: Startup.ready && UntypedInput.active
     ? (UntypedInput.known && UntypedInput.muted)
     : !!(source && source.audio && source.audio.muted)
 

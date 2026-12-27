@@ -6,7 +6,14 @@ Loader {
   active: false
   property bool keepAlive: false
   property bool requested: false
+  property url sourceUrl: ""
+  property var initialProperties: ({})
   onRequestedChanged: if (requested) active = true
+  onActiveChanged: {
+    if (sourceUrl.toString() === "") return
+    if (active) setSource(sourceUrl, initialProperties)
+    else source = ""
+  }
 
   Timer {
     interval: 1500

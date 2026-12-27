@@ -15,7 +15,7 @@ import "AudioNodesModel.js" as Model
 Singleton {
   id: root
 
-  readonly property var source: Pipewire.defaultAudioSource
+  readonly property var source: Startup.ready ? Pipewire.defaultAudioSource : null
   // The default input is untyped, so this drives it.
   readonly property bool active: !!source && !source.audio
   // Every handler reads nodeId itself: a property bound to it could still hold

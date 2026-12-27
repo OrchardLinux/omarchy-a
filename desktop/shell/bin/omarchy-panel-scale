@@ -22,6 +22,17 @@ w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]}
 screens=${OMARCHY_SCREENS_FILE:-/usr/lib/orchard/screens.json}
 compatibles=${OMARCHY_COMPATIBLE_FILE:-/sys/firmware/devicetree/base/compatible}
 [[ -r $screens && -r $compatibles ]] || exit 1
+if [[ -z ${OMARCHY_SCREENS_FILE:-} && -z ${OMARCHY_COMPATIBLE_FILE:-} ]]; then
+  _sc_cache="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/omarchy/panel-scale.cache"
+  _sc_key="$(stat -Lc '%Y:%s' "$screens" 2>/dev/null || echo 0):${w}x${h}"
+  if [[ -r $_sc_cache ]]; then
+    IFS=$'\t' read -r _ck _cv < "$_sc_cache" || true
+    if [[ $_ck == "$_sc_key" && $_cv =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+      echo "$_cv"
+      exit 0
+    fi
+  fi
+fi
 
 # scale, width, height and notch depth of the board's entry.
 entry=$(tr '\0' '\n' < "$compatibles" | jq -Rrs --slurpfile data "$screens" '
@@ -35,5 +46,8 @@ IFS=$'\t' read -r scale pw ph notch <<< "$entry"
 if (( pw > 0 && ph > 0 )); then
   (( pw <= ph )) || { t=$pw; pw=$ph; ph=$t; }
   (( w == pw && h <= ph && h >= ph - notch )) || exit 1
+fi
+if [[ -n ${_sc_cache:-} ]]; then
+  mkdir -p "${_sc_cache%/*}" 2>/dev/null && printf '%s\t%s\n' "$_sc_key" "$scale" > "$_sc_cache" 2>/dev/null || true
 fi
 echo "$scale"
