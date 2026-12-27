@@ -106,7 +106,9 @@ measured as 3.36 s); the key timestamps can. It:
   Up and Down step the default output by 5 % (on multiples of 5, at most
   100 %), also while the key is held: on the kernel's repeats, or, for a device
   that sends none (the side buttons of 64-bit boards), every 0.11 s after
-  0.4 s, at most 20 times; Mute toggles its mute. Volume Down
+  0.4 s, at most 20 times; Mute toggles its mute. The percent is the slider's:
+  PipeWire's volume is position^(2/3) (`Commons/VolumeCurve.js`; `powerd.c`
+  and `omarchy-volume` have the same curve, and the tests compare them). Volume Down
   pressed while Power is held is the screenshot instead. A volume key never
   touches the panel or the state. The keys are counted in the key loop and
   applied by a worker thread of their own, through `wpctl` as the session's
