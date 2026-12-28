@@ -14,115 +14,111 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- The desktop shell uses less memory: about 8 MB less on the iPad mini 2.
+- The update's "what's new" link opens the notes of what the update
+  installs: the newest release on the stable channel, the newest dev build on
+  edge. It opened the changelog of work not released yet. Every dev build's
+  release page now lists what is new in it.
+- The battery percentage is right as soon as the battery is read after waking
+  the tablet. After a long sleep it could take more than ten minutes to catch
+  up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
+  to the real value.
 - Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
   clearly brighter in a dim room, where it turned the screen down too far,
   and less bright in ordinary indoor light (BLTs-Ice).
+
+## [0.6.4] - 2026-12-28
+
+### Desktop
+
+- The PIN screen comes first: it appears sooner after the tablet starts
+  (about 1.5 seconds sooner on an iPhone 8), nothing of the desktop shows
+  before the lock holds (also after a shell crash or restart), and after the
+  first unlock the home screen opens on its home page, not on Today.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
-  first page of apps. Coming from an app, Home still returns to the page
-  the app was opened from.
-- An SSH connection or serial console login in use, or a `pacman` update,
-  no longer gets cut off by idle sleep. While something was typed or shown
-  in the session within the last 10 minutes, or while `pacman` runs, the
-  tablet stays awake with its screen dimmed, blanked and locked as usual; a
-  session left idle for 10 minutes lets it sleep. Under 10 % battery, and
-  not charging, it sleeps anyway.
-- The iPhone 6s Plus vibrates strongly enough to feel, with key taps and
-  message, call and alarm patterns tuned for its Taptic Engine.
-- The iPhone 7 Plus vibrates for notifications, calls and alarms, on an Orchard
-  kernel that drives its Taptic Engine.
-
-- Short vibrations, such as a key press or a window closing, are felt now on
-  devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
-  a repeated vibration for a message, call or alarm no longer runs on for a minute.
-
-- On a touch screen the password dialog no longer covers the on-screen
-  keyboard. When the keyboard was already up, as after typing `pkexec` in a
-  terminal, it showed dimmed under the dialog and a tap on a key closed the
-  dialog instead of typing. The keyboard now stays above the dialog.
-
-- Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
-  off works. The switch did nothing; it now asks for the PIN and turns off.
-
-- The desktop draws on the GPU on the Galaxy S5 (Adreno 330), where it drew
-  in software before. Boards with a Mali-400/450 (the Fire TV Stick) take
-  the same path once their GPU passes the start-up check; that is untested.
-
-- A device with no button that could wake it (the Fire TV Stick) no longer
-  goes to sleep: its screen goes dark and locks, and it stays reachable.
-  Before, it slept after a while and nothing brought it back.
-
-- On 64-bit devices, holding a volume button on the side keeps changing the volume
-  until it is let go. Before, each 5 % step needed its own press.
-
-- Locking works while a second desktop or compositor runs inside the session.
-  Before, the lock asked that one, got no answer, and after 10 seconds the
-  whole desktop was started again, closing every open app.
-- When a program runs the tablet out of memory, only that program ends, not
-  everything opened with it: a build or a script that grows too big in a
-  terminal no longer closes the terminal and the other programs in it.
-- Sound no longer has short pauses when the tablet vibrates while it plays,
-  or a few seconds later, on devices where Omarchy A plays the vibration
-  through the sound card. While sound plays, a vibration starts a little
-  later there, by up to 75 ms (measured on an iPhone 7 Plus).
-
-- The home screen and the wallpaper share one window on phones and tablets, so
-  the shell no longer keeps two full-screen buffers for the wallpaper alone:
-  24 MiB less GPU memory on an iPad mini 2.
-
+  first page of apps. Coming from an app, Home still returns to the page the
+  app was opened from.
 - Swiping between home screen pages runs at 60 frames a second on the iPad
-  mini 2 instead of 30. The home screen's window is opaque while the wallpaper
-  is drawn in it, so the compositor copies it instead of blending it.
-
-- A phone or tablet plugged into a computer no longer wakes up again and
-  again from the computer's network traffic over USB: a sleep while the
-  computer is there turns off the USB wake for that sleep. Before, every
-  packet ended the sleep within seconds, hundreds of times, until an
-  iPhone 6 Plus never came back from a suspend. The buttons still wake it.
+  mini 2 instead of 30.
+- The desktop uses less memory: the shell about 8 MB less RAM on the iPad
+  mini 2, and the home screen and wallpaper share one window, 24 MiB less GPU
+  memory there.
+- The Today page stops drawing while the screen is locked, so the GPU and
+  display stay idle and save battery (measured on an iPhone 8 Plus).
+- The desktop no longer looks every 15 minutes for the usage of AI agents that
+  were never used on the device (23 small programs and 17 seconds of processor
+  time each time on an iPad mini 2), and swiping to Today no longer keeps
+  both cores busy for 10 seconds.
+- On 64-bit tablets, Agents → Add account can install Claude, Codex and Grok
+  instead of stopping at "installing the CLI failed". A CLI installed another
+  way in `~/.local/bin` is visible to the panel too. Existing tablets get this
+  at their next login.
 - Passwordless sudo, as in Omarchy: `omarchy sudo passwordless` (or Settings >
   Security > Passwordless Sudo) lets sudo run without the password for 15
-  minutes, an hour, a day or for good, and turns it off again. Installing a
-  package from the menu no longer asks for the password while it is on.
-- The desktop no longer looks every 15 minutes for the usage of AI agents that
-  were never used on the device. It started 23 small programs each time, 17
-  seconds of processor time on an iPad mini 2. An agent without anything to
-  show is now looked for every two hours, and at once when a new one makes its
-  directory or the agents panel is opened. Swiping to Today leaves those
-  agents out as well: it kept both cores of an iPad mini 2 busy for about 10
-  seconds.
+  minutes, an hour, a day or for good, and turns it off again.
+- On a touch screen the password dialog no longer covers the on-screen
+  keyboard: the keyboard stays above the dialog, so a tap types instead of
+  closing the dialog.
+- Settings › Privacy & Security › Lock & PIN: turning *Require PIN on wake*
+  off works.
+- The battery panel shows the time left on battery and the time to full
+  while charging, where the battery reports an estimate, instead of a dash.
+- The battery percentage in the top bar no longer stays stuck far from the
+  real charge when the battery status and the gauge disagree.
+- Locking works while a second desktop or compositor runs inside the session.
+  Before, the lock waited 10 seconds and then restarted the whole desktop,
+  closing every open app.
+
+### Sound and vibration
+
+- The lower half of the volume slider is audible on small speakers: half the
+  slider is now 12 dB below full (was 18 dB) and a quarter 24 dB (was 36 dB,
+  almost silent on an iPad 7). The sliders, the volume keys and the volume
+  display use the same curve; the percentage shown for the same loudness is
+  lower (first boot shows 35%, not 50%).
+- On 64-bit devices, holding a volume button keeps changing the volume until
+  it is let go.
+- Short vibrations, such as a key press or a window closing, are felt on
+  devices that vibrate through the sound card, and on the iPhone XR and XS a
+  repeated vibration for a message, call or alarm no longer runs on for a
+  minute. Sound no longer has short pauses when the tablet vibrates while it
+  plays.
+- The iPhone 7 Plus vibrates for notifications, calls and alarms, and the
+  iPhone 6s Plus vibrates strongly enough to feel, with patterns tuned for its
+  Taptic Engine.
 - iPad Air 2: sound moves to wired headphones when they are plugged in, and
-  back to the speakers when they are pulled out (needs orchard's kernel and
-  ALSA profile with the headphone jack).
-- The Today page stops drawing while the screen is locked. Locked on
-  Today, its cards (the agents panel among them) kept redrawing behind the
-  dark lock screen, which kept the GPU and the display awake and used
-  battery; now both stay idle while locked (measured on an iPhone 8 Plus:
-  no GPU or display interrupts while locked and idle).
-- On 64-bit tablets, Agents → Add account can install Claude, Codex and Grok
-  instead of stopping at "installing the CLI failed": the `omarchy-a` package
-  brings mise, the desktop and login shells have its account-dispatch wrappers,
-  shims and user programs on `PATH`, and upstream's mise configuration ships.
-  A CLI installed another way in `~/.local/bin` is visible to the panel too.
-  Existing tablets build the wrappers at their next login (omarchy-a#403).
-- The home screen is no longer seen before the PIN at boot. On a slow
-  device (a Galaxy S5) Home and its panels showed for a while before the
-  lock screen came up; nothing of the desktop is shown now until the lock
-  holds, also when the shell starts again after a crash or a restart.
-- After the first unlock the home screen opens on its home page, not on the
-  Today panel: on a slow device, and now that Home waits for the lock, the
-  view got its size after its start timer had run.
-- The battery percentage in the top bar no longer stays stuck far off from the
-  real charge when the battery status disagrees with the gauge reading: after a
-  sustained gap of more than 5 points for 2 minutes, it converges toward the
-  actual charge instead of freezing.
-- With Always On Display (both screen-off and lock timers disabled), the shell
-  now keeps its 30-second keepalive interval to `omarchy-powerd` instead of
-  spawning `omarchy-powerctl` every 5 seconds.
+  back to the speakers when they are pulled out.
 - The iPad 8's two built-in microphones are one "Internal Microphone" input,
-  as the 2020 iPad Pros' five are (with the kernel's iPad 8 microphones).
-- The Internal Microphone of the iPad Pros (A12X, A12Z) and the iPad 8 no
-  longer goes missing now and then after login: it waits until the
-  microphones are set up.
+  and the Internal Microphone of the iPad 8 and the iPad Pros (A12X, A12Z) no
+  longer goes missing now and then after login.
+
+### Devices
+
+- Samsung Galaxy S6: the desktop runs on its Mali GPU, it vibrates at full
+  strength, its Recents key opens the overview and Back goes to the app.
+  Programs no longer crash at random on Cortex-A53 cores like the S6's.
+- Samsung Galaxy S5: the desktop draws on its GPU (Adreno 330), where it drew
+  in software before. The Fire TV Stick (Mali-450) takes the same path once
+  its GPU passes the start-up check (untested).
+- Fire TV Stick: with no button that could wake it, it no longer goes to
+  sleep: its screen goes dark and locks, and it stays reachable.
+- iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen instead
+  of the empty USB-C port.
+- The desktop checks GPU compatibility again when the display changes how it
+  reads GPU buffers or a different Vulkan driver is chosen at login.
+
+### System
+
+- An SSH session, a serial console login or a `pacman` update is no longer
+  cut off by idle sleep: while the session was used in the last 10 minutes or
+  `pacman` runs, the tablet stays awake with its screen dimmed and locked as
+  usual. Under 10 % battery and not charging it sleeps anyway.
+- A device plugged into a computer no longer wakes again and again from the
+  computer's network traffic over USB, which kept an iPhone 6 Plus from ever
+  coming back from a suspend. The buttons still wake it.
+- An SSH connection the computer gave up on while the tablet slept ends by
+  itself within about half a minute of waking, and frees its forwarded ports.
+- When a program runs the tablet out of memory, only that program ends, not
+  the terminal and everything else opened with it.
 
 ## [0.6.3] - 2026-12-21
 

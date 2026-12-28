@@ -27,9 +27,11 @@ def detection():
 
 
 class Session(unittest.TestCase):
-    def run_session(self, devices, icd=True, probe=PASS, ticks=None, nodes_late=None, **overrides):
+    def run_session(self, devices, icd=True, probe=PASS, ticks=None, nodes_late=None, connectors=None,
+                    **overrides):
         """devices: {sysfs class path: (device path, driver name[, devicetree compatible])}; probe: the probe's
-        shell text, None for no probe; nodes_late: 0.1 s ticks before udev's device files appear."""
+        shell text, None for no probe; nodes_late: 0.1 s ticks before udev's device files appear;
+        connectors: {DRM connector: its status}."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, (device, driver, *compatible) in devices.items():
@@ -43,6 +45,10 @@ class Session(unittest.TestCase):
                 if not (target / 'driver').exists():
                     (target / 'driver').symlink_to(target / 'driver-dir' / driver)
                 (node / 'device').symlink_to(target)
+            for name, status in (connectors or {}).items():
+                connector = root / 'sys/class/drm' / name
+                connector.mkdir()
+                (connector / 'status').write_text(status + '\n')
             if probe is not None:
                 (root / 'gpu-probe').write_text('#!/bin/sh\necho "$@" > "$FAKE/probe-args"\n'
                                                 'env > "$FAKE/probe-env"\n' + probe + '\n')
@@ -122,6 +128,22 @@ class Session(unittest.TestCase):
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
+
+    def test_gpu_desktop_opens_the_card_with_a_connected_screen(self):
+        # The iPad Pro 12.9" (4th generation): the panel and the external port are a card each.
+        a12z = {'drm/renderD128': ('soc/gpu', 'agx'), 'drm/card0': ('soc/gpu', 'agx'),
+                'drm/card1': ('soc/panel', 'apple-h11p'), 'drm/card2': ('soc/external', 'apple-dispext')}
+        for panel, external, card in (
+                ('connected', 'disconnected', 'card1'),
+                ('connected', 'connected', 'card1'),
+                ('disconnected', 'connected', 'card2'),
+                # No screen known to be connected: the last display card, as with no status at all.
+                ('disconnected', 'disconnected', 'card2'),
+                ('unknown', 'unknown', 'card2')):
+            with self.subTest(panel=panel, external=external):
+                env = self.run_session(a12z, connectors={'card1-eDP-1': panel, 'card2-DP-1': external})
+                self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', f'/dev/dri/{card}'])
+                self.assertEqual(env['WLR_DRM_DEVICES'], f'/dev/dri/{card}')
 
     def test_a12_desktop_draws_on_mesas_own_driver(self):
         # The iPhone XR: agx has a render node and a card without outputs; the screen is simpledrm's.
@@ -243,6 +265,24 @@ class Session(unittest.TestCase):
         self.assertEqual(self.run_session(self.LIMA, icd=False), self.SOFTWARE)
         self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
 
+    # The Galaxy S6 (Exynos 7420): panfrost's render node beside the framebuffer the bootloader set up.
+    PANFROST = {'drm/renderD128': ('soc/gpu', 'panfrost'), 'drm/card1': ('soc/gpu', 'panfrost'),
+                'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}
+
+    def test_panfrost_draws_on_its_render_node(self):
+        env = self.run_session(self.PANFROST, probe='echo "GPU-PROBE PASS renderer=Mali-T760"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card0'])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], '/dev/dri/renderD128')
+        self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        self.assertEqual(env['WLR_SCENE_DISABLE_DIRECT_SCANOUT'], '1')
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
+        for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
+                     'LIBGL_ALWAYS_SOFTWARE'):
+            self.assertNotIn(name, env)
+        self.assertEqual(self.run_session(self.PANFROST, icd=False), self.SOFTWARE)
+        self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
+
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
         # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.
@@ -256,6 +296,9 @@ class Session(unittest.TestCase):
                 # Re-run using a custom run_session env with XDG_CACHE_HOME passed through
                 pass
             root = Path(tmp) / 'run1'
+            dart = root / 'sys/module/apple_adbe_drm/parameters/dart_scanout'
+            dart.parent.mkdir(parents=True)
+            dart.write_text('Y\n')
             for name, (device, driver) in self.GPU.items():
                 node = root / 'sys/class' / name
                 node.mkdir(parents=True)
@@ -277,13 +320,27 @@ class Session(unittest.TestCase):
             subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
             self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 1)
             self.assertIn('GPU desktop (cached):', (root / 'journal').read_text())
+            def login(**extra):
+                subprocess.run(['bash', '-c', script], env={**env, **extra}, text=True,
+                               capture_output=True, check=True, timeout=30)
+                return len((root / 'probe-runs').read_text().splitlines())
+
+            for count, name in enumerate(('VK_DRIVER_FILES', 'VK_ICD_FILENAMES', 'VK_ADD_DRIVER_FILES'), 2):
+                self.assertEqual(login(**{name: '/tmp/test.json'}), count)
+            self.assertEqual(login(), 4)
+            dart.write_text('N\n')
+            self.assertEqual(login(), 5)
+            self.assertEqual(login(), 5)
+            dart.unlink()
+            self.assertEqual(login(), 6)
+            self.assertEqual(login(), 7)
             # Changing the display driver invalidates the cache and re-runs gpu-probe
             disp_target = root / 'sys/devices/soc/display'
             (disp_target / 'driver').unlink()
             (disp_target / 'driver-dir/simple-framebuffer').mkdir(parents=True, exist_ok=True)
             (disp_target / 'driver').symlink_to(disp_target / 'driver-dir/simple-framebuffer')
             subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
-            self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 2)
+            self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 8)
 
     def test_decoder_without_gpu_keeps_firefox_sandboxed(self):
         # A software desktop: VA-API applications get the decoder, Firefox (software-drawn) keeps its sandbox.

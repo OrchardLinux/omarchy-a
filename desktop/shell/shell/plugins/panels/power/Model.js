@@ -59,23 +59,31 @@ function batteryPercentage(device, info) {
 // out of its estimate of the full charge, and that estimate moves under load,
 // so the raw value drops in steps of several points. Shown, it follows the raw
 // value at most 1 point a minute, never against the battery's flow (no rise
-// while discharging, no fall while charging), and 5 points a minute once it
-// has been more than 5 points off for 2 minutes. A plug or unplug, a full
-// battery and the first reading take the raw value as it is. The raw value
-// stays what the kernel reports; the empty-battery sleep (UPower, powerd)
-// reads it, never this.
+// while discharging, no fall while charging). More than 5 points off for 2
+// minutes is no brief dip under load but a wrong number: it takes the raw
+// value as it is, in either direction. So do a plug or unplug, a full battery,
+// the first reading and the first 90 seconds after a sleep (a gap no reading
+// was made in): the first reading after waking can still be the gauge's value
+// from before it, and the real one that follows is hours of change, not a jump
+// to smooth. The raw value stays what the kernel reports; the empty-battery
+// sleep (UPower, powerd) reads it, never this.
 // state: the last result or null; raw: 0..100 or null; flow: "charging",
 // "discharging", "full" or anything else; plugged: external power present.
 var smoothRatePerMinute = 1
-var smoothCatchUpPerMinute = 5
 var smoothFarPoints = 5
 var smoothFarMs = 120000
+var smoothSleepMs = 120000
+var smoothSettleMs = 90000
 
 function smoothBattery(state, raw, flow, plugged, nowMs) {
   if (typeof raw !== "number" || !isFinite(raw)) return null
   raw = Math.max(0, Math.min(100, raw))
-  var fresh = { value: raw, shown: Math.round(raw), plugged: plugged, at: nowMs, farSince: null }
-  if (!state || state.plugged !== plugged || flow === "full" || (raw >= 100 && flow !== "discharging"))
+  var settleUntil = state && state.settleUntil || null
+  if (state && nowMs - state.at > smoothSleepMs) settleUntil = nowMs + smoothSettleMs
+  // The second test drops an end that a clock set back moved far ahead.
+  else if (settleUntil !== null && (nowMs >= settleUntil || settleUntil - nowMs > smoothSettleMs)) settleUntil = null
+  var fresh = { value: raw, shown: Math.round(raw), plugged: plugged, at: nowMs, farSince: null, settleUntil: settleUntil }
+  if (!state || settleUntil !== null || state.plugged !== plugged || flow === "full" || (raw >= 100 && flow !== "discharging"))
     return fresh
 
   var value = state.value
@@ -83,20 +91,16 @@ function smoothBattery(state, raw, flow, plugged, nowMs) {
   var farSince = Math.abs(gap) > smoothFarPoints
       ? (state.farSince === null ? nowMs : state.farSince) : null
   var minutes = Math.max(0, nowMs - state.at) / 60000
-  var sustainedFar = farSince !== null && nowMs - farSince >= smoothFarMs
-  var rate = sustainedFar ? smoothCatchUpPerMinute : smoothRatePerMinute
-  var step = rate * minutes
-  if (gap < 0 && (flow !== "charging" || sustainedFar)) value = Math.max(raw, value - step)
-  else if (gap > 0 && (flow !== "discharging" || sustainedFar)) value = Math.min(raw, value + step)
+  if (farSince !== null && nowMs - farSince >= smoothFarMs) return fresh
+  var step = smoothRatePerMinute * minutes
+  if (gap < 0 && flow !== "charging") value = Math.max(raw, value - step)
+  else if (gap > 0 && flow !== "discharging") value = Math.min(raw, value + step)
 
   var shown = Math.round(value)
-  // Rounding never takes the shown value against the flow unless catching up
-  // from a large, sustained discrepancy.
-  if (!sustainedFar) {
-    if (flow === "discharging" && shown > state.shown) shown = state.shown
-    if (flow === "charging" && shown < state.shown) shown = state.shown
-  }
-  return { value: value, shown: shown, plugged: plugged, at: nowMs, farSince: farSince }
+  // Rounding never takes the shown value against the flow.
+  if (flow === "discharging" && shown > state.shown) shown = state.shown
+  if (flow === "charging" && shown < state.shown) shown = state.shown
+  return { value: value, shown: shown, plugged: plugged, at: nowMs, farSince: farSince, settleUntil: null }
 }
 
 function batteryFraction(device, info) {
@@ -150,6 +154,23 @@ function localizeReading(raw, fmt) {
   })
 }
 
+// The time until the battery is empty (discharging) or full (charging), as
+// "2h 31m": the gauge's own estimate from the battery script where it has
+// one, else UPower's. "" without either, or while the battery does neither.
+function batteryTime(info, device, discharging, charging, tr, fmt) {
+  var key = discharging ? "time_to_empty" : charging ? "time_to_full" : ""
+  if (!key) return ""
+  var seconds = Number(info && /^\d+$/.test(String(info[key])) ? info[key] : 0)
+  if (!(seconds > 0)) seconds = Number(device && device.isPresent ? (discharging ? device.timeToEmpty : device.timeToFull) : 0)
+  if (!isFinite(seconds) || !(seconds > 0)) return ""
+  var t = typeof tr === "function" ? tr : function(k, english) { return english }
+  var f = typeof fmt === "function" ? fmt : function(v) { return String(v) }
+  var minutes = Math.max(1, Math.round(seconds / 60))
+  var hours = Math.floor(minutes / 60)
+  if (hours > 0) return t("power.durationHoursMinutes", "%1h %2m").replace("%1", f(hours)).replace("%2", f(minutes % 60))
+  return t("power.durationMinutes", "%1m").replace("%1", f(minutes))
+}
+
 function profileLabel(name, tr) {
   var t = typeof tr === "function" ? tr : function(key, english) { return english }
   var value = String(name || "")
@@ -173,6 +194,7 @@ if (typeof module !== "undefined") {
     batteryIcon: batteryIcon,
     modeLabel: modeLabel,
     profileLabel: profileLabel,
+    batteryTime: batteryTime,
     localizeReading: localizeReading
   }
 }

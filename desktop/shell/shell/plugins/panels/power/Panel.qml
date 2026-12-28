@@ -150,11 +150,13 @@ Panel {
   }
   readonly property bool rotatingPhrases: activePhrases.length > 0
 
-  // The battery script's readings in the current language's digits; the
-  // time field already comes translated, so it is shown as it arrives.
+  // The battery script's readings in the current language's digits.
   function reading(raw) {
     return Model.localizeReading(raw, Commons.I18n.formatNumber)
   }
+
+  // Time left or time to full: the gauge's estimate, else UPower's.
+  readonly property string batteryTime: Model.batteryTime(root.batteryInfo, UPower.displayDevice, root.discharging, root.charging, Commons.I18n.t, Commons.I18n.formatNumber)
 
   // The actual battery state stays visible; whimsical flow phrases cannot
   // replace truthful charging/discharging feedback in this preview.
@@ -504,7 +506,7 @@ Panel {
               spacing: Style.spacing.labelGap
               InfoPair {
                 label: root.chargeThresholdActive ? Commons.I18n.t("power.chargeLimit") : (root.discharging ? Commons.I18n.t("power.timeLeft") : root.charging ? Commons.I18n.t("power.timeToFull") : Commons.I18n.t("power.batteryState"))
-                value: root.chargeThresholdActive ? (root.reading(root.batteryInfo.threshold) || "—") : (root.batteryFlowIdle ? "—" : (root.batteryInfo.time || "—"))
+                value: root.chargeThresholdActive ? (root.reading(root.batteryInfo.threshold) || "—") : (root.batteryFlowIdle ? "—" : (root.batteryTime || "—"))
               }
               InfoPair {
                 label: root.chargeThresholdActive ? Commons.I18n.t("power.batteryState") : (root.discharging ? Commons.I18n.t("power.discharging") : root.charging ? Commons.I18n.t("power.charging") : Commons.I18n.t("power.batteryState"))

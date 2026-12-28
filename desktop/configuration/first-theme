@@ -7,7 +7,9 @@ state="$HOME/.local/state/omarchy/current"
 source_theme="$OMARCHY_PATH/themes/tokyo-night"
 [[ -s "$source_theme/colors.toml" && -d "$source_theme/backgrounds" ]] || exit 1
 mkdir -p "$state" "$HOME/.local/share/themes/Omarchy-Current/labwc"
+first_start=
 if [[ ! -s "$state/theme.name" ]]; then
+  first_start=1
   [[ ! -e "$state/next-theme" && ! -e "$state/theme" ]] || {
     echo 'Partial theme initialization: inspect before retrying' >&2; exit 1;
   }
@@ -43,16 +45,21 @@ qt_config="${XDG_CONFIG_HOME:-$HOME/.config}/qtengine/config.json"
 if [[ ! -e $qt_config && ! -L $qt_config && -s $OMARCHY_PATH/config/qtengine/config.json ]]; then
   install -Dm644 "$OMARCHY_PATH/config/qtengine/config.json" "$qt_config"
 fi
-if [[ -s "$state/theme/kdeglobals.colors" ]]; then
-  "$OMARCHY_PATH/bin/omarchy-theme-set-kde" || echo 'Warning: could not update KDE colors' >&2
-fi
 # Upstream's app icon set in the theme's colors, once: a theme switch redraws it.
 if [[ ! -e "$state/icons.revision" ]]; then
   omarchy-theme-set-icons || echo 'Warning: could not draw the app icons' >&2
 fi
-# Apply the same GTK light/dark and icon settings as upstream Omarchy.
-omarchy-theme-set-gnome || echo 'Warning: could not update GTK theme settings' >&2
-omarchy-theme-set-qt || echo 'Warning: could not update Qt theme settings' >&2
+# Settings the apps read, not the desktop: only a first start waits for them.
+# Any later one has them from the last and goes on to the desktop meanwhile.
+app_settings() {
+  if [[ -s "$state/theme/kdeglobals.colors" ]]; then
+    "$OMARCHY_PATH/bin/omarchy-theme-set-kde" || echo 'Warning: could not update KDE colors' >&2
+  fi
+  # Apply the same GTK light/dark and icon settings as upstream Omarchy.
+  omarchy-theme-set-gnome || echo 'Warning: could not update GTK theme settings' >&2
+  omarchy-theme-set-qt || echo 'Warning: could not update Qt theme settings' >&2
+}
+if [[ -n $first_start ]]; then app_settings; else app_settings & fi
 # This only registers the user hook and queues local theme state; it does not
 # copy or reuse the VM's Firefox profile. Package installation is a separate step.
 # Firefox's theme is not the desktop's: a failed setup is said and tried again

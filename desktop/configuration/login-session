@@ -47,6 +47,8 @@ export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # and mdp4 on other Snapdragons) and the GPU, as on the SGX. The Mali-400 and
 # Mali-450 (lima; the Fire TV Stick's and the Fire 7's MT8127) have Mesa's
 # lima, OpenGL ES 2, on a render node of their own beside the display's card.
+# The Mali-T760 (panfrost; the Galaxy S6's Exynos 7420) has Mesa's panfrost,
+# OpenGL ES 3.1, on a render node too.
 # Every other board, a boot with the GPU's driver blacklisted and a boot whose
 # probe fails or does not finish keep the software desktop above; the journal
 # says which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell
@@ -57,7 +59,7 @@ gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
   driver=$(basename "$(readlink -f "$node/device/driver")")
   case $driver in
-    powervr | agx | apple-sgx | msm_mdp | msm_dpu | mdp4 | lima) gpu=$node gpu_driver=$driver ;;
+    powervr | agx | apple-sgx | msm_mdp | msm_dpu | mdp4 | lima | panfrost) gpu=$node gpu_driver=$driver ;;
   esac
 done
 if [[ -n $gpu ]]; then
@@ -66,12 +68,12 @@ if [[ -n $gpu ]]; then
   # within seconds of the shell's first frames (a black screen).
   gpu_compatible=$(tr '\0' ' ' <"$gpu/device/of_node/compatible" 2>/dev/null || true)
   if [[ $gpu_driver == powervr && " $gpu_compatible " == *' apple,t8015-gpu '* ]]; then gpu_mesa=asahi; else gpu_mesa=; fi
-  # OpenGL ES 2 and no Vulkan driver: the SGX, the Adreno (freedreno) and the
-  # Mali (lima) in this image's Mesa.
-  case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4 | lima) gpu_gles=1 ;; *) gpu_gles= ;; esac
+  # OpenGL ES and no Vulkan driver: the SGX, the Adreno (freedreno) and the
+  # Malis (lima, panfrost) in this image's Mesa.
+  case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4 | lima | panfrost) gpu_gles=1 ;; *) gpu_gles= ;; esac
   gpu_probe=/usr/lib/omarchy-a/gpu-probe
   gpu_log=$XDG_RUNTIME_DIR/omarchy-gpu-probe.log
-  # The PowerVR, agx and lima GPUs have no display outputs: Labwc must open the
+  # The PowerVR, agx and Mali GPUs have no display outputs: Labwc must open the
   # display's card only. The SGX's and msm's own card is the display.
   case $gpu_driver in apple-sgx | msm_mdp | msm_dpu | mdp4) gpu_own_display=1 ;; *) gpu_own_display= ;; esac
   display=
@@ -82,6 +84,9 @@ if [[ -n $gpu ]]; then
     elif [[ $(readlink -f "$card/device") != "$(readlink -f "$gpu/device")" ]]; then
       display=/dev/dri/${card##*/}
     fi
+    # An external port can be a card of its own with nothing on it (the A12Z): the first card with a
+    # connected screen is the display, else the last one, as a connector can still read "unknown" here.
+    if [[ $display == "/dev/dri/${card##*/}" ]] && grep -qsx connected "$card"-*/status; then break; fi
   done
   # GTK draws with Vulkan: GTK 4 takes its Vulkan renderer by itself only when the driver offers a dma-buf
   # modifier other than LINEAR. Where it offers LINEAR alone (the A7), GTK took its GL renderer on Zink, which
@@ -109,6 +114,9 @@ if [[ -n $gpu ]]; then
     gpu_desktop=(WLR_RENDERER=gles2)
     gpu_icd=/usr/lib/dri/${display_driver}_dri.so
     [[ -e $gpu_icd ]] || gpu_icd=/usr/lib/dri/${display_driver%-drm}_dri.so
+  elif [[ $gpu_driver == panfrost ]]; then
+    # Mesa's panfrost on its own render node, as the PowerVR GPUs.
+    gpu_icd=/usr/lib/dri/panfrost_dri.so
   elif [[ -n $gpu_gles ]]; then
     # Mesa's freedreno (OpenGL ES 2 on the Adreno 3xx, no Vulkan in this image)
     # on msm's render node.
@@ -143,16 +151,28 @@ if [[ -n $gpu ]]; then
       [[ -r /dev/dri/${gpu##*/} && -w /dev/dri/${gpu##*/} && -r $display && -w $display ]] && break
       sleep 0.1
     done
-    # Cache a passing GPU probe keyed by kernel release, display driver and
-    # Mesa/probe timestamps so repeat boots skip the ~1 s probe while any
-    # kernel, Mesa or DTB change re-runs it automatically.
+    # A Vulkan override can point to a different driver on each boot.
+    # Neither read nor replace the packaged driver's result in that case.
     gpu_cache_base=${XDG_CACHE_HOME:-${HOME:+$HOME/.cache}}
     gpu_cache=${gpu_cache_base:+$gpu_cache_base/omarchy-a/gpu-probe.cache}
+    if [[ -n ${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-}${VK_ADD_DRIVER_FILES:-} ]]; then
+      gpu_cache=
+    fi
     gpu_key=
     if [[ -n $gpu_cache ]]; then
       gpu_icd_sig=$(stat -Lc '%Y:%s' "$gpu_icd" 2>/dev/null || echo icd)
       gpu_probe_sig=$(stat -Lc '%Y:%s' "$gpu_probe" 2>/dev/null || echo probe)
       gpu_key="$(uname -r)|${display_driver:-none}|$gpu_icd:$gpu_icd_sig|$gpu_probe_sig"
+      # The same kernel can boot with or without display address translation.
+      # In bypass the display may no longer import the GPU's buffers.
+      if [[ $display_driver == apple-adbe ]]; then
+        if read -r dart 2>/dev/null < /sys/module/apple_adbe_drm/parameters/dart_scanout &&
+           [[ $dart == Y || $dart == N ]]; then
+          gpu_key+="|dart=$dart"
+        else
+          gpu_cache=
+        fi
+      fi
     fi
     if [[ -n $gpu_cache && -r $gpu_cache ]] && IFS= read -r cached_key <"$gpu_cache" && [[ $cached_key == "$gpu_key" ]]; then
       gpu_detail=$(sed -n '2p' "$gpu_cache" 2>/dev/null || true)
@@ -277,12 +297,14 @@ if [[ -n ${QT_QPA_PLATFORMTHEME:-} ]]; then systemctl --user import-environment 
 if [[ -n ${MOZ_GMP_PATH:-} ]]; then systemctl --user import-environment MOZ_GMP_PATH; fi
 /usr/libexec/arch-ipad-first-theme
 # Windows open maximized unless the person turned that off (Trigger > Toggle).
-omarchy-toggle-maximize-windows --apply || true
+omarchy-toggle-maximize-windows --apply &
+window_rules=$!
 # labwc -m reads labwc/rc.xml from each XDG config dir, then ~/.config/labwc/rc.xml.
 # Menu toggles keep their rules under ~/.local/state, which a release never replaces.
 # Touch follows the panel when it rotates: map the touchscreens to it for this session.
 session_config=$XDG_RUNTIME_DIR/omarchy-xdg-config
 /usr/libexec/arch-ipad-touch-output "$session_config/labwc/rc.xml" || true
+wait "$window_rules" || true
 export XDG_CONFIG_DIRS="$HOME/.local/state/omarchy/xdg-config:$session_config:${XDG_CONFIG_DIRS:-/etc/xdg}"
 # The shell takes the lock before the desktop is seen: Labwc's startup cover
 # lifts only once the lock is drawn (plugins/lock/Service.qml).

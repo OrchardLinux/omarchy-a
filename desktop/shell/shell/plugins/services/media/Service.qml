@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
+import "../../../Commons/VolumeCurve.js" as VolumeCurve
 import "MediaModel.js" as MediaModel
 import qs.Commons
 
@@ -450,7 +451,7 @@ Item {
     var audio = volumeSink && volumeSink.audio
     if (!audio) return false
 
-    var step = MediaModel.volumeKeyStep(action, Math.round(audio.volume * 100), audio.muted)
+    var step = MediaModel.volumeKeyStep(action, Math.round(VolumeCurve.toPosition(audio.volume) * 100), audio.muted)
     if (!step) return false
 
     if (action === "mute-toggle") {
@@ -462,7 +463,7 @@ Item {
       audio.muted = step.muted
     } else {
       audio.muted = false
-      audio.volume = step.percent / 100
+      audio.volume = VolumeCurve.toVolume(step.percent / 100)
     }
 
     // The payload omarchy-osd builds, from the values just set: the node may

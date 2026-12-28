@@ -28,7 +28,7 @@ Include = /etc/pacman.d/mirrorlist
 Include = /etc/pacman.d/mirrorlist
 '''
 ORCHARD = {'aarch64': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'wgpu-native', 'omacam', 'yay', 'mesa',
-                       'libva-v4l2-request', 'avd-fw', 'libqmi', 'qt6-declarative', 'libinput', 'cellular-intel', 'orchard-keyring'],
+                       'libva-v4l2-request', 'avd-fw', 'libqmi', 'qt6-declarative', 'libinput', 'cellular-intel', 'fix-cortex-a53-843419', 'orchard-keyring'],
            'armv7h': ['wlroots0.20', 'labwc', 'omafox', 'omactivity', 'folio-touch', 'omaweb', 'wpewebkit', 'omacam', 'yay', 'mesa', 'libqmi', 'qt6-declarative', 'libinput', 'omacalc',
                       'omarchy-speedtest', 'qtengine', 'orchard-keyring']}
 
@@ -150,6 +150,10 @@ class Installation(unittest.TestCase):
                       '  mkdir -p "$root/var/lib/systemd/catalog" && echo catalog > "$root/var/lib/systemd/catalog/database"; }\n'
                       'config=c gpgdir=g desktop=/d requested=(base labwc) local_names=($BUILT)\n'
                       + packages + block)
+            fixer = Path(tmp) / 'r/usr/bin/fix-cortex-a53-843419'
+            fixer.parent.mkdir(parents=True)
+            fixer.write_text('#!/bin/sh\necho "fix-843419 $*" >> "$LOG"\n')
+            fixer.chmod(0o755)
             result = bash(script, LOG=str(log), architecture=architecture, release="1.2.3", PLANNED=' '.join(planned), OWNER=owner,
                           CONSISTENT='1' if consistent else '', OURS=ours, BUILT=' '.join(built), project=str(PROJECT),
                           root=tmp + '/r', build_pacman=tmp)
@@ -161,13 +165,14 @@ class Installation(unittest.TestCase):
         code, calls, error = self.install('aarch64')
         self.assertEqual(code, 0, error)
         # labwc is asked for once.
-        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request avd-fw libqmi qt6-declarative libinput cellular-intel orchard-keyring omarchy-a'
+        wanted = 'base labwc wlroots0.20 omafox omactivity folio-touch omaweb wpewebkit wgpu-native omacam yay mesa libva-v4l2-request avd-fw libqmi qt6-declarative libinput cellular-intel fix-cortex-a53-843419 orchard-keyring omarchy-a'
         self.assertEqual(calls[:3], [f'download -Sy --noconfirm {wanted}',
                                      f'-S --print --print-format %r/%n {wanted}', f'-S --noconfirm {wanted}'])
         self.assertEqual(calls[3], 'repositories')
         self.assertEqual(calls[4], '-Dk')
-        self.assertIn('/r/usr/lib/libvulkan_powervr_mesa.so /r/usr/lib/orchard/gpu-probe', calls[5])
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(calls[5], 'fix-843419 --check /r/usr /r/opt')
+        self.assertIn('/r/usr/lib/libvulkan_powervr_mesa.so /r/usr/lib/orchard/gpu-probe', calls[6])
+        self.assertEqual(len(calls), 7)
         # Arch's mesa never arrives, so nothing is removed; and no package is a local file.
         self.assertFalse([call for call in calls if re.search(r'(^| )-(R|U)', call)])
         self.assertNotIn('-U', ASSEMBLE.read_text())
