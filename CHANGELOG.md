@@ -14,10 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- The CS42L75 iPhone microphones have separate bottom, rear and front
-  inputs with speech gain and peak protection. The bottom input keeps its
-  name for calls. Recording uses 24 bits where the kernel offers them.
-
+- The desktop checks GPU compatibility again when the Apple display changes
+  how it reads GPU buffers or you select a different Vulkan driver at login.
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
 - The PIN screen appears sooner after the tablet starts: about 1.5 seconds
@@ -50,6 +48,10 @@ release is checked here and released on by hand.
 - Short vibrations, such as a key press or a window closing, are felt now on
   devices that vibrate through the sound card, and on the A12 iPhones (XR, XS)
   a repeated vibration for a message, call or alarm no longer runs on for a minute.
+
+- The CS42L75 iPhone microphones have separate bottom, rear and front
+  inputs with speech gain and peak protection. The bottom input keeps its
+  name for calls. Recording uses 24 bits where the kernel offers them.
 
 - The lower half of the volume slider is audible on small speakers. Half the
   slider was 18 dB below full and a quarter 36 dB, almost silent on an iPad 7;
