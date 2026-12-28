@@ -296,6 +296,9 @@ class Session(unittest.TestCase):
                 # Re-run using a custom run_session env with XDG_CACHE_HOME passed through
                 pass
             root = Path(tmp) / 'run1'
+            dart = root / 'sys/module/apple_adbe_drm/parameters/dart_scanout'
+            dart.parent.mkdir(parents=True)
+            dart.write_text('Y\n')
             for name, (device, driver) in self.GPU.items():
                 node = root / 'sys/class' / name
                 node.mkdir(parents=True)
@@ -317,13 +320,27 @@ class Session(unittest.TestCase):
             subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
             self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 1)
             self.assertIn('GPU desktop (cached):', (root / 'journal').read_text())
+            def login(**extra):
+                subprocess.run(['bash', '-c', script], env={**env, **extra}, text=True,
+                               capture_output=True, check=True, timeout=30)
+                return len((root / 'probe-runs').read_text().splitlines())
+
+            for count, name in enumerate(('VK_DRIVER_FILES', 'VK_ICD_FILENAMES', 'VK_ADD_DRIVER_FILES'), 2):
+                self.assertEqual(login(**{name: '/tmp/test.json'}), count)
+            self.assertEqual(login(), 4)
+            dart.write_text('N\n')
+            self.assertEqual(login(), 5)
+            self.assertEqual(login(), 5)
+            dart.unlink()
+            self.assertEqual(login(), 6)
+            self.assertEqual(login(), 7)
             # Changing the display driver invalidates the cache and re-runs gpu-probe
             disp_target = root / 'sys/devices/soc/display'
             (disp_target / 'driver').unlink()
             (disp_target / 'driver-dir/simple-framebuffer').mkdir(parents=True, exist_ok=True)
             (disp_target / 'driver').symlink_to(disp_target / 'driver-dir/simple-framebuffer')
             subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
-            self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 2)
+            self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 8)
 
     def test_decoder_without_gpu_keeps_firefox_sandboxed(self):
         # A software desktop: VA-API applications get the decoder, Firefox (software-drawn) keeps its sandbox.

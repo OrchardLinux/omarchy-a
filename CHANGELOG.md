@@ -14,8 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
-  sleep in the first session after an install.
+- The desktop checks GPU compatibility again when the Apple display changes
+  how it reads GPU buffers or you select a different Vulkan driver at login.
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
 - The PIN screen appears sooner after the tablet starts: about 1.5 seconds
@@ -23,6 +23,8 @@ release is checked here and released on by hand.
 - iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen. With
   nothing plugged into the USB-C port, it opened on that empty port instead,
   and the screen stayed on the Omarchy logo.
+- iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
+  sleep in the first session after an install.
 - The desktop shell uses less memory: about 8 MB less on the iPad mini 2.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page
