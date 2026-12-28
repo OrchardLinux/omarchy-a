@@ -165,6 +165,10 @@
     <keybind key="W-Tab">
       <action name="ToggleOverview" />
     </keybind>
+    <!-- KEY_SCALE: the overview key of a keyboard, and Recents beside a Galaxy's Home. -->
+    <keybind key="XF86LaunchA">
+      <action name="ToggleOverview" />
+    </keybind>
     <keybind key="A-Tab">
       <action name="NextWindow" />
     </keybind>

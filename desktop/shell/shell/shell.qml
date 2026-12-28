@@ -341,9 +341,64 @@ ShellRoot {
     pluginRegistry.firstPartyDir = shell.firstPartyPluginsDir
     pluginRegistry.shellConfigProvider = function() { return shell.shellConfig }
     pluginRegistry.shellConfigMutator = function(mutate) { shell.mutateShellConfig(mutate) }
-    // Discover the lock, bar and IPC immediately. The user plugin watcher starts later.
+    if (startLockManifest.path) {
+      startLockWait.start()
+      // On the next turn: a session lock made while this configuration still
+      // loads never takes hold.
+      Qt.callLater(shell.loadStartLock)
+    } else {
+      shell.startPlugins()
+    }
+  }
+
+  // Orchard: a session that starts locked shows nothing until the lock is
+  // drawn, so the lock comes first and the other plugins once it is on the
+  // screen: searching, compiling and creating them all took over a second on
+  // an iPhone 8, and drawing the lock had to wait for it. They wait 3 s at
+  // most, for a lock that cannot be taken.
+  FileView {
+    id: startLockManifest
+    path: Quickshell.env("OMARCHY_START_LOCKED") === "1" ? shell.firstPartyPluginsDir + "/lock/manifest.json" : ""
+    blockLoading: true
+    printErrors: false
+  }
+  Timer {
+    id: startLockWait
+    interval: 3000
+    onTriggered: shell.startPlugins()
+  }
+  // shell.json says whether the lock is on, or replaced by a clone.
+  onUserConfigLoadedChanged: if (startLockWait.running) Qt.callLater(shell.loadStartLock)
+
+  function loadStartLock() {
+    if (pluginsStarted || !userConfigLoaded || AuthServiceStore.has("omarchy.lock")) return
+    var lock = null
+    try {
+      var dir = shell.firstPartyPluginsDir + "/lock"
+      var manifest = JSON.parse(startLockManifest.text())
+      manifest.__sourceDir = dir
+      manifest.__isFirstParty = true
+      manifest = pluginRegistry.validateManifest(manifest, dir + "/manifest.json")
+      if (manifest && manifest.id === "omarchy.lock" && !pluginRegistry.isDisabled(shellConfig, manifest.id)) {
+        manifest.__hostCapabilities = pluginRegistry.trustedCapabilities(manifest)
+        ensureService(manifest.id, manifest)
+        lock = AuthServiceStore.services[manifest.id] || null
+      }
+    } catch (e) {
+      console.warn("the start lock waits for the other plugins: " + e)
+    }
+    if (!lock || lock.startSettled) startPlugins()
+    else lock.startSettledChanged.connect(shell.startPlugins)
+  }
+
+  // Discover the bar, IPC and every other plugin; the scan's end loads them.
+  // The user plugin watcher starts later.
+  property bool pluginsStarted: false
+  function startPlugins() {
+    if (pluginsStarted) return
+    pluginsStarted = true
+    startLockWait.stop()
     pluginRegistry.rescan()
-    shell._syncServices()
   }
 
   function mutateShellConfig(mutator) {
@@ -1110,11 +1165,12 @@ ShellRoot {
         && manifest.__hostCapabilities.indexOf("authentication") !== -1)
   }
 
-  function ensureService(pluginId) {
+  // KNOWN: the manifest of a service loaded before the plugin scan (the start lock).
+  function ensureService(pluginId, known) {
     var key = String(pluginId)
     if (_services[key]) return _services[key]
-    var manifest = pluginRegistry && pluginRegistry.installedPlugins
-      ? pluginRegistry.installedPlugins[key] : null
+    var manifest = known || (pluginRegistry && pluginRegistry.installedPlugins
+      ? pluginRegistry.installedPlugins[key] : null)
     if (!manifest) return null
     if (!Array.isArray(manifest.kinds) || manifest.kinds.indexOf("service") === -1) return null
     if (!manifest.entryPoints || !manifest.entryPoints.service) return null
@@ -1165,6 +1221,9 @@ ShellRoot {
   function _syncServices() {
     if (!pluginRegistry || !pluginRegistry.installedPlugins) return
     var plugins = pluginRegistry.installedPlugins
+    // Before the first scan ends (a read shell.json syncs too) no plugin is
+    // known, and the start lock would be dropped as removed.
+    if (Object.keys(plugins).length === 0) return
     for (var id in plugins) {
       var m = plugins[id]
       if (!m) continue

@@ -265,6 +265,24 @@ class Session(unittest.TestCase):
         self.assertEqual(self.run_session(self.LIMA, icd=False), self.SOFTWARE)
         self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
 
+    # The Galaxy S6 (Exynos 7420): panfrost's render node beside the framebuffer the bootloader set up.
+    PANFROST = {'drm/renderD128': ('soc/gpu', 'panfrost'), 'drm/card1': ('soc/gpu', 'panfrost'),
+                'drm/card0': ('soc/framebuffer', 'simple-framebuffer')}
+
+    def test_panfrost_draws_on_its_render_node(self):
+        env = self.run_session(self.PANFROST, probe='echo "GPU-PROBE PASS renderer=Mali-T760"')
+        self.assertEqual(self.probe_args.split(), ['/dev/dri/renderD128', '/dev/dri/card0'])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], '/dev/dri/renderD128')
+        self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card0')
+        self.assertEqual(env['WLR_SCENE_DISABLE_DIRECT_SCANOUT'], '1')
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
+        for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
+                     'LIBGL_ALWAYS_SOFTWARE'):
+            self.assertNotIn(name, env)
+        self.assertEqual(self.run_session(self.PANFROST, icd=False), self.SOFTWARE)
+        self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
+
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
         # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.
@@ -278,6 +296,9 @@ class Session(unittest.TestCase):
                 # Re-run using a custom run_session env with XDG_CACHE_HOME passed through
                 pass
             root = Path(tmp) / 'run1'
+            dart = root / 'sys/module/apple_adbe_drm/parameters/dart_scanout'
+            dart.parent.mkdir(parents=True)
+            dart.write_text('Y\n')
             for name, (device, driver) in self.GPU.items():
                 node = root / 'sys/class' / name
                 node.mkdir(parents=True)
@@ -299,13 +320,27 @@ class Session(unittest.TestCase):
             subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
             self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 1)
             self.assertIn('GPU desktop (cached):', (root / 'journal').read_text())
+            def login(**extra):
+                subprocess.run(['bash', '-c', script], env={**env, **extra}, text=True,
+                               capture_output=True, check=True, timeout=30)
+                return len((root / 'probe-runs').read_text().splitlines())
+
+            for count, name in enumerate(('VK_DRIVER_FILES', 'VK_ICD_FILENAMES', 'VK_ADD_DRIVER_FILES'), 2):
+                self.assertEqual(login(**{name: '/tmp/test.json'}), count)
+            self.assertEqual(login(), 4)
+            dart.write_text('N\n')
+            self.assertEqual(login(), 5)
+            self.assertEqual(login(), 5)
+            dart.unlink()
+            self.assertEqual(login(), 6)
+            self.assertEqual(login(), 7)
             # Changing the display driver invalidates the cache and re-runs gpu-probe
             disp_target = root / 'sys/devices/soc/display'
             (disp_target / 'driver').unlink()
             (disp_target / 'driver-dir/simple-framebuffer').mkdir(parents=True, exist_ok=True)
             (disp_target / 'driver').symlink_to(disp_target / 'driver-dir/simple-framebuffer')
             subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
-            self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 2)
+            self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 8)
 
     def test_decoder_without_gpu_keeps_firefox_sandboxed(self):
         # A software desktop: VA-API applications get the decoder, Firefox (software-drawn) keeps its sandbox.

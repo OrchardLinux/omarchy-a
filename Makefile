@@ -17,6 +17,12 @@
 BUILD ?= build
 CC ?= cc
 CFLAGS ?= -O2
+# Arm's Cortex-A53 needs it (erratum 843419), and Arch Linux ARM's gcc leaves it out.
+# Packed relative relocations move the code after ld has looked for the sequence.
+ifneq ($(filter aarch64%,$(shell $(CC) -dumpmachine)),)
+override LDFLAGS += -Wl,--fix-cortex-a53-843419 -Wl,-z,nopack-relative-relocs
+export LDFLAGS
+endif
 PKG_CONFIG ?= pkg-config
 
 all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-powerprofilesd $(BUILD)/powerprofilesctl $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-nightlight $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
