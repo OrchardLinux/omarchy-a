@@ -77,6 +77,9 @@ class OmarchyPath(unittest.TestCase):
                         session.index('OMARCHY_MIGRATE_LOCK_WAIT=0 timeout 120 omarchy-migrate'))
         imports = re.findall(r'^systemctl --user import-environment (.+)$', session, re.MULTILINE)
         imported = ' '.join(imports).split()
+        if '"${_import_vars[@]}"' in imported:
+            arr_entries = re.findall(r'_import_vars\+?=\(([^)]+)\)', session)
+            imported.extend(' '.join(arr_entries).split())
         self.assertIn('OMARCHY_PATH', imported)
         self.assertIn('PATH', imported)
 

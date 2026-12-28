@@ -15,7 +15,12 @@ class TouchHover(unittest.TestCase):
         self.assertLess(export, text.index('labwc -m'))
         # And in the user manager, for apps started as their own units (uwsm-app).
         imported = re.search(r'systemctl --user import-environment [^\n]*QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL', text)
-        self.assertIsNotNone(imported)
+        if imported is None:
+            arr = re.search(r'_import_vars\+?=\([^)]*QT_QUICK_FRAME_SYNCHRONOUS_HOVER_INTERVAL[^)]*\)', text)
+            self.assertIsNotNone(arr)
+            imported = re.search(r'systemctl --user import-environment "\$\{_import_vars\[@\]\}"', text)
+            self.assertIsNotNone(imported)
+            self.assertLess(arr.start(), imported.start())
         self.assertLess(export, imported.start())
 
 

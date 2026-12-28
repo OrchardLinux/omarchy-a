@@ -74,7 +74,8 @@ class WidevineSession(unittest.TestCase):
 
     def test_login_session_imports_moz_gmp_path_to_user_manager(self):
         text = SESSION.read_text()
-        self.assertIn('if [[ -n ${MOZ_GMP_PATH:-} ]]; then systemctl --user import-environment MOZ_GMP_PATH; fi', text)
+        self.assertIn('[[ -n ${MOZ_GMP_PATH:-} ]] && _import_vars+=(MOZ_GMP_PATH)', text)
+        self.assertIn('systemctl --user import-environment "${_import_vars[@]}"', text)
 
 
 NODE_HARNESS = r"""
