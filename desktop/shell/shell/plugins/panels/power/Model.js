@@ -59,18 +59,17 @@ function batteryPercentage(device, info) {
 // out of its estimate of the full charge, and that estimate moves under load,
 // so the raw value drops in steps of several points. Shown, it follows the raw
 // value at most 1 point a minute, never against the battery's flow (no rise
-// while discharging, no fall while charging), and 5 points a minute once it
-// has been more than 5 points off for 2 minutes. A plug or unplug, a full
-// battery and the first reading take the raw value as it is. So do the first
-// 90 seconds after a sleep (a gap no reading was made in): the first reading
-// after waking can still be the gauge's value from before it, and the real one
-// that follows is hours of change, not a jump to smooth. The raw value stays
-// what the kernel reports; the empty-battery sleep (UPower, powerd) reads it,
-// never this.
+// while discharging, no fall while charging). More than 5 points off for 2
+// minutes is no brief dip under load but a wrong number: it takes the raw
+// value as it is, in either direction. So do a plug or unplug, a full battery,
+// the first reading and the first 90 seconds after a sleep (a gap no reading
+// was made in): the first reading after waking can still be the gauge's value
+// from before it, and the real one that follows is hours of change, not a jump
+// to smooth. The raw value stays what the kernel reports; the empty-battery
+// sleep (UPower, powerd) reads it, never this.
 // state: the last result or null; raw: 0..100 or null; flow: "charging",
 // "discharging", "full" or anything else; plugged: external power present.
 var smoothRatePerMinute = 1
-var smoothCatchUpPerMinute = 5
 var smoothFarPoints = 5
 var smoothFarMs = 120000
 var smoothSleepMs = 120000
@@ -92,19 +91,15 @@ function smoothBattery(state, raw, flow, plugged, nowMs) {
   var farSince = Math.abs(gap) > smoothFarPoints
       ? (state.farSince === null ? nowMs : state.farSince) : null
   var minutes = Math.max(0, nowMs - state.at) / 60000
-  var sustainedFar = farSince !== null && nowMs - farSince >= smoothFarMs
-  var rate = sustainedFar ? smoothCatchUpPerMinute : smoothRatePerMinute
-  var step = rate * minutes
-  if (gap < 0 && (flow !== "charging" || sustainedFar)) value = Math.max(raw, value - step)
-  else if (gap > 0 && (flow !== "discharging" || sustainedFar)) value = Math.min(raw, value + step)
+  if (farSince !== null && nowMs - farSince >= smoothFarMs) return fresh
+  var step = smoothRatePerMinute * minutes
+  if (gap < 0 && flow !== "charging") value = Math.max(raw, value - step)
+  else if (gap > 0 && flow !== "discharging") value = Math.min(raw, value + step)
 
   var shown = Math.round(value)
-  // Rounding never takes the shown value against the flow unless catching up
-  // from a large, sustained discrepancy.
-  if (!sustainedFar) {
-    if (flow === "discharging" && shown > state.shown) shown = state.shown
-    if (flow === "charging" && shown < state.shown) shown = state.shown
-  }
+  // Rounding never takes the shown value against the flow.
+  if (flow === "discharging" && shown > state.shown) shown = state.shown
+  if (flow === "charging" && shown < state.shown) shown = state.shown
   return { value: value, shown: shown, plugged: plugged, at: nowMs, farSince: farSince, settleUntil: null }
 }
 

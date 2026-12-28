@@ -71,15 +71,18 @@ assert.equal(r.shown[0], 40);
 assert.ok(r.shown[r.shown.length - 1] > 40);
 ''')
 
-    def test_far_off_for_two_minutes_catches_up_faster(self):
+    def test_far_off_for_two_minutes_takes_the_raw_value(self):
         self.node(r'''
 let s = model.smoothBattery(null, 70, 'discharging', false, 0);
-// 15 points off: 1 point a minute for 2 minutes, then 5 a minute until
-// within 5 points, then 1 a minute again.
-const r = run(s, Array(16).fill(55), 'discharging', false, MIN / 2);
+// 15 points off: 1 point a minute for 2 minutes, then the real value.
+const r = run(s, Array(6).fill(55), 'discharging', false, MIN / 2);
 assert.ok(r.shown[3] >= 68, String(r.shown));
-assert.ok(r.shown[7] <= 60, String(r.shown));
-assert.equal(r.shown[r.shown.length - 1], 55, String(r.shown));
+assert.deepEqual(r.shown.slice(4), [55, 55], String(r.shown));
+// Then it is smooth again.
+assert.equal(run(r.state, [51, 51], 'discharging', false, r.now).shown[1], 54);
+// A dip under load that ends within 2 minutes never shows.
+const dip = run(s, [60, 60, 60, 70, 70, 70], 'discharging', false, MIN / 2);
+assert.ok(Math.min(...dip.shown) >= 68, String(dip.shown));
 ''')
 
     def test_it_converges_and_never_passes_the_raw_value(self):
@@ -152,19 +155,17 @@ assert.equal(model.smoothBattery(s, 55, '', true, 2 * MIN).shown, 52);
 assert.equal(model.smoothBattery(s, 45, '', true, 2 * MIN).shown, 48);
 ''')
 
-    def test_sustained_large_discrepancy_converges_against_flow(self):
+    def test_a_sustained_large_discrepancy_ends_against_the_flow(self):
         self.node(r'''
 // omarchy-a#543: shown stuck at 3% while raw stays at 54% while discharging.
 let s = model.smoothBattery(null, 3, 'discharging', false, 0);
-const r = run(s, Array(28).fill(54), 'discharging', false, MIN / 2);
-// Held during the first 2 minutes of divergence, then converges toward raw.
-assert.equal(r.shown[2], 3, String(r.shown));
-assert.ok(r.shown[r.shown.length - 1] >= 49, String(r.shown));
+// Held during the first 2 minutes, then the real value.
+const r = run(s, Array(5).fill(54), 'discharging', false, MIN / 2);
+assert.deepEqual(r.shown, [3, 3, 3, 3, 54]);
 // Opposite direction: shown stuck at 15% while raw drops to 4% while charging.
 let c = model.smoothBattery(null, 15, 'charging', true, 0);
-const rc = run(c, Array(16).fill(4), 'charging', true, MIN / 2);
-assert.equal(rc.shown[2], 15, String(rc.shown));
-assert.ok(rc.shown[rc.shown.length - 1] <= 9, String(rc.shown));
+const rc = run(c, Array(5).fill(4), 'charging', true, MIN / 2);
+assert.deepEqual(rc.shown, [15, 15, 15, 15, 4]);
 ''')
 
     def test_the_icon_and_the_warning_use_the_shown_value(self):
