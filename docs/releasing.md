@@ -39,6 +39,14 @@ orchard's newest dev build). A new orchard release or dev build reaches users
 through the installer, which takes its kernels and loaders directly, without a
 new Omarchy A release. Nothing in this repository starts a release from orchard.
 
+**Every build of main is also a dev build** (`dev-YYYYMMDD.HHMM`, a
+pre-release kept 7 days). Its notes list the CHANGELOG.md entries under
+Unreleased that are new since the previous dev build (`ci/dev-notes`, the same
+script as orchard's), or say in one line that nothing changed for users; the
+release `dev` points at the newest and carries its notes too. An edge
+tablet's update links there as what's new, a stable tablet's to the newest
+release (`omarchy-update-confirm`).
+
 **Then installed tablets get it.** The Orchard package repository
 (OrchardLinux/packages) follows this repository's releases on its own
 schedule: its *Follow sources* moves the `omarchy-a` package to the new tag

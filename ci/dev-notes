@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""A dev build's notes: the CHANGELOG.md entries that are new since the previous dev build.
+
+The entries are those under `## Unreleased` in this build's CHANGELOG.md that
+the previous dev build's CHANGELOG.md did not have anywhere (a reworded entry
+counts as new; one that only moved or was rewrapped does not), under their
+`### ` headings. A version section that is new since then means this build is
+also that release, which the notes say. Given both builds' records
+(latest.json, dev.json), the notes also name the other sources that moved
+(linux and m1n1 main for orchard, orchard's dev build for omarchy-a).
+
+  ci/dev-notes --previous OLD_CHANGELOG --changelog NEW_CHANGELOG [--since NAME] [--repo OWNER/NAME]
+               [--previous-record OLD_JSON --record NEW_JSON]
+      prints the notes in Markdown; with no previous build (OLD_CHANGELOG
+      missing), all of Unreleased is this build's
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+
+VERSION = re.compile(r'## \[([^\]]+)\]')
+BULLET = re.compile(r'[-*] ')
+
+
+def sections(text):
+    """[(heading, lines)] of the `## ` sections, in order."""
+    result = []
+    for line in text.splitlines():
+        if line.startswith('## '):
+            result.append((line.strip(), []))
+        elif result:
+            result[-1][1].append(line)
+    return result
+
+
+def entries(lines):
+    """[(subheading, entry)]: each top-level point with its wrapped and nested lines, or a paragraph."""
+    result, heading, current, blank = [], None, None, False
+    for line in lines:
+        if line.startswith('### '):
+            heading, current, blank = line[4:].strip(), None, False
+        elif not line.strip():
+            if current is not None:
+                current.append(line)
+            blank = True
+        else:
+            if BULLET.match(line) or current is None or (blank and not line[0].isspace()):
+                current = [line]
+                result.append((heading, current))
+            else:
+                current.append(line)
+            blank = False
+    return [(heading, '\n'.join(lines).rstrip()) for heading, lines in result]
+
+
+def key(entry):
+    return ' '.join(entry.split())
+
+
+def unreleased(text):
+    for heading, lines in sections(text):
+        if heading.lower() == '## unreleased':
+            return lines
+    return []
+
+
+def versions(text):
+    return [match.group(1) for heading, _ in sections(text) if (match := VERSION.match(heading))]
+
+
+def new_entries(previous, current):
+    """[(subheading, entry)] under Unreleased in CURRENT that PREVIOUS has nowhere."""
+    known = {key(entry) for _, lines in sections(previous) for _, entry in entries(lines)}
+    return [(heading, entry) for heading, entry in entries(unreleased(current)) if key(entry) not in known]
+
+
+def moved(previous_record, record):
+    """[(name, value)] of the sources other than the repository's own that differ between two records."""
+    def sources(found):
+        found = found or {}
+        values = found.get('sources') or found.get('inputs') or {}
+        return {name: value for name, value in values.items() if isinstance(value, str)}
+    old, new = sources(previous_record), sources(record)
+    # The repository's own commit is among them too: its changes are the entries.
+    return [(name, value) for name, value in new.items() if value != old.get(name) and value != record.get('commit')]
+
+
+def short(value):
+    return value[:12] if re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', value) else value
+
+
+def notes(previous, current, since=None, repo=None, previous_record=None, record=None):
+    since_text = f' since {since}' if since else ''
+    released = [version for version in versions(current) if previous and version not in versions(previous)]
+    out = []
+    for version in released:
+        link = f'[v{version}](https://github.com/{repo}/releases/tag/v{version})' if repo else f'v{version}'
+        out.append(f'This dev build is also the release {link}: its notes list what it brings.')
+    found = new_entries(previous, current) if previous else entries(unreleased(current))
+    sources = moved(previous_record, record) if previous_record and record else []
+    if sources:
+        out.append('Built from newer ' + ', '.join(f'{name} ({short(value)})' for name, value in sources) + '.')
+    if not found:
+        if not released:
+            out.append(f'Nothing new for users{since_text}: no changelog entry was added.')
+        return '\n'.join(out) + '\n'
+    if out:
+        out.append('')
+    out.append(f'New in this dev build{since_text}:' if previous else 'In this dev build, not released yet:')
+    heading, previous_entry = object(), None
+    for sub, entry in found:
+        if sub != heading:
+            if sub:
+                out += ['', f'### {sub}']
+            out.append('')
+        elif not (BULLET.match(entry) and BULLET.match(previous_entry)):
+            out.append('')
+        out.append(entry)
+        heading, previous_entry = sub, entry
+    return '\n'.join(out) + '\n'
+
+
+def read_record(path):
+    try:
+        found = json.loads(path.read_text()) if path else None
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--previous', type=Path, required=True)
+    parser.add_argument('--changelog', type=Path, default=Path('CHANGELOG.md'))
+    parser.add_argument('--since', help='the previous dev build, e.g. dev-20261227.1716')
+    parser.add_argument('--repo', help='OWNER/NAME, to link a release')
+    parser.add_argument('--previous-record', type=Path, help="the previous dev build's latest.json")
+    parser.add_argument('--record', type=Path, help="this dev build's dev.json")
+    args = parser.parse_args(argv)
+    previous = args.previous.read_text() if args.previous.is_file() else ''
+    print(notes(previous, args.changelog.read_text(), args.since, args.repo,
+                read_record(args.previous_record), read_record(args.record)), end='')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
