@@ -22,6 +22,10 @@ release is checked here and released on by hand.
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
   to the real value.
+- Settings > Keyboard > Keyboard Inputs works: choose the layouts of a hardware
+  keyboard, Apple's own included (such as Norwegian (Macintosh)). They apply
+  at once and stay after a restart. With more than one, both Alt keys together
+  switch between them. The row did nothing before.
 
 ## [0.6.4] - 2026-12-28
 
