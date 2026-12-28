@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The update's "what's new" link opens the notes of what the update
+  installs: the newest release on the stable channel, the newest dev build on
+  edge. It opened the changelog of work not released yet. Every dev build's
+  release page now lists what is new in it.
+
 ## [0.6.4] - 2026-12-28
 
 ### Desktop
