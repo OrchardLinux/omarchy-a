@@ -2,14 +2,23 @@
 
 # omarchy:summary=Prompt for confirmation before starting an update
 
-# Upstream Omarchy's, with Omarchy A's changelog as what's new.
+# Upstream Omarchy's, with the notes of what this update installs as what's
+# new: on stable the newest release, on edge the newest dev build, whose notes
+# the release `dev` carries (.github/workflows/build.yml, job dev).
+releases=https://github.com/OrchardLinux/omarchy-a/releases
+if [[ $(omarchy-channel-current 2>/dev/null) == edge ]]; then
+  notes=$releases/tag/dev
+else
+  notes=$releases/latest
+fi
+
 gum style --border normal --padding "1 2" \
   "$(omarchy-i18n update.ready)" \
   "" \
   "• $(omarchy-i18n update.cannotStop)" \
   "• $(omarchy-i18n update.connectPower)" \
   "" \
-  "$(omarchy-i18n update.whatsNew "https://github.com/OrchardLinux/omarchy-a/blob/main/CHANGELOG.md")"
+  "$(omarchy-i18n update.whatsNew "$notes")"
 
 echo
 
