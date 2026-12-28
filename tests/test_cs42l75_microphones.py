@@ -79,6 +79,18 @@ class Microphones(unittest.TestCase):
             self.assertIn('Mult=2.44140625 Add=1.0', chain)
         self.assertIn('priority.session = 1712', chains[0])
 
+    def test_only_processed_sources_advertise_microphone_gain(self):
+        self.generate()
+        marker = 'omarchy.microphone.gain-applied = true'
+        policy, *chains = self.conf.read_text().split('name = libpipewire-module-filter-chain')
+        self.assertNotIn(marker, policy)
+        self.assertEqual(len(chains), 3)
+        for chain in chains:
+            capture, playback = chain.split('playback.props = {')
+            self.assertNotIn(marker, capture)
+            self.assertIn(marker, playback.split('}', 1)[0])
+            self.assertEqual(chain.count(marker), 1)
+
     def test_idempotent_and_preserves_a_local_replacement(self):
         self.generate()
         before = self.conf.stat()

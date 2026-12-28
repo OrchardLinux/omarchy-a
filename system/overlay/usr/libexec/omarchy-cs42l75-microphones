@@ -97,6 +97,8 @@ microphone() {
         node.nick = "$label Microphone"
         node.virtual = false
         media.class = "Audio/Source"
+        # Call clients can skip their own microphone boost on this source.
+        omarchy.microphone.gain-applied = true
         audio.channels = 1
         audio.position = [ MONO ]
         priority.session = $priority
