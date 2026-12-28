@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The CS42L75 iPhone microphones have separate bottom, rear and front
+  inputs with speech gain and peak protection. The bottom input keeps its
+  name for calls. Recording uses 24 bits where the kernel offers them.
+
 - An SSH connection the computer gave up on while the tablet slept ends by
   itself within about half a minute of waking, and frees its forwarded ports.
 - The PIN screen appears sooner after the tablet starts: about 1.5 seconds
