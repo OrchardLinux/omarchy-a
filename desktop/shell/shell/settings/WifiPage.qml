@@ -84,8 +84,12 @@ Item {
   Component.onDestruction: scan(false)
   Connections {
     target: status
-    function onWifiDeviceChanged() { page.scan(true) }
+    function onWifiDeviceChanged() { page.scan(!settings || !settings.host || settings.host.opened) }
     function onWifiNetworkObjectsChanged() { page.readWpa3Only() }
+  }
+  Connections {
+    target: settings && settings.host ? settings.host : null
+    function onOpenedChanged() { page.scan(!!settings.host.opened) }
   }
 
   readonly property var rows: {
