@@ -18,6 +18,10 @@ release is checked here and released on by hand.
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
   release page now lists what is new in it.
+- The battery percentage is right as soon as the battery is read after waking
+  the tablet. After a long sleep it could take more than ten minutes to catch
+  up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
+  to the real value.
 
 ## [0.6.4] - 2026-12-28
 
