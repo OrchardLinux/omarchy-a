@@ -1,0 +1,12 @@
+[Unit]
+Description=Load the kernel for a warm restart
+Documentation=https://github.com/OrchardLinux/orchard/issues/972
+ConditionPathExists=/sys/kernel/kexec_loaded
+ConditionPathExists=/usr/bin/kexec
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omarchy-a/orchard-warm-load
+
+[Install]
+WantedBy=multi-user.target

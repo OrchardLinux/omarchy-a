@@ -336,7 +336,7 @@ class Install(unittest.TestCase):
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
     def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, big_cores_done=False,
-                 powerprofilesd_done=False, fstrim_done=False, run_lock=False):
+                 powerprofilesd_done=False, fstrim_done=False, warm_load_done=False, run_lock=False):
         """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
@@ -369,6 +369,13 @@ class Install(unittest.TestCase):
             fstrim_stamp.write_text('')
         else:
             fstrim_stamp.unlink(missing_ok=True)
+        warm_load_stamp = root / 'warm-load.enabled'
+        if warm_load_done:
+            warm_load_stamp.write_text('')
+        else:
+            warm_load_stamp.unlink(missing_ok=True)
+        (bin_dir / 'kexec').write_text('#!/bin/sh\nexit 0\n')
+        (bin_dir / 'kexec').chmod(0o755)
         psi_path = root / 'psi-memory'
         if psi:
             psi_path.write_text('some avg10=0.00\n')
@@ -382,6 +389,8 @@ class Install(unittest.TestCase):
             '/var/lib/omarchy-a/big-cores.enabled', str(stamp)).replace(
             '/var/lib/omarchy-a/powerprofilesd.enabled', str(ppd_stamp)).replace(
             '/var/lib/omarchy-a/fstrim.enabled', str(fstrim_stamp)).replace(
+            '/var/lib/omarchy-a/warm-load.enabled', str(warm_load_stamp)).replace(
+            '/usr/bin/kexec', str(bin_dir / 'kexec')).replace(
             # The computer's own pacman.conf (an Arch one) would move it to edge.
             '/etc/pacman.conf', str(root / 'pacman.conf')).replace(
             # Passwordless sudo's marker, lock and grants: the computer's own are not touched.
@@ -399,7 +408,8 @@ class Install(unittest.TestCase):
         # A logout restarts the session, not its system services: an old
         # omarchy-powerd's lock requests fail against the new shell (#101).
         restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
-        big_cores = ['enable --now omarchy-big-cores.service', 'enable --now fstrim.timer']
+        big_cores = ['enable --now omarchy-big-cores.service', 'enable --now fstrim.timer',
+                     'enable --now orchard-warm-load.service']
         oomd = restart + ['enable --now systemd-oomd.service', 'enable omarchy-powerprofilesd.service'] + big_cores
         no_psi = restart + ['enable omarchy-powerprofilesd.service'] + big_cores
         for argv in (('post-install', '1-1'), ('post-upgrade', '0.4.11-1', '0.4.10-1')):
@@ -421,7 +431,7 @@ class Install(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
-            kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True}
+            kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True, 'warm_load_done': True}
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', **kept)[0], restart)
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.11-2', '0.4.11-1', **kept)[0], restart)
 
@@ -433,11 +443,12 @@ class Install(unittest.TestCase):
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.5.1-1', '0.5.0-1', big_cores_done=True,
-                                           fstrim_done=True)[0],
+                                           fstrim_done=True, warm_load_done=True)[0],
                              restart + ['enable omarchy-powerprofilesd.service'])
             self.assertTrue((root / 'powerprofilesd.enabled').exists())
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.5.1-1', '0.5.0-1', big_cores_done=True,
-                                           powerprofilesd_done=True, fstrim_done=True)[0], restart)
+                                           powerprofilesd_done=True, fstrim_done=True, warm_load_done=True)[0],
+                             restart)
 
     def test_the_big_cores_service_is_enabled_once_not_on_every_upgrade(self):
         # Tablets from before omarchy-big-cores.service get it enabled by the
@@ -447,18 +458,18 @@ class Install(unittest.TestCase):
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', powerprofilesd_done=True,
-                                           fstrim_done=True)[0],
+                                           fstrim_done=True, warm_load_done=True)[0],
                              restart + ['enable --now omarchy-big-cores.service'])
             self.assertTrue((root / 'big-cores.enabled').exists())
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.4.12-1', '0.4.11-1', big_cores_done=True,
-                                           powerprofilesd_done=True, fstrim_done=True)[0],
+                                           powerprofilesd_done=True, fstrim_done=True, warm_load_done=True)[0],
                              restart)
 
     def test_the_weekly_trim_is_enabled_once_not_on_every_upgrade(self):
         # Tablets installed before the image enabled fstrim.timer get it from
         # the first upgrade; an owner who turns it off afterwards keeps it off.
         restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
-        kept = {'big_cores_done': True, 'powerprofilesd_done': True}
+        kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'warm_load_done': True}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'local/bin').mkdir(parents=True)
@@ -468,12 +479,26 @@ class Install(unittest.TestCase):
             self.assertEqual(self.run_hook(root, 'post-upgrade', '0.6.1-1', '0.6.0-1', fstrim_done=True, **kept)[0],
                              restart)
 
+    def test_the_warm_load_service_is_enabled_once_not_on_every_upgrade(self):
+        # Tablets from before orchard-warm-load.service get it enabled by the
+        # first upgrade; an owner who turns it off afterwards keeps it off.
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
+        kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.6.5-1', '0.6.4-1', **kept)[0],
+                             restart + ['enable --now orchard-warm-load.service'])
+            self.assertTrue((root / 'warm-load.enabled').exists())
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.6.5-1', '0.6.4-1', warm_load_done=True,
+                                           **kept)[0], restart)
+
     @unittest.skipUnless(shutil.which('flock'), 'package-install takes the grant lock with util-linux flock')
     def test_an_update_lets_passwordless_sudo_grant_for_a_time_again(self):
         # The pacman hook revoked the timed grants and left its marker before
         # omarchy-a changed (#551); once the package is in place, a timed grant
         # can be had again without a restart. A permanent grant stays.
-        kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True}
+        kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True, 'warm_load_done': True}
         for argv in (('post-install', '1-1'), ('post-upgrade', '0.6.4-1', '0.6.3-1')):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)

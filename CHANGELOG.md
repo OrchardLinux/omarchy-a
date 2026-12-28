@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Restart goes back to Linux without DFU on the A8 and A8X tablets when the
+  running kernel has the shutdown handlers of OrchardLinux/linux#617:
+  `orchard-warm-load` loads the running kernel for kexec at every start (a
+  service and a hook after kernel updates) and the bookmark, the menu's
+  Restart and `systemctl reboot` then start the next kernel in place.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
