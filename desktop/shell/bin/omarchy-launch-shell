@@ -34,10 +34,9 @@ export MALLOC_CONF=${MALLOC_CONF:-narenas:1,tcache:false,dirty_decay_ms:0,muzzy_
 # for every theme (omarchy-theme-set-gnome).
 export OMARCHY_APP_QT_QPA_PLATFORMTHEME=${QT_QPA_PLATFORMTHEME:-}
 unset QT_QPA_PLATFORMTHEME
-if [[ -z ${QS_ICON_THEME:-} ]]; then
-  QS_ICON_THEME=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
-  export QS_ICON_THEME=${QS_ICON_THEME:-Adwaita}
-fi
+# omarchy-theme-set-gnome always sets Adwaita; avoid a synchronous gsettings
+# D-Bus/dconf spawn on every shell launch.
+export QS_ICON_THEME=${QS_ICON_THEME:-Adwaita}
 
 # The compositor is still there while its Wayland socket accepts connections.
 compositor_alive() {

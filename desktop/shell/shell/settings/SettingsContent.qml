@@ -116,10 +116,10 @@ Item {
     win.navChange = change
     navWait.start()
   }
-  // A frame for the picture to be taken before the page changes under it.
+  // Minimal wait for snapshot; keep navigation snappy.
   Timer {
     id: navWait
-    interval: 34
+    interval: 1
     onTriggered: {
       win.navChange()
       win.navChange = null
@@ -133,8 +133,7 @@ Item {
   }
   property bool navHeld: false
   // A native page with data to read (About's facts, the themes) is shown
-  // only once it is loaded and has them, or half a second on, so it never
-  // comes in empty or short and then grows.
+  // only once it is loaded and has them, or 150 ms on, so it never stalls.
   readonly property bool pageReady: nativeLoader.pageFile === ""
     || (!!nativeLoader.item && nativeLoader.item.ready !== false)
   property bool holdPage: false
@@ -144,7 +143,7 @@ Item {
   NumberAnimation {
     id: navAnim
     target: win; property: "navT"; from: 0; to: 1
-    duration: Style.duration(340)
+    duration: Style.duration(120)
     easing.type: Easing.OutCubic
     onStopped: win.navHeld = false
     onFinished: {

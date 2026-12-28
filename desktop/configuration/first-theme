@@ -50,14 +50,20 @@ if [[ ! -e "$state/icons.revision" ]]; then
   omarchy-theme-set-icons || echo 'Warning: could not draw the app icons' >&2
 fi
 # Settings the apps read, not the desktop: only a first start waits for them.
-# Any later one has them from the last and goes on to the desktop meanwhile.
+# Any later one has them from the last and goes on to the desktop meanwhile,
+# skipping re-apply when the active theme and colors.toml have not changed.
+_theme_stamp="$state/.applied-stamp"
+_theme_sig="$(cat "$state/theme.name" 2>/dev/null || true):$(stat -c '%Y:%s' "$state/theme/colors.toml" 2>/dev/null || true)"
 app_settings() {
-  if [[ -s "$state/theme/kdeglobals.colors" ]]; then
-    "$OMARCHY_PATH/bin/omarchy-theme-set-kde" || echo 'Warning: could not update KDE colors' >&2
+  if [[ ! -s "$_theme_stamp" || "$(cat "$_theme_stamp" 2>/dev/null || true)" != "$_theme_sig" ]]; then
+    if [[ -s "$state/theme/kdeglobals.colors" ]]; then
+      "$OMARCHY_PATH/bin/omarchy-theme-set-kde" || echo 'Warning: could not update KDE colors' >&2
+    fi
+    # Apply the same GTK light/dark and icon settings as upstream Omarchy.
+    omarchy-theme-set-gnome || echo 'Warning: could not update GTK theme settings' >&2
+    omarchy-theme-set-qt || echo 'Warning: could not update Qt theme settings' >&2
+    printf '%s\n' "$_theme_sig" > "$_theme_stamp"
   fi
-  # Apply the same GTK light/dark and icon settings as upstream Omarchy.
-  omarchy-theme-set-gnome || echo 'Warning: could not update GTK theme settings' >&2
-  omarchy-theme-set-qt || echo 'Warning: could not update Qt theme settings' >&2
 }
 if [[ -n $first_start ]]; then app_settings; else app_settings & fi
 # This only registers the user hook and queues local theme state; it does not

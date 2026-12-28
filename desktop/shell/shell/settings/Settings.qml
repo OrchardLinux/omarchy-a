@@ -57,11 +57,20 @@ Item {
     root.opened = false
   }
 
+  Timer {
+    id: closeUnloadTimer
+    interval: 30000
+    onTriggered: {
+      if (!root.opened) windowLoader.source = ""
+    }
+  }
+
   onOpenedChanged: {
-    if (opened) windowLoader.setSource(Qt.resolvedUrl("SettingsWindow.qml"), { host: root })
-    else {
-      windowLoader.source = ""
-      Qt.callLater(function() { gc() })
+    if (opened) {
+      closeUnloadTimer.stop()
+      if (!windowLoader.item) windowLoader.setSource(Qt.resolvedUrl("SettingsWindow.qml"), { host: root })
+    } else {
+      closeUnloadTimer.restart()
     }
   }
 

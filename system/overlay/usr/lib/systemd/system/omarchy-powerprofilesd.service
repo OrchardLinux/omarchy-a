@@ -1,6 +1,9 @@
 [Unit]
 Description=Omarchy A power profiles daemon
+DefaultDependencies=no
 After=dbus.service
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Service]
 Type=dbus
