@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The desktop no longer keeps a hidden full-screen copy of the wallpaper in
+  graphics memory: about 48 MB more free on an iPad 3 (alistairreay).
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the
@@ -42,15 +44,6 @@ release is checked here and released on by hand.
   (about 1.5 seconds sooner on an iPhone 8), nothing of the desktop shows
   before the lock holds (also after a shell crash or restart), and after the
   first unlock the home screen opens on its home page, not on Today.
-- Fixed a Labwc background intro leak that kept a hidden fullscreen wallpaper surface allocated at idle (about 48 MiB GPU memory on iPad 3).
-- An SSH connection the computer gave up on while the tablet slept ends by
-  itself within about half a minute of waking, and frees its forwarded ports.
-- The PIN screen appears sooner after the tablet starts: about 1.5 seconds
-  sooner on an iPhone 8. The lock now loads before the rest of the desktop.
-- iPad Pro 12.9-inch (2020): the desktop opens on the built-in screen. With
-  nothing plugged into the USB-C port, it opened on that empty port instead,
-  and the screen stayed on the Omarchy logo.
-- The desktop shell uses less memory: about 8 MB less on the iPad mini 2.
 - Pressing Home on the Today page, or on a later page of apps, goes to the
   first page of apps. Coming from an app, Home still returns to the page the
   app was opened from.
