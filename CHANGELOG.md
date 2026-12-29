@@ -17,6 +17,9 @@ release is checked here and released on by hand.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
+- The home screen stays on its page of apps when the screen turns: after a
+  swipe, turning between portrait and landscape dropped it onto Today
+  (ryzensnyper).
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the

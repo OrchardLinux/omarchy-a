@@ -370,7 +370,8 @@ Item {
       function remake() {
         remaking = true
         // The new window starts without a size, which drops the page.
-        pages.moved = false
+        pages.startedHome = false
+        pages.userOnToday = false
         Qt.callLater(function() { home.remaking = false })
       }
       anchors { top: true; bottom: true; left: true; right: true }
@@ -476,33 +477,39 @@ Item {
         // change: a new model value resets the view to the first page.
         property int pageCount: HomeModel.pageCount(root.hasToday, home.appPages.length)
         model: pageCount
-        onCurrentIndexChanged: root.todayShown = root.hasToday && currentIndex === 0
+        property bool userOnToday: false
+        onCurrentIndexChanged: {
+          root.todayShown = root.hasToday && currentIndex === 0
+          if (dragging || flicking)
+            userOnToday = root.todayShown
+        }
         function goHome() {
+          userOnToday = false
           pages.currentIndex = root.homeIndex
           pages.positionViewAtIndex(root.homeIndex, ListView.Beginning)
         }
         Connections {
           target: root
-          function onHomeRequested() { pages.currentIndex = root.homeIndex }
+          function onHomeRequested() { pages.goHome() }
           // Today came or went: the home page moved with it.
           function onHomeIndexChanged() { pages.goHome() }
         }
-        // Start on the home page, not Today, once the view has its size and
-        // its pages: it has no size until the surface is configured, which
-        // on a slow device, or while the start lock holds the desktop back,
-        // comes long after the view is made. Until a finger moves the view,
-        // a later recount (it puts the view back on the first page) goes
-        // home again.
+        // Keep the home screen on the default dock + app icon page (homeIndex)
+        // on initial layout AND whenever rotation/recounts change pageCount
+        // (Qt ListView resets currentIndex to 0 = Today on model count change).
+        // Only stay on Today if the user explicitly swiped there.
         property bool startedHome: false
-        property bool moved: false
         function startHome() {
-          if (moved || width <= 0 || count <= root.homeIndex) return
-          startedHome = true
-          goHome()
+          if (width <= 0 || count <= root.homeIndex) return
+          if (!startedHome || (!userOnToday && currentIndex < root.homeIndex)) {
+            startedHome = true
+            goHome()
+          } else {
+            positionViewAtIndex(currentIndex, ListView.Beginning)
+          }
         }
         onWidthChanged: startHome()
         onCountChanged: startHome()
-        onMovementStarted: if (startedHome) moved = true
         Component.onCompleted: startHome()
 
         delegate: Item {
