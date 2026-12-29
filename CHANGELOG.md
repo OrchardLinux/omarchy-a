@@ -27,6 +27,9 @@ release is checked here and released on by hand.
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
   release page now lists what is new in it.
+- Right after the control center or the notification center is swiped away,
+  the screen below takes touches again. It ignored them for about half a
+  second (vincentvega478).
 - iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
   sleep in the first session after an install.
 - The battery percentage is right as soon as the battery is read after waking

@@ -396,12 +396,16 @@ Item {
     shownLayer: root.typing ? WlrLayer.Top : WlrLayer.Overlay
     WlrLayershell.namespace: "omarchy-notification-center"
     // The bar stays the bar's: a pull from it or a click on its items reaches it.
+    // On its way out it lets touches through: the spring ends, and the window
+    // goes, up to 0.65 s after closing, and until then a swipe on what is
+    // below did nothing.
+    readonly property bool takesTouch: root.opened || root.pulling
     mask: Region { item: belowBar }
     Item {
       id: belowBar
       y: root.barInset
       width: parent.width
-      height: Math.max(0, parent.height - root.barInset)
+      height: panel.takesTouch ? Math.max(0, parent.height - root.barInset) : 0
     }
 
     onContentRevealedChanged: if (contentRevealed && root.opened && !root.pulling) {
