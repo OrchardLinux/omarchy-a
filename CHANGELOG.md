@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad Pro with four speakers: stereo and mono sound plays on all four. Only
+  the two at the Home button end got a signal. Signal path checked on an iPad
+  Pro 12.9-inch (J99a) (theappartment).
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
