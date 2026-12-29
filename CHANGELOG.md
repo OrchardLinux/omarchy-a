@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- With the screen dark, the touchscreen stays off until the screen lights
+  again: a touch in a pocket no longer reaches the PIN keypad of the hidden
+  lock screen (ryzensnyper).
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the
