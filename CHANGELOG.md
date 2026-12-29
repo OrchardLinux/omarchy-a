@@ -32,6 +32,10 @@ release is checked here and released on by hand.
   routing (OrchardLinux/linux#589).
 - The desktop no longer keeps a hidden full-screen copy of the wallpaper in
   graphics memory: about 48 MB more free on an iPad 3 (alistairreay).
+- The shell and Qt Quick apps draw through Mesa's PowerVR Vulkan on the A8
+  to A10 rather than Zink's OpenGL on top of it: the shell's PSS fell from
+  206-209 MB to 169 MB on the iPad mini 4, and a photo grid swipe holds
+  60 fps.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
