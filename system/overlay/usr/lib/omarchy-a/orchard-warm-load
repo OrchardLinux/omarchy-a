@@ -2,8 +2,8 @@
 # Load the installed kernel for a warm restart (kexec): the next Restart then
 # goes straight back to Linux instead of Apple's tethered boot chain
 # (OrchardLinux/orchard#972).
-#   orchard-warm-load            the version that is running (at every start)
-#   orchard-warm-load --newest   the newest installed one (after a kernel update)
+#   orchard-warm-load            the version that is running
+#   orchard-warm-load --newest   the newest installed one (the service, at shutdown)
 #   orchard-warm-load --unload   forget it: Restart ends in recovery mode again
 # The device tree stays the one of the last cold start: kexec hands the running
 # one on. A changed device tree needs a start with the computer.

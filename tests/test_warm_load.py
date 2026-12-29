@@ -7,7 +7,6 @@ import unittest
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / 'system/overlay/usr/lib/omarchy-a/orchard-warm-load'
 UNIT = PROJECT / 'system/overlay/usr/lib/systemd/system/orchard-warm-load.service'
-HOOK = PROJECT / 'system/overlay/usr/share/libalpm/hooks/96-orchard-warm-load.hook'
 
 
 class WarmLoad(unittest.TestCase):
@@ -82,15 +81,18 @@ class WarmLoad(unittest.TestCase):
                 self.run_script(modules, '--newest')
             self.assertIn('7.4.0-b/initrd is missing', caught.exception.stderr)
 
-    def test_the_unit_hook_and_image_enable_the_loader(self):
+    def test_the_unit_loads_at_shutdown_and_the_image_enables_it(self):
         unit = UNIT.read_text()
-        self.assertIn('ExecStart=/usr/lib/omarchy-a/orchard-warm-load', unit)
+        # The image and initrd stay allocated while loaded: load at shutdown
+        # (when the unit stops), not at start, so nothing is held while the
+        # tablet is in use (omarchy-a#625).
+        self.assertIn('RemainAfterExit=yes', unit)
+        self.assertIn('ExecStart=/bin/true', unit)
+        self.assertIn('ExecStop=/usr/lib/omarchy-a/orchard-warm-load --newest', unit)
+        self.assertNotIn('ExecStart=/usr/lib/omarchy-a/orchard-warm-load', unit)
         self.assertIn('ConditionPathExists=/sys/kernel/kexec_loaded', unit)
         self.assertIn('ConditionPathExists=/usr/bin/kexec', unit)
-        hook = HOOK.read_text()
-        self.assertIn('Exec = /usr/lib/omarchy-a/orchard-warm-load --newest', hook)
-        self.assertIn('Target = usr/lib/modules/*/vmlinuz', hook)
-        self.assertIn('Target = usr/lib/modules/*/initrd', hook)
+        self.assertFalse((PROJECT / 'system/overlay/usr/share/libalpm/hooks/96-orchard-warm-load.hook').exists())
         lines = (PROJECT / 'system/assemble-rootfs').read_text().replace('\\\n', ' ').splitlines()
         self.assertTrue(any('systemctl --root' in line and ' enable ' in line and 'orchard-warm-load.service' in line
                             for line in lines))
