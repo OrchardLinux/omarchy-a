@@ -209,10 +209,12 @@ class UpdateRestart(unittest.TestCase):
         menu = (PROJECT / 'desktop/shell/default/omarchy/omarchy-menu.jsonc').read_text()
         self.assertIn('"action":"omarchy-launch-floating-terminal-with-presentation omarchy-update"', menu)
         self.assertFalse((BIN / 'omarchy-launch-floating-terminal-with-presentation').exists())
-        # The confirmation is upstream's gum prompt, pointing at Omarchy A's changelog.
+        # The confirmation is upstream's gum prompt, pointing at the notes of what the update installs
+        # (test_update_confirm.py), not at main's changelog of unreleased work.
         confirm = (BIN / 'omarchy-update-confirm').read_text()
         self.assertIn('gum confirm', confirm)
-        self.assertIn('OrchardLinux/omarchy-a/blob/main/CHANGELOG.md', confirm)
+        self.assertIn('https://github.com/OrchardLinux/omarchy-a/releases', confirm)
+        self.assertNotIn('blob/main/CHANGELOG.md', confirm)
         for name in ('omarchy-update', 'omarchy-update-lock', 'omarchy-update-pacman', 'omarchy-update-confirm',
                      'omarchy-update-system-pkgs', 'omarchy-update-restart', 'omarchy-migrate',
                      'omarchy-refresh-config', 'omarchy-dev-add-migration'):
