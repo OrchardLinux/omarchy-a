@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
+  diagnostic archive from allowlisted system/hardware logs and prints a
+  Markdown summary for bug reports, redacting secrets, tokens, serials,
+  SSIDs, IPv4/IPv6 addresses, MACs, emails, hostnames, and usernames.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
