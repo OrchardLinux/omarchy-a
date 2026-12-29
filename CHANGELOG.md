@@ -14,9 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- Right after the control center or the notification center is swiped away,
-  the screen below takes touches again. It ignored them for about half a
-  second (vincentvega478).
+- With the screen dark, the touchscreen stays off until the screen lights
+  again: a touch in a pocket no longer reaches the PIN keypad of the hidden
+  lock screen (ryzensnyper).
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the
@@ -27,6 +27,9 @@ release is checked here and released on by hand.
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
   release page now lists what is new in it.
+- Right after the control center or the notification center is swiped away,
+  the screen below takes touches again. It ignored them for about half a
+  second (vincentvega478).
 - iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
   sleep in the first session after an install.
 - The battery percentage is right as soon as the battery is read after waking
@@ -36,6 +39,9 @@ release is checked here and released on by hand.
 - Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
   clearly brighter in a dim room, where it turned the screen down too far,
   and less bright in ordinary indoor light (BLTs-Ice).
+- The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
+  Make something, show only where `omarchy-agent-make` is installed (it is
+  still held back). Without it a tap closed the panel and did nothing.
 
 ## [0.6.4] - 2026-12-28
 

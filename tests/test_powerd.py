@@ -1692,10 +1692,11 @@ class InstantLock(InstantLockFixture):
         self.assertEqual(self.shell_calls()[0], 'lock lock held=2')
         self.assertTrue(self.blocked())
         self.assertEqual(self.brightness(), '0')
-        # The compositor confirms the lock: the devices are let go.
+        # The compositor confirms the lock: key devices are let go while non-key
+        # inputs (touchscreen) stay held while the screen is dark until wake.
         self.secure.touch()
         self.wait(lambda: not self.blocked())
-        self.assertEqual(sorted(self.evdev()[2:]), ['release fake', 'release fake-touch'])
+        self.assertEqual(self.evdev()[2:], ['release fake'])
         self.wait(lambda: 'systemctl suspend' in self.requests())
 
     def test_a_warning_printed_before_the_shells_answer_is_not_a_refusal(self):
@@ -1803,10 +1804,12 @@ class InstantLock(InstantLockFixture):
         self.assertEqual(self.evdev(), [])
         # No input: the dim (which holds the touchscreen), idle (dark), then
         # after the grace the lock, which blocks input like any lock (the
-        # keys too) and lets go once it holds.
+        # keys too); keys are let go once the lock holds while touch stays held
+        # until wake.
         self.wait(lambda: 'grab fake' in self.evdev(), seconds=6)
         self.assertEqual(self.brightness(), '0')
-        self.wait(lambda: 'release fake-touch' in self.evdev())
+        self.wait(lambda: 'release fake' in self.evdev())
+        self.assertNotIn('release fake-touch', self.evdev())
         self.assertIn('idle: no input', self.daemon_log.read_text())
 
     def test_the_shell_holds_the_idle_off_while_an_inhibitor_lasts_and_sets_its_time(self):
@@ -1929,6 +1932,10 @@ class HotPlug(InstantLockFixture):
         (caps / 'ev').write_text('3\n')  # EV_SYN, EV_KEY
         self.wait(lambda: f'grab {node}' in self.evdev())
         self.secure.touch()
+        self.wait(lambda: not self.blocked())
+        # Non-wake input stays held while dark and is released when woken.
+        self.assertNotIn(f'release {node}', self.evdev())
+        self.press()
         self.wait(lambda: f'release {node}' in self.evdev())
 
     def test_a_device_sleeps_only_with_a_key_that_wakes_it(self):
