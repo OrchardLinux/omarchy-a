@@ -134,7 +134,7 @@ def inputs(base):
     # Upstream's commands: one the package ships, one it holds back, one of
     # its own replaces.
     (upstream / 'bin').mkdir()
-    for name in ('omarchy-upstream-only', 'omarchy-battery-low', 'omarchy-theme-set',
+    for name in ('omarchy-upstream-only', 'omarchy-battery-low', 'omarchy-theme-set', 'omarchy-apply-lock',
                  'omarchy-launch-floating-terminal-with-presentation'):
         (upstream / 'bin' / name).write_text('#!/bin/bash\necho upstream\n')
     # Upstream's passwordless sudo: the command checks its package's hook word
@@ -205,6 +205,11 @@ def inputs(base):
     for name, marker in (('omarchy-tools.toml', '[tools]\n'), ('omarchy-agent-accounts.toml', '[wrappers.claude]\n'),
                          ('omarchy.toml', '[settings]\n')):
         (upstream / 'etc/mise/conf.d' / name).write_text(marker)
+    # Upstream's fingerprint recovery, which the lock setup installs once a finger is enrolled.
+    (upstream / 'default/systemd/system-sleep').mkdir(parents=True)
+    (upstream / 'default/systemd/system-sleep/fprintd-resume').write_text('#!/bin/bash\n# resume\n')
+    (upstream / 'default/systemd/system/fprintd.service.d').mkdir(parents=True)
+    (upstream / 'default/systemd/system/fprintd.service.d/10-stop-timeout.conf').write_text('[Service]\nTimeoutStopSec=3s\n')
     (upstream / 'applications').mkdir()
     (upstream / 'applications/foot.desktop').write_text('[Desktop Entry]\nName=Terminal\n')
     (wheel / 'dbus_next/aio').mkdir(parents=True)

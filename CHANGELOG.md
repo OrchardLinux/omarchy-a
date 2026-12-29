@@ -14,6 +14,20 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- With the screen dark, the touchscreen stays off until the screen lights
+  again: a touch in a pocket no longer reaches the PIN keypad of the hidden
+  lock screen (ryzensnyper).
+- The home screen stays on its page of apps when the screen turns: after a
+  swipe, turning between portrait and landscape dropped it onto Today
+  (ryzensnyper).
+- iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
+  the screen turns. Their panel is driven landscape, so the four speakers'
+  routing was a quarter turn off: held upright, or with the connector on the
+  left, left and right were crossed. Heard on an iPad Pro 11-inch (J317) in
+  the four positions; needs the kernel that names their speaker card for the
+  routing (OrchardLinux/linux#589).
+- The desktop no longer keeps a hidden full-screen copy of the wallpaper in
+  graphics memory: about 48 MB more free on an iPad 3 (alistairreay).
 - Restart goes back to Linux without DFU on the A8 and A8X tablets when the
   running kernel has the shutdown handlers of OrchardLinux/linux#617:
   `orchard-warm-load` loads the running kernel for kexec at every start (a
@@ -23,10 +37,29 @@ release is checked here and released on by hand.
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
   release page now lists what is new in it.
+- Right after the control center or the notification center is swiped away,
+  the screen below takes touches again. It ignored them for about half a
+  second (vincentvega478).
+- iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
+  sleep in the first session after an install.
+- Home screen: a slightly diagonal or upward swipe between pages of apps is
+  no longer stopped by the pull-down search (twentyonemore1).
 - The battery percentage is right as soon as the battery is read after waking
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
   to the real value.
+- Touch ID: on a tablet whose fingerprint sensor Linux can use, Setup ›
+  Security › Fingerprint appears and enrolls a finger that unlocks the lock
+  screen, and the 6-digit PIN keeps working beside it. Before, the setup did
+  not find the sensor, stopped at its last step for two missing files, and
+  replaced the lock screen's PIN check with a check of the account password
+  (alexx-avdeev).
+- Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
+  clearly brighter in a dim room, where it turned the screen down too far,
+  and less bright in ordinary indoor light (BLTs-Ice).
+- The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
+  Make something, show only where `omarchy-agent-make` is installed (it is
+  still held back). Without it a tap closed the panel and did nothing.
 
 ## [0.6.4] - 2026-12-28
 

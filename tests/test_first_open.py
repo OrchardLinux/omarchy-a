@@ -19,5 +19,19 @@ class NotificationSheetTests(unittest.TestCase):
         self.assertIn('keepAlive: true', loader)
 
 
+class ClosingCenterTests(unittest.TestCase):
+    def test_a_closing_center_lets_touches_through(self):
+        for center, area in (('controlcenter/ControlCenter.qml', 'popupInputArea'),
+                             ('notificationcenter/NotificationCenter.qml', 'belowBar')):
+            with self.subTest(center):
+                window = (SHELL / center).read_text().split('id: panel', 1)[1]
+                self.assertIn('takesTouch: root.opened || root.pulling\n', window)
+                shape = window.split('id: ' + area, 1)[1].split('}', 1)[0]
+                self.assertRegex(shape, r'height: panel\.takesTouch \? .* : 0\n')
+        # A tablet's control center takes the whole screen, but only while open.
+        control = (SHELL / 'controlcenter/ControlCenter.qml').read_text()
+        self.assertIn('mask: root.popupStyle || root.phone || !takesTouch ? popupInput : null', control)
+
+
 if __name__ == '__main__':
     unittest.main()
