@@ -9,8 +9,8 @@
 # [orchard-edge] (OrchardLinux/packages) with the -dev twins of installed
 # packages that have one for this architecture. A twin provides,
 # conflicts with and replaces its package, so swapping is one pacman -S that
-# removes the other (--ask 4 answers that question), and on edge every
-# pacman -Syu swaps in a twin for a package installed later. edge also puts
+# removes the other (--ask 4 answers that question). Select each twin
+# explicitly since [orchard] comes first in pacman.conf. edge also puts
 # orchard's dev kernel in place, the one every Omarchy A channel runs. stable
 # takes the repository out, swaps the released packages back and keeps the
 # kernel. Omarchy A has no rc and no dev channel.
