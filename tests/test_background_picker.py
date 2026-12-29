@@ -164,6 +164,7 @@ from pathlib import Path
 root=Path(os.environ['TEST_ROOT'])
 if sys.argv[1] == '-p':
     (root/'picker-pid').write_text(str(os.getpid()))
+    (root/'start-locked').write_text(os.environ.get('OMARCHY_START_LOCKED', 'unset'))
     if os.environ.get('CHILD') == 'crash': sys.exit(1)
     (root/'ready').touch()
     time.sleep(30)
@@ -213,6 +214,14 @@ print(Path(os.environ['TEST_ROOT'], 'picker-pid').read_text())
         self.assertEqual(helper.wait(timeout=5),1)
         self.assertEqual(done.read_text(), 'error\n')
         self.assertEqual(list(self.root.glob('omarchy-picker-request.*')), [])
+
+    def test_picker_does_not_wait_for_a_start_lock_it_never_sees(self):
+        # Only the shell's lock service ends the hold (Commons/Startup.qml).
+        self.env['OMARCHY_START_LOCKED'] = '1'
+        self.helper_stubs('crash')
+        helper, selection, done=self.start_helper()
+        helper.wait(timeout=5)
+        self.assertEqual((self.root/'start-locked').read_text(), 'unset')
 
     def test_new_picker_helper_stops_after_caller_disappears(self):
         self.helper_stubs()
