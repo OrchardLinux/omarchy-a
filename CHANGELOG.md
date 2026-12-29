@@ -43,6 +43,12 @@ release is checked here and released on by hand.
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
   to the real value.
+- Touch ID: on a tablet whose fingerprint sensor Linux can use, Setup ›
+  Security › Fingerprint appears and enrolls a finger that unlocks the lock
+  screen, and the 6-digit PIN keeps working beside it. Before, the setup did
+  not find the sensor, stopped at its last step for two missing files, and
+  replaced the lock screen's PIN check with a check of the account password
+  (alexx-avdeev).
 - Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
   clearly brighter in a dim room, where it turned the screen down too far,
   and less bright in ordinary indoor light (BLTs-Ice).
