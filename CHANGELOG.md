@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
+  the screen turns. Their panel is driven landscape, so the four speakers'
+  routing was a quarter turn off: held upright, or with the connector on the
+  left, left and right were crossed. Heard on an iPad Pro 11-inch (J317) in
+  the four positions; needs the kernel that names their speaker card for the
+  routing (OrchardLinux/linux#589).
 - The CS42L75 iPhone microphones have separate bottom, rear and front
   inputs with speech gain and peak protection. The bottom input keeps its
   name for calls. Recording uses 24 bits where the kernel offers them.
