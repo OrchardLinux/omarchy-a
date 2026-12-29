@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The system starts about 1.7 seconds sooner on an iPad mini 2: it no longer
+  waits for each line of its progress to leave the serial console. Errors
+  still show there, and the journal keeps every line.
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
