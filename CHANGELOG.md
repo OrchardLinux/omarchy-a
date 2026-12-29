@@ -14,12 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- Touch ID: on a tablet whose fingerprint sensor Linux can use, Setup ›
-  Security › Fingerprint appears and enrolls a finger that unlocks the lock
-  screen, and the 6-digit PIN keeps working beside it. Before, the setup did
-  not find the sensor, stopped at its last step for two missing files, and
-  replaced the lock screen's PIN check with a check of the account password
-  (alexx-avdeev).
+- With the screen dark, the touchscreen stays off until the screen lights
+  again: a touch in a pocket no longer reaches the PIN keypad of the hidden
+  lock screen (ryzensnyper).
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the
@@ -36,9 +33,18 @@ release is checked here and released on by hand.
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
   to the real value.
+- Touch ID: on a tablet whose fingerprint sensor Linux can use, Setup ›
+  Security › Fingerprint appears and enrolls a finger that unlocks the lock
+  screen, and the 6-digit PIN keeps working beside it. Before, the setup did
+  not find the sensor, stopped at its last step for two missing files, and
+  replaced the lock screen's PIN check with a check of the account password
+  (alexx-avdeev).
 - Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
   clearly brighter in a dim room, where it turned the screen down too far,
   and less bright in ordinary indoor light (BLTs-Ice).
+- The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
+  Make something, show only where `omarchy-agent-make` is installed (it is
+  still held back). Without it a tap closed the panel and did nothing.
 
 ## [0.6.4] - 2026-12-28
 
