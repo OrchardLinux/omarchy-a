@@ -24,10 +24,15 @@ release is checked here and released on by hand.
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
   release page now lists what is new in it.
+- iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
+  sleep in the first session after an install.
 - The battery percentage is right as soon as the battery is read after waking
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
   to the real value.
+- Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
+  clearly brighter in a dim room, where it turned the screen down too far,
+  and less bright in ordinary indoor light (BLTs-Ice).
 
 ## [0.6.4] - 2026-12-28
 
