@@ -26,6 +26,8 @@ release is checked here and released on by hand.
   left, left and right were crossed. Heard on an iPad Pro 11-inch (J317) in
   the four positions; needs the kernel that names their speaker card for the
   routing (OrchardLinux/linux#589).
+- The desktop no longer keeps a hidden full-screen copy of the wallpaper in
+  graphics memory: about 48 MB more free on an iPad 3 (alistairreay).
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
