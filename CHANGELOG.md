@@ -37,6 +37,8 @@ release is checked here and released on by hand.
   second (vincentvega478).
 - iPhone 8, 8 Plus and X: everything on the screen no longer turns tiny after
   sleep in the first session after an install.
+- Home screen: a slightly diagonal or upward swipe between pages of apps is
+  no longer stopped by the pull-down search (twentyonemore1).
 - The battery percentage is right as soon as the battery is read after waking
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
