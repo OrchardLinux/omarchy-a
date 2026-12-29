@@ -2574,6 +2574,8 @@ static void renew_inhibitor(struct daemon *d)
 static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double when);
 static void block_input(struct daemon *d);
 static void unblock_input(struct daemon *d);
+static void dim_hold_inputs(struct daemon *d);
+static void dim_release_inputs(struct daemon *d);
 static bool drain_inputs(struct daemon *d);
 static void sleep_began(struct daemon *d, const char *how);
 static void sleep_finished(struct daemon *d, const char *how);
@@ -3967,6 +3969,8 @@ static void do_dark(struct daemon *d, double now)
 		d->has_dim = false;
 		start_fade(d, panel, 0, now);
 	}
+	if (d->machine.state != ST_GRACE)
+		dim_hold_inputs(d);
 }
 
 static void do_light(struct daemon *d, enum pstate origin, double now)
@@ -4133,6 +4137,7 @@ static void daemon_feed(struct daemon *d, enum pevent ev, bool has_when, double 
 	/* Lit again: the idle time counts from now. */
 	if (before != ST_ON && d->machine.state == ST_ON) {
 		drain_inputs(d);
+		dim_release_inputs(d);
 		d->last_activity = monotonic_now();
 	}
 
@@ -4254,7 +4259,9 @@ static void block_input(struct daemon *d)
 
 /* The session lock holds: the compositor gives input only to the lock
  * screen now. A cover sensor that shares a device with keys heard nothing
- * while held, so the covers are read again. */
+ * while held, so the covers are read again. Non-key input devices (e.g. the
+ * touchscreen) stay grabbed via dim_held while the screen is dark so pocket
+ * touches cannot hit the invisible PIN keypad before suspend. */
 static void unblock_input(struct daemon *d)
 {
 	if (!d->input_blocked)
@@ -4262,10 +4269,20 @@ static void unblock_input(struct daemon *d)
 	d->input_blocked = false;
 	for (int i = 0; i < d->key_count; i++)
 		grab_input(d, &d->keys[i], false);
-	for (int i = 0; i < d->input_count; i++)
-		grab_input(d, &d->inputs[i], false);
+	bool keep_dark = d->machine.state != ST_ON;
+	for (int i = 0; i < d->input_count; i++) {
+		struct input_dev *dev = &d->inputs[i];
+		if (keep_dark && dev->grabbed && !path_in(d->keys, d->key_count, dev->path)) {
+			memset(dev->pressed, 0, sizeof(dev->pressed));
+			if (!d->fake_evdev_log)
+				ioctl(dev->fd, EVIOCGKEY(sizeof(dev->pressed)), dev->pressed);
+			dev->dim_held = true;
+			continue;
+		}
+		grab_input(d, dev, false);
+	}
 	d->covers_resync = true;
-	log_msg("input unblocked: the session lock holds");
+	log_msg("input unblocked: the session lock holds%s", keep_dark ? " (touch held while dark)" : "");
 }
 
 /* A held device's keys and buttons (BTN_TOUCH for a touchscreen) as they go
