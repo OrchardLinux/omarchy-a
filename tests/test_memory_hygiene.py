@@ -90,6 +90,44 @@ class WallpaperCopy(unittest.TestCase):
         self.assertEqual(self.copy('2048', '2048', 'crop'), first)
         self.assertEqual(len(self.log.read_text().splitlines()), 1)
 
+    def add_encoder(self, driver):
+        """The texture encoder, and a render node of DRIVER."""
+        encoder = self.tmp / 'bin/omarchy-wallpaper-etc2'
+        encoder.write_text('#!/bin/bash\nread -r picture\necho "ktx of $picture"\n')
+        encoder.chmod(0o755)
+        (self.tmp / 'bin/vips').write_text('#!/bin/bash\necho "$@" >> "$VIPS_LOG"\n'
+                                           'if [[ $3 == .ppm ]]; then echo ppm; else echo jpeg > "${3%%[*}"; fi\n')
+        device = self.tmp / 'drm/renderD128/device'
+        device.mkdir(parents=True)
+        (self.tmp / 'drivers' / driver).mkdir(parents=True)
+        (device / 'driver').symlink_to(self.tmp / 'drivers' / driver)
+        self.env['OMARCHY_PATH'] = str(self.tmp)
+        self.env['OMARCHY_DRM_ROOT'] = str(self.tmp / 'drm')
+        self.env.pop('QT_QUICK_BACKEND', None)
+
+    def test_tablet_copy_is_a_compressed_texture(self):
+        self.add_encoder('powervr')
+        texture = self.copy('2048', '2048', 'crop')
+        self.assertTrue(texture.endswith('.ktx'), texture)
+        self.assertEqual(Path(texture).read_text(), 'ktx of ppm\n')
+        self.assertIn('2048 --height 2048 --crop centre', self.log.read_text())
+        # Not where the whole picture is kept, and not for Qt's software renderer.
+        self.assertTrue(self.copy('2048', '2048').endswith('.jpg'))
+        self.env['QT_QUICK_BACKEND'] = 'software'
+        self.assertTrue(self.copy('2048', '2048', 'crop').endswith('.jpg'))
+
+    def test_gpu_without_etc2_keeps_the_jpeg(self):
+        for driver in ('apple-sgx', 'lima'):
+            with self.subTest(driver):
+                shutil.rmtree(self.tmp / 'drm', ignore_errors=True)
+                self.add_encoder(driver)
+                self.assertTrue(self.copy('2048', '2048', 'crop').endswith('.jpg'))
+
+    def test_encoder_failing_falls_back_to_original(self):
+        self.add_encoder('powervr')
+        (self.tmp / 'bin/omarchy-wallpaper-etc2').write_text('#!/bin/bash\nexit 1\n')
+        self.assertEqual(self.copy('2048', '2048', 'crop'), str(self.image))
+
     def test_new_file_or_box_makes_new_copy_and_portrait_box_covers_height(self):
         first = self.copy('2048', '2048', 'crop')
         tall = self.copy('1080', '1920')

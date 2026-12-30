@@ -32,6 +32,7 @@ HELPERS = {'usr/libexec/xr-hapticsd': 'Taptic Engine force-feedback bridge',
            'usr/libexec/omarchy-desktop-ready': 'desktop readiness helper',
            'usr/share/omarchy/bin/omarchy-rotation-lock': 'rotation lock helper',
            'usr/share/omarchy/bin/omarchy-launcher-recent-files': 'launcher recent files helper',
+           'usr/share/omarchy/bin/omarchy-wallpaper-etc2': 'wallpaper texture encoder',
            'usr/libexec/omarchy-render-labwc-theme': 'labwc theme renderer',
            'usr/libexec/omarchy-render-labwc-buttons': 'labwc button renderer',
            'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state': 'on-screen keyboard'}

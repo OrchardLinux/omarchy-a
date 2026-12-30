@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- More memory for apps: the wallpaper stays compressed in graphics memory,
+  about 30 MB less on an iPad mini 2 after the desktop starts, more on a larger
+  screen. The GPUs of the oldest iPads (SGX) and the Mali-400 cannot read it
+  and keep the uncompressed wallpaper.
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
