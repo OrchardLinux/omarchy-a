@@ -15,8 +15,12 @@ release is checked here and released on by hand.
 ## Unreleased
 
 - iPad Pro with four speakers: stereo and mono sound plays on all four. Only
-  the two at the Home button end got a signal. Signal path checked on an iPad
-  Pro 12.9-inch (J99a) (theappartment).
+  the two at the Home button end got a signal. Checked by ear on an iPad Pro
+  12.9-inch (J99a) (theappartment).
+- Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
+  diagnostic archive from allowlisted system/hardware logs and prints a
+  Markdown summary for bug reports, redacting secrets, tokens, serials,
+  SSIDs, IPv4/IPv6 addresses, MACs, emails, hostnames, and usernames.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
@@ -31,6 +35,10 @@ release is checked here and released on by hand.
   routing (OrchardLinux/linux#589).
 - The desktop no longer keeps a hidden full-screen copy of the wallpaper in
   graphics memory: about 48 MB more free on an iPad 3 (alistairreay).
+- The shell and Qt Quick apps draw through Mesa's PowerVR Vulkan on the A8
+  to A10 rather than Zink's OpenGL on top of it: the shell's PSS fell from
+  206-209 MB to 169 MB on the iPad mini 4, and a photo grid swipe holds
+  60 fps.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
