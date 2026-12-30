@@ -36,9 +36,9 @@ release is checked here and released on by hand.
   to A10 rather than Zink's OpenGL on top of it: the shell's PSS fell from
   206-209 MB to 169 MB on the iPad mini 4, and a photo grid swipe holds
   60 fps.
-- The CS42L75 iPhone microphones have separate bottom, rear and front
-  inputs with speech gain and peak protection. The bottom input keeps its
-  name for calls. Recording uses 24 bits where the kernel offers them.
+- On iPhones with a CS42L75, apps can select the bottom left, bottom right,
+  rear and front microphones. All four inputs have 35 dB of gain and peak
+  protection. The bottom left input keeps the default source name for calls.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's

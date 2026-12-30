@@ -1,5 +1,5 @@
 #!/bin/sh
-# Let WirePlumber host the three filters in its client context. The card,
+# Let WirePlumber host the four filters in its client context. The card,
 # clock, PCM and slot mapping are shared by the CS42L75 iPhone UCM profiles.
 set -eu
 umask 077
@@ -30,10 +30,12 @@ if ! has_array; then
     exit 0
 fi
 
-# Split the lift into three equal stages within the linear control range.
+# Use the same +35 dB on every microphone. Split the lift into three
+# equal stages (10^(35/60) each) within the linear control range.
 # Before full scale a soft knee maps x to x / (1 + (x/0.8)^4)^(1/4).
 microphone() {
-    slot=$1 label=$2 name=$3 priority=$4 mult=$5
+    slot=$1 label=$2 name=$3 priority=$4
+    mult=3.831186850
     cat <<EOF
   {
     name = libpipewire-module-filter-chain
@@ -142,10 +144,11 @@ monitor.alsa.rules = [
 wireplumber.components = [
 EOF
     # Preserve the main source name used by calls and saved preferences.
-    # Start with the iPhone 8 Plus calibration for the three wired slots.
-    microphone 0 Bottom alsa_input.platform-sound.HiFi__Mic__source 1712 4.136820402  # +37 dB
-    microphone 1 Rear   omarchy.cs42l75.rear                       1612 4.823178482  # +41 dB
-    microphone 2 Front  omarchy.cs42l75.front                      1611 3.548133892  # +33 dB
+    # Left and right are as seen with the screen facing you, connector down.
+    microphone 0 "Bottom Left"  alsa_input.platform-sound.HiFi__Mic__source 1712
+    microphone 1 Rear           omarchy.cs42l75.rear                       1612
+    microphone 2 Front          omarchy.cs42l75.front                      1611
+    microphone 3 "Bottom Right" omarchy.cs42l75.bottom-right               1610
     cat <<'EOF'
 ]
 wireplumber.profiles = {
@@ -153,6 +156,7 @@ wireplumber.profiles = {
     omarchy.cs42l75.mic0 = required
     omarchy.cs42l75.mic1 = required
     omarchy.cs42l75.mic2 = required
+    omarchy.cs42l75.mic3 = required
   }
 }
 EOF
