@@ -20,6 +20,8 @@ Item {
   // Draw from a frame of the image kept in a texture, and unload the image:
   // a loaded image keeps its decoded pixels in RAM beside its texture.
   property bool grabbed: false
+  // A compressed texture is small in RAM as it is; a frame of it is not.
+  readonly property bool keepsFrame: grabbed && !path.endsWith(".ktx")
   readonly property var current: imageLoader.item
   readonly property bool ready: still.held || (current ? current.ready : false)
   // The file behind path could not be loaded, as when it was deleted.
@@ -34,7 +36,7 @@ Item {
   // The whole decode, so a turned screen draws from the same frame.
   Item {
     id: frame
-    readonly property real cover: root.grabbed && root.decodeSize.width > 0 && root.decodeSize.height > 0
+    readonly property real cover: root.keepsFrame && root.decodeSize.width > 0 && root.decodeSize.height > 0
       ? Math.max(root.width / root.decodeSize.width, root.height / root.decodeSize.height) : 0
     anchors.centerIn: parent
     width: cover > 0 ? root.decodeSize.width * cover : root.width
@@ -55,8 +57,8 @@ Item {
     readonly property string key: root.imageUrl + " " + root.decodeSize.width + "x" + root.decodeSize.height
     onKeyChanged: held = false
     anchors.fill: frame
-    visible: root.grabbed && root.wanted
-    sourceItem: root.grabbed ? frame : null
+    visible: root.keepsFrame && root.wanted
+    sourceItem: root.keepsFrame ? frame : null
     hideSource: true
     live: false
     textureSize: root.constrainDecode ? root.decodeSize : Qt.size(0, 0)
@@ -89,7 +91,7 @@ Item {
       readonly property bool failed: status === Image.Error
       readonly property int targetWidth: root.constrainDecode ? root.decodeSize.width : Math.ceil(width * Screen.devicePixelRatio)
       readonly property int targetHeight: root.constrainDecode ? root.decodeSize.height : Math.ceil(height * Screen.devicePixelRatio)
-      onReadyChanged: if (ready && root.grabbed) still.grab()
+      onReadyChanged: if (ready && root.keepsFrame) still.grab()
       source: targetWidth > 0 && targetHeight > 0 ? root.imageUrl : ""
       fillMode: Image.PreserveAspectCrop
       asynchronous: root.asynchronous

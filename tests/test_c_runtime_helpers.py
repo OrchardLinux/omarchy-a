@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import time
@@ -21,6 +22,7 @@ class CRuntimeHelpersTests(unittest.TestCase):
             "omarchy-desktop-ready": "desktop-ready.c",
             "omarchy-rotation-lock": "rotation-lock.c",
             "omarchy-launcher-recent-files": "launcher-recent-files.c",
+            "omarchy-wallpaper-etc2": "wallpaper-etc2.c etc2/u_format_etc2_enc.c",
             "omarchy-render-labwc-theme": "render-labwc-theme.c",
             "omarchy-render-labwc-buttons": "render-labwc-buttons.c",
         }
@@ -29,7 +31,7 @@ class CRuntimeHelpersTests(unittest.TestCase):
             out = cls.bin_dir / name
             res = subprocess.run(
                 ["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-std=c99",
-                 str(CONFIG / src), "-o", str(out)],
+                 "-I", str(CONFIG / "etc2"), *(str(CONFIG / file) for file in src.split()), "-o", str(out)],
                 capture_output=True, text=True,
             )
             if res.returncode != 0:
@@ -39,6 +41,24 @@ class CRuntimeHelpersTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def test_wallpaper_etc2_writes_a_ktx_texture(self):
+        def encode(ppm):
+            return subprocess.run([self.bins["omarchy-wallpaper-etc2"]], input=ppm, capture_output=True, timeout=10)
+
+        run = encode(b"P6\n# a comment\n6 5\n255\n" + bytes((255, 0, 0)) * 30)
+        self.assertEqual(run.returncode, 0)
+        self.assertEqual(run.stdout[:12], b"\xabKTX 11\xbb\r\n\x1a\n")
+        header = struct.unpack("<14I", run.stdout[12:68])
+        self.assertEqual(header[4:8], (0x9274, 0x1907, 6, 5))
+        # Two by two blocks of 8 bytes, the edge blocks padded.
+        self.assertEqual(header[13], 32)
+        self.assertEqual(len(run.stdout), 68 + 32)
+        self.assertEqual(len({run.stdout[i:i + 8] for i in range(68, 100, 8)}), 1)
+
+        for bad in (b"", b"P5\n4 4\n255\n" + bytes(16), b"P6\n4 4\n65535\n" + bytes(96),
+                    b"P6\n0 4\n255\n", b"P6\n9000 4\n255\n", b"P6\n4 4\n255\n" + bytes(47)):
+            self.assertNotEqual(encode(bad).returncode, 0, bad[:16])
 
     def test_rotation_lock_lifecycle(self):
         with tempfile.TemporaryDirectory() as td:

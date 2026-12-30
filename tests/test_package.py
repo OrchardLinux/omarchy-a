@@ -604,6 +604,7 @@ class Audit(unittest.TestCase):
                                               'usr/libexec/omarchy-desktop-ready',
                                               'usr/share/omarchy/bin/omarchy-rotation-lock',
                                               'usr/share/omarchy/bin/omarchy-launcher-recent-files',
+                                              'usr/share/omarchy/bin/omarchy-wallpaper-etc2',
                                               'usr/libexec/omarchy-render-labwc-theme',
                                               'usr/libexec/omarchy-render-labwc-buttons',
                                               'usr/share/omarchy/trials/wvkbd-mobintl-v0.20-font18-special15-state'})
