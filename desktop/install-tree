@@ -25,6 +25,7 @@ for input in "$build/xr-hapticsd" "$build/wvkbd-mobintl" "$build/wtype" "$build/
     "$upstream/default/chromium/policies/omarchy.json" "$upstream/default/firefox/policies.json" "$upstream/config/chromium-flags.conf" \
     "$upstream/default/themed/qtengine.colors.tpl" "$upstream/config/qtengine/config.json" \
     "$upstream/default/bash/env-bootstrap" "$upstream/etc/mise/conf.d/omarchy-tools.toml" \
+    "$upstream/default/systemd/system-sleep/fprintd-resume" "$upstream/default/systemd/system/fprintd.service.d/10-stop-timeout.conf" \
     "$upstream/etc/mise/conf.d/omarchy-agent-accounts.toml" "$upstream/etc/mise/conf.d/omarchy.toml" \
     "$upstream/bin/omarchy-sudo-passwordless" "$upstream/default/libalpm/hooks/05-omarchy-passwordless-revoke.hook" \
     "$upstream/etc/tmpfiles.d/omarchy-nopasswd-sudo.conf"; do
@@ -91,6 +92,11 @@ put "$upstream/default/themed/qtengine.colors.tpl" "$omarchy/default/themed/qten
 # through mise, its command wrappers choose the selected subscription account,
 # and the lazy tool declarations keep first-use downloads visible to the panel.
 put "$upstream/default/bash/env-bootstrap" "$omarchy/default/bash/env-bootstrap"
+# Upstream's fingerprint recovery at the pin: omarchy-apply-lock installs both
+# from here once a finger is enrolled, and stops without them.
+for name in default/systemd/system-sleep/fprintd-resume default/systemd/system/fprintd.service.d/10-stop-timeout.conf; do
+  put "$upstream/$name" "$omarchy/$name"
+done
 for name in etc/mise/conf.d/omarchy-tools.toml etc/mise/conf.d/omarchy-agent-accounts.toml \
     etc/mise/conf.d/omarchy.toml; do
   put "$upstream/$name" "$root/$name"
@@ -237,6 +243,7 @@ $config/j120-speaker-map usr/libexec/omarchy-j120-speaker-map 755
 $config/j120-speakers.conf usr/share/omarchy/j120-speakers.conf 644
 $config/auto-brightness/iphone-5.conf usr/share/omarchy/auto-brightness/iphone-5.conf 644
 $config/auto-brightness/ipad-2.conf usr/share/omarchy/auto-brightness/ipad-2.conf 644
+$config/auto-brightness/iphone-8-plus.conf usr/share/omarchy/auto-brightness/iphone-8-plus.conf 644
 $config/touch-output usr/libexec/arch-ipad-touch-output 755
 $config/login-session usr/libexec/arch-ipad-login-session 755
 $here/login/greetd-seatd.conf etc/systemd/system/greetd.service.d/seatd.conf 644

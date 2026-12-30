@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -30,6 +31,75 @@ class AgentCommands(unittest.TestCase):
             self.assertNotIn(command, held)
         # The starter prompts are still to be checked here.
         self.assertIn('omarchy-agent-make', held)
+
+    @unittest.skipUnless(shutil.which('node'), 'node runs the panel and ShellFacts bindings')
+    def test_the_starters_show_only_once_omarchy_agent_make_is_known_installed(self):
+        # While it is held, a starter would run nothing (#405). Runs the
+        # binding and ShellFacts' own code on shell-facts.py's real answers.
+        shell = PROJECT / 'desktop/shell/shell'
+        facts_qml = (shell / 'Commons/ShellFacts.qml').read_text()
+        panel = (shell / 'plugins/agents/Panel.qml').read_text()
+        pick = lambda text, start, end: text[text.index(start) + len(start):text.index(end, text.index(start))]
+        code = {
+            'shown': pick(panel, 'readonly property bool starterShown:', '\n\n'),
+            'hasCommand': pick(facts_qml, 'function hasCommand(name) {', '}\n'),
+            'hasReader': pick(facts_qml, 'function hasReader(name) {', '}\n'),
+            'onExited': pick(facts_qml, 'onExited: function(code) {', '\n    }\n'),
+        }
+        answers = []
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, PATH=tmp, HYPRLAND_INSTANCE_SIGNATURE='')
+            run = lambda: subprocess.check_output([sys.executable, shell / 'services/shell-facts.py', 'commands'],
+                                                  env=env, text=True)
+            answers.append(run())
+            write(Path(tmp) / 'omarchy-agent-make', '#!/bin/sh\n')
+            answers.append(run())
+        script = r"""
+const assert = require('node:assert/strict');
+const [code, absent, present] = JSON.parse(process.argv[1]);
+const facts = { settled: false, probed: false, unavailableReaders: {}, missing: {}, hyprland: {}, dirty: false,
+                hardware: null, updated() {} };
+const inFacts = (args, body) => new Function('root', ...args, 'with (root) {' + body + '}').bind(null, facts);
+facts.hasCommand = inFacts(['name'], code.hasCommand);
+facts.hasReader = inFacts(['name'], code.hasReader);
+const result = { text: '' };
+const exited = new Function('root', 'result', 'Qt', 'code', code.onExited).bind(null, facts, result, { callLater() {} });
+const shown = (ready) => new Function('ShellFacts', 'addStage', 'blankSlate', 'starterAgentReady',
+                                      'return ' + code.shown)(facts, '', false, ready);
+assert.equal(shown(true), false, 'shown before ShellFacts has answered');
+exited(1);
+assert.equal(facts.hasReader('omarchy-agent-make'), true, 'the other panels still assume present on a failed probe');
+assert.equal(shown(true), false, 'shown after a failed probe');
+result.text = absent; exited(0);
+assert.equal(shown(true), false, 'shown without omarchy-agent-make');
+result.text = present; exited(0);
+assert.equal(shown(true), true, 'hidden with omarchy-agent-make installed');
+assert.equal(shown(false), false, 'shown with no agent to take the task');
+"""
+        result = subprocess.run(['node', '-e', script, json.dumps([code, *answers])], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node reads the menu as the menu does')
+    def test_the_menu_offers_make_something_only_where_omarchy_agent_make_is_installed(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const root = process.argv[1];
+const MM = require(root + '/shell/plugins/menu/MenuModel.js');
+const menu = MM.mergeMenuSources(MM.parseMenuJsonc(fs.readFileSync(root + '/default/omarchy/omarchy-menu.jsonc', 'utf8')), [], 'Go');
+const makes = menu.itemOrder.filter(id => /\bomarchy-agent-make\b/.test(menu.items[id].action || ''));
+assert.ok(makes.length > 0);
+const guards = {};
+for (const id of makes) {
+  assert.equal(menu.items[id].when, 'omarchy-cmd-present omarchy-agent-make', id);
+  guards[id] = false;
+}
+// The guards fail where it is missing: Make something goes too, rather than open empty.
+assert.equal(MM.isVisible(menu.items, menu.itemOrder, guards, menu.items['agent.make']), false);
+assert.equal(MM.isVisible(menu.items, menu.itemOrder, {}, menu.items['agent.make']), true);
+"""
+        result = subprocess.run(['node', '-e', script, str(PROJECT / 'desktop/shell')], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_terminal_app_opens_in_foot(self):
         # Upstream's goes through uwsm-app and xdg-terminal-exec, which this
