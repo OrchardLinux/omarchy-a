@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Wi-Fi is back sooner after sleep where the tablet has been before: it looks
+  on the channels it last used before it searches all of them (about 3 s
+  sooner on an iPad Air).
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
