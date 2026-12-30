@@ -53,8 +53,9 @@ export LIBGL_ALWAYS_SOFTWARE=1 LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1
 # probe fails or does not finish keep the software desktop above; the journal
 # says which (journalctl -t omarchy-gpu-probe). On the GPU desktop the shell
 # and its apps draw with Qt Quick on the GPU (on the GPUs with OpenGL ES 2 only
-# through Qt's OpenGL backend); on the software desktop with Qt's software
-# renderer.
+# through Qt's OpenGL backend, and on Mesa's PowerVR Vulkan through Qt's
+# Vulkan backend rather than Zink's OpenGL); on the software desktop with
+# Qt's software renderer.
 gpu= gpu_driver=
 for node in /sys/class/drm/renderD*; do
   driver=$(basename "$(readlink -f "$node/device/driver")")
@@ -180,7 +181,11 @@ if [[ -n $gpu ]]; then
       export "${gpu_desktop[@]}" MESA_DISK_CACHE_SINGLE_FILE=1
       unset LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND
       export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
-      if [[ -n $gpu_gles ]]; then export QSG_RHI_BACKEND=opengl; fi
+      if [[ -n $gpu_gles ]]; then
+        export QSG_RHI_BACKEND=opengl
+      elif [[ $gpu_driver == powervr && $gpu_mesa != asahi ]]; then
+        export QSG_RHI_BACKEND=vulkan
+      fi
     else
       # The probe runs with the environment the desktop would get. The login
       # waits for it 10 s at most and does not depend on it ending: a probe
@@ -205,8 +210,15 @@ if [[ -n $gpu ]]; then
             # reads (on the iPod touch 6 that is about 50 MB in the shell alone).
             export QSG_NO_DEPTH_BUFFER=1 QSG_NO_STENCIL_BUFFER=1
             # OpenGL ES 2 and no Vulkan (the SGX, the Adreno, the Mali): Qt Quick
-            # draws through its OpenGL backend.
-            if [[ -n $gpu_gles ]]; then export QSG_RHI_BACKEND=opengl; fi
+            # draws through its OpenGL backend. Mesa's PowerVR Vulkan (the
+            # A8, A8X, A9 and A10) has a Qt Vulkan backend: Zink in between
+            # cost the shell 37 MB PSS (206-209 MB to 169 MB) and 53 MB RSS
+            # on the iPad mini 4, with the same picture.
+            if [[ -n $gpu_gles ]]; then
+              export QSG_RHI_BACKEND=opengl
+            elif [[ $gpu_driver == powervr && $gpu_mesa != asahi ]]; then
+              export QSG_RHI_BACKEND=vulkan
+            fi
             if [[ -n $gpu_cache ]]; then
               mkdir -p "$(dirname "$gpu_cache")" 2>/dev/null || true
               printf '%s\n%s\n' "$gpu_key" "$gpu_detail" >"$gpu_cache.tmp" 2>/dev/null &&

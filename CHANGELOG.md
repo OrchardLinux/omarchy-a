@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
+  diagnostic archive from allowlisted system/hardware logs and prints a
+  Markdown summary for bug reports, redacting secrets, tokens, serials,
+  SSIDs, IPv4/IPv6 addresses, MACs, emails, hostnames, and usernames.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
@@ -28,6 +32,10 @@ release is checked here and released on by hand.
   routing (OrchardLinux/linux#589).
 - The desktop no longer keeps a hidden full-screen copy of the wallpaper in
   graphics memory: about 48 MB more free on an iPad 3 (alistairreay).
+- The shell and Qt Quick apps draw through Mesa's PowerVR Vulkan on the A8
+  to A10 rather than Zink's OpenGL on top of it: the shell's PSS fell from
+  206-209 MB to 169 MB on the iPad mini 4, and a photo grid swipe holds
+  60 fps.
 - Restart goes back to Linux without DFU on the A8 and A8X tablets when the
   running kernel has the shutdown handlers of OrchardLinux/linux#617:
   `orchard-warm-load` loads the newest installed kernel for kexec when the
