@@ -56,12 +56,11 @@ Item {
   // Launch guard. A slow first start (Firefox on a 1 GB iPad) shows nothing
   // for seconds, and every further tap started another copy of the app until
   // the OOM killer ended them. While a desktop id is starting, launching it
-  // again only shows that it is: until a new window of it appears, its
-  // launcher fails, or launchGuardMs passes, as long as the dock pulses the
-  // app's dot. Desktop id -> { at, serial, classes, windows }.
+  // again only shows that it is: until a new window of it appears or
+  // launchGuardMs passes, as long as the dock pulses the app's dot.
+  // Desktop id -> { at, classes, windows }.
   readonly property int launchGuardMs: 10000
   property var startingApps: ({})
-  property int startingSerial: 0
 
   // Emitted whenever the visible application set may have changed: desktop
   // entries appeared or vanished, or the hidden-entry filters reloaded.
@@ -224,31 +223,15 @@ Item {
       return
     }
     var argv = ["uwsm-app", "-a", id, "--"].concat(command)
-    var serial = root.markStarting(id, entry)
+    root.markStarting(id, entry)
     root.beginLaunchFeedback(name)
-    // uwsm-app returns once the app runs in its scope, so only a failure
-    // ends the guard here; a clean exit leaves it to the window or the clock.
-    var process = { appId: id, serial: serial, feedback: root.launchSerial, command: argv }
+    // Detached, as before: the app must not inherit a pipe of the shell's.
+    // A Quickshell Process closes its pipes once uwsm-app returns, and an app
+    // that then writes to stdout or stderr (foot warns at startup) dies of
+    // SIGPIPE. So the guard ends on the app's new window or on the clock.
     var directory = String(entry.workingDirectory || "")
-    if (directory) process.workingDirectory = directory
-    launcher.createObject(root, process).running = true
-  }
-
-  Component {
-    id: launcher
-
-    Process {
-      property string appId
-      property int serial
-      property int feedback
-      onExited: function(code, status) {
-        if (code !== 0 || status !== 0) {
-          root.endStarting(appId, serial)
-          root.closeLaunchFeedback(feedback)
-        }
-        destroy()
-      }
-    }
+    if (directory) Quickshell.execDetached({ command: argv, workingDirectory: directory })
+    else Quickshell.execDetached(argv)
   }
 
   function isStarting(id) {
@@ -276,16 +259,12 @@ Item {
     var now = Date.now()
     for (var key in root.startingApps)
       if (now - root.startingApps[key].at < root.launchGuardMs) next[key] = root.startingApps[key]
-    next[id] = { at: now, serial: ++root.startingSerial, classes: classes, windows: root.windowCount(classes) }
+    next[id] = { at: now, classes: classes, windows: root.windowCount(classes) }
     root.startingApps = next
-    return root.startingSerial
   }
 
-  // SERIAL, when given, ends only that launch: a late failure of an earlier
-  // one leaves a newer guard alone.
-  function endStarting(id, serial) {
-    var start = root.startingApps[id]
-    if (!start || (serial !== undefined && start.serial !== serial)) return
+  function endStarting(id) {
+    if (!root.startingApps[id]) return
     var next = Object.assign({}, root.startingApps)
     delete next[id]
     root.startingApps = next

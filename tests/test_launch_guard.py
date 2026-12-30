@@ -2,7 +2,7 @@
 
 A slow first start showed nothing for seconds, and every further tap started
 another copy until the OOM killer ended them. Runs AppLibrary's own launch()
-and its launcher's exit handler under node, on a clock of the test's.
+under node, on a clock of the test's.
 """
 import json
 from pathlib import Path
@@ -38,12 +38,10 @@ FUNCTIONS = ('launch', 'isStarting', 'windowClasses', 'windowCount', 'markStarti
 
 def harness(steps):
     guard = int(re.search(r'launchGuardMs: (\d+)', LIBRARY).group(1))
-    component = LIBRARY.index('id: launcher\n')
-    exited = block(LIBRARY.index('onExited: function(code, status)', component))
     return '''
 let now = 1000000;
 Date.now = () => now;
-const spawns = [], osd = [], processes = [], windows = [];
+const spawns = [], osd = [], windows = [];
 const timer = () => ({ running: false, restart() { this.running = true }, stop() { this.running = false } });
 const launchDelay = timer(), launchTimeout = timer();
 const entries = { firefox: { id: 'firefox', command: ['firefox', '%%u'] },
@@ -51,25 +49,20 @@ const entries = { firefox: { id: 'firefox', command: ['firefox', '%%u'] },
 const DesktopEntries = { byId: (id) => entries[id] || null };
 const ToplevelManager = { activeToplevel: null, toplevels: { get values() { return windows } } };
 const I18n = { t: (key) => ({ arg: (value) => key + ':' + value }) };
-const Quickshell = { execDetached(argv) { if (argv[1] === 'osd' && argv[2] === 'show') osd.push(JSON.parse(argv[3]).message) } };
-const root = { launchGuardMs: %d, startingApps: {}, startingSerial: 0, launchSerial: 0,
-               launchToplevelCount: 0, launchActiveToplevel: null, launchOsdOpen: false, launchOsdMessage: '' };
-const launcher = { createObject(parent, props) {
-  const process = Object.assign({ destroyed: false, destroy() { this.destroyed = true } }, props);
-  Object.defineProperty(process, 'running', { set(value) { if (value) spawns.push(process.command.join(' ')) } });
-  processes.push(process);
-  return process;
+const Quickshell = { execDetached(argv) {
+  if (argv[1] === 'osd' && argv[2] === 'show') osd.push(JSON.parse(argv[3]).message);
+  else spawns.push((argv.command || argv).join(' '));
 } };
+const root = { launchGuardMs: %d, startingApps: {}, launchSerial: 0,
+               launchToplevelCount: 0, launchActiveToplevel: null, launchOsdOpen: false, launchOsdMessage: '' };
 %s
-function exited(process, code, status) { with (process) { %s } }
 for (const [step, value, extra] of %s) {
   if (step === 'launch') root.launch(value, value);
   else if (step === 'tick') now += value;
-  else if (step === 'exit') exited(processes[value], extra, 0);
   else if (step === 'window') { windows.push({ appId: value }); root.settleStarting(); }
 }
 console.log(JSON.stringify({ spawns, osd }));
-''' % (guard, '\n'.join(function(name) for name in FUNCTIONS), exited, json.dumps(steps))
+''' % (guard, '\n'.join(function(name) for name in FUNCTIONS), json.dumps(steps))
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is required to run the QML JavaScript')
@@ -88,10 +81,14 @@ class LaunchGuardTests(unittest.TestCase):
         # Each ignored tap says at once that the app is still starting.
         self.assertEqual(seen['osd'], ['appLibrary.stillStarting:firefox'] * 2)
 
-    def test_a_clean_launcher_exit_keeps_the_guard(self):
-        # uwsm-app returns as soon as the app runs in its scope.
-        seen = self.run_steps(['launch', 'firefox'], ['exit', 0, 0], ['launch', 'firefox'])
-        self.assertEqual(len(seen['spawns']), 1)
+    def test_the_app_is_started_detached(self):
+        # A Quickshell Process closes its pipes once uwsm-app returns, and the
+        # app, which inherited them, dies of SIGPIPE on its first write (foot
+        # on the J85, 30 Dec). The app must be started detached, as on main.
+        launch = block(LIBRARY.index('function launch('))
+        self.assertIn('Quickshell.execDetached(argv)', launch)
+        self.assertNotIn('createObject', launch)
+        self.assertNotIn('id: launcher', LIBRARY)
 
     def test_another_app_is_not_held_up(self):
         seen = self.run_steps(['launch', 'firefox'], ['launch', 'voidmoths'])
@@ -101,16 +98,6 @@ class LaunchGuardTests(unittest.TestCase):
     def test_after_the_guard_a_launch_spawns_again(self):
         seen = self.run_steps(['launch', 'firefox'], ['tick', self.guard - 1], ['launch', 'firefox'],
                               ['tick', 1], ['launch', 'firefox'])
-        self.assertEqual(len(seen['spawns']), 2)
-
-    def test_a_failed_launch_clears_the_guard(self):
-        seen = self.run_steps(['launch', 'firefox'], ['exit', 0, 1], ['launch', 'firefox'])
-        self.assertEqual(len(seen['spawns']), 2)
-        self.assertEqual(seen['osd'], [])
-
-    def test_a_late_failure_leaves_a_newer_launch_guarded(self):
-        seen = self.run_steps(['launch', 'firefox'], ['tick', self.guard], ['launch', 'firefox'],
-                              ['exit', 0, 1], ['launch', 'firefox'])
         self.assertEqual(len(seen['spawns']), 2)
 
     def test_the_apps_window_ends_the_guard(self):
