@@ -370,7 +370,8 @@ Item {
       function remake() {
         remaking = true
         // The new window starts without a size, which drops the page.
-        pages.moved = false
+        pages.startedHome = false
+        pages.userOnToday = false
         Qt.callLater(function() { home.remaking = false })
       }
       anchors { top: true; bottom: true; left: true; right: true }
@@ -426,22 +427,23 @@ Item {
                  && (active || (!pages.dragging && !pages.flicking))
         target: null
         xAxis.enabled: false
-        // A small threshold, counted off the pull, so the column follows the
-        // finger from the start instead of jumping when the drag begins.
-        dragThreshold: Style.space(6)
+        // Higher threshold than Flickable horizontal swipe so diagonal thumb
+        // arcs switch pages instead of locking interactive via pullDown.
+        dragThreshold: Style.space(18)
         // The column follows the finger one to one: fully in when the field
         // has come all the way down.
         readonly property real full: Math.max(Style.space(80), search.travel)
         onTranslationChanged: if (active) {
-          home.pull = Math.max(0, translation.y - dragThreshold)
+          var nextPull = Math.max(0, translation.y - dragThreshold)
+          if (nextPull > 0 && home.pull === 0) {
+            pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
+          }
+          home.pull = nextPull
           search.follow(home.pull / full)
         }
         onActiveChanged: {
-          if (active) {
-            pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
-            return
-          }
-          search.followEnd(home.pull > full * 0.4)
+          if (active) return
+          if (home.pull > 0) search.followEnd(home.pull > full * 0.4)
           home.pull = 0
         }
       }
@@ -462,7 +464,7 @@ Item {
         // pages the dock stays on top, where it is tapped.
         z: home.todayAmount > 0 ? 1 : 0
         // A finger that opened an app's menu moves within the menu, not the pages.
-        interactive: !appMenu.open && dock.dragId === "" && !pullDown.active
+        interactive: !appMenu.open && dock.dragId === "" && !(pullDown.active && home.pull > 0)
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
         boundsBehavior: Flickable.StopAtBounds
@@ -476,33 +478,39 @@ Item {
         // change: a new model value resets the view to the first page.
         property int pageCount: HomeModel.pageCount(root.hasToday, home.appPages.length)
         model: pageCount
-        onCurrentIndexChanged: root.todayShown = root.hasToday && currentIndex === 0
+        property bool userOnToday: false
+        onCurrentIndexChanged: {
+          root.todayShown = root.hasToday && currentIndex === 0
+          if (dragging || flicking)
+            userOnToday = root.todayShown
+        }
         function goHome() {
+          userOnToday = false
           pages.currentIndex = root.homeIndex
           pages.positionViewAtIndex(root.homeIndex, ListView.Beginning)
         }
         Connections {
           target: root
-          function onHomeRequested() { pages.currentIndex = root.homeIndex }
+          function onHomeRequested() { pages.goHome() }
           // Today came or went: the home page moved with it.
           function onHomeIndexChanged() { pages.goHome() }
         }
-        // Start on the home page, not Today, once the view has its size and
-        // its pages: it has no size until the surface is configured, which
-        // on a slow device, or while the start lock holds the desktop back,
-        // comes long after the view is made. Until a finger moves the view,
-        // a later recount (it puts the view back on the first page) goes
-        // home again.
+        // Keep the home screen on the default dock + app icon page (homeIndex)
+        // on initial layout AND whenever rotation/recounts change pageCount
+        // (Qt ListView resets currentIndex to 0 = Today on model count change).
+        // Only stay on Today if the user explicitly swiped there.
         property bool startedHome: false
-        property bool moved: false
         function startHome() {
-          if (moved || width <= 0 || count <= root.homeIndex) return
-          startedHome = true
-          goHome()
+          if (width <= 0 || count <= root.homeIndex) return
+          if (!startedHome || (!userOnToday && currentIndex < root.homeIndex)) {
+            startedHome = true
+            goHome()
+          } else {
+            positionViewAtIndex(currentIndex, ListView.Beginning)
+          }
         }
         onWidthChanged: startHome()
         onCountChanged: startHome()
-        onMovementStarted: if (startedHome) moved = true
         Component.onCompleted: startHome()
 
         delegate: Item {

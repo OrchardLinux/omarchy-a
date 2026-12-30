@@ -125,6 +125,8 @@ class Session(unittest.TestCase):
         self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card1')
         self.assertEqual(env['MESA_LOADER_DRIVER_OVERRIDE'], 'zink')
         self.assertEqual(env['MESA_DISK_CACHE_SINGLE_FILE'], '1')
+        # Qt Quick draws on Mesa's PowerVR Vulkan directly, not on Zink's OpenGL.
+        self.assertEqual(env['QSG_RHI_BACKEND'], 'vulkan')
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
@@ -173,9 +175,13 @@ class Session(unittest.TestCase):
                      'LIBGL_ALWAYS_SOFTWARE'):
             self.assertNotIn(name, env)
             self.assertNotIn(name, probe_env)
-        # The A10 and older (another compatible, or none) keep Zink on powervr's Vulkan.
+        # Mesa's own OpenGL here: not Qt's PowerVR Vulkan backend.
+        self.assertNotIn('QSG_RHI_BACKEND', env)
+        # The A10 and older (another compatible, or none) keep Zink on powervr's Vulkan,
+        # and Qt Quick draws on that Vulkan directly.
         a10 = {**a11, 'drm/renderD128': ('soc/gpu', 'powervr', 'apple,t8010-gpu')}
         self.assertEqual(self.run_session(a10)['MESA_LOADER_DRIVER_OVERRIDE'], 'zink')
+        self.assertEqual(self.run_session(a10)['QSG_RHI_BACKEND'], 'vulkan')
         # A failing probe (the A11's read-back still black) keeps the software desktop, with the reason.
         env = self.run_session(a11, probe='echo "GPU-PROBE FAIL: drew green, read back 0,0,0" >&2\nexit 1')
         self.assertEqual(env, self.SOFTWARE)
