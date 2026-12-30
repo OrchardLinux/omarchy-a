@@ -82,11 +82,12 @@ class ReleaseContracts(unittest.TestCase):
         self.assertEqual(receipt['architecture'], 'aarch64')
         self.assertNotIn('platforms', receipt)
 
-    def test_armv7_is_the_root_as_a_block_image_without_a_logo(self):
+    def test_armv7_is_the_root_as_a_block_image_and_its_logo(self):
         events, commands, document, receipt = self.release('armv7h')
         self.assertEqual(events, [('root', 'armv7h'), 'orchard.image.root_image'])
         self.assertEqual(document['root']['format'], 'blocks')
-        for absent in ('cascadia', 'm1n1_armv7', 'pongo', 'm1n1', 'logo', 'platforms', 'install_tools'):
+        self.assertIn('logo', document)
+        for absent in ('cascadia', 'm1n1_armv7', 'pongo', 'm1n1', 'platforms', 'install_tools'):
             self.assertNotIn(absent, document)
         self.assertEqual(receipt['architecture'], 'armv7h')
 

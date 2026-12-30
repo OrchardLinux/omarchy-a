@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # The 32-bit (armv7h) release of this commit, in the 32-bit container
 # (ci/armv7-container): the same steps as the build workflow's 64-bit
-# userspace job, with the ARMv7 package, root and static tools. A 32-bit
-# release has no logo; the splash goes into the root as on 64-bit.
+# userspace job, with the ARMv7 package, root and static tools.
 #
 #   ci/build-armv7   (VERSION, OMARCHY_A_VERSION, HARDWARE_TAG set; the boot
 #                     artwork unpacked in out/boot)
