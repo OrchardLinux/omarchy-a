@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Closing an app when memory runs out keeps working after an update. Until
+  now systemd-oomd stopped watching the apps, without a word, as soon as the
+  user's systemd reloaded its units, which updates of some packages make it do.
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.
