@@ -93,10 +93,18 @@ class WarmLoad(unittest.TestCase):
         self.assertIn('ConditionPathExists=/sys/kernel/kexec_loaded', unit)
         self.assertIn('ConditionPathExists=/usr/bin/kexec', unit)
         self.assertFalse((PROJECT / 'system/overlay/usr/share/libalpm/hooks/96-orchard-warm-load.hook').exists())
+        # The unit is in the overlay, which joins the root later: assemble-rootfs
+        # cannot enable it (public_root's wants and package-install do).
         lines = (PROJECT / 'system/assemble-rootfs').read_text().replace('\\\n', ' ').splitlines()
-        self.assertTrue(any('systemctl --root' in line and ' enable ' in line and 'orchard-warm-load.service' in line
-                            for line in lines))
+        self.assertFalse(any('systemctl --root' in line and ' enable ' in line and 'orchard-warm-load.service' in line
+                             for line in lines))
         self.assertIn("'orchard-warm-load.service'", (PROJECT / 'release/public_root.py').read_text())
+        # A plain Restart takes the kernel loaded at shutdown: reboot.target's
+        # final action is kexec (without a loaded kernel it falls back to a
+        # normal reboot in systemd-shutdown).
+        reboot = (PROJECT / 'system/overlay/etc/systemd/system/systemd-reboot.service.d/'
+                  '10-orchard-warm-load.conf').read_text()
+        self.assertIn('SuccessAction=kexec-force', reboot)
 
 
 if __name__ == '__main__':
