@@ -796,7 +796,12 @@ Item {
             glyph: "󰃞"
             value: root.brightness < 0 ? 0 : root.brightness / 100
             available: root.brightness >= 0
-            note: root.autoBrightness ? Commons.I18n.t("controlCenter.auto") : ""
+            note: {
+              var parts = []
+              if (root.brightness >= 0) parts.push(Commons.I18n.formatNumber(Math.round(root.brightness)) + "%")
+              if (root.autoBrightness) parts.push(Commons.I18n.t("controlCenter.auto"))
+              return parts.join(" · ")
+            }
             pageArrow: true
             focusKey: "brightness"
             page: "omarchy.monitor"
@@ -810,8 +815,11 @@ Item {
             glyph: root.volume <= 0 || (root.sink && root.sink.audio && root.sink.audio.muted) ? "󰝟" : "󰕾"
             value: root.volume
             available: !!(root.sink && root.sink.audio)
-            // Where the sound goes, as plain text, unless it is the device's own.
-            note: root.externalOutput
+            // The level, and where the sound goes unless it is the device's own.
+            note: {
+              var percent = Commons.I18n.formatNumber(Math.round(root.volume * 100)) + "%"
+              return root.externalOutput ? percent + " · " + root.externalOutput : percent
+            }
             pageArrow: true
             focusKey: "volume"
             page: "omarchy.audio"
@@ -1141,11 +1149,34 @@ Item {
       elide: Text.ElideRight
       textFormat: Text.PlainText
       text: slider.note
-      // Dark on the fill, light beside it, as the arrow.
-      color: !slider.vertical && (x + width / 2) / slider.width < slider.value ? Commons.Color.background : root.text
+      // Light beside the fill; noteFill draws the same text dark over it.
+      color: root.text
       opacity: 0.7
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
+    }
+    // The label over the fill, in the track's colour, clipped to the level:
+    // every character stays readable as the fill edge passes through the text.
+    Item {
+      id: noteFill
+      x: 0
+      y: slider.vertical ? parent.height * (1 - slider.value) : 0
+      width: slider.vertical ? parent.width : parent.width * slider.value
+      height: slider.vertical ? parent.height * slider.value : parent.height
+      clip: true
+      visible: slider.note !== ""
+      Text {
+        x: noteText.x - noteFill.x
+        y: noteText.y - noteFill.y
+        width: noteText.width
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        text: slider.note
+        color: Commons.Color.background
+        opacity: 0.7
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
     }
     MouseArea {
       id: drag
