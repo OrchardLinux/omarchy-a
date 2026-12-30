@@ -1,0 +1,14 @@
+#!/bin/sh
+SUB=/dev/v4l-subdev0
+[ -e "$SUB" ] || exit 1
+case "${1:-status}" in
+  on)     v4l2-ctl -d "$SUB" --set-ctrl=led_mode=2 >/dev/null ;;
+  off)    v4l2-ctl -d "$SUB" --set-ctrl=led_mode=0 >/dev/null ;;
+  status) v4l2-ctl -d "$SUB" --get-ctrl=led_mode | sed 's/led_mode: \([0-9]*\).*/\1/' ;;
+  toggle)
+    s=$(v4l2-ctl -d "$SUB" --get-ctrl=led_mode | sed 's/led_mode: \([0-9]*\).*/\1/')
+    if [ "$s" = "2" ]; then v4l2-ctl -d "$SUB" --set-ctrl=led_mode=0 >/dev/null
+    else v4l2-ctl -d "$SUB" --set-ctrl=led_mode=2 >/dev/null; fi
+    ;;
+  *) echo "usage: omarchy-torch {status|on|off|toggle}" >&2; exit 2 ;;
+esac

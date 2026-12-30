@@ -202,6 +202,10 @@ Item {
     if (UntypedInput.active) { if (UntypedInput.known) UntypedInput.setMuted(!UntypedInput.muted) }
     else if (source && source.audio) source.audio.muted = !source.audio.muted
   }
+  function toggleTorch() {
+    root.torchOn = !root.torchOn
+    run([root.torchScript, root.torchOn ? "on" : "off"])
+  }
   function toggleRotation() { rotation.toggle() }
   function toggleAwake() { if (idleService) idleService.setIdleEnabled(root.stayAwake) }
   function showKeyboard() { root.close(); run([omarchy("omarchy-keyboard"), "toggle"]) }
@@ -237,10 +241,27 @@ Item {
   // Each focusable cell: kind (tile, slider, toggle, later), what it shows
   // and does. The keyboard walks them in this order, arrows by position.
 
-  readonly property var toggles: [
+  readonly property string torchScript: "/usr/libexec/omarchy-torch"
+  property bool torchOn: false
+  property bool torchAvailable: false
+  Process {
+    id: torchStatusProc
+    command: [root.torchScript, "status"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var v = text.trim()
+        if (v === "0" || v === "2") {
+          root.torchAvailable = true
+          root.torchOn = v === "2"
+        }
+      }
+    }
+  }
+  Component.onCompleted: torchStatusProc.running = true
     { key: "mic", glyph: root.micMuted ? "󰍭" : "󰍬", label: Commons.I18n.t("controlCenter.mic"),
       on: !root.micMuted, enabled: root.micKnown, act: root.toggleMic },
-    { key: "rotation", glyph: "󰌾", label: Commons.I18n.t("controlCenter.rotation"),
+    { key: "torch", glyph: root.torchOn ? "󰅅" : "󰅆", label: "Torch",
+      on: root.torchOn, enabled: root.torchAvailable, act: root.toggleTorch },
       on: rotation.locked, enabled: rotation.sensor, act: root.toggleRotation },
     { key: "awake", glyph: "", label: Commons.I18n.t("controlCenter.awake"),
       on: root.stayAwake, enabled: !!root.idleService, act: root.toggleAwake },
