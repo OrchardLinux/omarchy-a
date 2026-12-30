@@ -1,4 +1,5 @@
 /* Launch immediately; systemd moves the running app into its scope in parallel. */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
@@ -9,6 +10,23 @@
 #include <sys/wait.h>
 #include <systemd/sd-bus.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <linux/sched.h>
+#include <linux/sched/types.h>
+#include <sys/syscall.h>
+#endif
+
+static void reset_uclamp(void)
+{
+#if defined(__linux__) && defined(SYS_sched_setattr) && defined(SCHED_FLAG_KEEP_ALL) && defined(SCHED_FLAG_UTIL_CLAMP_MIN)
+    struct sched_attr attr;
+    memset(&attr, 0, sizeof(attr));
+    attr.size = sizeof(attr);
+    attr.sched_flags = SCHED_FLAG_KEEP_ALL | SCHED_FLAG_UTIL_CLAMP_MIN;
+    attr.sched_util_min = 0;
+    (void)syscall(SYS_sched_setattr, 0, &attr, 0U);
+#endif
+}
 
 static int usage(void)
 {
@@ -18,6 +36,7 @@ static int usage(void)
 
 static int launch(char **command)
 {
+    reset_uclamp();
     execvp(command[0], command);
     int status = errno == ENOENT ? 127 : 126;
     perror(command[0]);

@@ -132,8 +132,14 @@ while true; do
   # --no-detailed-logs: the detailed log took every debug message, the full
   # text of each QML file the shell loads among them, about 8 MB an hour on
   # an idle home screen (omarchy-a#159). Warnings and errors are still kept.
+  # Give the shell a schedutil floor so touch/gesture frames ramp immediately
+  # after idle; uwsm-app resets uclamp_min back to 0 for apps it launches.
+  qs_uclamp=()
+  if [[ -r /proc/sys/kernel/sched_util_clamp_min ]] && uclampset -m 820 -- true 2>/dev/null; then
+    qs_uclamp=(uclampset -m 820 --)
+  fi
   OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_NO_RELOAD_POPUP=1 \
-    quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
+    "${qs_uclamp[@]}" quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" >> "$log" 2>&1 &
   shell_pid=$!
   watch_device_loss "$shell_pid" &
   # bash runs the trap only once wait returns; wait again while the shell lives.

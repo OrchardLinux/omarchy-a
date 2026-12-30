@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- On kernels with utilization clamping (`CONFIG_UCLAMP_TASK`), the compositor
+  (`labwc`) and shell (`quickshell`) run with a `uclamp_min` floor (`1024` and
+  `820`) so `schedutil` scales up on the first interactive frame after idle:
+  the screen follows a finger about a quarter sooner on an A8 (29 to 21 ms).
+  `autostart`, `omarchy-keyboard` and `uwsm-app` reset `uclamp_min` to `0` for
+  background helpers and launched apps.
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,

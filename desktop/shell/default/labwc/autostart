@@ -1,6 +1,11 @@
 #!/bin/bash
 # The tablet session's start, from the omarchy-a package (updated with it).
 # ~/.config/labwc/autostart runs it; Labwc runs that once its socket is up.
+# Drop any compositor uclamp_min inherited from labwc so background helpers
+# (keyboard, rotation, brightness, mute switch, udiskie) stay at 0.
+if [[ -r /proc/sys/kernel/sched_util_clamp_min ]] && command -v uclampset >/dev/null; then
+  uclampset -m 0 -p "$$" 2>/dev/null || true
+fi
 # One balanced, compositor-owned HideCursor action. No pointer warping or
 # recurring key injection; normal pointer motion restores visibility.
 /usr/libexec/omarchy-wtype -M alt -M logo h -m logo -m alt > "$XDG_RUNTIME_DIR/omarchy-startup-cursor.log" 2>&1 || true

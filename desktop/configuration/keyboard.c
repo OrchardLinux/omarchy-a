@@ -51,6 +51,11 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <linux/sched.h>
+#include <linux/sched/types.h>
+#include <sys/syscall.h>
+#endif
 
 static char g_binary[PATH_MAX];
 static char g_pid_file[PATH_MAX];
@@ -1887,8 +1892,24 @@ static int run_test_corner(int argc, char **argv)
 
 static int run_mode(const char *mode);
 
+/* Labwc starts `listen` itself and the shell runs the rest, and both have a
+ * speed floor (uclamp_min) that everything they start inherits. The policy and
+ * the keyboard process it starts go without. */
+static void reset_uclamp(void)
+{
+#if defined(__linux__) && defined(SYS_sched_setattr) && defined(SCHED_FLAG_KEEP_ALL) && defined(SCHED_FLAG_UTIL_CLAMP_MIN)
+	struct sched_attr attr;
+	memset(&attr, 0, sizeof(attr));
+	attr.size = sizeof(attr);
+	attr.sched_flags = SCHED_FLAG_KEEP_ALL | SCHED_FLAG_UTIL_CLAMP_MIN;
+	attr.sched_util_min = 0;
+	(void)syscall(SYS_sched_setattr, 0, &attr, 0U);
+#endif
+}
+
 int main(int argc, char **argv)
 {
+	reset_uclamp();
 	if (argc > 0 && argv[0])
 		g_argv0 = argv[0];
 	init_paths();

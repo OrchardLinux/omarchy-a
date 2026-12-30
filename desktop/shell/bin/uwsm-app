@@ -28,6 +28,12 @@ if [[ $oom_score =~ ^-?[0-9]+$ ]] && (( oom_score < 200 )); then
 fi
 unset oom_score
 
+# Drop any compositor/shell uclamp_min inherited from labwc or quickshell so
+# user apps scale normally under schedutil.
+if [[ -r /proc/sys/kernel/sched_util_clamp_min ]] && command -v uclampset >/dev/null; then
+  uclampset -m 0 -p "$$" 2>/dev/null || :
+fi
+
 # Start the app while its scope is registered by default. Set to 0 for the
 # serial systemd-run path when diagnosing scope membership.
 if [[ ${OMARCHY_UWSM_FAST:-1} != 0 && -x /usr/libexec/omarchy-uwsm-app ]]; then

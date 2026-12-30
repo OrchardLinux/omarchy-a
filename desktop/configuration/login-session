@@ -345,10 +345,19 @@ end_desktop() {
   exit 0
 }
 trap end_desktop TERM HUP INT
+# On kernels with task utilization clamping (CONFIG_UCLAMP_TASK), give the
+# compositor a floor so schedutil ramps CPU frequency on the first frame after
+# idle instead of climbing step by step from the minimum OPP. Helpers in
+# autostart and apps started via uwsm-app reset uclamp_min back to 0. Tried
+# first: uclampset starts nothing where the kernel refuses the floor.
+labwc_cmd=(/usr/bin/labwc -m)
+if [[ -r /proc/sys/kernel/sched_util_clamp_min ]] && uclampset -m 1024 -- true 2>/dev/null; then
+  labwc_cmd=(uclampset -m 1024 -- "${labwc_cmd[@]}")
+fi
 quick=0
 while :; do
   started=$SECONDS
-  /usr/bin/labwc -m </dev/null &
+  "${labwc_cmd[@]}" </dev/null &
   labwc_pid=$!
   wait "$labwc_pid" || true
   labwc_pid=
