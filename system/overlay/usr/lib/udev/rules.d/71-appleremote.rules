@@ -1,0 +1,2 @@
+SUBSYSTEM=="hidraw", ATTRS{id/vendor}=="004c", ATTRS{id/product}=="0266", GROUP="input", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{id/vendor}=="004c", ATTRS{id/product}=="026d", GROUP="input", MODE="0660", TAG+="uaccess"
