@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The iPhone 6s vibrates for key presses, notifications, calls and alarms,
+  with patterns tuned for its Taptic Engine.
 - 32-bit iPhones and iPads: the Omarchy splash also shows while the installer
   starts and runs, as on the other devices.
 - Wi-Fi is back sooner after sleep where the tablet has been before: it looks
