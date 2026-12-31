@@ -1,0 +1,15 @@
+[Unit]
+Description=After sleep, look for a known Wi-Fi on its last channels first
+DefaultDependencies=no
+After=NetworkManager.service wpa_supplicant.service
+Before=sleep.target
+
+[Service]
+Type=notify
+ExecStart=/usr/libexec/omarchy-wifi-wake
+TimeoutStartSec=4
+StateDirectory=omarchy-wifi-wake
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=sleep.target
