@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- The iPhone 6s vibrates for key presses, notifications, calls and alarms,
+  with patterns tuned for its Taptic Engine.
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
