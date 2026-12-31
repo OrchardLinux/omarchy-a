@@ -10,9 +10,9 @@
 # mute-switch and power-control helpers, the rotation and auto-brightness
 # daemons, the shell's socket client (omarchy-shell-ipc), the app scope helper
 # (omarchy-uwsm-app, against libsystemd), the Bluetooth
-# pairing helper and the power daemon
-# (omarchy-bluetooth-pair and omarchy-powerd, against libsystemd's sd-bus:
-# the recipe's makedepends); desktop/install-tree puts every file in place.
+# pairing helper, the power daemon and the Wi-Fi search after sleep
+# (omarchy-bluetooth-pair, omarchy-powerd and omarchy-wifi-wake, against
+# libsystemd's sd-bus: the recipe's makedepends); desktop/install-tree puts every file in place.
 
 BUILD ?= build
 CC ?= cc
@@ -25,7 +25,7 @@ export LDFLAGS
 endif
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-powerprofilesd $(BUILD)/powerprofilesctl $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-nightlight $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
+all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-powerprofilesd $(BUILD)/powerprofilesctl $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-wifi-wake $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-nightlight $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
 
 $(BUILD)/xr-hapticsd: desktop/configuration/xr-hapticsd.c
 	mkdir -p $(BUILD)
@@ -47,6 +47,11 @@ $(BUILD)/powerprofilesctl: desktop/configuration/powerprofilesctl.c
 		$$($(PKG_CONFIG) --cflags --libs libsystemd) $(LDFLAGS) -o $@
 
 $(BUILD)/omarchy-bluetooth-pair: desktop/configuration/bluetooth-pair.c
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< \
+		$$($(PKG_CONFIG) --cflags --libs libsystemd) $(LDFLAGS) -o $@
+
+$(BUILD)/omarchy-wifi-wake: desktop/configuration/wifi-wake.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Werror -std=c99 $< \
 		$$($(PKG_CONFIG) --cflags --libs libsystemd) $(LDFLAGS) -o $@
