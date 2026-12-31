@@ -501,7 +501,7 @@ Item {
                   id: pinMouse
                   anchors.fill: parent
                   enabled: pinKey.modelData !== "" && !root.pinBusy
-                  onClicked: {
+                  onPressed: {
                     root.wakeRequested()
                     if (pinKey.backspaceKey) root.editPin(root.passwordText.slice(0, -1))
                     else if (root.passwordText.length < 6) {
