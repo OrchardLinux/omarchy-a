@@ -471,7 +471,7 @@ Item {
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.body
 
-                  RotationAnimator on rotation {
+                  RotationAnimation on rotation {
                     running: root.loadingOptions && !Style.reduceMotion
                     from: 0; to: 360
                     duration: Style.duration(800)

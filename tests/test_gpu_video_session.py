@@ -56,7 +56,7 @@ class Session(unittest.TestCase):
             # The journal is a file here: the session's logger call lands in it.
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|GST_|QSG_RHI_|OMARCHY_HW_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|LIBVA_|MOZ_|GSK_|GST_|QSG_RHI_|QSG_NO_VSYNC|OMARCHY_HW_)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    **({'ICD': '1'} if icd else {}), **({'TICKS': str(ticks)} if ticks else {}),
                    **({'NODES_LATE': str(nodes_late)} if nodes_late else {}), **overrides}
@@ -125,8 +125,11 @@ class Session(unittest.TestCase):
         self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card1')
         self.assertEqual(env['MESA_LOADER_DRIVER_OVERRIDE'], 'zink')
         self.assertEqual(env['MESA_DISK_CACHE_SINGLE_FILE'], '1')
-        # Qt Quick draws on Mesa's PowerVR Vulkan directly, not on Zink's OpenGL.
+        # Qt Quick draws on Mesa's PowerVR Vulkan directly, not on Zink's OpenGL,
+        # and without Mesa's FIFO wait, which never ends for a window the compositor
+        # hides (#643): Qt paces it by its frame callbacks.
         self.assertEqual(env['QSG_RHI_BACKEND'], 'vulkan')
+        self.assertEqual(env['QSG_NO_VSYNC'], '1')
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('LIBVA_DRIVER_NAME', env)
         self.assertNotIn('MOZ_DISABLE_RDD_SANDBOX', env)
@@ -175,13 +178,15 @@ class Session(unittest.TestCase):
                      'LIBGL_ALWAYS_SOFTWARE'):
             self.assertNotIn(name, env)
             self.assertNotIn(name, probe_env)
-        # Mesa's own OpenGL here: not Qt's PowerVR Vulkan backend.
+        # Mesa's own OpenGL here: not Qt's PowerVR Vulkan backend, and Qt's own OpenGL pacing.
         self.assertNotIn('QSG_RHI_BACKEND', env)
+        self.assertNotIn('QSG_NO_VSYNC', env)
         # The A10 and older (another compatible, or none) keep Zink on powervr's Vulkan,
         # and Qt Quick draws on that Vulkan directly.
         a10 = {**a11, 'drm/renderD128': ('soc/gpu', 'powervr', 'apple,t8010-gpu')}
         self.assertEqual(self.run_session(a10)['MESA_LOADER_DRIVER_OVERRIDE'], 'zink')
-        self.assertEqual(self.run_session(a10)['QSG_RHI_BACKEND'], 'vulkan')
+        a10_env = self.run_session(a10)
+        self.assertEqual((a10_env['QSG_RHI_BACKEND'], a10_env['QSG_NO_VSYNC']), ('vulkan', '1'))
         # A failing probe (the A11's read-back still black) keeps the software desktop, with the reason.
         env = self.run_session(a11, probe='echo "GPU-PROBE FAIL: drew green, read back 0,0,0" >&2\nexit 1')
         self.assertEqual(env, self.SOFTWARE)
@@ -217,6 +222,7 @@ class Session(unittest.TestCase):
         self.assertEqual(env['WLR_DRM_DEVICES'], '/dev/dri/card1')
         # Qt Quick draws with OpenGL ES there: the SGX has no Vulkan.
         self.assertEqual(env['QSG_RHI_BACKEND'], 'opengl')
+        self.assertNotIn('QSG_NO_VSYNC', env)
         for name in ('MESA_LOADER_DRIVER_OVERRIDE', 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER', 'GSK_RENDERER',
                      'LIBGL_ALWAYS_SOFTWARE'):
             self.assertNotIn(name, env)
@@ -289,6 +295,15 @@ class Session(unittest.TestCase):
         self.assertEqual(self.run_session(self.PANFROST, icd=False), self.SOFTWARE)
         self.assertIn('software desktop: this image has no OpenGL ES driver', self.journal)
 
+    def test_shell_animates_on_the_gui_thread_only(self):
+        # Without vsync (QSG_NO_VSYNC on Vulkan) Qt paces what the GUI thread animates by the
+        # window's frame callbacks; a render-thread Animator would redraw as fast as the GPU goes.
+        import re
+        shell = PROJECT / 'desktop/shell/shell'
+        found = [f'{path.relative_to(shell)}: {match[0]}' for path in sorted(shell.rglob('*.qml'))
+                 for match in re.finditer(r'\b(?:Opacity|Rotation|Scale|X|Y|Uniform)Animator\b', path.read_text())]
+        self.assertEqual(found, [])
+
     def test_gtk_draws_with_vulkan_on_the_gpu_desktop(self):
         # A driver that offers LINEAR dma-bufs only would get GTK's GL renderer, which drew WebKit pages blank
         # on the A7: the GPU desktop names GTK's Vulkan renderer, and the software desktop leaves GTK's choice.
@@ -317,15 +332,20 @@ class Session(unittest.TestCase):
             (root / 'gpu-probe').chmod(0o755)
             script = ('set -euo pipefail\nlogger() { shift 3; echo "$*" >> "$FAKE/journal"; }\n'
                       'export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1\n' + detection() +
-                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_)" | sort')
+                      '\nenv | grep -E "^(WLR_|MESA_|PVR_|LIBGL_|QSG_RHI_|QSG_NO_VSYNC)" | sort')
             env = {'PATH': os.environ['PATH'], 'FAKE': str(root), 'XDG_RUNTIME_DIR': str(root),
                    'XDG_CACHE_HOME': str(cache_dir), 'ICD': '1'}
-            subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
+            fresh = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
+                                   timeout=30).stdout
             self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 1)
             # Second boot with same drivers hits cache without re-running gpu-probe
-            subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True, timeout=30)
+            cached = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, check=True,
+                                    timeout=30).stdout
             self.assertEqual(len((root / 'probe-runs').read_text().splitlines()), 1)
             self.assertIn('GPU desktop (cached):', (root / 'journal').read_text())
+            # The cached desktop is the probed one, Qt's Vulkan pacing included.
+            self.assertEqual(cached, fresh)
+            self.assertIn('QSG_NO_VSYNC=1\n', cached)
             def login(**extra):
                 subprocess.run(['bash', '-c', script], env={**env, **extra}, text=True,
                                capture_output=True, check=True, timeout=30)
