@@ -98,6 +98,21 @@ enable_fstrim() {
   fi
 }
 
+# Tablets installed before omarchy-wifi-wake.service never had it enabled by
+# the image. Once (the stamp), so an owner who disables it keeps that choice.
+# Without --now: the next sleep starts it.
+enable_wifi_wake() {
+  local stamp=/var/lib/omarchy-a/wifi-wake.enabled
+  [[ ! -e $stamp ]] || return 0
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  if systemctl enable omarchy-wifi-wake.service; then
+    { mkdir -p "${stamp%/*}" && : >"$stamp"; } 2>/dev/null || true
+  else
+    echo "omarchy-a: enable omarchy-wifi-wake.service by hand" >&2
+  fi
+}
+
 # Upstream's passwordless sudo (omarchy-sudo-passwordless) grants sudo for a
 # time only while no transaction of this package is under way: its pacman hook
 # (05-omarchy-passwordless-revoke.hook) revokes the timed grants and leaves a
@@ -150,6 +165,7 @@ post_install() {
   enable_powerprofilesd
   enable_big_cores
   enable_fstrim
+  enable_wifi_wake
   sign_repositories
   move_to_edge
   passwordless_sudo_ready ||
@@ -215,6 +231,7 @@ post_upgrade() {
   enable_powerprofilesd
   enable_big_cores
   enable_fstrim
+  enable_wifi_wake
   sign_repositories
   move_to_edge
   passwordless_sudo_ready ||
