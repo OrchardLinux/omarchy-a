@@ -1,27 +1,141 @@
 #!/bin/bash
-# Load the installed kernel for a warm restart (kexec): the next Restart then
-# goes straight back to Linux instead of Apple's tethered boot chain
-# (OrchardLinux/orchard#972).
+# Load a kernel for a warm restart (kexec): the next Restart then goes straight
+# back to Linux instead of Apple's tethered boot chain (OrchardLinux/orchard#972).
 #   orchard-warm-load            the version that is running
-#   orchard-warm-load --newest   the newest installed one (the service, at shutdown)
+#   orchard-warm-load --newest   the newest installed one: a kernel in
+#                                /usr/lib/modules or a loader entry
+#   orchard-warm-load --default  the entry /boot/loader/loader.conf names
+#   orchard-warm-load --entry N  one loader entry (its name, a glob, or a file)
 #   orchard-warm-load --unload   forget it: Restart ends in recovery mode again
+# A loader entry is a BLS conf in /boot/loader/entries: its linux and initrd
+# paths are relative to /boot, and its options replace the running command line.
 # The device tree stays the one of the last cold start: kexec hands the running
 # one on. A changed device tree needs a start with the computer.
 set -euo pipefail
 modules=${WARM_MODULES:-/usr/lib/modules}
+boot=${WARM_BOOT:-/boot}
+entries=${WARM_ENTRIES:-$boot/loader/entries}
+loader_conf=${WARM_LOADER_CONF:-$boot/loader/loader.conf}
 kallsyms=${WARM_KALLSYMS:-/proc/kallsyms}
 cmdline=${WARM_CMDLINE:-/proc/cmdline}
 kexec=${WARM_KEXEC:-kexec}
 tries=${WARM_TRIES:-30}
 die() { echo "orchard-warm-load: $*" >&2; exit 1; }
+usage() { die "usage: orchard-warm-load [--newest | --default | --entry NAME | --unload]"; }
 
-case ${1:-} in ''|--newest|--unload) ;; *) die "usage: orchard-warm-load [--newest | --unload]" ;; esac
+mode=running
+entry_name=
+while [ $# -gt 0 ]; do
+	case $1 in
+		--newest) mode=newest ;;
+		--default) mode=default ;;
+		--unload) mode=unload ;;
+		--entry) [ $# -ge 2 ] || usage; entry_name=$2; mode=entry; shift ;;
+		*) usage ;;
+	esac
+	shift
+done
+
 [ -n "${WARM_KEXEC:-}" ] || [ "$(id -u)" = 0 ] || die "run it with sudo"
 command -v "$kexec" > /dev/null || die "kexec not found (kexec-tools is not installed)"
 
+tmp_initrd=
+trap '[ -z "$tmp_initrd" ] || rm -f "$tmp_initrd"' EXIT
+
+# A loader path is relative to the boot partition: "/a/b" and "a/b" are the same.
+boot_path() { case $1 in /*) printf '%s%s\n' "$boot" "$1" ;; *) printf '%s/%s\n' "$boot" "$1" ;; esac; }
+
+# 0 if $1 is a newer version than $2 (with sort -V, when it exists).
+version_gt() {
+	[ "$1" != "$2" ] || return 1
+	sort -V /dev/null > /dev/null 2>&1 || return 1
+	[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+}
+
+# Parse a loader entry: sets e_linux, e_initrds (one per line), e_options and
+# e_version. Blank lines, comments and the keys we do not use are ignored.
+parse_entry() {
+	e_linux= e_initrds= e_options= e_version=
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%%#*}
+		line=${line#"${line%%[![:space:]]*}"}
+		line=${line%"${line##*[![:space:]]}"}
+		[ -n "$line" ] || continue
+		key=${line%%[[:space:]]*}
+		value=${line#"$key"}
+		value=${value#"${value%%[![:space:]]*}"}
+		case $key in
+			linux) e_linux=$value ;;
+			initrd) e_initrds=${e_initrds:+$e_initrds$'\n'}$value ;;
+			options) e_options=$value ;;
+			version) e_version=$value ;;
+		esac
+	done < "$1"
+}
+
+# The loader entry files a name, a glob or a path selects, one per line.
+resolve_entries() {
+	if [ -f "$1" ]; then printf '%s\n' "$1"; return 0; fi
+	for f in "$entries"/$1 "$entries"/$1.conf; do
+		[ -f "$f" ] && printf '%s\n' "$f"
+	done
+	return 0
+}
+
+# The newest of the loader entry files read from stdin, by the mtime of their
+# kernel (ties by version). Prints its path, or nothing when none has a kernel.
+newest_entry() {
+	best= best_kernel= best_version=
+	while IFS= read -r conf; do
+		parse_entry "$conf"
+		[ -n "$e_linux" ] || continue
+		kp=$(boot_path "$e_linux")
+		[ -s "$kp" ] || continue
+		v=${e_version:-${conf##*/}}
+		if [ -z "$best" ] || [ "$kp" -nt "$best_kernel" ] ||
+		   { [ ! "$best_kernel" -nt "$kp" ] && version_gt "$v" "$best_version"; }; then
+			best=$conf best_kernel=$kp best_version=$v
+		fi
+	done
+	[ -z "$best" ] || printf '%s\n' "$best"
+}
+
+# The selection: kind is module (id is the release in /usr/lib/modules) or
+# entry (id is the entry conf's path).
+kind= id= kernel= version=
+
+# Fill in the newest installed kernel, from /usr/lib/modules or an entry.
+select_newest() {
+	if [ -d "$modules" ]; then
+		for d in "$modules"/*/; do
+			d=${d%/}
+			[ -f "$d/vmlinuz" ] && [ ! -e "$d/.orchard-kept" ] || continue
+			kp=$d/vmlinuz v=${d##*/}
+			if [ -z "$kernel" ] || [ "$kp" -nt "$kernel" ] ||
+			   { [ ! "$kernel" -nt "$kp" ] && version_gt "$v" "$version"; }; then
+				kind=module kernel=$kp id=$v version=$v
+			fi
+		done
+	fi
+	[ -d "$entries" ] || return 0
+	for conf in "$entries"/*.conf; do
+		[ -f "$conf" ] || continue
+		parse_entry "$conf"
+		[ -n "$e_linux" ] || continue
+		kp=$(boot_path "$e_linux")
+		[ -s "$kp" ] || continue
+		v=${e_version:-${conf##*/}}
+		if [ -z "$kernel" ] || [ "$kp" -nt "$kernel" ] ||
+		   { [ ! "$kernel" -nt "$kp" ] && version_gt "$v" "$version"; }; then
+			kind=entry kernel=$kp id=$conf version=$v
+		fi
+	done
+	return 0
+}
+
 # Forget what is loaded first: an old kernel must never start on new modules.
 "$kexec" -s -u || die "could not unload the old kernel"
-[ "${1:-}" != --unload ] || { echo "No kernel loaded."; exit 0; }
+[ "$mode" != unload ] || { echo "No kernel loaded."; exit 0; }
 
 # Only from a kernel that stops its coprocessors itself (OrchardLinux/linux#617).
 # Without that, the sound chip's firmware would keep running in the next
@@ -42,18 +156,71 @@ if ! grep -q ' apple_sio_shutdown' "$kallsyms"; then
 	exit 0
 fi
 
-if [ "${1:-}" = --newest ]; then
-	version=
-	for d in "$modules"/*/; do
-		d=${d%/}
-		[ -f "$d/vmlinuz" ] && [ ! -e "$d/.orchard-kept" ] || continue
-		if [ -z "$version" ] || [ "$d/vmlinuz" -nt "$modules/$version/vmlinuz" ]; then version=${d##*/}; fi
-	done
-	[ -n "$version" ] || die "no installed kernel in $modules"
-else
-	version=${WARM_RELEASE:-$(uname -r)}
-fi
-for f in vmlinuz initrd; do [ -s "$modules/$version/$f" ] || die "$modules/$version/$f is missing"; done
+case $mode in
+	running)
+		id=${WARM_RELEASE:-$(uname -r)} kind=module kernel=
+		;;
+	newest)
+		select_newest
+		;;
+	default)
+		default_name=
+		[ -f "$loader_conf" ] && default_name=$(awk '$1 == "default" { print $2; exit }' "$loader_conf")
+		if [ -n "$default_name" ]; then
+			conf=$(resolve_entries "$default_name" | newest_entry)
+		else
+			conf=
+		fi
+		if [ -n "$conf" ]; then
+			parse_entry "$conf"
+			id=$conf kernel=$(boot_path "$e_linux") version=${e_version:-${conf##*/}} kind=entry
+		else
+			select_newest
+		fi
+		;;
+	entry)
+		conf=$(resolve_entries "$entry_name" | newest_entry)
+		[ -n "$conf" ] || die "no loader entry matches '$entry_name' in $entries"
+		parse_entry "$conf"
+		id=$conf kernel=$(boot_path "$e_linux") version=${e_version:-${conf##*/}} kind=entry
+		;;
+esac
 
-"$kexec" -s -l "$modules/$version/vmlinuz" --initrd="$modules/$version/initrd" --append="$(cat "$cmdline")"
+if [ "$kind" = module ]; then
+	for f in vmlinuz initrd; do [ -s "$modules/$id/$f" ] || die "$modules/$id/$f is missing"; done
+	"$kexec" -s -l "$modules/$id/vmlinuz" --initrd="$modules/$id/initrd" --append="$(cat "$cmdline")"
+	echo "Loaded $id: Restart now returns to Linux."
+	exit 0
+fi
+[ "$kind" = entry ] || die "no installed kernel found"
+# The last entry parsed in select_newest() is not necessarily the one chosen.
+parse_entry "$id"
+[ -n "$e_linux" ] || die "$id has no linux line"
+[ -s "$kernel" ] || die "$kernel is missing"
+
+initrd_path=
+initrd_paths=()
+while IFS= read -r p; do
+	if [ -n "$p" ]; then
+		rp=$(boot_path "$p")
+		[ -s "$rp" ] || die "$rp is missing"
+		initrd_paths+=("$rp")
+	fi
+done <<< "$e_initrds"
+case ${#initrd_paths[@]} in
+	0) ;;
+	1) initrd_path=${initrd_paths[0]} ;;
+	*) # kexec takes one initrd: concatenate them, as the boot loader does.
+		tmp_initrd=$(mktemp)
+		for p in "${initrd_paths[@]}"; do cat "$p" >> "$tmp_initrd"; done
+		initrd_path=$tmp_initrd
+		;;
+esac
+
+append=${e_options:-$(cat "$cmdline")}
+if [ -n "$initrd_path" ]; then
+	"$kexec" -s -l "$kernel" --initrd="$initrd_path" --append="$append"
+else
+	"$kexec" -s -l "$kernel" --append="$append"
+fi
 echo "Loaded $version: Restart now returns to Linux."
