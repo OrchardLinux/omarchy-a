@@ -14,7 +14,6 @@ def bundle(directory, architecture='aarch64'):
     directory.mkdir()
     root = release_files(directory)
     if architecture != 'aarch64':
-        (directory / 'logo.bin').unlink()
         (directory / 'root.blocks.zst').write_bytes(b'armv7 root')
         root.update(manifests.receipt(directory / 'root.blocks.zst'))
     manifests.write(directory, 'test-1', root, ORCHARD, architecture=architecture)
@@ -70,7 +69,7 @@ class HostedPublication(unittest.TestCase):
             self.assertTrue(arm['root']['url'].endswith('/root-armv7.blocks.zst'))
             # The same map file is hosted once, under its own name.
             self.assertTrue(arm['root']['map']['url'].endswith('/root.map.json'))
-            self.assertNotIn('logo', arm)
+            self.assertTrue(arm['logo']['url'].endswith('/logo.bin'))   # the same picture, hosted once
             with self.assertRaisesRegex(ValueError, 'Two aarch64'):
                 publish([root / 'arm64', root / 'arm64'], 'v3', root / 'again')
 

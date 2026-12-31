@@ -42,14 +42,14 @@ class ReleaseArchitecture(unittest.TestCase):
                 public_root.build(root / 'base.gz', receipt, root / 'out', 'test', architecture='armv7h')
             self.assertFalse((root / 'out').exists())
 
-    def test_armv7_manifest_is_the_root_without_a_logo(self):
+    def test_armv7_manifest_is_the_root_and_its_logo(self):
         from test_manifests_and_recovery import release_files
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             path = manifests.write(root, 'armv7-test', release_files(root), {'commit': 'a' * 40, 'modified': False},
                                    architecture='armv7h')
             record = manifests.read_release(path)
-            self.assertIsNone(record['logo'])
+            self.assertEqual(record['logo'], manifests.receipt(root / 'logo.bin'))
             for absent in ('cascadia', 'm1n1_armv7', 'pongo', 'platforms', 'install_tools', 'boot_method'):
                 self.assertNotIn(absent, manifests.tomllib.loads(path.read_text()))
 
