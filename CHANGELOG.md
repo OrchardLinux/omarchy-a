@@ -38,7 +38,8 @@ release is checked here and released on by hand.
   60 fps.
 - On iPhones with a CS42L75, apps can select the bottom left, bottom right,
   rear and front microphones. All four inputs have 35 dB of gain and peak
-  protection. The bottom left input keeps the default source name for calls.
+  protection. One filter per microphone keeps the processing cost down.
+  The bottom left input keeps the default source name for calls.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's

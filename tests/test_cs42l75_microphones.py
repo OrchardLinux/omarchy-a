@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -20,7 +21,10 @@ class Microphones(unittest.TestCase):
         self.root = Path(tmp.name)
         self.conf = self.root / 'wireplumber/wireplumber.conf.d/64-omarchy-a-cs42l75.conf'
         self.script = self.root / 'policy'
-        self.script.write_text(HELPER.read_text().replace('/sys/', str(self.root) + '/sys/'))
+        self.script.write_text(HELPER.read_text().replace('/sys/', str(self.root) + '/sys/')
+                               .replace('/usr/lib/', str(self.root) + '/usr/lib/'))
+        self.plugin = self.root / 'usr/lib/omarchy-a/cs42l75-microphone.so'
+        self.host = self.root / 'usr/lib/spa-0.2/filter-graph/libspa-filter-graph-plugin-ladspa.so'
         sound = self.root / 'sys/class/sound'
         node = sound / 'card12/device/of_node'
         (node / 'mic/codec').mkdir(parents=True)
@@ -87,6 +91,38 @@ class Microphones(unittest.TestCase):
             self.assertEqual(len(stages), 3)
             self.assertAlmostEqual(stages[0] * stages[1] * stages[2], 10 ** (35 / 20), places=5)
             self.assertIn('Mult=2.44140625 Add=1.0', chain)
+
+    def test_package_filter_preserves_every_route_and_has_a_builtin_fallback(self):
+        self.generate()
+        fallback = self.conf.read_text()
+        self.assertEqual(fallback.count('type=builtin'), 4 * 12)
+        self.plugin.parent.mkdir(parents=True)
+        self.plugin.write_bytes(b'plugin')
+        self.generate()
+        self.assertEqual(self.conf.read_text(), fallback)
+        self.host.parent.mkdir(parents=True)
+        self.host.write_bytes(b'host')
+        self.generate()
+        active = self.conf.read_text()
+        self.assertEqual(active.count(f'type=ladspa name=mic plugin="{self.plugin}" label=omarchy_cs42l75'), 4)
+        self.assertEqual(active.count('inputs = [ "mic:Input" ]'), 4)
+        self.assertEqual(active.count('outputs = [ "mic:Output" ]'), 4)
+        self.assertNotIn('type=builtin', active)
+        graph = re.compile(r'filter\.graph = .*?capture\.props', re.S)
+        self.assertEqual(graph.sub('', active), graph.sub('', fallback))
+        self.plugin.unlink()
+        self.generate()
+        self.assertEqual(self.conf.read_text(), fallback)
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CC', 'cc')), 'C compiler required')
+    def test_gain_response_limiting_and_independent_state(self):
+        src = OVERLAY.parents[1] / 'desktop/configuration'
+        binary = self.root / 'test-filter'
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra', '-Werror',
+                        '-O2', '-ffp-contract=off', '-fno-math-errno', '-I', str(src),
+                        str(src / 'cs42l75-microphone.c'), str(Path(__file__).with_name('cs42l75_microphone.c')), '-lm', '-o', str(binary)],
+                       check=True, timeout=30)
+        subprocess.run([str(binary)], stdout=subprocess.PIPE, check=True, timeout=10)
 
     def test_only_processed_sources_advertise_microphone_gain(self):
         self.generate()

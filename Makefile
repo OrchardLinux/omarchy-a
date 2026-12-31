@@ -5,7 +5,7 @@
 #   make WVKBD=<wvkbd 0.20 source> WTYPE=<wtype 0.4 source>
 #   make install DESTDIR=<root> OMARCHY=<upstream Omarchy at desktop/upstream.lock>
 #
-# The compiles are the on-screen keyboard (wvkbd with this repository's
+# The compiles include the CS42L75 microphone filter, the on-screen keyboard (wvkbd with this repository's
 # patches) and its controller, the startup cursor helper (wtype), the
 # mute-switch and power-control helpers, the rotation and auto-brightness
 # daemons, the shell's socket client (omarchy-shell-ipc), the app scope helper
@@ -25,7 +25,13 @@ export LDFLAGS
 endif
 PKG_CONFIG ?= pkg-config
 
-all: $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-powerprofilesd $(BUILD)/powerprofilesctl $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-nightlight $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
+all: $(BUILD)/cs42l75-microphone.so $(BUILD)/xr-hapticsd $(BUILD)/wvkbd-mobintl $(BUILD)/wtype $(BUILD)/omarchy-powerd $(BUILD)/omarchy-powerprofilesd $(BUILD)/powerprofilesctl $(BUILD)/omarchy-bluetooth-pair $(BUILD)/omarchy-mute-switch $(BUILD)/omarchy-powerctl $(BUILD)/omarchy-keyboard $(BUILD)/arch-ipad-rotate-output $(BUILD)/arch-ipad-auto-brightness $(BUILD)/omarchy-nightlight $(BUILD)/omarchy-desktop-ready $(BUILD)/omarchy-rotation-lock $(BUILD)/omarchy-launcher-recent-files $(BUILD)/omarchy-render-labwc-theme $(BUILD)/omarchy-render-labwc-buttons $(BUILD)/omarchy-shell-ipc $(BUILD)/uwsm-app-fast
+
+# Keep the roundings of the individual EQ, gain and limiter nodes.
+$(BUILD)/cs42l75-microphone.so: desktop/configuration/cs42l75-microphone.c desktop/configuration/cs42l75-ladspa.h
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c99 -Wall -Wextra -Werror -fPIC -fvisibility=hidden \
+		-fno-fast-math -ffp-contract=off -fno-math-errno -shared $< $(LDFLAGS) -Wl,-z,defs -lm -o $@
 
 $(BUILD)/xr-hapticsd: desktop/configuration/xr-hapticsd.c
 	mkdir -p $(BUILD)

@@ -30,23 +30,29 @@ if ! has_array; then
     exit 0
 fi
 
-# Use the same +35 dB on every microphone. Split the lift into three
-# equal stages (10^(35/60) each) within the linear control range.
-# Before full scale a soft knee maps x to x / (1 + (x/0.8)^4)^(1/4).
-microphone() {
-    slot=$1 label=$2 name=$3 priority=$4
+# Use a private, absolute path so a user's LADSPA search path cannot
+# substitute a different filter. On a system without the LADSPA host or
+# during an incomplete upgrade, the built-in graph gives the same signal.
+plugin=/usr/lib/omarchy-a/cs42l75-microphone.so
+host=/usr/lib/spa-0.2/filter-graph/libspa-filter-graph-plugin-ladspa.so
+if [ -s "$plugin" ] && [ -s "$host" ]; then
+    graph=$(cat <<EOF
+{
+        nodes = [
+          { type=ladspa name=mic plugin="$plugin" label=omarchy_cs42l75 }
+        ]
+        inputs = [ "mic:Input" ]
+        outputs = [ "mic:Output" ]
+      }
+EOF
+    )
+else
+    # Use the same +35 dB on every microphone. Split the lift into three
+    # equal stages (10^(35/60) each) within the linear control range.
+    # Before full scale a soft knee maps x to x / (1 + (x/0.8)^4)^(1/4).
     mult=3.831186850
-    cat <<EOF
-  {
-    name = libpipewire-module-filter-chain
-    type = pw-module-client
-    provides = omarchy.cs42l75.mic$slot
-    requires = [ support.client-context ]
-    arguments = {
-      node.description = "$label Microphone"
-      media.name = "$label Microphone"
-      audio.rate = 48000
-      filter.graph = {
+    graph=$(cat <<EOF
+{
         nodes = [
           { type=builtin name=rumble label=bq_highpass control={ Freq=95 Q=0.707107 } }
           { type=builtin name=shelf label=bq_highshelf control={ Freq=3800 Q=0.707107 Gain=-4.5 } }
@@ -81,6 +87,23 @@ microphone() {
         inputs = [ "rumble:In" ]
         outputs = [ "output:Out" ]
       }
+EOF
+    )
+fi
+
+microphone() {
+    slot=$1 label=$2 name=$3 priority=$4
+    cat <<EOF
+  {
+    name = libpipewire-module-filter-chain
+    type = pw-module-client
+    provides = omarchy.cs42l75.mic$slot
+    requires = [ support.client-context ]
+    arguments = {
+      node.description = "$label Microphone"
+      media.name = "$label Microphone"
+      audio.rate = 48000
+      filter.graph = $graph
       capture.props = {
         node.name = "omarchy.cs42l75.input.$slot"
         media.class = "Stream/Input/Audio/Internal"
