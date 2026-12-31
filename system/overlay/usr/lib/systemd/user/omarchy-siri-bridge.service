@@ -5,8 +5,3 @@ Wants=bluetooth.service
 
 [Service]
 ExecStart=/usr/libexec/omarchy-siri-bridge
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=default.target

@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPhone 6s / 6s Plus (N71/N66) and other boards with a first-generation Apple Siri Remote: the remote works as a keyboard and mouse in PAD/MOUSE mode (Siri toggles, touch gestures to arrows or pointer, click, volume/wheel). A small C bridge starts only when such a remote is present, using `open-appleremote`'s report decoding (MIT).
+
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,

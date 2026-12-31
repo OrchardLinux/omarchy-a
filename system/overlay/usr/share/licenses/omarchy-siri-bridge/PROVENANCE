@@ -1,0 +1,6 @@
+The gen-1 Siri Remote report decoding (HIDIOCSFEATURE unlock, button mask,
+touch frames, OneEuro filter, step/pace gesture timing and key map) is derived
+from open-appleremote (MIT), https://github.com/a-funk/open-appleremote,
+commit 1e6e190c3c29a3d2d8cad2c38c09f8953e9633e3 (2026-10-12):
+appleremote/device.py, decode.py, gestures.py and keys.py.
+Copyright (c) 2026 open-appleremote contributors.
