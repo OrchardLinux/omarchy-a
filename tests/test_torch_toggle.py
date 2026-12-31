@@ -13,7 +13,8 @@ class TorchToggleTests(unittest.TestCase):
         helper = OVERLAY / 'libexec/omarchy-torch'
         self.assertEqual(mode(helper), 0o755)
         text = helper.read_text()
-        self.assertIn('/dev/v4l-subdev0', text)
+        self.assertIn('/sys/class/leds/white:flash/brightness', text)
+        self.assertIn('/dev/v4l-subdev*', text)
         self.assertIn('led_mode=2', text)
         self.assertIn('led_mode=0', text)
 

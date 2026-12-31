@@ -1,14 +1,55 @@
 #!/bin/sh
-SUB=/dev/v4l-subdev0
-[ -e "$SUB" ] || exit 1
+LED=/sys/class/leds/white:flash/brightness
+MAX=/sys/class/leds/white:flash/max_brightness
+
+find_subdev() {
+	for d in /dev/v4l-subdev*; do
+		[ -e "$d" ] || continue
+		if v4l2-ctl -d "$d" --list-ctrls 2>/dev/null | grep -q led_mode; then
+			printf '%s\n' "$d"
+			return 0
+		fi
+	done
+	return 1
+}
+
+state() {
+	if [ -r "$LED" ]; then
+		b=$(cat "$LED" 2>/dev/null || echo 0)
+		if [ "${b:-0}" -gt 0 ] 2>/dev/null; then echo 1; else echo 0; fi
+		return 0
+	fi
+	d=$(find_subdev) || return 1
+	v=$(v4l2-ctl -d "$d" --get-ctrl=led_mode 2>/dev/null | sed 's/led_mode: \([0-9]*\).*/\1/')
+	if [ "$v" = "2" ]; then echo 1; else echo 0; fi
+}
+
+torch_on() {
+	if [ -w "$LED" ]; then
+		m=$(cat "$MAX" 2>/dev/null || echo 1)
+		printf '%s\n' "${m:-1}" > "$LED"
+		return 0
+	fi
+	d=$(find_subdev) || return 1
+	v4l2-ctl -d "$d" --set-ctrl=led_mode=2 >/dev/null
+}
+
+torch_off() {
+	if [ -w "$LED" ]; then
+		printf '0\n' > "$LED"
+		return 0
+	fi
+	d=$(find_subdev) || return 1
+	v4l2-ctl -d "$d" --set-ctrl=led_mode=0 >/dev/null
+}
+
 case "${1:-status}" in
-  on)     v4l2-ctl -d "$SUB" --set-ctrl=led_mode=2 >/dev/null ;;
-  off)    v4l2-ctl -d "$SUB" --set-ctrl=led_mode=0 >/dev/null ;;
-  status) v4l2-ctl -d "$SUB" --get-ctrl=led_mode | sed 's/led_mode: \([0-9]*\).*/\1/' ;;
-  toggle)
-    s=$(v4l2-ctl -d "$SUB" --get-ctrl=led_mode | sed 's/led_mode: \([0-9]*\).*/\1/')
-    if [ "$s" = "2" ]; then v4l2-ctl -d "$SUB" --set-ctrl=led_mode=0 >/dev/null
-    else v4l2-ctl -d "$SUB" --set-ctrl=led_mode=2 >/dev/null; fi
-    ;;
-  *) echo "usage: omarchy-torch {status|on|off|toggle}" >&2; exit 2 ;;
+	on)     torch_on || exit 1 ;;
+	off)    torch_off || exit 1 ;;
+	status) state || exit 1 ;;
+	toggle)
+		s=$(state) || exit 1
+		if [ "$s" = "1" ]; then torch_off; else torch_on; fi
+		;;
+	*) echo "usage: omarchy-torch {status|on|off|toggle}" >&2; exit 2 ;;
 esac

@@ -250,18 +250,20 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         var v = text.trim()
-        if (v === "0" || v === "2") {
+        if (v === "0" || v === "1") {
           root.torchAvailable = true
-          root.torchOn = v === "2"
+          root.torchOn = v === "1"
         }
       }
     }
   }
   Component.onCompleted: torchStatusProc.running = true
+  readonly property var toggles: [
     { key: "mic", glyph: root.micMuted ? "󰍭" : "󰍬", label: Commons.I18n.t("controlCenter.mic"),
       on: !root.micMuted, enabled: root.micKnown, act: root.toggleMic },
     { key: "torch", glyph: root.torchOn ? "󰅅" : "󰅆", label: "Torch",
       on: root.torchOn, enabled: root.torchAvailable, act: root.toggleTorch },
+    { key: "rotation", glyph: "󰌾", label: Commons.I18n.t("controlCenter.rotation"),
       on: rotation.locked, enabled: rotation.sensor, act: root.toggleRotation },
     { key: "awake", glyph: "", label: Commons.I18n.t("controlCenter.awake"),
       on: root.stayAwake, enabled: !!root.idleService, act: root.toggleAwake },
