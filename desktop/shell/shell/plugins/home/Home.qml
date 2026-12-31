@@ -8,8 +8,10 @@ import "HomeModel.js" as HomeModel
 import "GridModel.js" as LauncherModel
 
 // A phone's home screen: the page behind the apps where they are found and
-// started. The home page is the wallpaper with a dock of a few apps; swiping
-// left reaches pages of app icons, swiping right reaches Today. The dock
+// started. The home page is Recent, the apps used last, over the wallpaper
+// with a dock of a few apps; swiping left reaches pages of app icons, swiping
+// right reaches Today. Until an app has been used there is no Recent, and
+// the first app page is the home page. The dock
 // stays put across pages and dots above it show the page. Drawn on the
 // Bottom layer just above the wallpaper, so app windows cover it.
 //
@@ -22,9 +24,11 @@ import "GridModel.js" as LauncherModel
 //
 // The `home:` subtree of shell.json (optional):
 //   "home": { "dock": ["firefox", "foot", "folio", "org.omarchy.settings"],
-//             "pages": [["omacalc", "omactivity"], [...]] }
+//             "pages": [["omacalc", "omactivity"], [...]],
+//             "start": "recent" }
 // Without "pages", every app the launcher shows and the dock does not is laid
-// out by name across as many pages as it takes.
+// out by name across as many pages as it takes. "start" is where Home lands:
+// "recent" (the default) or "apps", the first app page, Recent still shown.
 Item {
   id: root
 
@@ -102,7 +106,35 @@ Item {
     return HomeModel.todayIds(root.config).filter(function(id) { return registry.isEnabled(id) })
   }
   readonly property bool hasToday: todayIds.length > 0
-  readonly property int homeIndex: HomeModel.homeIndex(root.hasToday)
+
+  // Recent: the apps used last, newest first, from the store the search's
+  // Recent apps read (RecentApps.qml); an app no longer installed, or one the
+  // launcher hides, is left out. Dock apps are not: it shows what was used.
+  readonly property var recentIds: {
+    var revision = DesktopEntries.applications.values.length
+    return HomeModel.recentIds(search.recentApps.rows, function(id) {
+      var app = DesktopEntries.byId(id)
+      return !!app && !app.noDisplay && !(root.appLibrary && root.appLibrary.isHiddenEntry(app))
+    })
+  }
+  readonly property bool hasRecent: recentIds.length > 0
+  readonly property int recentIndex: HomeModel.recentIndex(root.hasToday, root.hasRecent)
+  readonly property int firstAppIndex: HomeModel.firstAppIndex(root.hasToday, root.hasRecent)
+  readonly property int homeIndex: HomeModel.homeIndex(root.hasToday, root.hasRecent, HomeModel.startPage(root.config))
+  // No app window in front of the home screen: Home put them away, or there
+  // are none. Recent holds its order only while it can be seen.
+  readonly property bool uncovered: !ToplevelManager.toplevels.values.some(function(window) { return !window.minimized })
+
+  // Remove from Recent, in the app menu of Recent's icons.
+  QtObject {
+    id: homeRecent
+    function forget(id) {
+      var key = HomeModel.normalizeId(id)
+      search.recentApps.forget(String(id))
+      search.recentApps.forget(key)
+      search.recentApps.forget(key + ".desktop")
+    }
+  }
 
   function entriesFor(ids) {
     var revision = DesktopEntries.applications.values.length
@@ -349,6 +381,27 @@ Item {
       // the middle of it, fully in by two thirds of the way.
       readonly property real todayFade: Math.max(0, Math.min(1, (todayAmount - 0.33) / 0.34))
       readonly property int perPage: HomeModel.rowsFor(home.appAreaHeight, home.cellHeight, root.rowSpacing, root.pageTopMargin) * home.columns
+      // Recent: the app pages' grid under its title, as many rows as fit.
+      readonly property int recentTitleHeight: Math.max(12, Style.font.body) + Style.space(12)
+      readonly property int recentPerPage: HomeModel.rowsFor(home.appAreaHeight, home.cellHeight, root.rowSpacing, root.pageTopMargin + home.recentTitleHeight) * home.columns
+      // Recent's order as it was taken: while the page can be seen it stays
+      // put, even as an app started from it moves to the front of the store
+      // (one removed or uninstalled still leaves). Taken again as the page
+      // comes into view and when Home is pressed; out of view it follows.
+      property var recentHeld: []
+      readonly property var recentShown: HomeModel.heldOrder(home.recentHeld, root.recentIds)
+      readonly property var recentEntries: root.entriesFor(home.recentShown.slice(0, home.recentPerPage))
+      readonly property bool recentInView: pages.currentIndex === root.recentIndex && root.uncovered
+      function takeRecent() { home.recentHeld = root.recentIds.slice() }
+      onRecentInViewChanged: home.takeRecent()
+      Connections {
+        target: root
+        function onRecentIdsChanged() { if (!home.recentInView || home.recentShown.length === 0) home.takeRecent() }
+        function onHomeRequested() { home.takeRecent() }
+        // Recent came or went (the first app used, the last one removed):
+        // the pages were counted again, which puts the view on the first.
+        function onHasRecentChanged() { Qt.callLater(pages.goHome) }
+      }
       // The app pages: the user's, or every loose app cut to size.
       readonly property var appPages: {
         if (root.pageIds) {
@@ -476,7 +529,7 @@ Item {
         clip: true
         // An int property, so a recount that comes to the same number is no
         // change: a new model value resets the view to the first page.
-        property int pageCount: HomeModel.pageCount(root.hasToday, home.appPages.length)
+        property int pageCount: HomeModel.pageCount(root.hasToday, home.appPages.length, root.hasRecent)
         model: pageCount
         property bool userOnToday: false
         onCurrentIndexChanged: {
@@ -517,8 +570,8 @@ Item {
           id: page
           required property int index
           readonly property bool today: root.hasToday && index === 0
-          // The home page is the first page of apps.
-          readonly property int appPage: index - root.homeIndex
+          readonly property bool recent: index === root.recentIndex
+          readonly property int appPage: index - root.firstAppIndex
           width: pages.width
           height: pages.height
 
@@ -570,6 +623,40 @@ Item {
                     sourceComponent: todayCard.content
                   }
                 }
+              }
+            }
+          }
+
+          // Recent: a small title, so it does not read as a page someone
+          // arranged, over the app pages' grid, in line with its first icon.
+          IconLabel {
+            visible: page.recent
+            x: home.sideMargin + Math.max(0, (home.cellWidth - home.iconSize) / 2)
+            y: root.pageTopMargin
+            width: page.width - 2 * x
+            height: home.recentTitleHeight
+            text: Commons.I18n.t("home.recent")
+            font.weight: Font.DemiBold
+            horizontalAlignment: Text.AlignLeft
+            verticalAlignment: Text.AlignTop
+          }
+          Grid {
+            visible: page.recent
+            x: home.sideMargin
+            y: root.pageTopMargin + home.recentTitleHeight
+            columns: home.columns
+            rowSpacing: root.rowSpacing
+            Repeater {
+              model: page.recent ? home.recentEntries : []
+              delegate: AppIcon {
+                required property var modelData
+                entry: modelData
+                width: home.cellWidth
+                height: home.cellHeight
+                iconSize: home.iconSize
+                menuHost: appMenu
+                showLabel: true
+                inRecent: true
               }
             }
           }
@@ -727,6 +814,7 @@ Item {
         appLibrary: root.appLibrary
         scrim: false
         dock: homeDock
+        recent: homeRecent
         below: true
         // Every app's uninstall answer up front, so menus open at once.
         Component.onCompleted: prefetchAll()
@@ -747,6 +835,8 @@ Item {
     property bool showLabel: true
     property int iconSize: Style.space(56)
     property var menuHost: null
+    // On Recent: its menu also offers Remove from Recent.
+    property bool inRecent: false
     // A long press, then a move, drags it (the dock reorders its icons);
     // the finger's x is in the icon's parent.
     property bool reorderable: false
@@ -770,34 +860,13 @@ Item {
       Behavior on scale { NumberAnimation { duration: Style.duration(90) } }
     }
 
-    Text {
+    IconLabel {
       visible: cell.showLabel
       anchors.top: icon.bottom
       anchors.topMargin: Style.space(10)
       anchors.horizontalCenter: parent.horizontalCenter
       width: parent.width - 6
       text: cell.entry && root.appLibrary ? root.appLibrary.entryName(cell.entry) : (cell.entry ? String(cell.entry.name || "") : "")
-      textFormat: Text.PlainText
-      // White and a soft dark shadow, so a label reads on any wallpaper
-      // without a panel behind the icons; on a light theme (its wallpapers
-      // are light) the theme's own text colour and a light shadow instead.
-      // The software renderer cannot draw the shadow; a label there stays
-      // plain.
-      color: root.lightTheme ? Commons.Color.foreground : "white"
-      font.family: Style.font.menuFamily
-      font.weight: Font.Medium
-      font.pixelSize: Math.max(12, Style.font.body)
-      layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
-      layer.effect: MultiEffect {
-        shadowEnabled: true
-        shadowColor: root.lightTheme ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.6)
-        shadowVerticalOffset: 1
-        shadowHorizontalOffset: 0
-        shadowBlur: 0.25
-      }
-      horizontalAlignment: Text.AlignHCenter
-      elide: Text.ElideRight
-      maximumLineCount: 1
     }
 
     // A press that turns into a swipe never launches; the page takes it.
@@ -808,7 +877,7 @@ Item {
       longPressThreshold: 0.4
       onTapped: root.launch(cell.entry)
       onLongPressed: if (cell.menuHost && cell.entry)
-        cell.menuHost.show(cell.entry, cell.mapToItem(cell.menuHost, 0, 0, cell.width, cell.height))
+        cell.menuHost.show(cell.entry, cell.mapToItem(cell.menuHost, 0, 0, cell.width, cell.height), cell.inRecent)
     }
 
     // The dock's icons: a tap opens, a long press shows the menu, and a move
@@ -858,5 +927,29 @@ Item {
       }
       onClicked: if (!held && !moved) root.launch(cell.entry)
     }
+  }
+
+  // A label on the wallpaper: an app's name, Recent's title.
+  // White and a soft dark shadow, so a label reads on any wallpaper without a
+  // panel behind the icons; on a light theme (its wallpapers are light) the
+  // theme's own text colour and a light shadow instead. The software renderer
+  // cannot draw the shadow; a label there stays plain.
+  component IconLabel: Text {
+    textFormat: Text.PlainText
+    color: root.lightTheme ? Commons.Color.foreground : "white"
+    font.family: Style.font.menuFamily
+    font.weight: Font.Medium
+    font.pixelSize: Math.max(12, Style.font.body)
+    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+    layer.effect: MultiEffect {
+      shadowEnabled: true
+      shadowColor: root.lightTheme ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.6)
+      shadowVerticalOffset: 1
+      shadowHorizontalOffset: 0
+      shadowBlur: 0.25
+    }
+    horizontalAlignment: Text.AlignHCenter
+    elide: Text.ElideRight
+    maximumLineCount: 1
   }
 }

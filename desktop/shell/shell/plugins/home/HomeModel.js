@@ -87,14 +87,56 @@ function paginate(list, perPage) {
 }
 
 // The pages from left to right: Today (when it has something to show), then
-// the app pages, the first of which is the home page: where the screen
-// starts and where Home comes back to. Apps start on it, never a page later.
-function homeIndex(hasToday) {
-  return hasToday ? 1 : 0
+// Recent (when an app has been used), then the app pages. The first app page
+// is where apps start, never a page later.
+function recentIndex(hasToday, hasRecent) {
+  return hasRecent ? (hasToday ? 1 : 0) : -1
 }
 
-function pageCount(hasToday, appPages) {
-  return homeIndex(hasToday) + Math.max(1, appPages)
+function firstAppIndex(hasToday, hasRecent) {
+  return (hasToday ? 1 : 0) + (hasRecent ? 1 : 0)
+}
+
+// Where Home lands, home.start: "recent" (the default), or "apps" for the
+// first app page, Recent still shown before it.
+function startPage(config) {
+  return config && config.start === "apps" ? "apps" : "recent"
+}
+
+// The home page: where the screen starts and where Home comes back to.
+// Recent, unless home.start says apps or nothing has been used yet.
+function homeIndex(hasToday, hasRecent, start) {
+  if (hasRecent && start !== "apps") return recentIndex(hasToday, hasRecent)
+  return firstAppIndex(hasToday, hasRecent)
+}
+
+function pageCount(hasToday, appPages, hasRecent) {
+  return firstAppIndex(hasToday, hasRecent) + Math.max(1, appPages)
+}
+
+// Recent's apps: RecentApps' rows (newest first, { id, time }) as desktop
+// ids, each once, without those installed(id) refuses (uninstalled or hidden),
+// at most limit of them: one page.
+function recentIds(rows, installed, limit) {
+  var out = []
+  var seen = []
+  var list = Array.isArray(rows) ? rows : []
+  for (var i = 0; i < list.length; i++) {
+    var id = String((list[i] && list[i].id) || "").trim()
+    var key = normalizeId(id)
+    if (!key || seen.indexOf(key) >= 0 || !installed(id)) continue
+    seen.push(key)
+    out.push(id)
+    if (limit !== undefined && out.length >= limit) break
+  }
+  return out
+}
+
+// The order Recent was shown in, held while it is shown: an app used since
+// waits for the next time the order is taken (the page coming up, Home),
+// and one no longer recent (removed, uninstalled) leaves at once.
+function heldOrder(held, live) {
+  return (held || []).filter(function(id) { return live.indexOf(id) >= 0 })
 }
 
 if (typeof module !== "undefined") {
@@ -110,7 +152,12 @@ if (typeof module !== "undefined") {
     pageIds: pageIds,
     rowsFor: rowsFor,
     paginate: paginate,
+    recentIndex: recentIndex,
+    firstAppIndex: firstAppIndex,
+    startPage: startPage,
     homeIndex: homeIndex,
-    pageCount: pageCount
+    pageCount: pageCount,
+    recentIds: recentIds,
+    heldOrder: heldOrder
   }
 }

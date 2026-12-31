@@ -20,7 +20,7 @@
       ]
     }
   },
-  "home": { "dock": ["folio", "foot", "org.omarchy.settings"] },
+  "home": { "dock": ["folio", "foot", "org.omarchy.settings"], "start": "recent" },
   "disabledPlugins": [
     "omarchy.dock",
     "omarchy.media",
