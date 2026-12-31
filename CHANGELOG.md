@@ -16,6 +16,10 @@ release is checked here and released on by hand.
 
 - The iPhone 6s vibrates for key presses, notifications, calls and alarms,
   with patterns tuned for its Taptic Engine.
+- The lock-screen PIN can be changed: Settings › Lock & PIN › Change PIN asks
+  on the lock screen's PIN pad for the current PIN, then the new one twice.
+  A wrong current PIN or two new ones that differ change nothing and say so;
+  Cancel keeps the old PIN.
 - 32-bit iPhones and iPads: the Omarchy splash also shows while the installer
   starts and runs, as on the other devices.
 - Wi-Fi is back sooner after sleep where the tablet has been before: it looks
