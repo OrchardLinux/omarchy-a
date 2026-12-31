@@ -270,6 +270,15 @@ class AutoBrightness(unittest.TestCase):
         for got, level in zip(goals, (229, 1067, 1352, 1498, 1670, 1790, 1991)):
             self.assertAlmostEqual(got, level / 2047 * 100, delta=0.5)
 
+    def test_the_iphone_xr_takes_its_profile(self):
+        profile = PROJECT / 'desktop/configuration/auto-brightness/iphone-xr.conf'
+        self.with_board('apple,n841', 'apple,t8020', 'apple,arm-platform')
+        self.assertEqual(self.run_harness('profile')[0], f'VAL {profile}')
+        # iOS's curve on N841: 2.8 nits (6.5 %) dark, ending at 91.9 %.
+        goals = [float(v.split()[1]) for v in self.run_harness('goal 0', 'goal 30', 'goal 100000')]
+        for got, want in zip(goals, (6.5, 62.5, 91.9)):
+            self.assertAlmostEqual(got, want, delta=0.01)
+
     def test_other_boards_keep_the_generic_curve(self):
         self.with_board('apple,j71bap', 'apple,t8010', 'apple,arm-platform')
         self.assertEqual(self.run_harness('profile', 'curve_pct 80'), ['VAL ', 'VAL 58.000000000'])
