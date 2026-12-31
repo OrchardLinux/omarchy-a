@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- When memory runs out, an app left in the background is closed, with a
+  notification that says which, and the app in front is the last to go. Before,
+  the app in front could be the one that closed, without a word. On devices with
+  2 GB or more it also happens within seconds; a 2 GB one could stall for as
+  long as the apps were open. The closed app loses what was not saved.
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark

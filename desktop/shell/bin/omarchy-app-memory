@@ -1,0 +1,193 @@
+#!/bin/bash
+
+# omarchy:summary=Spare the app in front when memory runs out, and tidy up after one that was closed
+# omarchy:args=front <app-id>... | closed <cgroup>
+# omarchy:hidden=true
+
+# systemd-oomd closes a background app when memory runs out (oomd/rules.d).
+#
+# front: the app with the window in front has one of these ids (its window's
+# app id, its desktop file's id). Its scopes get user.oomd_avoid, which
+# systemd-oomd reads: it closes them only when no other app is left to close.
+# systemctl set-property does not reach a running scope's attribute. The
+# kernel's OOM killer, which comes first when memory fills faster than
+# systemd-oomd counts seconds, takes the largest: every other app's processes
+# get 500 on top of their score, taken off again when the app is in front.
+#
+# closed: systemd-oomd closed this cgroup. What is left of the app in another
+# scope is ended too, or it stays as a blank window, starts its parts again and
+# keeps the app from opening, and a notification says what was closed.
+#
+# An app can have two scopes: Chromium and Electron move their main process
+# into one of their own, app-<app id>-<its pid>.scope, and its children stay
+# where uwsm-app started it. The parent is what ties the two together (their
+# environment does not: those processes write their title over it), and it is
+# gone once one of the two is closed, so front notes the pairs it sees.
+
+set -uo pipefail
+shopt -s nullglob
+
+slice=${OMARCHY_APP_SLICE:-/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/app.slice}
+proc=${OMARCHY_PROC:-/proc}
+pairs_file=${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-app-scopes
+declare -A partners=()
+
+# app-<id>-<random or pid>.scope as systemd names it, back to the id
+scope_id() {
+  local name=${1##*/}
+  name=${name#app-}
+  name=${name%.scope}
+  printf -v name '%b' "${name%-*}"
+  REPLY=$name
+}
+
+pair() {
+  [[ " ${partners[$1]:-} " == *" $2 "* ]] || partners[$1]+="${partners[$1]:+ }$2"
+  [[ " ${partners[$2]:-} " == *" $1 "* ]] || partners[$2]+="${partners[$2]:+ }$1"
+}
+
+# The pairs noted before, less those of a scope that is gone; with a name, its
+# pairs stay: it was just closed.
+read_pairs() {
+  local one two
+  [[ -r $pairs_file ]] || return 0
+  while read -r one two; do
+    [[ -n $two ]] || continue
+    [[ $one == "${1:-}" || -d $slice/$one ]] && [[ $two == "${1:-}" || -d $slice/$two ]] || continue
+    pair "$one" "$two"
+  done <"$pairs_file"
+}
+
+find_pairs() {
+  local scope main child cgroup
+  for scope in "$slice"/app-*.scope; do
+    scope=${scope##*/}
+    main=${scope%.scope}
+    main=${main##*-}
+    [[ $main =~ ^[1-9][0-9]*$ && -d $proc/$main ]] || continue
+    grep -qx "$main" "$slice/$scope/cgroup.procs" 2>/dev/null || continue
+    for child in $(pgrep -P "$main"); do
+      cgroup=$(sed -n 's/^0:://p' "$proc/$child/cgroup" 2>/dev/null)
+      cgroup=${cgroup##*/}
+      [[ $cgroup == app-*.scope && $cgroup != "$scope" && -d $slice/$cgroup ]] || continue
+      pair "$scope" "$cgroup"
+    done
+  done
+}
+
+write_pairs() {
+  local one two
+  for one in "${!partners[@]}"; do
+    for two in ${partners[$one]}; do
+      [[ $one < $two ]] && printf '%s %s\n' "$one" "$two"
+    done
+  done >"$pairs_file.$$" 2>/dev/null && mv -f "$pairs_file.$$" "$pairs_file"
+}
+
+# score SCOPE 1|0: a background app's processes 500 up, or back. An app starts
+# at 200 (uwsm-app) and Chromium's own values stay under 500, so a score tells
+# which it is. Raising one's own needs no privilege, nor does lowering it to
+# where the user manager started (0).
+score() {
+  local pid value
+  while read -r pid; do
+    { read -r value <"$proc/$pid/oom_score_adj"; } 2>/dev/null || continue
+    if (( $2 )); then
+      (( value >= 0 && value < 500 )) || continue
+      (( value += 500 ))
+    else
+      (( value >= 500 )) || continue
+      (( value -= 500 ))
+    fi
+    echo "$value" 2>/dev/null >"$proc/$pid/oom_score_adj"
+  done 2>/dev/null <"$1/cgroup.procs"
+}
+
+front() {
+  local scope id partner
+  local -A mine=()
+  read_pairs
+  find_pairs
+  write_pairs
+  for scope in "$slice"/app-*.scope; do
+    scope_id "$scope"
+    for id in "$@"; do
+      [[ -n $id && ${REPLY,,} == "${id,,}" ]] || continue
+      scope=${scope##*/}
+      mine[$scope]=1
+      for partner in ${partners[$scope]:-}; do mine[$partner]=1; done
+      break
+    done
+  done
+  # No scope of its own (a program started from a terminal): leave the last one.
+  (( ${#mine[@]} )) || return 0
+  for scope in "$slice"/app-*.scope; do
+    if [[ -n ${mine[${scope##*/}]:-} ]]; then
+      setfattr -n user.oomd_avoid -v 1 "$scope" 2>/dev/null
+      score "$scope" 0
+    else
+      setfattr -x user.oomd_avoid "$scope" 2>/dev/null
+      score "$scope" 1
+    fi
+  done
+  return 0
+}
+
+# The name in the desktop file with this id, or in the one that starts a
+# program of this name (Claude's is com.anthropic.Claude, its program
+# claude-desktop).
+app_name() {
+  local id=$1 dir file command
+  local -a dirs
+  IFS=: read -r -a dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  REPLY=
+  for dir in "${dirs[@]}"; do
+    file=$dir/applications/$id.desktop
+    [[ -r $file ]] || continue
+    REPLY=$(sed -n '/^\[Desktop Entry\]/,/^\[/s/^Name=//p' "$file" | head -n 1)
+    [[ -z $REPLY ]] || return 0
+  done
+  for dir in "${dirs[@]}"; do
+    for file in "$dir"/applications/*.desktop; do
+      command=$(sed -n '/^\[Desktop Entry\]/,/^\[/s/^Exec=//p' "$file" | head -n 1)
+      command=${command%% *}
+      command=${command//\"/}
+      [[ ${command##*/} == "$id" ]] || continue
+      REPLY=$(sed -n '/^\[Desktop Entry\]/,/^\[/s/^Name=//p' "$file" | head -n 1)
+      [[ -z $REPLY ]] || return 0
+    done
+  done
+  return 1
+}
+
+closed() {
+  local unit=${1##*/} partner name=
+  [[ $unit == app-*.scope ]] || return 0
+  read_pairs "$unit"
+  for partner in ${partners[$unit]:-}; do
+    systemctl --user --no-block stop "$partner"
+  done
+  for partner in "$unit" ${partners[$unit]:-}; do
+    scope_id "$partner"
+    ! app_name "$REPLY" || { name=$REPLY; break; }
+  done
+  if [[ -z $name ]]; then
+    scope_id "$unit"
+    name=${REPLY##*.}
+  fi
+  omarchy-notification-send "$(omarchy-i18n appMemory.closed "$name")" "$(omarchy-i18n appMemory.closedBody)"
+  # An app that does not end when asked would keep the next one from opening.
+  for partner in ${partners[$unit]:-}; do
+    for _ in {1..25}; do
+      [[ -d $slice/$partner ]] || continue 2
+      sleep 0.2
+    done
+    systemctl --user kill --signal=KILL "$partner"
+  done
+}
+
+case ${1:-} in
+  front) shift; front "$@" ;;
+  closed) closed "${2:-}" ;;
+  *) echo "Usage: omarchy-app-memory front <app-id>... | closed <cgroup>" >&2; exit 2 ;;
+esac
