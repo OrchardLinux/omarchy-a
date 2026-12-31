@@ -15,8 +15,8 @@ Panel {
   moduleName: "omarchy.audio"
   ipcTarget: "omarchy.audio"
 
-  readonly property var sink: Pipewire.defaultAudioSink
-  readonly property var source: Pipewire.defaultAudioSource
+  readonly property var sink: (Startup.ready || opened) ? Pipewire.defaultAudioSink : null
+  readonly property var source: (Startup.ready || opened) ? Pipewire.defaultAudioSource : null
   readonly property var nodes: (Startup.ready || opened) && Pipewire.nodes ? Pipewire.nodes.values : []
   readonly property var mprisPlayers: opened && Mpris.players ? Mpris.players.values : []
   readonly property var mediaService: bar?.shell?.firstPartyServiceFor("omarchy.media")

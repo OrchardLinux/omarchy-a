@@ -68,12 +68,14 @@ int main(int argc, char **argv)
     if (getenv("WLR_RENDERER") && !strcmp(getenv("WLR_RENDERER"), "gles2"))
         unsetenv("QT_QUICK_BACKEND");
 
-    /* The shell runs without the session's Qt platform theme to save memory
-     * (omarchy-launch-shell); the apps it starts take it back. */
+    /* The shell runs without the session's Qt platform theme and without
+     * xdg-desktop-portal to save memory and startup time (omarchy-launch-shell);
+     * the apps it starts take them back. */
     const char *app_theme = getenv("OMARCHY_APP_QT_QPA_PLATFORMTHEME");
     if (app_theme && *app_theme)
         setenv("QT_QPA_PLATFORMTHEME", app_theme, 1);
     unsetenv("OMARCHY_APP_QT_QPA_PLATFORMTHEME");
+    unsetenv("QT_NO_XDG_DESKTOP_PORTAL");
 
     sd_bus *bus = NULL;
     const char *runtime = getenv("XDG_RUNTIME_DIR");

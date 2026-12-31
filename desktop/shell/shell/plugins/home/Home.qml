@@ -139,7 +139,7 @@ Item {
   // Today shows finished cards at once, instead of building them under the
   // finger and growing them when their data arrives.
   property bool todayShown: false
-  readonly property bool todayLoaded: root.hasToday && root.active
+  readonly property bool todayLoaded: root.hasToday && root.active && Startup.ready
 
   // The panel beside the plugin's manifest, as the bar's widget loads it.
   function todayPanelUrl(id) {
@@ -187,7 +187,7 @@ Item {
     function notePopoutCard() {}
     function popoutCardFor() { return null }
     function targetBelongsToWindow() { return false }
-    function run(command) { Quickshell.execDetached(["sh", "-c", command]) }
+    function run(command) { Quickshell.execDetached(["env", "-u", "QT_NO_XDG_DESKTOP_PORTAL", "sh", "-c", command]) }
     function switchPanelFrom(panel, direction) { return false }
     // The page is the panel's place: opening or closing it keeps it there.
     function showPage(panel) {}
@@ -204,6 +204,7 @@ Item {
       delegate: Loader {
         id: todayPanel
         required property string modelData
+        asynchronous: true
         Component.onCompleted: {
           var url = root.todayPanelUrl(modelData)
           if (url) setSource(url, { host: todayHost, bar: todayHost, moduleName: modelData })
@@ -728,10 +729,15 @@ Item {
         scrim: false
         dock: homeDock
         below: true
-        // Every app's uninstall answer up front, so menus open at once.
-        Component.onCompleted: prefetchAll()
+        // Every app's uninstall answer up front, deferred until the first frame settles.
+        Component.onCompleted: if (Startup.ready) prefetchAll()
         function prefetchAll() {
+          if (!Startup.ready) return
           prefetch(root.dockEntries.concat(root.looseEntries).map(function(e) { return String(e.id || "") }))
+        }
+        Connections {
+          target: Startup
+          function onReadyChanged() { if (Startup.ready) appMenu.prefetchAll() }
         }
         Connections {
           target: root

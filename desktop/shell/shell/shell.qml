@@ -14,9 +14,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-import "plugins/bar"
 import "controlcenter"
-import "notificationcenter"
 import "settings"
 import "services"
 import "services/AuthServiceStore.js" as AuthServiceStore
@@ -125,7 +123,8 @@ ShellRoot {
     readonly property var rootShell: shell
     readonly property bool popupStyle: !!item && item.popupStyle
     property ControlCenterModules modules: ControlCenterModules { shell: controlCenterLoader.rootShell; center: controlCenterLoader.item }
-    sourceComponent: ControlCenter { shell: controlCenterLoader.rootShell; modules: controlCenterLoader.modules }
+    sourceUrl: Qt.resolvedUrl("controlcenter/ControlCenter.qml")
+    initialProperties: ({ shell: controlCenterLoader.rootShell, modules: controlCenterLoader.modules })
   }
   ShellIpc {
     target: "omarchy.controlcenter"
@@ -146,9 +145,12 @@ ShellRoot {
       // frames need not wait for the panel.
       asynchronous: true
       keepAlive: true
-      sourceComponent: NotificationWeather { shell: notificationCenterLoader.rootShell }
+      sourceUrl: Qt.resolvedUrl("notificationcenter/NotificationWeather.qml")
+      initialProperties: ({ shell: notificationCenterLoader.rootShell })
     }
-    sourceComponent: NotificationCenter { shell: notificationCenterLoader.rootShell; weather: weatherLoader.item }
+    sourceUrl: Qt.resolvedUrl("notificationcenter/NotificationCenter.qml")
+    initialProperties: ({ shell: notificationCenterLoader.rootShell, weather: weatherLoader.item })
+    onLoaded: if (item) item.weather = Qt.binding(function() { return weatherLoader.item })
   }
   ShellIpc {
     target: "omarchy.notificationcenter"
@@ -468,23 +470,11 @@ ShellRoot {
     shell.bar = target
   }
 
-  Component {
-    id: defaultBarComponent
-
-    Bar {
-      omarchyPath: shell.omarchyPath
-      barWidgetRegistry: shell.barWidgetRegistry
-      barConfig: shell.barConfig
-      shell: shell
-      manifest: shell.barManifestFor(shell.defaultBarId)
-    }
-  }
-
   Loader {
     id: defaultBarLoader
 
     active: shell.activeBarId === shell.defaultBarId
-    sourceComponent: defaultBarComponent
+    source: active ? Qt.resolvedUrl("plugins/bar/Bar.qml") : ""
     onLoaded: shell.configureBar(item, shell.barManifestFor(shell.defaultBarId))
     onActiveChanged: if (!active && shell.activeBarId !== shell.defaultBarId) shell.bar = null
   }

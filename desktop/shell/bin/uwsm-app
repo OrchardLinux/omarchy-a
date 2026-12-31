@@ -72,6 +72,9 @@ escape_unit() {
 # a GPU desktop (login-session sets WLR_RENDERER=gles2 there) apps draw on
 # the GPU, the Qt Quick ones too, so the shell's own choice ends here.
 [[ ${WLR_RENDERER:-} != gles2 ]] || unset QT_QUICK_BACKEND
+# The shell disables portal activation at startup (omarchy-launch-shell);
+# apps started from it keep portal support.
+unset QT_NO_XDG_DESKTOP_PORTAL
 
 if [[ -n ${XDG_RUNTIME_DIR:-} ]] && command -v systemd-run >/dev/null; then
   escape_unit "$app"

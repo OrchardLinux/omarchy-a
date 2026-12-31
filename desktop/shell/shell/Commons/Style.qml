@@ -520,6 +520,7 @@ QtObject {
   // set <name>` rewrites ~/.config/fontconfig/fonts.conf and restarts the
   // shell, but rerun on file change anyway so manual edits propagate too.
   function resolveFontFamily() {
+    if (fcMatchProc.running) return
     fcMatchProc.running = true
   }
 
@@ -540,8 +541,6 @@ QtObject {
     watchChanges: true
     printErrors: false
     onFileChanged: root.resolveFontFamily()
-    onLoaded: root.resolveFontFamily()
-    onLoadFailed: root.resolveFontFamily()
   }
 
   // Re-poll Hyprland a beat after either input file changes. Hyprland's

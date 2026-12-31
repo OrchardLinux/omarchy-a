@@ -30,8 +30,9 @@ QtObject {
   // Reading text loads the catalog on the first lookup. These bindings
   // also rebuild the maps when a watched catalog changes.
   readonly property var englishStrings: parseCatalog(englishCatalogFile.text)
-  readonly property var languageStrings: parseCatalog(languageCatalogFile.text)
+  readonly property var languageStrings: root.language === "en" ? ({}) : parseCatalog(languageCatalogFile.text)
   readonly property var strings: {
+    if (root.language === "en") return root.englishStrings
     var merged = ({})
     for (var k in root.englishStrings) merged[k] = root.englishStrings[k]
     for (var k2 in root.languageStrings) merged[k2] = root.languageStrings[k2]
@@ -92,7 +93,7 @@ QtObject {
   }
 
   property WatchedFile languageCatalogFile: WatchedFile {
-    path: root.omarchyPath + "/default/i18n/" + root.language + "/shell.json"
+    path: root.language === "en" ? "" : (root.omarchyPath + "/default/i18n/" + root.language + "/shell.json")
   }
 
   property WatchedFile registryFile: WatchedFile {

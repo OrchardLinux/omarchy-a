@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Quickshell starts faster by lazily compiling Control Center, Notification Center, and Bar QML, deferring PipeWire and Home Today startup work, skipping portal activation in the shell process, and caching helper lookups.
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.

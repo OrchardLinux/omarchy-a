@@ -38,7 +38,7 @@ Weather.Panel {
     function notePopoutCard() {}
     function popoutCardFor() { return null }
     function targetBelongsToWindow() { return false }
-    function run(command) { Quickshell.execDetached(["sh", "-c", command]) }
+    function run(command) { Quickshell.execDetached(["env", "-u", "QT_NO_XDG_DESKTOP_PORTAL", "sh", "-c", command]) }
     function switchPanelFrom(panel, direction) { return false }
     function showPage(panel) {}
     function leavePage(panel) {}

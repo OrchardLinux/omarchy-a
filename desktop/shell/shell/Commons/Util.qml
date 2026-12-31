@@ -66,7 +66,7 @@ QtObject {
   }
 
   function execDetached(command) {
-    Quickshell.execDetached(["bash", "-lc", command])
+    Quickshell.execDetached(["env", "-u", "QT_NO_XDG_DESKTOP_PORTAL", "bash", "-lc", command])
   }
 
   // Run an argv vector without a shell interpreting it: the constant `exec "$@"`
@@ -75,7 +75,7 @@ QtObject {
   // The login shell (-l) keeps the PATH/session env GUI targets (omasnap, omaview,
   // xdg-open) need. Prefer this over execDetached for anything built from input.
   function execArgv(argv) {
-    Quickshell.execDetached(["bash", "-lc", 'exec "$@"', "bash"].concat(argv))
+    Quickshell.execDetached(["env", "-u", "QT_NO_XDG_DESKTOP_PORTAL", "bash", "-lc", 'exec "$@"', "bash"].concat(argv))
   }
 
   function isPlainObject(value) {
