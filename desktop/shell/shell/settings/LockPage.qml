@@ -4,10 +4,12 @@ import qs.Commons
 import qs.Commons as Commons
 import "IdleSettingsModel.js" as Model
 
-// Security › Lock & PIN: whether a wake asks for the PIN, and how long without
-// input the tablet waits before it locks (and then sleeps). The lock service
-// reads security.requirePin (plugins/lock/Service.qml) and omarchy-powerd keeps
-// the timer (idle.lock, through the idle service); this page only chooses them.
+// Security › Lock & PIN: whether a wake asks for the PIN, how long without
+// input the tablet waits before it locks (and then sleeps), and Change PIN.
+// The lock service reads security.requirePin (plugins/lock/Service.qml) and
+// omarchy-powerd keeps the timer (idle.lock, through the idle service); this
+// page only chooses them. Change PIN is the lock screen's: it asks for the
+// current PIN, the new one and the new one again on its own PIN entry.
 Item {
   id: page
 
@@ -74,6 +76,14 @@ Item {
         value: Model.lockLabel(page.config, function(key, fallback) { return Commons.I18n.t(key, fallback) })
         usable: !page.alwaysOn
         onActivated: page.cycleLock()
+      }
+
+      SettingsItem {
+        settings: page.settings
+        glyph: "󰌆"
+        label: Commons.I18n.t("settings.changePin", "Change PIN")
+        opens: true
+        onActivated: if (page.shell) page.shell.requestPinChange()
       }
     }
   }

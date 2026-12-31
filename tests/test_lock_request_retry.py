@@ -80,7 +80,8 @@ class ShellRetriesARefusedLock(unittest.TestCase):
         self.assertIn('if (!root.requirePin && !root.currentlyLocked())', pinless)
         self.assertNotIn('lockRequested = false', pinless)
         self.assertIn('return "ok"', pinless)
-        self.assertIn('if (!root.requirePin) return false', body(self.text, 'function beginLock()'))
+        # Only Change PIN asks for a lock all the same (test_pin_change).
+        self.assertIn('if (!root.requirePin && !always) return false', body(self.text, 'function beginLock(always)'))
         layout = (ROOT / 'desktop/shell/shell/settings/SettingsLayout.js').read_text()
         self.assertIn('{ page: "lock", label: "settings.lockScreen"', layout)
         page = (ROOT / 'desktop/shell/shell/settings/LockPage.qml').read_text()
