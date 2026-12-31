@@ -1158,6 +1158,13 @@ ShellRoot {
     return lock ? lock.requestPinOff() : "unavailable"
   }
 
+  // Settings › Lock & PIN › Change PIN: the lock asks for the current PIN and
+  // the new one on its own PIN entry.
+  function requestPinChange() {
+    var lock = AuthServiceStore.services["omarchy.lock"]
+    return lock ? lock.requestPinChange() : "unavailable"
+  }
+
   function isAuthenticationService(manifest, pluginId) {
     var key = String(pluginId || (manifest && manifest.id) || "")
     return AuthServiceStore.isTrusted(key)

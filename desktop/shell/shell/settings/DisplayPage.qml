@@ -23,7 +23,7 @@ Item {
     ? shell.firstPartyServiceFor("omarchy.idle") : null
   readonly property bool alwaysOn: idleService ? idleService.stayAwake === true : false
 
-  property int brightness: SessionStatus.brightness     // percent, -1 until read (or no backlight)
+  property real brightness: SessionStatus.brightness    // percent, -1 until read (or no backlight)
   readonly property bool autoAvailable: SessionStatus.autoAvailable
   readonly property bool autoOn: SessionStatus.autoOn
   Component.onCompleted: SessionStatus.refreshBrightness()
@@ -52,24 +52,28 @@ Item {
     function onBrightnessChanged() { if (!brightnessSet.running) page.brightness = SessionStatus.brightness }
   }
 
-  // As the control center sets it: no OSD, and one command for a burst of moves.
-  // The screen follows the finger while it drags: one write at a time, and
-  // a level moved to during a write is written as soon as that one ends.
-  property bool brightnessQueued: false
+  // Stream levels through one `omarchy-brightness-display --stream` writer
+  // while the slider moves, matching the control center. Close it after the
+  // drag settles or when the page hides so SessionStatus updates resume.
   function setBrightness(value) {
-    page.brightness = Math.max(1, Math.min(100, Math.round(value * 100)))
-    writeBrightness()
-  }
-  function writeBrightness() {
-    if (brightnessSet.running) { page.brightnessQueued = true; return }
-    page.brightnessQueued = false
-    brightnessSet.command = ["omarchy-brightness-display", "--no-osd", page.brightness + "%"]
-    brightnessSet.running = true
+    page.brightness = Math.max(1, Math.min(100, value * 100))
+    if (brightnessSet.running) brightnessSet.write(page.brightness.toFixed(2) + "\n")
+    else brightnessSet.running = true
+    brightnessIdle.restart()
   }
   Process {
     id: brightnessSet
-    onRunningChanged: if (!running && page.brightnessQueued) page.writeBrightness()
+    command: ["omarchy-brightness-display", "--stream"]
+    stdinEnabled: true
+    onStarted: write(page.brightness.toFixed(2) + "\n")
   }
+  Timer {
+    id: brightnessIdle
+    interval: 2000
+    onTriggered: brightnessSet.running = false
+  }
+  onVisibleChanged: if (!visible) { brightnessIdle.stop(); brightnessSet.running = false }
+  Component.onDestruction: { brightnessIdle.stop(); brightnessSet.running = false }
 
   Column {
     id: column

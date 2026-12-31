@@ -152,6 +152,7 @@ def build(base, base_receipt, outdir, release, tools=None, splash=None, architec
                           'omarchy-powerd.service', 'omarchy-powerprofilesd.service', 'omarchy-wifi-country.service',
                           'omarchy-big-cores.service')]
                 wants.append(('getty.target.wants/serial-getty@ttyGS0.service', 'serial-getty@.service'))
+                wants.append(('sleep.target.wants/omarchy-wifi-wake.service', 'omarchy-wifi-wake.service'))
                 # A weekly trim of the storage, as assemble-rootfs enables it.
                 wants.append(('timers.target.wants/fstrim.timer', 'fstrim.timer'))
                 # BindsTo stops the USB network when usb0 goes; usb0's return starts it again

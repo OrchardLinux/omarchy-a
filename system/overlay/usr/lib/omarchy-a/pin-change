@@ -1,0 +1,76 @@
+#!/bin/sh
+# Settings › Lock & PIN › Change PIN, root's half: the lock screen asks for
+# the current PIN, the new one and the new one again, then runs this through
+# pkexec (the tablet's own session may without a password, polkit rule
+# 60-omarchy-tablet-pin.rules: the current PIN is what this asks for).
+#
+# The PIN is the one the installer set (orchard's install_device.py set_pin,
+# tools' inapp finish.rs): a SHA-512 crypt hash per user in /etc/orchard/pin
+# (`user:hash`, owned by root, group the user's, mode 0640), which
+# /usr/lib/orchard/pin-check reads for the omarchy-lock-password and greetd
+# PAM services. This replaces that hash and nothing else: the same check, the
+# same file, owner and mode, written to a new file and renamed over the old.
+#
+#   pin-change    stdin: the current PIN, then the new one, a line each
+#
+# The PINs come on stdin, never as arguments, which any process can read.
+# Neither is ever printed or logged. The current PIN is checked by the
+# installer's own pin-check; one wrong PIN costs 2 seconds, and requests run
+# one at a time, so this is no faster to guess through than the lock screen.
+#
+# Exit status: 0 changed, 1 not changed (no PIN set up, a write failed),
+# 2 a malformed request, 3 the current PIN is wrong.
+set -eu
+PATH=/usr/bin:/bin
+umask 077
+
+pin=/etc/orchard/pin
+check=/usr/lib/orchard/pin-check
+# Tests run this unprivileged on their own files; root always uses the system's.
+if [ "$(id -u)" -ne 0 ]; then
+    pin=${PIN_FILE:-$pin}
+    check=${PIN_CHECK:-$check}
+fi
+
+if [ -n "${PKEXEC_UID:-}" ]; then
+    user=$(getent passwd "$PKEXEC_UID" | cut -d: -f1)
+else
+    user=$(id -un)
+fi
+[ -n "$user" ] || exit 1
+
+valid() {
+    case $1 in [0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;; *) return 1 ;; esac
+}
+
+IFS= read -r current || exit 2
+IFS= read -r new || exit 2
+valid "$current" && valid "$new" || exit 2
+
+[ -f "$pin" ] && [ -x "$check" ] || exit 1
+grep -q "^$user:" "$pin" || exit 1
+
+# One request at a time, so wrong PINs cannot be tried side by side.
+exec 9<"${pin%/*}"
+flock 9
+
+if ! printf '%s\0' "$current" | PAM_USER=$user "$check" >/dev/null 2>&1; then
+    sleep 2
+    exit 3
+fi
+
+digest=$(printf '%s' "$new" | openssl passwd -6 -stdin)
+case $digest in '$6$'*) ;; *) exit 1 ;; esac
+case $digest in *:* | *[!./0-9A-Za-z\$]*) exit 1 ;; esac
+
+tmp=$(mktemp "${pin%/*}/.pin.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+USER_NAME=$user DIGEST=$digest awk -F: -v OFS=: '
+    $1 == ENVIRON["USER_NAME"] { print $1, ENVIRON["DIGEST"]; next }
+    { print }' "$pin" >"$tmp"
+chown --reference="$pin" "$tmp" 2>/dev/null || [ "$(id -u)" -ne 0 ]
+chmod 0640 "$tmp"
+sync "$tmp"
+mv -f "$tmp" "$pin"
+trap - EXIT
+sync "${pin%/*}"

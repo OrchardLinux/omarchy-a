@@ -211,7 +211,13 @@ install -d "$root/etc/ipadlinux"
 printf '%s\n' "$release" > "$root/etc/ipadlinux/release"
 mkdir -p "$(dirname "$output")"
 pacman --root "$root" -Q > "$(dirname "$output")/packages.lock"
+# File capabilities as the packages set them (shadow's newuidmap and newgidmap, ...): pacman
+# wrote them as security.capability, and tar keeps an extended attribute only when asked, in a
+# POSIX archive. Only those: the build host's SELinux labels have no place in the root. No
+# per-file atime, ctime or sub-second mtime records: the archive stays as it was otherwise.
 tar --hard-dereference --numeric-owner --one-file-system -C "$root" \
+  --format=posix --pax-option=delete=atime,delete=ctime,delete=mtime \
+  --xattrs --xattrs-include=security.capability \
   --exclude='./dev/*' --exclude='./proc/*' --exclude='./sys/*' \
   --exclude='./run/*' --exclude='./tmp/*' --exclude='./var/cache/pacman/pkg/*' \
   -cf - . | gzip -1 > "$output"
