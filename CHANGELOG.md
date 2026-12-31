@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Rootless Podman works on an installed tablet: the root keeps the file
+  capabilities its packages set, so `newuidmap` and `newgidmap` can map a
+  user namespace. A tablet installed before gets the two back with this
+  update; other packages' capabilities return with their next update
+  (peterbollen).
 - The iPhone 6s vibrates for key presses, notifications, calls and alarms,
   with patterns tuned for its Taptic Engine.
 - 32-bit iPhones and iPads: the Omarchy splash also shows while the installer
