@@ -77,6 +77,25 @@ locks, and only an unlock by PIN on the lock screen (not a fingerprint)
 turns it off; a wrong PIN changes nothing and counts as on any lock. Turning
 it on takes effect at once.
 
+**Changing the PIN.** The PIN is the installer's: a SHA-512 crypt hash per
+user in `/etc/orchard/pin` (`user:hash`, root's, the user's group, mode
+0640), which `/usr/lib/orchard/pin-check` checks for the
+`omarchy-lock-password` and `greetd` PAM services. Settings › Lock & PIN ›
+*Change PIN* locks the session (with or without *Require PIN on wake*) and
+asks on the lock screen's PIN entry for the current PIN, through the lock's
+own PAM check (its failed attempts and pam_faillock count as on any lock; a
+fingerprint does not count), then for a new PIN and for the new PIN again.
+`/usr/lib/omarchy-a/pin-change`, run through pkexec (polkit lets the tablet's
+own active session without a password: rule `60-omarchy-tablet-pin.rules`),
+takes both PINs on stdin, checks the current one again with `pin-check`
+(a wrong one costs 2 s, and requests run one at a time), and renames a new
+file with the new hash, the same owner and mode, over the old one; then the
+session unlocks and a notification says the PIN changed. *Cancel* in the
+keypad's empty cell keeps the PIN: before the current PIN is in, the lock
+stays as any lock; after it, the desktop comes back. A dark screen or any
+lock request ends the change, so a checked PIN never waits for someone
+else's new one. No PIN is logged.
+
 Logout ends Labwc, and `arch-ipad-login-session` starts it again behind the
 lock, in the same login session; so does a crash. A desktop that ends within
 10 s three times in a row is not restarted: greetd's default session
