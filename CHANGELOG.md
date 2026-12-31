@@ -14,6 +14,9 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- A tapped Home icon stays dimmed and slightly smaller until its app's window
+  shows, so a slow start does not look like a missed tap. A start that takes
+  over two seconds also says "Launching …".
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.

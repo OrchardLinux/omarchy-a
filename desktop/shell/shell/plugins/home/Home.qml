@@ -751,6 +751,11 @@ Item {
     // the finger's x is in the icon's parent.
     property bool reorderable: false
     property bool dragging: false
+    // Held as pressed, and dimmed, until the app's window shows: a slow start
+    // must not look like a missed tap. Still, not pulsing, so it draws nothing
+    // while the app needs the processor.
+    readonly property bool launching: !!root.appLibrary && !!cell.entry
+      && root.appLibrary.launchingId !== "" && root.appLibrary.launchingId === String(cell.entry.id || "")
     signal dragStarted(real fingerX)
     signal dragMoved(real fingerX)
     signal dragEnded()
@@ -766,7 +771,8 @@ Item {
       fillMode: Image.PreserveAspectFit
       smooth: true
       mipmap: true
-      scale: tap.pressed || (reorder.pressed && !cell.dragging) ? 0.88 : 1
+      scale: cell.launching || tap.pressed || (reorder.pressed && !cell.dragging) ? 0.88 : 1
+      opacity: cell.launching ? 0.45 : 1
       Behavior on scale { NumberAnimation { duration: Style.duration(90) } }
     }
 
