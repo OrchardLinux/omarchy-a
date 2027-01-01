@@ -1,0 +1,1650 @@
+#!/usr/bin/env python3
+# omarchy:summary=Control configurable multi-lever Low Power Mode
+# omarchy:group=power
+# omarchy:args=[status|enable|disable|toggle|apply|get-config|set-config]
+# omarchy:examples=omarchy-lowpower-ctl status --json | omarchy-lowpower-ctl toggle
+"""
+omarchy-lowpower-ctl — Configurable Multi-Lever Low Power Mode Controller for Omarchy A.
+
+Configuration contract (~/.config/omarchy/lowpower.json):
+{
+  "enabled": false,
+  "cap_brightness": true,
+  "brightness_cap_pct": 50,
+  "pause_daemons": true,
+  "disable_bt_idle": true,
+  "power_saver": true,
+  "reduce_motion": true,
+  "aggressive_sleep": true
+}
+
+Works cleanly when invoked as either `tablet` (non-root) or `root`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pwd
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "enabled": False,
+    "cap_brightness": True,
+    "brightness_cap_pct": 50,
+    "pause_daemons": True,
+    "disable_bt_idle": True,
+    "power_saver": True,
+    "reduce_motion": True,
+    "aggressive_sleep": True,
+}
+
+BOOL_KEYS = frozenset({
+    "enabled",
+    "cap_brightness",
+    "pause_daemons",
+    "disable_bt_idle",
+    "power_saver",
+    "reduce_motion",
+    "aggressive_sleep",
+})
+INT_KEYS = frozenset({"brightness_cap_pct"})
+ALL_KEYS = BOOL_KEYS | INT_KEYS
+
+# Non-essential daemons eligible to pause during Low Power Mode
+OPTIONAL_USER_DAEMONS: Tuple[str, ...] = (
+    "omaweb-daemon.service",
+    "omarchy-cast-bridge.service",
+)
+OPTIONAL_SYSTEM_DAEMONS: Tuple[str, ...] = (
+    "iio-sensor-proxy.service",
+)
+
+# Hard safety guard: these critical units must NEVER be stopped by Low Power Mode
+PROTECTED_UNITS = frozenset({
+    "omarchy-powerd",
+    "omarchy-powerd.service",
+    "labwc",
+    "labwc.service",
+    "omarchy-shell",
+    "omarchy-shell.service",
+    "omarchy-tablet-session",
+    "omarchy-tablet-session.service",
+    "pipewire",
+    "pipewire.service",
+    "pipewire-pulse",
+    "pipewire-pulse.service",
+    "wireplumber",
+    "wireplumber.service",
+    "dbus-broker",
+    "dbus-broker.service",
+    "seatd",
+    "seatd.service",
+    "sshd",
+    "sshd.service",
+    "ssh",
+    "ssh.service",
+    "orchard-ssh",
+    "orchard-ssh.service",
+})
+
+AGGRESSIVE_SLEEP_PROFILE: Dict[str, Any] = {
+    "source": "omarchy-lowpower-ctl",
+    "enabled": True,
+    "dim_sec": 45,
+    "screen_off_sec": 90,
+    "s3_sleep_sec": 120,
+}
+
+DEFAULT_POWERD_IDLE_LOCK_SEC = 300
+DEFAULT_POWERD_IDLE_OFF_SEC = 0
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class LowPowerEnv:
+    """Resolves user/root paths and test overrides cleanly."""
+
+    def __init__(self) -> None:
+        self.euid = os.geteuid()
+        force_priv = os.environ.get("OMARCHY_LOWPOWER_FORCE_PRIVILEGED")
+        if force_priv in ("1", "true", "yes"):
+            self.privileged = True
+        elif force_priv in ("0", "false", "no"):
+            self.privileged = False
+        else:
+            self.privileged = self.euid == 0
+
+        self.target_user, self.target_uid, self.target_gid, self.target_home = self._resolve_target_user()
+
+        cfg_override = os.environ.get("OMARCHY_LOWPOWER_CONFIG")
+        self.config_path = (
+            Path(cfg_override)
+            if cfg_override
+            else self.target_home / ".config" / "omarchy" / "lowpower.json"
+        )
+
+        rt_override = os.environ.get("OMARCHY_LOWPOWER_RUNTIME_DIR")
+        if rt_override:
+            self.runtime_dir = Path(rt_override)
+        elif self.euid == self.target_uid and os.environ.get("XDG_RUNTIME_DIR"):
+            self.runtime_dir = Path(os.environ["XDG_RUNTIME_DIR"])
+        else:
+            self.runtime_dir = Path(f"/run/user/{self.target_uid}")
+
+        state_override = os.environ.get("OMARCHY_LOWPOWER_STATE_DIR")
+        self.state_dir = (
+            Path(state_override)
+            if state_override
+            else self.target_home / ".local" / "state" / "omarchy"
+        )
+
+        self.user_flag_path = self.runtime_dir / "omarchy-lowpower"
+        self.system_flag_path = Path(
+            os.environ.get("OMARCHY_LOWPOWER_SYSTEM_FLAG", "/run/omarchy-lowpower")
+        )
+        self.state_flag_path = self.state_dir / "low-power.enabled"
+        self.reduce_motion_flag_path = self.state_dir / "reduce-motion.enabled"
+        self.idle_override_path = self.state_dir / "powerd-idle-override.json"
+
+        self.saved_state_path = self.runtime_dir / "omarchy-lowpower.saved.json"
+        self.applied_state_path = self.runtime_dir / "omarchy-lowpower.applied.json"
+
+        self.backlight_root = Path(
+            os.environ.get("OMARCHY_LOWPOWER_BACKLIGHT_ROOT", "/sys/class/backlight")
+        )
+        self.powerd_sock = os.environ.get(
+            "OMARCHY_LOWPOWER_POWERD_SOCK",
+            os.environ.get("OMARCHY_POWERD_SOCK", "/run/omarchy-powerd.sock"),
+        )
+        self.wifi_iface = os.environ.get("OMARCHY_WIFI_IFACE", "wlan0")
+        self.instant_fade = os.environ.get("OMARCHY_LOWPOWER_INSTANT", "0") in ("1", "true", "yes")
+        self.skip_chown = os.environ.get("OMARCHY_LOWPOWER_SKIP_CHOWN", "0") in ("1", "true", "yes")
+
+    def _resolve_target_user(self) -> Tuple[str, int, int, Path]:
+        # Explicit home override (primarily for tests / custom invocations)
+        env_user = os.environ.get("OMARCHY_LOWPOWER_USER") or os.environ.get("OMARCHY_DESKTOP_USER")
+        if self.euid != 0 and not env_user:
+            try:
+                pw = pwd.getpwuid(self.euid)
+                home = Path(os.environ.get("HOME") or pw.pw_dir)
+                return pw.pw_name, pw.pw_uid, pw.pw_gid, home
+            except KeyError:
+                home = Path(os.environ.get("HOME", "/home/tablet"))
+                return os.environ.get("USER", "tablet"), self.euid, os.getegid(), home
+
+        # Running as root (or explicit target user set): prefer env_user, SUDO_USER, or "tablet"
+        candidates: List[str] = []
+        if env_user:
+            candidates.append(env_user)
+        sudo_user = os.environ.get("SUDO_USER")
+        if sudo_user and sudo_user != "root":
+            candidates.append(sudo_user)
+        candidates.append("tablet")
+
+        for name in candidates:
+            try:
+                pw = pwd.getpwnam(name)
+                return pw.pw_name, pw.pw_uid, pw.pw_gid, Path(pw.pw_dir)
+            except KeyError:
+                continue
+
+        # Fallback to current user
+        try:
+            pw = pwd.getpwuid(self.euid)
+            home = Path(os.environ.get("HOME") or pw.pw_dir)
+            return pw.pw_name, pw.pw_uid, pw.pw_gid, home
+        except KeyError:
+            return "root", self.euid, os.getegid(), Path(os.environ.get("HOME", "/root"))
+
+    def maybe_chown_to_target(self, path: Path) -> None:
+        if self.skip_chown or self.euid != 0:
+            return
+        if self.target_uid == 0:
+            return
+        try:
+            os.chown(path, self.target_uid, self.target_gid)
+        except OSError:
+            pass
+
+    def ensure_user_dir(self, directory: Path) -> None:
+        if directory.exists():
+            return
+        # Create parent directories and chown newly created leaf directories to target user
+        missing: List[Path] = []
+        cur = directory
+        while not cur.exists() and cur != cur.parent:
+            missing.append(cur)
+            cur = cur.parent
+        directory.mkdir(parents=True, exist_ok=True)
+        for d in reversed(missing):
+            self.maybe_chown_to_target(d)
+
+
+def atomic_write_text(
+    path: Path,
+    content: str,
+    env: Optional[LowPowerEnv] = None,
+    mode: int = 0o644,
+    chown_user: bool = True,
+) -> bool:
+    """Atomically writes text to `path` using temp-file + fsync + os.replace."""
+    try:
+        if env and chown_user:
+            env.ensure_user_dir(path.parent)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp_path, mode)
+            if env and chown_user:
+                env.maybe_chown_to_target(tmp_path)
+            os.replace(tmp_path, path)
+            return True
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        return False
+
+
+def atomic_write_json(
+    path: Path,
+    data: Dict[str, Any],
+    env: Optional[LowPowerEnv] = None,
+    mode: int = 0o644,
+    chown_user: bool = True,
+) -> bool:
+    payload = json.dumps(data, indent=2) + "\n"
+    return atomic_write_text(path, payload, env=env, mode=mode, chown_user=chown_user)
+
+
+def read_json_file(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            obj = json.load(fh)
+        if isinstance(obj, dict):
+            return obj
+    except (OSError, json.JSONDecodeError, ValueError):
+        pass
+    return None
+
+
+def parse_bool(raw: str) -> bool:
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on", "enable", "enabled"):
+        return True
+    if val in ("0", "false", "no", "off", "disable", "disabled"):
+        return False
+    raise ValueError(f"invalid boolean value '{raw}' (expected true/false)")
+
+
+def normalize_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    cfg: Dict[str, Any] = dict(DEFAULT_CONFIG)
+    if not isinstance(raw, dict):
+        return cfg
+    # Preserve unknown keys if present (forward compatibility with shell UIs)
+    for k, v in raw.items():
+        if k not in ALL_KEYS:
+            cfg[k] = v
+    for k in BOOL_KEYS:
+        if k in raw:
+            v = raw[k]
+            if isinstance(v, bool):
+                cfg[k] = v
+            elif isinstance(v, (int, float)):
+                cfg[k] = bool(v)
+            elif isinstance(v, str):
+                try:
+                    cfg[k] = parse_bool(v)
+                except ValueError:
+                    pass
+    if "brightness_cap_pct" in raw:
+        try:
+            pct = int(round(float(raw["brightness_cap_pct"])))
+            cfg["brightness_cap_pct"] = max(1, min(100, pct))
+        except (TypeError, ValueError):
+            pass
+    return cfg
+
+
+def load_config(env: LowPowerEnv) -> Dict[str, Any]:
+    return normalize_config(read_json_file(env.config_path))
+
+
+def save_config(env: LowPowerEnv, cfg: Dict[str, Any]) -> bool:
+    ordered: Dict[str, Any] = {}
+    for key in DEFAULT_CONFIG:
+        ordered[key] = cfg[key]
+    for key, val in cfg.items():
+        if key not in ordered:
+            ordered[key] = val
+    return atomic_write_json(env.config_path, ordered, env=env, mode=0o644, chown_user=True)
+
+
+def run_cmd(
+    argv: List[str],
+    timeout: float = 4.0,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> Tuple[int, str, str]:
+    """Runs a subprocess safely with timeout; returns (rc, stdout, stderr)."""
+    if not argv or shutil.which(argv[0]) is None:
+        return 127, "", f"command not found: {argv[0] if argv else ''}"
+    proc_env = None
+    if extra_env:
+        proc_env = dict(os.environ)
+        proc_env.update(extra_env)
+    try:
+        res = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=proc_env,
+        )
+        return res.returncode, res.stdout.strip(), res.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 124, "", str(exc)
+
+
+# ---------------------------------------------------------------------------
+# Backlight helpers
+# ---------------------------------------------------------------------------
+
+def find_backlight(env: LowPowerEnv) -> Optional[Dict[str, Any]]:
+    if not env.backlight_root.is_dir():
+        return None
+    try:
+        entries = sorted(p for p in env.backlight_root.iterdir() if p.is_dir())
+    except OSError:
+        return None
+    # Prefer internal panel WLED/backlight if multiple entries exist
+    entries.sort(key=lambda p: (0 if p.name == "apple-pmu-wled" else 1, p.name))
+    for bl_dir in entries:
+        br_path = bl_dir / "brightness"
+        max_path = bl_dir / "max_brightness"
+        try:
+            max_val = int(max_path.read_text(encoding="utf-8").strip())
+            cur_val = int(br_path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            continue
+        if max_val <= 0:
+            continue
+        pct = round((cur_val * 100.0) / max_val, 2)
+        return {
+            "name": bl_dir.name,
+            "dir": str(bl_dir),
+            "brightness_path": str(br_path),
+            "raw": cur_val,
+            "max": max_val,
+            "pct": pct,
+        }
+    return None
+
+
+def pct_to_raw(pct: int, max_val: int) -> int:
+    clamped = max(1, min(100, int(pct)))
+    # Matches shell backlight percentage formula: max(1, min(max, (clamped * max + 50) // 100))
+    return max(1, min(max_val, (clamped * max_val + 50) // 100))
+
+
+def write_backlight_raw_once(bl_dir: str, raw: int, max_val: int) -> bool:
+    """Writes a sysfs backlight brightness value in-place (with helper fallbacks)."""
+    target = max(1, min(max_val, int(raw)))
+    br_path = Path(bl_dir) / "brightness"
+    try:
+        with br_path.open("w", encoding="utf-8") as fh:
+            fh.write(f"{target}\n")
+        return True
+    except OSError:
+        pass
+
+    # Fallback 1: brightnessctl (respects systemd-logind / udev ACLs for non-root tablet user)
+    rc, _, _ = run_cmd(["brightnessctl", "-q", "set", str(target)], timeout=2.0)
+    if rc == 0:
+        return True
+
+    # Fallback 2: omarchy-brightness-display (percentage)
+    pct = max(1, min(100, int(round((target * 100.0) / max_val))))
+    rc, _, _ = run_cmd(["omarchy-brightness-display", str(pct)], timeout=2.0)
+    return rc == 0
+
+
+def set_backlight_smooth(
+    env: LowPowerEnv,
+    bl_info: Dict[str, Any],
+    target_raw: int,
+    steps: int = 6,
+    total_duration_s: float = 0.15,
+) -> bool:
+    """Smoothly ramps backlight from current raw value to target_raw."""
+    cur_raw = int(bl_info["raw"])
+    max_val = int(bl_info["max"])
+    target_raw = max(1, min(max_val, int(target_raw)))
+    if cur_raw == target_raw:
+        return True
+
+    if env.instant_fade or steps <= 1 or abs(target_raw - cur_raw) < steps:
+        return write_backlight_raw_once(bl_info["dir"], target_raw, max_val)
+
+    sleep_s = total_duration_s / steps
+    ok = True
+    for i in range(1, steps + 1):
+        val = int(round(cur_raw + (target_raw - cur_raw) * (i / steps)))
+        if i == steps:
+            val = target_raw
+        if not write_backlight_raw_once(bl_info["dir"], val, max_val):
+            ok = False
+            break
+        if i < steps:
+            time.sleep(sleep_s)
+    return ok
+
+
+# ---------------------------------------------------------------------------
+# Systemd daemon helpers
+# ---------------------------------------------------------------------------
+
+def is_protected_unit(unit: str) -> bool:
+    base = unit.strip()
+    if base in PROTECTED_UNITS:
+        return True
+    if base.endswith(".service") and base[:-8] in PROTECTED_UNITS:
+        return True
+    return False
+
+
+def systemctl_cmd(env: LowPowerEnv, scope: str, args: List[str]) -> Tuple[int, str, str]:
+    if scope == "system":
+        return run_cmd(["systemctl", *args], timeout=5.0)
+
+    # User scope: if running as root for target_user (e.g. tablet), invoke via runuser
+    bus_path = env.runtime_dir / "bus"
+    if env.euid == 0 and env.target_uid != 0 and shutil.which("runuser") is not None:
+        cmd = [
+            "runuser",
+            "-u",
+            env.target_user,
+            "--",
+            "env",
+            f"XDG_RUNTIME_DIR={env.runtime_dir}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus_path}",
+            "systemctl",
+            "--user",
+            *args,
+        ]
+        return run_cmd(cmd, timeout=5.0)
+
+    extra = {
+        "XDG_RUNTIME_DIR": str(env.runtime_dir),
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus_path}",
+    }
+    return run_cmd(["systemctl", "--user", *args], timeout=5.0, extra_env=extra)
+
+
+def is_unit_active(env: LowPowerEnv, scope: str, unit: str) -> bool:
+    rc, out, _ = systemctl_cmd(env, scope, ["is-active", unit])
+    return rc == 0 and out.strip() == "active"
+
+
+def control_unit(env: LowPowerEnv, scope: str, unit: str, action: str) -> bool:
+    if action in ("stop", "kill", "mask", "disable") and is_protected_unit(unit):
+        return False
+    if scope == "system" and not env.privileged:
+        return False
+    rc, _, _ = systemctl_cmd(env, scope, [action, unit])
+    return rc == 0
+
+
+# ---------------------------------------------------------------------------
+# Power profile, Wi-Fi PS, Bluetooth, and omarchy-powerd helpers
+# ---------------------------------------------------------------------------
+
+def get_power_profile() -> Optional[str]:
+    rc, out, _ = run_cmd(["powerprofilesctl", "get"], timeout=3.0)
+    if rc == 0 and out:
+        return out.splitlines()[0].strip()
+    return None
+
+
+def set_power_profile(profile: str) -> bool:
+    if not profile:
+        return False
+    rc, _, _ = run_cmd(["powerprofilesctl", "set", profile], timeout=3.0)
+    return rc == 0
+
+
+def get_wifi_power_save(iface: str) -> Optional[str]:
+    rc, out, _ = run_cmd(["iw", "dev", iface, "get", "power_save"], timeout=3.0)
+    if rc != 0:
+        return None
+    low = out.lower()
+    if "power save: on" in low or low.endswith(": on") or low == "on":
+        return "on"
+    if "power save: off" in low or low.endswith(": off") or low == "off":
+        return "off"
+    return None
+
+
+def set_wifi_power_save(env: LowPowerEnv, state: str) -> bool:
+    if not env.privileged:
+        return False
+    if state not in ("on", "off"):
+        return False
+    rc, _, _ = run_cmd(["iw", "dev", env.wifi_iface, "set", "power_save", state], timeout=3.0)
+    return rc == 0
+
+
+def get_bluetooth_state() -> Dict[str, Any]:
+    info: Dict[str, Any] = {
+        "available": False,
+        "powered": None,
+        "connected_devices": [],
+        "connected_count": None,
+    }
+    if shutil.which("bluetoothctl") is None:
+        return info
+    info["available"] = True
+
+    rc_show, out_show, _ = run_cmd(["bluetoothctl", "show"], timeout=3.0)
+    if rc_show == 0:
+        for line in out_show.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("Powered:"):
+                val = stripped.split(":", 1)[1].strip().lower()
+                info["powered"] = val == "yes"
+                break
+
+    rc_conn, out_conn, _ = run_cmd(["bluetoothctl", "devices", "Connected"], timeout=3.0)
+    if rc_conn == 0:
+        devs = [
+            ln.strip()
+            for ln in out_conn.splitlines()
+            if ln.strip().startswith("Device ")
+        ]
+        info["connected_devices"] = devs
+        info["connected_count"] = len(devs)
+    return info
+
+
+def set_bluetooth_power(on: bool) -> bool:
+    rc, _, _ = run_cmd(["bluetoothctl", "power", "on" if on else "off"], timeout=4.0)
+    return rc == 0
+
+
+def signal_powerd(env: LowPowerEnv, command: str) -> Tuple[bool, str]:
+    """Sends a single command line to omarchy-powerd via UNIX socket (or omarchy-powerctl)."""
+    sock_path = env.powerd_sock
+    if sock_path and os.path.exists(sock_path):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(1.5)
+                s.connect(sock_path)
+                s.sendall((command.strip() + "\n").encode("utf-8"))
+                data = s.recv(128)
+            reply = data.decode("utf-8", errors="replace").strip()
+            return reply not in ("", "unknown"), reply
+        except OSError:
+            pass
+
+    if shutil.which("omarchy-powerctl") is not None:
+        rc, out, _ = run_cmd(
+            ["omarchy-powerctl", command],
+            timeout=2.0,
+            extra_env={"OMARCHY_POWERD_SOCK": sock_path} if sock_path else None,
+        )
+        return rc == 0, out
+    return False, "unavailable"
+
+
+def detect_user_default_idle_timeouts(env: LowPowerEnv) -> Tuple[int, int]:
+    """Reads user's baseline idle lock/off timeouts if configured, else omarchy-powerd defaults."""
+    for candidate in (
+        env.target_home / ".config" / "omarchy" / "idle.json",
+        env.target_home / ".config" / "omarchy" / "power.json",
+    ):
+        obj = read_json_file(candidate)
+        if not obj:
+            continue
+        lock_s = obj.get("lock_sec") or obj.get("idle_lock_sec") or obj.get("lock")
+        off_s = obj.get("screen_off_sec") or obj.get("off_sec") or 0
+        if isinstance(lock_s, (int, float)) and lock_s >= 0:
+            off_val = int(off_s) if isinstance(off_s, (int, float)) and off_s >= 0 else 0
+            return int(lock_s), off_val
+    return DEFAULT_POWERD_IDLE_LOCK_SEC, DEFAULT_POWERD_IDLE_OFF_SEC
+
+
+# ---------------------------------------------------------------------------
+# Flag files and saved-state management
+# ---------------------------------------------------------------------------
+
+def write_lowpower_flags(env: LowPowerEnv, cfg: Dict[str, Any]) -> Dict[str, bool]:
+    payload = {
+        "enabled": True,
+        "updated_at": utc_now_iso(),
+        "power_saver": bool(cfg["power_saver"]),
+        "reduce_motion": bool(cfg["reduce_motion"]),
+        "cap_brightness": bool(cfg["cap_brightness"]),
+        "brightness_cap_pct": int(cfg["brightness_cap_pct"]),
+        "aggressive_sleep": bool(cfg["aggressive_sleep"]),
+    }
+    compact = json.dumps(payload, separators=(",", ":")) + "\n"
+
+    results = {
+        "user_runtime_flag": atomic_write_text(
+            env.user_flag_path, compact, env=env, mode=0o644, chown_user=True
+        ),
+        "state_flag": atomic_write_text(
+            env.state_flag_path, compact, env=env, mode=0o644, chown_user=True
+        ),
+        "system_runtime_flag": False,
+    }
+
+    # /run/omarchy-lowpower only when writable (never fail non-root callers)
+    sys_parent = env.system_flag_path.parent
+    if sys_parent.is_dir() and os.access(sys_parent, os.W_OK):
+        results["system_runtime_flag"] = atomic_write_text(
+            env.system_flag_path, compact, env=env, mode=0o644, chown_user=False
+        )
+
+    if cfg["reduce_motion"]:
+        atomic_write_text(env.reduce_motion_flag_path, "1\n", env=env, mode=0o644, chown_user=True)
+    else:
+        try:
+            env.reduce_motion_flag_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    return results
+
+
+def remove_lowpower_flags(env: LowPowerEnv) -> None:
+    for p in (
+        env.user_flag_path,
+        env.state_flag_path,
+        env.reduce_motion_flag_path,
+        env.idle_override_path,
+    ):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        if env.system_flag_path.exists() and os.access(env.system_flag_path.parent, os.W_OK):
+            env.system_flag_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def capture_and_save_once(env: LowPowerEnv) -> Tuple[Dict[str, Any], bool]:
+    """
+    Atomically captures pre-lowpower restore state ONCE to $XDG_RUNTIME_DIR/omarchy-lowpower.saved.json.
+    NEVER overwrites an existing valid saved state file on repeated `apply`!
+    Returns (saved_dict, created_now).
+    """
+    existing = read_json_file(env.saved_state_path)
+    if existing is not None:
+        return existing, False
+
+    daemons: Dict[str, Dict[str, Any]] = {}
+    for unit in OPTIONAL_USER_DAEMONS:
+        daemons[unit] = {
+            "scope": "user",
+            "was_active": is_unit_active(env, "user", unit),
+        }
+    for unit in OPTIONAL_SYSTEM_DAEMONS:
+        daemons[unit] = {
+            "scope": "system",
+            "was_active": is_unit_active(env, "system", unit) if env.privileged else False,
+            "checked": env.privileged,
+        }
+
+    bt = get_bluetooth_state()
+    lock_s, off_s = detect_user_default_idle_timeouts(env)
+
+    saved: Dict[str, Any] = {
+        "version": 1,
+        "saved_at": utc_now_iso(),
+        "backlight": find_backlight(env),
+        "power_profile": get_power_profile(),
+        "wifi_power_save": get_wifi_power_save(env.wifi_iface),
+        "daemons": daemons,
+        "bluetooth": {
+            "available": bt["available"],
+            "powered": bt["powered"],
+            "connected_count": bt["connected_count"],
+        },
+        "idle_defaults": {
+            "lock_sec": lock_s,
+            "screen_off_sec": off_s,
+        },
+    }
+    atomic_write_json(env.saved_state_path, saved, env=env, mode=0o644, chown_user=True)
+    return saved, True
+
+
+def load_applied_state(env: LowPowerEnv) -> Dict[str, Any]:
+    existing = read_json_file(env.applied_state_path)
+    if existing is not None:
+        return existing
+    return {
+        "brightness_capped": False,
+        "capped_raw": None,
+        "capped_pct": None,
+        "paused_daemons": [],
+        "bt_powered_off_by_us": False,
+        "profile_changed_by_us": False,
+        "wifi_ps_changed_by_us": False,
+        "aggressive_sleep_applied": False,
+    }
+
+
+def save_applied_state(env: LowPowerEnv, applied: Dict[str, Any]) -> None:
+    atomic_write_json(env.applied_state_path, applied, env=env, mode=0o644, chown_user=True)
+
+
+# ---------------------------------------------------------------------------
+# Core actions: apply / enable / disable / toggle / status
+# ---------------------------------------------------------------------------
+
+def _restore_brightness_if_safe(
+    env: LowPowerEnv,
+    saved: Dict[str, Any],
+    applied: Dict[str, Any],
+) -> Dict[str, Any]:
+    res: Dict[str, Any] = {"action": "unchanged"}
+    orig_bl = saved.get("backlight")
+    if not orig_bl or not applied.get("brightness_capped"):
+        res["reason"] = "not_capped_by_lowpower"
+        return res
+
+    cur_bl = find_backlight(env)
+    if not cur_bl:
+        res["reason"] = "backlight_unavailable"
+        return res
+
+    orig_raw = int(orig_bl["raw"])
+    cap_raw = applied.get("capped_raw")
+    cur_raw = int(cur_bl["raw"])
+
+    # Only restore if user hasn't manually raised brightness above the cap (+1 rounding tolerance)
+    if cap_raw is not None and cur_raw > int(cap_raw) + 1:
+        res["action"] = "skipped_manual_override"
+        res["current_raw"] = cur_raw
+        res["capped_raw"] = int(cap_raw)
+        return res
+
+    if cur_raw != orig_raw:
+        ok = set_backlight_smooth(env, cur_bl, orig_raw)
+        res["action"] = "restored" if ok else "restore_failed"
+        res["from_raw"] = cur_raw
+        res["to_raw"] = orig_raw
+    else:
+        res["action"] = "already_original"
+    return res
+
+
+def apply_lowpower(env: LowPowerEnv, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Applies Low Power Mode levers cleanly without overwriting saved pre-lowpower state."""
+    if not cfg.get("enabled", False):
+        return disable_lowpower(env, persist_config=False)
+
+    saved, saved_created = capture_and_save_once(env)
+    applied = load_applied_state(env)
+    flags = write_lowpower_flags(env, cfg)
+
+    actions: Dict[str, Any] = {
+        "enabled": True,
+        "saved_state_created": saved_created,
+        "saved_state_preserved": not saved_created,
+        "flags": flags,
+        "levers": {},
+    }
+
+    # 1. cap_brightness
+    if cfg["cap_brightness"]:
+        bl = find_backlight(env)
+        cap_pct = int(cfg["brightness_cap_pct"])
+        if bl:
+            cap_raw = pct_to_raw(cap_pct, int(bl["max"]))
+            if int(bl["raw"]) > cap_raw:
+                ok = set_backlight_smooth(env, bl, cap_raw)
+                applied["brightness_capped"] = True
+                applied["capped_raw"] = cap_raw
+                applied["capped_pct"] = cap_pct
+                actions["levers"]["cap_brightness"] = {
+                    "action": "capped" if ok else "failed",
+                    "from_raw": int(bl["raw"]),
+                    "to_raw": cap_raw,
+                    "cap_pct": cap_pct,
+                }
+            else:
+                # NEVER raise brightness if user already set it at or below cap!
+                actions["levers"]["cap_brightness"] = {
+                    "action": "kept_lower",
+                    "current_raw": int(bl["raw"]),
+                    "cap_raw": cap_raw,
+                    "cap_pct": cap_pct,
+                }
+        else:
+            actions["levers"]["cap_brightness"] = {"action": "no_backlight"}
+    else:
+        # Lever toggled off while staying in Low Power Mode: gently restore if we capped it
+        rest = _restore_brightness_if_safe(env, saved, applied)
+        if rest["action"] in ("restored", "already_original"):
+            applied["brightness_capped"] = False
+            applied["capped_raw"] = None
+            applied["capped_pct"] = None
+        actions["levers"]["cap_brightness"] = {"action": "disabled", "restore": rest}
+
+    # 2. pause_daemons
+    paused_list: List[str] = list(applied.get("paused_daemons") or [])
+    if cfg["pause_daemons"]:
+        daemon_results: Dict[str, str] = {}
+        targets: List[Tuple[str, str]] = [("user", u) for u in OPTIONAL_USER_DAEMONS]
+        if env.privileged:
+            targets.extend(("system", u) for u in OPTIONAL_SYSTEM_DAEMONS)
+        for scope, unit in targets:
+            if is_protected_unit(unit):
+                daemon_results[unit] = "protected_skipped"
+                continue
+            if is_unit_active(env, scope, unit):
+                if control_unit(env, scope, unit, "stop"):
+                    daemon_results[unit] = "stopped"
+                    if unit not in paused_list:
+                        paused_list.append(unit)
+                else:
+                    daemon_results[unit] = "stop_failed"
+            else:
+                daemon_results[unit] = "already_inactive"
+        if not env.privileged:
+            for unit in OPTIONAL_SYSTEM_DAEMONS:
+                daemon_results[unit] = "skipped_unprivileged"
+        applied["paused_daemons"] = paused_list
+        actions["levers"]["pause_daemons"] = daemon_results
+    else:
+        # Lever toggled off while staying enabled: restart daemons we paused
+        restarted: Dict[str, str] = {}
+        saved_daemons = saved.get("daemons") or {}
+        remaining: List[str] = []
+        for unit in paused_list:
+            meta = saved_daemons.get(unit) or {}
+            scope = meta.get("scope", "user")
+            if meta.get("was_active"):
+                ok = control_unit(env, scope, unit, "start")
+                restarted[unit] = "restarted" if ok else "restart_failed"
+                if not ok:
+                    remaining.append(unit)
+        applied["paused_daemons"] = remaining
+        actions["levers"]["pause_daemons"] = {"action": "disabled", "restarted": restarted}
+
+    # 3. disable_bt_idle
+    if cfg["disable_bt_idle"]:
+        bt = get_bluetooth_state()
+        if not bt["available"]:
+            actions["levers"]["disable_bt_idle"] = {"action": "bluetoothctl_unavailable"}
+        elif bt["connected_count"] is None:
+            # Fail safe: could not verify connected devices
+            actions["levers"]["disable_bt_idle"] = {"action": "skipped_query_failed"}
+        elif bt["connected_count"] > 0:
+            actions["levers"]["disable_bt_idle"] = {
+                "action": "protected_active_connection",
+                "connected_count": bt["connected_count"],
+                "devices": bt["connected_devices"],
+            }
+        elif bt["powered"] is True:
+            ok = set_bluetooth_power(False)
+            if ok:
+                applied["bt_powered_off_by_us"] = True
+            actions["levers"]["disable_bt_idle"] = {
+                "action": "powered_off" if ok else "power_off_failed",
+                "connected_count": 0,
+            }
+        else:
+            actions["levers"]["disable_bt_idle"] = {
+                "action": "already_off",
+                "connected_count": 0,
+            }
+    else:
+        if applied.get("bt_powered_off_by_us") and (saved.get("bluetooth") or {}).get("powered") is True:
+            ok = set_bluetooth_power(True)
+            if ok:
+                applied["bt_powered_off_by_us"] = False
+            actions["levers"]["disable_bt_idle"] = {"action": "disabled", "restored": ok}
+        else:
+            actions["levers"]["disable_bt_idle"] = {"action": "disabled"}
+
+    # 4. power_saver (power-saver profile + Wi-Fi station power_save + runtime/state flag files)
+    if cfg["power_saver"]:
+        eco_res: Dict[str, Any] = {
+            "flag_active": bool(flags["user_runtime_flag"] or flags["state_flag"]),
+        }
+        cur_prof = get_power_profile()
+        if cur_prof is None:
+            eco_res["power_profile"] = "unavailable"
+        elif cur_prof != "power-saver":
+            ok = set_power_profile("power-saver")
+            if ok:
+                applied["profile_changed_by_us"] = True
+            eco_res["power_profile"] = "power-saver" if ok else "set_failed"
+        else:
+            eco_res["power_profile"] = "already_power-saver"
+
+        if env.privileged:
+            cur_ps = get_wifi_power_save(env.wifi_iface)
+            if cur_ps == "on":
+                eco_res["wifi_power_save"] = "already_on"
+            else:
+                ok = set_wifi_power_save(env, "on")
+                if ok:
+                    applied["wifi_ps_changed_by_us"] = True
+                eco_res["wifi_power_save"] = "on" if ok else "unavailable_or_failed"
+        else:
+            eco_res["wifi_power_save"] = "skipped_unprivileged"
+        actions["levers"]["power_saver"] = eco_res
+    else:
+        eco_rest: Dict[str, Any] = {"action": "disabled"}
+        if applied.get("profile_changed_by_us") and saved.get("power_profile"):
+            if set_power_profile(str(saved["power_profile"])):
+                applied["profile_changed_by_us"] = False
+                eco_rest["power_profile_restored"] = saved["power_profile"]
+        if applied.get("wifi_ps_changed_by_us") and saved.get("wifi_power_save") == "off" and env.privileged:
+            if set_wifi_power_save(env, "off"):
+                applied["wifi_ps_changed_by_us"] = False
+                eco_rest["wifi_power_save_restored"] = "off"
+        actions["levers"]["power_saver"] = eco_rest
+
+    # 5. reduce_motion
+    actions["levers"]["reduce_motion"] = {
+        "enabled": bool(cfg["reduce_motion"]),
+        "flag_path": str(env.reduce_motion_flag_path),
+    }
+
+    # 6. aggressive_sleep
+    if cfg["aggressive_sleep"]:
+        override_payload = dict(AGGRESSIVE_SLEEP_PROFILE)
+        override_payload["updated_at"] = utc_now_iso()
+        wrote = atomic_write_json(
+            env.idle_override_path, override_payload, env=env, mode=0o644, chown_user=True
+        )
+        # omarchy-powerd accepts `idle-config <lock_sec> <screen_off_sec>`
+        signaled, reply = signal_powerd(
+            env,
+            f"idle-config {AGGRESSIVE_SLEEP_PROFILE['screen_off_sec']} {AGGRESSIVE_SLEEP_PROFILE['screen_off_sec']}",
+        )
+        applied["aggressive_sleep_applied"] = True
+        actions["levers"]["aggressive_sleep"] = {
+            "override_written": wrote,
+            "override_path": str(env.idle_override_path),
+            "dim_sec": AGGRESSIVE_SLEEP_PROFILE["dim_sec"],
+            "screen_off_sec": AGGRESSIVE_SLEEP_PROFILE["screen_off_sec"],
+            "s3_sleep_sec": AGGRESSIVE_SLEEP_PROFILE["s3_sleep_sec"],
+            "powerd_signaled": signaled,
+            "powerd_reply": reply,
+        }
+    else:
+        try:
+            env.idle_override_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if applied.get("aggressive_sleep_applied"):
+            idle_def = saved.get("idle_defaults") or {}
+            lock_s = int(idle_def.get("lock_sec", DEFAULT_POWERD_IDLE_LOCK_SEC))
+            off_s = int(idle_def.get("screen_off_sec", DEFAULT_POWERD_IDLE_OFF_SEC))
+            signal_powerd(env, f"idle-config {lock_s} {off_s}")
+            applied["aggressive_sleep_applied"] = False
+        actions["levers"]["aggressive_sleep"] = {"action": "disabled"}
+
+    save_applied_state(env, applied)
+    return actions
+
+
+def enable_lowpower(env: LowPowerEnv) -> Dict[str, Any]:
+    cfg = load_config(env)
+    cfg["enabled"] = True
+    save_config(env, cfg)
+    return apply_lowpower(env, cfg)
+
+
+def disable_lowpower(env: LowPowerEnv, persist_config: bool = True) -> Dict[str, Any]:
+    # 1. Remove all low-power flag files immediately
+    remove_lowpower_flags(env)
+
+    if persist_config:
+        cfg = load_config(env)
+        cfg["enabled"] = False
+        save_config(env, cfg)
+
+    saved = read_json_file(env.saved_state_path)
+    applied = load_applied_state(env)
+
+    restored: Dict[str, Any] = {
+        "enabled": False,
+        "had_saved_state": saved is not None,
+        "restores": {},
+    }
+
+    if saved is not None:
+        # 2. Restore original brightness (ONLY if user hasn't manually changed it above cap)
+        restored["restores"]["brightness"] = _restore_brightness_if_safe(env, saved, applied)
+
+        # 3. Restart previously-running daemons
+        daemon_restores: Dict[str, str] = {}
+        saved_daemons = saved.get("daemons") or {}
+        for unit, meta in saved_daemons.items():
+            if not isinstance(meta, dict):
+                continue
+            scope = str(meta.get("scope", "user"))
+            if meta.get("was_active"):
+                if scope == "system" and not env.privileged:
+                    daemon_restores[unit] = "skipped_unprivileged"
+                elif not is_unit_active(env, scope, unit):
+                    ok = control_unit(env, scope, unit, "start")
+                    daemon_restores[unit] = "restarted" if ok else "restart_failed"
+                else:
+                    daemon_restores[unit] = "already_active"
+            else:
+                daemon_restores[unit] = "was_inactive"
+        restored["restores"]["daemons"] = daemon_restores
+
+        # 4. Restore Bluetooth power if it was powered before and we turned it off
+        bt_saved = saved.get("bluetooth") or {}
+        if bt_saved.get("powered") is True and applied.get("bt_powered_off_by_us"):
+            ok = set_bluetooth_power(True)
+            restored["restores"]["bluetooth"] = "powered_on" if ok else "power_on_failed"
+        else:
+            restored["restores"]["bluetooth"] = "unchanged"
+
+        # 5. Restore previous power profile
+        prev_prof = saved.get("power_profile")
+        if prev_prof and applied.get("profile_changed_by_us"):
+            ok = set_power_profile(str(prev_prof))
+            restored["restores"]["power_profile"] = (
+                f"restored:{prev_prof}" if ok else f"restore_failed:{prev_prof}"
+            )
+        elif prev_prof:
+            cur_prof = get_power_profile()
+            if cur_prof and cur_prof != prev_prof:
+                ok = set_power_profile(str(prev_prof))
+                restored["restores"]["power_profile"] = (
+                    f"restored:{prev_prof}" if ok else f"restore_failed:{prev_prof}"
+                )
+            else:
+                restored["restores"]["power_profile"] = "unchanged"
+        else:
+            restored["restores"]["power_profile"] = "unchanged"
+
+        # 6. Restore Wi-Fi power_save if it was off before
+        prev_ps = saved.get("wifi_power_save")
+        if prev_ps == "off" and env.privileged and applied.get("wifi_ps_changed_by_us"):
+            ok = set_wifi_power_save(env, "off")
+            restored["restores"]["wifi_power_save"] = "restored:off" if ok else "restore_failed:off"
+        else:
+            restored["restores"]["wifi_power_save"] = "unchanged"
+
+        # 7. Restore powerd idle timeout
+        if applied.get("aggressive_sleep_applied"):
+            idle_def = saved.get("idle_defaults") or {}
+            lock_s = int(idle_def.get("lock_sec", DEFAULT_POWERD_IDLE_LOCK_SEC))
+            off_s = int(idle_def.get("screen_off_sec", DEFAULT_POWERD_IDLE_OFF_SEC))
+            signaled, reply = signal_powerd(env, f"idle-config {lock_s} {off_s}")
+            restored["restores"]["aggressive_sleep"] = {
+                "override_removed": True,
+                "powerd_signaled": signaled,
+                "powerd_reply": reply,
+                "restored_lock_sec": lock_s,
+                "restored_screen_off_sec": off_s,
+            }
+        else:
+            restored["restores"]["aggressive_sleep"] = {"override_removed": True}
+
+    # 8. Remove saved & applied state files
+    for p in (env.saved_state_path, env.applied_state_path):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    return restored
+
+
+def build_status(env: LowPowerEnv) -> Dict[str, Any]:
+    cfg = load_config(env)
+    saved = read_json_file(env.saved_state_path)
+    bl = find_backlight(env)
+    bt = get_bluetooth_state()
+
+    flags = {
+        "user_runtime": env.user_flag_path.exists(),
+        "system_runtime": env.system_flag_path.exists(),
+        "state_file": env.state_flag_path.exists(),
+        "reduce_motion": env.reduce_motion_flag_path.exists(),
+        "idle_override": env.idle_override_path.exists(),
+    }
+
+    daemons_live: Dict[str, bool] = {}
+    for unit in OPTIONAL_USER_DAEMONS:
+        daemons_live[unit] = is_unit_active(env, "user", unit)
+    for unit in OPTIONAL_SYSTEM_DAEMONS:
+        daemons_live[unit] = is_unit_active(env, "system", unit)
+
+    active = bool(cfg["enabled"] or flags["user_runtime"] or flags["state_file"])
+    return {
+        "enabled": bool(cfg["enabled"]),
+        "active": active,
+        "privileged": env.privileged,
+        "target_user": env.target_user,
+        "config_path": str(env.config_path),
+        "saved_state_present": saved is not None,
+        "saved_state_path": str(env.saved_state_path),
+        "config": cfg,
+        "flags": flags,
+        "live": {
+            "backlight": bl,
+            "power_profile": get_power_profile(),
+            "wifi_power_save": get_wifi_power_save(env.wifi_iface),
+            "bluetooth": bt,
+            "daemons_active": daemons_live,
+        },
+    }
+
+
+def print_status_human(st: Dict[str, Any]) -> None:
+    cfg = st["config"]
+    live = st["live"]
+    bl = live.get("backlight")
+    state_str = "ENABLED" if st["enabled"] else "DISABLED"
+    print(f"Omarchy Low Power Mode: {state_str} (user={st['target_user']}, privileged={st['privileged']})")
+    print(f"Config   : {st['config_path']}")
+    print(f"Saved    : {'present' if st['saved_state_present'] else 'none'} ({st['saved_state_path']})")
+    flags = st["flags"]
+    print(
+        f"Flags    : user_rt={'on' if flags['user_runtime'] else 'off'} "
+        f"sys_rt={'on' if flags['system_runtime'] else 'off'} "
+        f"state={'on' if flags['state_file'] else 'off'} "
+        f"idle_override={'on' if flags['idle_override'] else 'off'}"
+    )
+    print("Levers   :")
+    print(f"  cap_brightness   : {cfg['cap_brightness']} (cap={cfg['brightness_cap_pct']}%)")
+    print(f"  pause_daemons    : {cfg['pause_daemons']}")
+    print(f"  disable_bt_idle  : {cfg['disable_bt_idle']}")
+    print(f"  power_saver      : {cfg['power_saver']}")
+    print(f"  reduce_motion    : {cfg['reduce_motion']}")
+    print(f"  aggressive_sleep : {cfg['aggressive_sleep']}")
+    if bl:
+        print(f"Backlight: {bl['pct']:.1f}% ({bl['raw']}/{bl['max']} @ {bl['name']})")
+    else:
+        print("Backlight: unavailable")
+    print(f"Profile  : {live.get('power_profile') or 'unavailable'}")
+    print(f"Wi-Fi PS : {live.get('wifi_power_save') or 'unavailable'}")
+    bt = live.get("bluetooth") or {}
+    print(
+        f"Bluetooth: powered={bt.get('powered')} connected={bt.get('connected_count')}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Built-in --self-test (strictly inside script_dir/.selftest, NEVER /tmp!)
+# ---------------------------------------------------------------------------
+
+def _write_mock_script(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def run_self_test() -> int:
+    script_dir = Path(__file__).resolve().parent
+    if os.access(script_dir, os.W_OK):
+        mock_root = script_dir / ".selftest"
+    else:
+        fallback_base = Path(os.environ.get("XDG_RUNTIME_DIR") or (Path.home() / ".cache" / "omarchy"))
+        mock_root = fallback_base / ".omarchy-lowpower-selftest"
+    if mock_root.exists():
+        shutil.rmtree(mock_root)
+
+    passed = 0
+    failed = 0
+
+    def check(name: str, cond: bool, detail: str = "") -> None:
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  [PASS] {name}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {name}" + (f" — {detail}" if detail else ""))
+
+    old_env = dict(os.environ)
+    try:
+        mock_root.mkdir(parents=True, exist_ok=True)
+        bin_dir = mock_root / "bin"
+        bl_dir = mock_root / "sys" / "class" / "backlight" / "apple-pmu-wled"
+        rt_dir = mock_root / "run" / "user" / "1000"
+        sys_run = mock_root / "run"
+        state_dir = mock_root / "home" / ".local" / "state" / "omarchy"
+        cfg_path = mock_root / "home" / ".config" / "omarchy" / "lowpower.json"
+        mock_state = mock_root / "mock_state"
+        for d in (bin_dir, bl_dir, rt_dir, state_dir, cfg_path.parent, mock_state):
+            d.mkdir(parents=True, exist_ok=True)
+
+        # Initialize mock hardware & services
+        (bl_dir / "max_brightness").write_text("2047\n", encoding="utf-8")
+        (bl_dir / "brightness").write_text("1638\n", encoding="utf-8")  # ~80%
+        (mock_state / "profile").write_text("balanced\n", encoding="utf-8")
+        (mock_state / "wifi_ps").write_text("off\n", encoding="utf-8")
+        (mock_state / "bt_powered").write_text("yes\n", encoding="utf-8")
+        (mock_state / "bt_connected").write_text("", encoding="utf-8")
+        (mock_state / "unit_omaweb-daemon.service").write_text("active\n", encoding="utf-8")
+        (mock_state / "unit_omarchy-cast-bridge.service").write_text("inactive\n", encoding="utf-8")
+        (mock_state / "unit_iio-sensor-proxy.service").write_text("active\n", encoding="utf-8")
+        (mock_state / "unit_omarchy-powerd.service").write_text("active\n", encoding="utf-8")
+        (mock_state / "powerd_cmds").write_text("", encoding="utf-8")
+        (mock_state / "stopped_log").write_text("", encoding="utf-8")
+
+        # Mock CLI tools
+        _write_mock_script(
+            bin_dir / "powerprofilesctl",
+            f"""#!/usr/bin/env bash
+STATE="{mock_state}/profile"
+case "$1" in
+  get) cat "$STATE" ;;
+  set) echo "$2" > "$STATE" ;;
+  *) exit 1 ;;
+esac
+""",
+        )
+        _write_mock_script(
+            bin_dir / "iw",
+            f"""#!/usr/bin/env bash
+STATE="{mock_state}/wifi_ps"
+if [[ "$3" == "get" && "$4" == "power_save" ]]; then
+  echo "Power save: $(cat "$STATE")"
+elif [[ "$3" == "set" && "$4" == "power_save" ]]; then
+  echo "$5" > "$STATE"
+else
+  exit 1
+fi
+""",
+        )
+        _write_mock_script(
+            bin_dir / "bluetoothctl",
+            f"""#!/usr/bin/env bash
+POW="{mock_state}/bt_powered"
+CONN="{mock_state}/bt_connected"
+if [[ "$1" == "show" ]]; then
+  echo "Controller AA:BB:CC:DD:EE:FF (public)"
+  echo "	Powered: $(cat "$POW")"
+elif [[ "$1" == "devices" && "$2" == "Connected" ]]; then
+  cat "$CONN"
+elif [[ "$1" == "power" && "$2" == "off" ]]; then
+  echo "no" > "$POW"
+elif [[ "$1" == "power" && "$2" == "on" ]]; then
+  echo "yes" > "$POW"
+else
+  exit 1
+fi
+""",
+        )
+        _write_mock_script(
+            bin_dir / "systemctl",
+            f"""#!/usr/bin/env bash
+if [[ "$1" == "--user" ]]; then shift; fi
+CMD="$1"
+UNIT="$2"
+F="{mock_state}/unit_${{UNIT}}"
+case "$CMD" in
+  is-active)
+    if [[ -f "$F" && "$(cat "$F")" == "active" ]]; then
+      echo "active"
+      exit 0
+    else
+      echo "inactive"
+      exit 3
+    fi
+    ;;
+  stop)
+    echo "$UNIT" >> "{mock_state}/stopped_log"
+    echo "inactive" > "$F"
+    exit 0
+    ;;
+  start)
+    echo "active" > "$F"
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+""",
+        )
+        _write_mock_script(
+            bin_dir / "omarchy-powerctl",
+            f"""#!/usr/bin/env bash
+echo "$1" >> "{mock_state}/powerd_cmds"
+echo "ok"
+""",
+        )
+
+        # Configure isolated environment
+        os.environ["PATH"] = f"{bin_dir}:{old_env.get('PATH', '')}"
+        os.environ["OMARCHY_LOWPOWER_CONFIG"] = str(cfg_path)
+        os.environ["OMARCHY_LOWPOWER_RUNTIME_DIR"] = str(rt_dir)
+        os.environ["OMARCHY_LOWPOWER_SYSTEM_FLAG"] = str(sys_run / "omarchy-lowpower")
+        os.environ["OMARCHY_LOWPOWER_STATE_DIR"] = str(state_dir)
+        os.environ["OMARCHY_LOWPOWER_BACKLIGHT_ROOT"] = str(mock_root / "sys" / "class" / "backlight")
+        os.environ["OMARCHY_LOWPOWER_POWERD_SOCK"] = str(mock_root / "nonexistent-powerd.sock")
+        os.environ["OMARCHY_LOWPOWER_FORCE_PRIVILEGED"] = "1"
+        os.environ["OMARCHY_LOWPOWER_INSTANT"] = "1"
+        os.environ["OMARCHY_LOWPOWER_SKIP_CHOWN"] = "1"
+
+        env = LowPowerEnv()
+        print("Running omarchy-lowpower-ctl self-test suite...")
+
+        # Test 1: Enable from 80% brightness, active omaweb + iio-sensor-proxy, BT idle (0 connected)
+        res_en = enable_lowpower(env)
+        cur_br = int((bl_dir / "brightness").read_text(encoding="utf-8").strip())
+        expected_50 = pct_to_raw(50, 2047)
+        check("enable caps brightness 80% -> 50%", cur_br == expected_50, f"got {cur_br}, want {expected_50}")
+        check("user runtime flag created", env.user_flag_path.exists())
+        check("system runtime flag created", env.system_flag_path.exists())
+        check("state low-power.enabled created", env.state_flag_path.exists())
+        check("saved state created", env.saved_state_path.exists())
+        check("omaweb-daemon paused", (mock_state / "unit_omaweb-daemon.service").read_text().strip() == "inactive")
+        check("iio-sensor-proxy paused (privileged)", (mock_state / "unit_iio-sensor-proxy.service").read_text().strip() == "inactive")
+        check("protected unit omarchy-powerd untouched", (mock_state / "unit_omarchy-powerd.service").read_text().strip() == "active")
+        check("idle BT powered off when 0 connected", (mock_state / "bt_powered").read_text().strip() == "no")
+        check("power profile switched to power-saver", (mock_state / "profile").read_text().strip() == "power-saver")
+        check("Wi-Fi power_save enabled", (mock_state / "wifi_ps").read_text().strip() == "on")
+        idle_json = read_json_file(env.idle_override_path) or {}
+        check(
+            "aggressive_sleep writes 45/90/120 override",
+            idle_json.get("dim_sec") == 45 and idle_json.get("screen_off_sec") == 90 and idle_json.get("s3_sleep_sec") == 120,
+            f"got {idle_json}",
+        )
+        check(
+            "omarchy-powerd signaled with idle-config 90 90",
+            "idle-config 90 90" in (mock_state / "powerd_cmds").read_text(),
+        )
+        check("enable returned saved_state_created=True", res_en["saved_state_created"] is True)
+
+        # Test 2: Repeated apply after config change preserves original saved state!
+        saved_before_bytes = env.saved_state_path.read_bytes()
+        saved_before_mtime = env.saved_state_path.stat().st_mtime_ns
+        cfg = load_config(env)
+        cfg["brightness_cap_pct"] = 35
+        save_config(env, cfg)
+        res_apply = apply_lowpower(env, cfg)
+        expected_35 = pct_to_raw(35, 2047)
+        cur_br_35 = int((bl_dir / "brightness").read_text(encoding="utf-8").strip())
+        check("repeated apply lowers cap 50% -> 35%", cur_br_35 == expected_35, f"got {cur_br_35}, want {expected_35}")
+        check(
+            "repeated apply NEVER overwrites saved.json (exact bytes + mtime)",
+            env.saved_state_path.read_bytes() == saved_before_bytes
+            and env.saved_state_path.stat().st_mtime_ns == saved_before_mtime
+            and res_apply["saved_state_preserved"] is True,
+        )
+
+        # Test 3: Disable restores EXACT original state (1638, balanced, wifi off, BT on, omaweb+iio active, cast-bridge stays inactive)
+        disable_lowpower(env)
+        check("disable removes user runtime flag", not env.user_flag_path.exists())
+        check("disable removes system runtime flag", not env.system_flag_path.exists())
+        check("disable removes state flag", not env.state_flag_path.exists())
+        check("disable removes idle override", not env.idle_override_path.exists())
+        check("disable removes saved.json", not env.saved_state_path.exists())
+        check("disable restores original brightness 1638", int((bl_dir / "brightness").read_text().strip()) == 1638)
+        check("disable restores original profile balanced", (mock_state / "profile").read_text().strip() == "balanced")
+        check("disable restores Wi-Fi power_save off", (mock_state / "wifi_ps").read_text().strip() == "off")
+        check("disable restores BT powered on", (mock_state / "bt_powered").read_text().strip() == "yes")
+        check("disable restarts previously-active omaweb-daemon", (mock_state / "unit_omaweb-daemon.service").read_text().strip() == "active")
+        check("disable restarts previously-active iio-sensor-proxy", (mock_state / "unit_iio-sensor-proxy.service").read_text().strip() == "active")
+        check("disable keeps previously-inactive cast-bridge inactive", (mock_state / "unit_omarchy-cast-bridge.service").read_text().strip() == "inactive")
+
+        # Test 4: Brightness already BELOW cap (25% < 50%) is NEVER raised + Connected BT device is PROTECTED!
+        cfg = load_config(env)
+        cfg["brightness_cap_pct"] = 50
+        save_config(env, cfg)
+        low_br = pct_to_raw(25, 2047)
+        (bl_dir / "brightness").write_text(f"{low_br}\n", encoding="utf-8")
+        (mock_state / "bt_connected").write_text("Device 11:22:33:44:55:66 AirPods Pro\n", encoding="utf-8")
+        res_low = enable_lowpower(env)
+        check(
+            "brightness already below cap (25%) is NOT raised",
+            int((bl_dir / "brightness").read_text().strip()) == low_br
+            and res_low["levers"]["cap_brightness"]["action"] == "kept_lower",
+        )
+        check(
+            "active BT device protects Bluetooth from power-off",
+            (mock_state / "bt_powered").read_text().strip() == "yes"
+            and res_low["levers"]["disable_bt_idle"]["action"] == "protected_active_connection",
+        )
+        disable_lowpower(env)
+        check("disable keeps untouched 25% brightness", int((bl_dir / "brightness").read_text().strip()) == low_br)
+
+        # Test 5: Manual brightness raise ABOVE cap during low power mode is respected on disable
+        (bl_dir / "brightness").write_text("1638\n", encoding="utf-8")  # 80%
+        enable_lowpower(env)
+        # User manually raises brightness to 90% (1842 > cap 1024)
+        (bl_dir / "brightness").write_text("1842\n", encoding="utf-8")
+        res_dis = disable_lowpower(env)
+        check(
+            "manual brightness raise above cap preserved on disable",
+            int((bl_dir / "brightness").read_text().strip()) == 1842
+            and res_dis["restores"]["brightness"]["action"] == "skipped_manual_override",
+        )
+
+        # Test 6: Hard guard refuses to stop protected units
+        check(
+            "protected unit safety guard blocks stopping omarchy-powerd/labwc/pipewire/sshd",
+            all(
+                not control_unit(env, "system", u, "stop")
+                for u in ("omarchy-powerd.service", "labwc.service", "omarchy-shell.service", "pipewire.service", "sshd.service")
+            ),
+        )
+
+        # Test 7: build_status works cleanly in both disabled and enabled states
+        st_dis = build_status(env)
+        check(
+            "status reports disabled cleanly with no flags",
+            st_dis["enabled"] is False and st_dis["active"] is False and st_dis["flags"]["state_file"] is False,
+        )
+        enable_lowpower(env)
+        st_en = build_status(env)
+        check(
+            "status reports enabled cleanly with runtime & state flags",
+            st_en["enabled"] is True and st_en["active"] is True and st_en["flags"]["state_file"] is True,
+        )
+        disable_lowpower(env)
+
+        print(f"\nSelf-test complete: {passed} passed, {failed} failed.")
+        return 0 if failed == 0 else 1
+    finally:
+        os.environ.clear()
+        os.environ.update(old_env)
+        if mock_root.exists():
+            shutil.rmtree(mock_root, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# CLI entrypoint
+# ---------------------------------------------------------------------------
+
+def main(argv: List[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="omarchy-lowpower-ctl",
+        description="Configurable Multi-Lever Low Power Mode Controller for Omarchy A",
+    )
+    parser.add_argument("--self-test", action="store_true", help="Run isolated self-test suite")
+    sub = parser.add_subparsers(dest="command")
+
+    p_status = sub.add_parser("status", help="Show current Low Power Mode status")
+    p_status.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_enable = sub.add_parser("enable", help="Enable Low Power Mode and apply enabled levers")
+    p_enable.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_disable = sub.add_parser("disable", help="Disable Low Power Mode and restore saved state")
+    p_disable.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_toggle = sub.add_parser("toggle", help="Toggle Low Power Mode on/off")
+    p_toggle.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_apply = sub.add_parser("apply", help="Re-apply current config levers without losing saved state")
+    p_apply.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_get = sub.add_parser("get-config", help="Print lowpower.json configuration (or one key)")
+    p_get.add_argument("key", nargs="?", help="Optional config key name")
+    p_get.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_set = sub.add_parser("set-config", help="Update a key in lowpower.json")
+    p_set.add_argument("key", help=f"Config key ({', '.join(sorted(ALL_KEYS))})")
+    p_set.add_argument("value", help="New value (true/false or integer 1..100)")
+    p_set.add_argument("--no-apply", action="store_true", help="Write config only without applying immediately")
+    p_set.add_argument("--json", action="store_true", help="Output JSON")
+
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+
+    if not args.command:
+        parser.print_help()
+        return 2
+
+    env = LowPowerEnv()
+
+    if args.command == "status":
+        st = build_status(env)
+        if args.json:
+            print(json.dumps(st, indent=2))
+        else:
+            print_status_human(st)
+        return 0
+
+    if args.command == "enable":
+        res = enable_lowpower(env)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print("Low Power Mode: ENABLED")
+            bl_r = res["levers"].get("cap_brightness", {})
+            if bl_r.get("action") == "capped":
+                print(f"  Brightness : capped to {bl_r['cap_pct']}% ({bl_r['to_raw']})")
+            elif bl_r.get("action") == "kept_lower":
+                print(f"  Brightness : kept at lower level ({bl_r['current_raw']} <= cap {bl_r['cap_raw']})")
+            bt_r = res["levers"].get("disable_bt_idle", {})
+            if bt_r.get("action") == "protected_active_connection":
+                print(f"  Bluetooth  : kept ON ({bt_r['connected_count']} active device(s))")
+            elif bt_r.get("action") == "powered_off":
+                print("  Bluetooth  : powered OFF (idle)")
+            eco_r = res["levers"].get("power_saver", {})
+            if eco_r:
+                print(f"  Power Saver: profile={eco_r.get('power_profile')} wifi_ps={eco_r.get('wifi_power_save')}")
+        return 0
+
+    if args.command == "disable":
+        res = disable_lowpower(env, persist_config=True)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print("Low Power Mode: DISABLED (previous state restored)")
+        return 0
+
+    if args.command == "toggle":
+        cfg = load_config(env)
+        res = disable_lowpower(env, persist_config=True) if cfg["enabled"] else enable_lowpower(env)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Low Power Mode: {'ENABLED' if res.get('enabled') else 'DISABLED'}")
+        return 0
+
+    if args.command == "apply":
+        cfg = load_config(env)
+        res = apply_lowpower(env, cfg)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            state = "APPLIED (enabled)" if cfg["enabled"] else "RESTORED (disabled)"
+            print(f"Low Power Mode: {state}")
+        return 0
+
+    if args.command == "get-config":
+        cfg = load_config(env)
+        if args.key:
+            if args.key not in cfg:
+                print(f"Error: unknown config key '{args.key}'", file=sys.stderr)
+                return 2
+            if args.json:
+                print(json.dumps({args.key: cfg[args.key]}, indent=2))
+            else:
+                val = cfg[args.key]
+                print(json.dumps(val) if isinstance(val, bool) else str(val))
+        else:
+            print(json.dumps(cfg, indent=2))
+        return 0
+
+    if args.command == "set-config":
+        key = args.key
+        if key not in ALL_KEYS:
+            print(
+                f"Error: unknown config key '{key}'. Valid keys: {', '.join(sorted(ALL_KEYS))}",
+                file=sys.stderr,
+            )
+            return 2
+        cfg = load_config(env)
+        try:
+            if key in BOOL_KEYS:
+                parsed: Any = parse_bool(args.value)
+            else:
+                parsed = int(args.value)
+                if not (1 <= parsed <= 100):
+                    raise ValueError("brightness_cap_pct must be between 1 and 100")
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
+        cfg[key] = parsed
+        if not save_config(env, cfg):
+            print(f"Error: failed to write {env.config_path}", file=sys.stderr)
+            return 1
+
+        apply_res: Optional[Dict[str, Any]] = None
+        if not args.no_apply:
+            if key == "enabled":
+                apply_res = apply_lowpower(env, cfg) if parsed else disable_lowpower(env, persist_config=False)
+            elif cfg["enabled"]:
+                apply_res = apply_lowpower(env, cfg)
+
+        out_obj: Dict[str, Any] = {"config": cfg}
+        if apply_res is not None:
+            out_obj["applied"] = apply_res
+        if args.json:
+            print(json.dumps(out_obj, indent=2))
+        else:
+            print(f"Updated {key} = {json.dumps(parsed) if isinstance(parsed, bool) else parsed}")
+        return 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
