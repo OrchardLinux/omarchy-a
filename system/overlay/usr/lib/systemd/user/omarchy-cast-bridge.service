@@ -1,0 +1,26 @@
+[Unit]
+Description=Omarchy Chromecast audio outgoing bridge
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service pipewire-pulse.service
+ConditionPathExists=/usr/bin/avahi-browse
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /usr/libexec/omarchy-cast-bridge.py
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=8s
+
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=25
+MemoryHigh=32M
+MemoryMax=48M
+OOMScoreAdjust=200
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical-session.target

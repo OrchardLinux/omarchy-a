@@ -1,0 +1,26 @@
+[Unit]
+Description=Omarchy incoming DLNA audio receiver (gmediarender over PipeWire)
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service pipewire-pulse.service
+ConditionPathExists=/usr/bin/gmediarender
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/gmediarender -f "Omarchy" --gstout-audiosink=autoaudiosink --gstout-initial-volume-db=-3
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=5s
+
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=50
+MemoryHigh=32M
+MemoryMax=48M
+OOMScoreAdjust=150
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical-session.target

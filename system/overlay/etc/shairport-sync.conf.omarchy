@@ -1,0 +1,46 @@
+// Incoming AirPlay audio receiver configuration for shairport-sync.
+//
+// Routes through PipeWire ("pw", or "pa" / ALSA "default" fallback) so audio
+// mixes cleanly into the active default sink without opening ALSA hw:0
+// exclusively. Disabled by default; started on demand through
+// omarchy-audio-receiver-ctl and omarchy-airplay-receiver.service.
+
+general =
+{
+    name = "Omarchy";
+    mdns_backend = "avahi";
+    output_backend = "pw";
+    interpolation = "basic";
+    ignore_volume_control = "no";
+    volume_range_db = 60;
+    drift_tolerance_in_seconds = 0.004;
+    resync_threshold_in_seconds = 0.050;
+};
+
+pw =
+{
+    application_name = "Omarchy AirPlay";
+};
+
+pa =
+{
+    application_name = "Omarchy AirPlay";
+};
+
+alsa =
+{
+    output_device = "default";
+    mixer_type = "software";
+};
+
+sessioncontrol =
+{
+    session_timeout = 120;
+    allow_session_interruption = "yes";
+};
+
+diagnostics =
+{
+    log_verbosity = 0;
+    statistics = "no";
+};
