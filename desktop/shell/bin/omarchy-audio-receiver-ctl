@@ -1,0 +1,294 @@
+#!/bin/bash
+
+# omarchy:summary=Toggle optional incoming AirPlay and DLNA audio receiver services
+# omarchy:group=audio
+# omarchy:args=[status|enable|disable|toggle] [--json] [--name "<name>"]
+# omarchy:examples=omarchy-audio-receiver-ctl status --json | omarchy-audio-receiver-ctl toggle
+
+# Routes shairport-sync and optional gmediarender as user systemd units over
+# PipeWire so incoming audio mixes into the active default sink without
+# opening ALSA exclusively. When disabled, both units stop and stay disabled.
+
+set -euo pipefail
+
+TARGET_USER="${OMARCHY_AUDIO_USER:-tablet}"
+TARGET_UID="${OMARCHY_AUDIO_UID:-$(id -u "$TARGET_USER" 2>/dev/null || echo 1000)}"
+TARGET_HOME="${OMARCHY_AUDIO_HOME:-$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "/home/$TARGET_USER")}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$TARGET_UID}"
+
+SYS_STATE_FILE="${OMARCHY_AUDIO_SYS_STATE_FILE:-/var/lib/omarchy/audio-receiver.enabled}"
+USER_STATE_DIR="${OMARCHY_AUDIO_USER_STATE_DIR:-${TARGET_HOME}/.local/state/omarchy}"
+USER_STATE_FILE="${USER_STATE_DIR}/audio-receiver.enabled"
+
+SHAIRPORT_CONF="${OMARCHY_SHAIRPORT_CONF:-/etc/shairport-sync.conf.omarchy}"
+SHAIRPORT_BIN="${OMARCHY_SHAIRPORT_BIN:-/usr/bin/shairport-sync}"
+GMEDIARENDER_BIN="${OMARCHY_GMEDIARENDER_BIN:-/usr/bin/gmediarender}"
+AIRPLAY_UNIT="omarchy-airplay-receiver.service"
+CAST_UNIT="omarchy-cast-receiver.service"
+DEFAULT_NAME="Omarchy"
+
+run_user_systemctl() {
+    if [[ "$(id -u)" -eq "$TARGET_UID" ]]; then
+        XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+        DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${RUNTIME_DIR}/bus}" \
+            systemctl --user "$@"
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$TARGET_USER" -- env \
+            XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=${RUNTIME_DIR}/bus" \
+            systemctl --user "$@"
+    else
+        su -s /bin/sh "$TARGET_USER" -c \
+            "XDG_RUNTIME_DIR='$RUNTIME_DIR' DBUS_SESSION_BUS_ADDRESS='unix:path=${RUNTIME_DIR}/bus' systemctl --user $(printf '%q ' "$@")"
+    fi
+}
+
+read_receiver_name() {
+    local name=""
+    if [[ -r "$SHAIRPORT_CONF" ]]; then
+        name="$(sed -nE 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$SHAIRPORT_CONF" | head -n 1 || true)"
+    fi
+    if [[ -z "$name" && -r "$USER_STATE_FILE" ]]; then
+        name="$(sed -nE 's/^NAME=(.*)$/\1/p' "$USER_STATE_FILE" | head -n 1 || true)"
+    fi
+    printf '%s' "${name:-$DEFAULT_NAME}"
+}
+
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
+unit_state() {
+    local bin="$1"
+    local unit="$2"
+    if [[ ! -x "$bin" ]]; then
+        printf 'unavailable'
+        return 0
+    fi
+    local st
+    st="$(run_user_systemctl is-active "$unit" 2>/dev/null || true)"
+    case "$st" in
+        active|activating|reloading) printf 'active' ;;
+        *) printf 'inactive' ;;
+    esac
+}
+
+is_enabled_state() {
+    local airplay_st cast_st
+    airplay_st="$(unit_state "$SHAIRPORT_BIN" "$AIRPLAY_UNIT")"
+    cast_st="$(unit_state "$GMEDIARENDER_BIN" "$CAST_UNIT")"
+    if [[ "$airplay_st" == "active" || "$cast_st" == "active" ]]; then
+        return 0
+    fi
+    if [[ -f "$SYS_STATE_FILE" || -f "$USER_STATE_FILE" ]]; then
+        if [[ ! -S "${RUNTIME_DIR}/bus" ]]; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+persist_enabled() {
+    local name="$1"
+    mkdir -p "$USER_STATE_DIR" 2>/dev/null || true
+    if [[ -w "$USER_STATE_DIR" ]]; then
+        printf 'ENABLED=1\nNAME=%s\n' "$name" > "${USER_STATE_FILE}.tmp" \
+            && mv -f "${USER_STATE_FILE}.tmp" "$USER_STATE_FILE"
+        if [[ "$(id -u)" -eq 0 ]]; then
+            chown "${TARGET_UID}:${TARGET_UID}" "$USER_STATE_DIR" "$USER_STATE_FILE" 2>/dev/null || true
+        fi
+    fi
+    if [[ -d "$(dirname "$SYS_STATE_FILE")" && -w "$(dirname "$SYS_STATE_FILE")" ]]; then
+        printf 'ENABLED=1\nNAME=%s\n' "$name" > "${SYS_STATE_FILE}.tmp" \
+            && mv -f "${SYS_STATE_FILE}.tmp" "$SYS_STATE_FILE"
+    elif [[ "$(id -u)" -eq 0 ]]; then
+        mkdir -p "$(dirname "$SYS_STATE_FILE")"
+        printf 'ENABLED=1\nNAME=%s\n' "$name" > "${SYS_STATE_FILE}.tmp" \
+            && mv -f "${SYS_STATE_FILE}.tmp" "$SYS_STATE_FILE"
+    fi
+}
+
+clear_enabled() {
+    rm -f "$USER_STATE_FILE" 2>/dev/null || true
+    if [[ -w "$SYS_STATE_FILE" || -w "$(dirname "$SYS_STATE_FILE")" ]]; then
+        rm -f "$SYS_STATE_FILE" 2>/dev/null || true
+    fi
+}
+
+ensure_shairport_backend() {
+    if [[ ! -x "$SHAIRPORT_BIN" || ! -w "$SHAIRPORT_CONF" ]]; then
+        return 0
+    fi
+    local ver_str backend="pw"
+    ver_str="$("$SHAIRPORT_BIN" -V 2>&1 || true)"
+    if grep -qE '(^|[-,[:space:]])pw($|[-,[:space:]])' <<<"$ver_str"; then
+        backend="pw"
+    elif grep -qE '(^|[-,[:space:]])pa($|[-,[:space:]])' <<<"$ver_str"; then
+        backend="pa"
+    else
+        backend="alsa"
+    fi
+    sed -i -E "s|^([[:space:]]*output_backend[[:space:]]*=[[:space:]]*\")[^\"]+(\";)|\1${backend}\2|" "$SHAIRPORT_CONF"
+}
+
+update_receiver_name() {
+    local new_name="$1"
+    if [[ -z "$new_name" ]]; then
+        return 0
+    fi
+    if [[ -w "$SHAIRPORT_CONF" ]]; then
+        local esc_name
+        esc_name="$(printf '%s' "$new_name" | sed 's/[&|\\]/\\&/g')"
+        sed -i -E "s|^([[:space:]]*name[[:space:]]*=[[:space:]]*\")[^\"]+(\";)|\1${esc_name}\2|" "$SHAIRPORT_CONF"
+    fi
+}
+
+cmd_status() {
+    local as_json="$1"
+    local airplay_st cast_st name enabled_str enabled_bool
+
+    airplay_st="$(unit_state "$SHAIRPORT_BIN" "$AIRPLAY_UNIT")"
+    cast_st="$(unit_state "$GMEDIARENDER_BIN" "$CAST_UNIT")"
+    name="$(read_receiver_name)"
+
+    if is_enabled_state; then
+        enabled_str="enabled"
+        enabled_bool="true"
+    else
+        enabled_str="disabled"
+        enabled_bool="false"
+    fi
+
+    if [[ "$as_json" -eq 1 ]]; then
+        printf '{"status":"%s","enabled":%s,"airplay":"%s","cast":"%s","name":"%s"}\n' \
+            "$enabled_str" \
+            "$enabled_bool" \
+            "$airplay_st" \
+            "$cast_st" \
+            "$(json_escape "$name")"
+    else
+        printf '%s\n' "$enabled_str"
+    fi
+}
+
+cmd_enable() {
+    local custom_name="$1"
+    if [[ -n "$custom_name" ]]; then
+        update_receiver_name "$custom_name"
+    fi
+    ensure_shairport_backend
+
+    if [[ "$(id -u)" -eq 0 ]]; then
+        systemctl stop shairport-sync.service 2>/dev/null || true
+        systemctl disable shairport-sync.service 2>/dev/null || true
+        systemctl start avahi-daemon.socket 2>/dev/null || true
+        systemctl start avahi-daemon.service 2>/dev/null || true
+    fi
+
+    local started_any=0
+    run_user_systemctl daemon-reload 2>/dev/null || true
+
+    if [[ -x "$SHAIRPORT_BIN" ]]; then
+        run_user_systemctl enable --now "$AIRPLAY_UNIT"
+        started_any=1
+    else
+        echo "Warning: $SHAIRPORT_BIN is not installed (AirPlay receiver unavailable)" >&2
+    fi
+
+    if [[ -x "$GMEDIARENDER_BIN" ]]; then
+        run_user_systemctl enable --now "$CAST_UNIT" || true
+        started_any=1
+    fi
+
+    if [[ "$started_any" -eq 0 ]]; then
+        echo "Error: No incoming audio receiver binary found (install shairport-sync or gmediarender)" >&2
+        return 1
+    fi
+
+    persist_enabled "$(read_receiver_name)"
+    printf 'enabled\n'
+}
+
+cmd_disable() {
+    run_user_systemctl disable --now "$AIRPLAY_UNIT" 2>/dev/null || true
+    run_user_systemctl disable --now "$CAST_UNIT" 2>/dev/null || true
+    if [[ "$(id -u)" -eq 0 ]]; then
+        systemctl stop shairport-sync.service 2>/dev/null || true
+        systemctl disable shairport-sync.service 2>/dev/null || true
+    fi
+    clear_enabled
+    printf 'disabled\n'
+}
+
+usage() {
+    cat <<'EOF'
+Usage: omarchy-audio-receiver-ctl <command> [options]
+
+Commands:
+  status [--json]           Print 'enabled' or 'disabled' (or JSON details)
+  enable [--name "<name>"]  Enable and start PipeWire-routed AirPlay/DLNA receivers
+  disable                   Stop and disable incoming receivers
+  toggle                    Toggle receiver enabled/disabled state
+EOF
+}
+
+main() {
+    local cmd=""
+    local as_json=0
+    local custom_name=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            status|enable|disable|toggle)
+                cmd="$1"
+                shift
+                ;;
+            --json|-j)
+                as_json=1
+                shift
+                ;;
+            --name)
+                if [[ $# -lt 2 ]]; then
+                    echo "Error: --name requires an argument" >&2
+                    return 2
+                fi
+                custom_name="$2"
+                shift 2
+                ;;
+            --help|-h)
+                usage
+                return 0
+                ;;
+            *)
+                echo "Error: unknown argument: $1" >&2
+                usage >&2
+                return 2
+                ;;
+        esac
+    done
+
+    case "$cmd" in
+        status)  cmd_status "$as_json" ;;
+        enable)  cmd_enable "$custom_name" ;;
+        disable) cmd_disable ;;
+        toggle)
+            if is_enabled_state; then
+                cmd_disable
+            else
+                cmd_enable "$custom_name"
+            fi
+            ;;
+        *)
+            usage >&2
+            return 2
+            ;;
+    esac
+}
+
+main "$@"

@@ -1,0 +1,27 @@
+[Unit]
+Description=Omarchy incoming AirPlay audio receiver (shairport-sync over PipeWire)
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service pipewire-pulse.service
+ConditionPathExists=/usr/bin/shairport-sync
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/shairport-sync -c /etc/shairport-sync.conf.omarchy
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s
+
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=4
+CPUWeight=80
+MemoryHigh=32M
+MemoryMax=48M
+OOMScoreAdjust=100
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical-session.target

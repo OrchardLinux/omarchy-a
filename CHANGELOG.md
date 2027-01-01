@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- PipeWire discovers AirPlay speakers on the local network without stealing
+  default output, and optional Chromecast outgoing casting (`omarchy-cast-bridge`)
+  plus on-demand incoming AirPlay and DLNA receivers (`omarchy-audio-receiver-ctl`)
+  are available as user units routed through PipeWire.
+
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
