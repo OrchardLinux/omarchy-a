@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Booting no longer waits for `dev-zram0.swap` before reaching `sysinit.target`:
+  zram0 swap initializes in parallel while `dbus-broker`, `seatd`,
+  `systemd-logind`, and the graphical session start, cutting about 5.6 seconds
+  from cold boot on an iPad 3 while keeping clean swapoff on shutdown.
+
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
