@@ -40,6 +40,8 @@ release is checked here and released on by hand.
   on the lock screen's PIN pad for the current PIN, then the new one twice.
   A wrong current PIN or two new ones that differ change nothing and say so;
   Cancel keeps the old PIN.
+- The lock screen's PIN keys count a digit as soon as a finger touches them,
+  as on iOS: a tap that slides off a key is no longer lost (danlovaj).
 - 32-bit iPhones and iPads: the Omarchy splash also shows while the installer
   starts and runs, as on the other devices.
 - Wi-Fi is back sooner after sleep where the tablet has been before: it looks
