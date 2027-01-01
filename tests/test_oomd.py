@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -12,6 +13,7 @@ INSTALL = PROJECT / 'system/overlay/usr/lib/omarchy-a/package-install'
 SLICE = OVERLAY / '-.slice.d/10-omarchy-a-oomd.conf'
 USER = OVERLAY / 'user@.service.d/10-omarchy-a-oomd.conf'
 SESSION = OVERLAY / 'session-.scope.d/10-omarchy-a-oomd.conf'
+USER_ROOT = OVERLAY.parent / 'user/-.slice.d/10-omarchy-a-oomd.conf'
 
 
 class Oomd(unittest.TestCase):
@@ -66,6 +68,39 @@ class Oomd(unittest.TestCase):
             with self.subTest(old=old):
                 result = subprocess.run(['bash', '-c', f'{vercmp}\n{function}\noomd_never_enabled "$1"', '-', old])
                 self.assertEqual(result.returncode == 0, due)
+
+
+class UserReload(unittest.TestCase):
+    """The user manager reports its root slice for the cgroup of user@.service (systemd issue 43174)."""
+
+    @staticmethod
+    def oom_settings(path):
+        lines = (line.partition('=') for line in path.read_text().splitlines())
+        return {key: value for key, _, value in lines if key.startswith('ManagedOOM')}
+
+    def test_the_user_managers_root_slice_asks_for_the_same_as_the_user_service(self):
+        self.assertIn('\n[Slice]\n', USER_ROOT.read_text())
+        self.assertEqual(self.oom_settings(USER_ROOT), self.oom_settings(USER))
+
+    @unittest.skipUnless(os.environ.get('OMARCHY_LIVE_OOMD'),
+                         'reloads the running user manager; as root on a tablet or in a VM: OMARCHY_LIVE_OOMD=UID')
+    def test_the_watch_outlives_a_user_reload(self):
+        uid = os.environ['OMARCHY_LIVE_OOMD']
+        unit = f'user@{uid}.service'
+
+        def run(*command):
+            return subprocess.run(command, check=True, capture_output=True, text=True, timeout=30).stdout
+
+        def watched():
+            time.sleep(1)
+            return f'Path: /user.slice/user-{uid}.slice/{unit}\n' in run('oomctl')
+
+        run('systemctl', 'daemon-reload')
+        self.assertTrue(watched(), 'before any user reload')
+        run('systemctl', '--user', f'--machine={uid}@.host', 'daemon-reload')
+        self.assertTrue(watched(), 'after systemctl --user daemon-reload')
+        run('systemctl', 'reload', unit)
+        self.assertTrue(watched(), "after the reload pacman's hook does")
 
 
 class OomScores(unittest.TestCase):
