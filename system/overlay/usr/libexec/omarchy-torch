@@ -1,55 +1,45 @@
 #!/bin/sh
-LED=/sys/class/leds/white:flash/brightness
-MAX=/sys/class/leds/white:flash/max_brightness
+# omarchy-torch {status|on|off|toggle}: the rear camera's torch for the
+# Control Center. The Apple ISP driver registers it as the LED class device
+# "white:flash" wherever the board has one (t8010_isp.c); udev lets video,
+# the tablet user, write its brightness (71-omarchy-torch.rules). Offered on
+# iPhones only (omarchy-a#639): status prints nothing and fails elsewhere,
+# and the Control Center then shows no torch tile.
+LED=/sys/class/leds/white:flash
+MODEL=/proc/device-tree/model
 
-find_subdev() {
-	for d in /dev/v4l-subdev*; do
-		[ -e "$d" ] || continue
-		if v4l2-ctl -d "$d" --list-ctrls 2>/dev/null | grep -q led_mode; then
-			printf '%s\n' "$d"
-			return 0
-		fi
-	done
-	return 1
+present() {
+	[ -r "$LED/brightness" ] || return 1
+	tr -d '\000' < "$MODEL" 2>/dev/null | grep -q 'iPhone'
 }
 
 state() {
-	if [ -r "$LED" ]; then
-		b=$(cat "$LED" 2>/dev/null || echo 0)
-		if [ "${b:-0}" -gt 0 ] 2>/dev/null; then echo 1; else echo 0; fi
-		return 0
-	fi
-	d=$(find_subdev) || return 1
-	v=$(v4l2-ctl -d "$d" --get-ctrl=led_mode 2>/dev/null | sed 's/led_mode: \([0-9]*\).*/\1/')
-	if [ "$v" = "2" ]; then echo 1; else echo 0; fi
+	b=$(cat "$LED/brightness" 2>/dev/null) || return 1
+	if [ "${b:-0}" -gt 0 ] 2>/dev/null; then echo 1; else echo 0; fi
 }
 
+# The driver's own default torch intensity: half its top level, rounded up.
 torch_on() {
-	if [ -w "$LED" ]; then
-		m=$(cat "$MAX" 2>/dev/null || echo 1)
-		printf '%s\n' "${m:-1}" > "$LED"
-		return 0
-	fi
-	d=$(find_subdev) || return 1
-	v4l2-ctl -d "$d" --set-ctrl=led_mode=2 >/dev/null
+	m=$(cat "$LED/max_brightness" 2>/dev/null) || return 1
+	[ "${m:-0}" -gt 0 ] 2>/dev/null || return 1
+	printf '%s\n' $(( (m + 1) / 2 )) > "$LED/brightness"
 }
 
 torch_off() {
-	if [ -w "$LED" ]; then
-		printf '0\n' > "$LED"
-		return 0
-	fi
-	d=$(find_subdev) || return 1
-	v4l2-ctl -d "$d" --set-ctrl=led_mode=0 >/dev/null
+	printf '0\n' > "$LED/brightness"
 }
 
 case "${1:-status}" in
-	on)     torch_on || exit 1 ;;
-	off)    torch_off || exit 1 ;;
-	status) state || exit 1 ;;
+	status|on|off|toggle) present || exit 1 ;;
+	*) echo "usage: omarchy-torch {status|on|off|toggle}" >&2; exit 2 ;;
+esac
+
+case "${1:-status}" in
+	status) state ;;
+	on) torch_on ;;
+	off) torch_off ;;
 	toggle)
 		s=$(state) || exit 1
 		if [ "$s" = "1" ]; then torch_off; else torch_on; fi
 		;;
-	*) echo "usage: omarchy-torch {status|on|off|toggle}" >&2; exit 2 ;;
 esac

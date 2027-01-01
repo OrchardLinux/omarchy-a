@@ -203,8 +203,9 @@ Item {
     else if (source && source.audio) source.audio.muted = !source.audio.muted
   }
   function toggleTorch() {
-    root.torchOn = !root.torchOn
-    run([root.torchScript, root.torchOn ? "on" : "off"])
+    if (torchSet.running) return
+    torchSet.command = [root.torchScript, root.torchOn ? "off" : "on"]
+    torchSet.running = true
   }
   function toggleRotation() { rotation.toggle() }
   function toggleAwake() { if (idleService) idleService.setIdleEnabled(root.stayAwake) }
@@ -241,35 +242,41 @@ Item {
   // Each focusable cell: kind (tile, slider, toggle, later), what it shows
   // and does. The keyboard walks them in this order, arrows by position.
 
+  // The torch: iPhones with the rear camera's LED (omarchy-torch). Elsewhere
+  // its status fails and the tile is left out, not greyed (omarchy-a#639).
   readonly property string torchScript: "/usr/libexec/omarchy-torch"
   property bool torchOn: false
   property bool torchAvailable: false
   Process {
-    id: torchStatusProc
+    id: torchStatus
     command: [root.torchScript, "status"]
+    running: true
     stdout: StdioCollector {
       onStreamFinished: {
         var v = text.trim()
-        if (v === "0" || v === "1") {
-          root.torchAvailable = true
-          root.torchOn = v === "1"
-        }
+        root.torchAvailable = v === "0" || v === "1"
+        root.torchOn = v === "1"
       }
     }
   }
-  Component.onCompleted: torchStatusProc.running = true
+  // The tile shows what the LED does: read back once the write is done.
+  Process {
+    id: torchSet
+    onExited: torchStatus.running = true
+  }
   readonly property var toggles: [
     { key: "mic", glyph: root.micMuted ? "󰍭" : "󰍬", label: Commons.I18n.t("controlCenter.mic"),
       on: !root.micMuted, enabled: root.micKnown, act: root.toggleMic },
-    { key: "torch", glyph: root.torchOn ? "󰅅" : "󰅆", label: "Torch",
-      on: root.torchOn, enabled: root.torchAvailable, act: root.toggleTorch },
     { key: "rotation", glyph: "󰌾", label: Commons.I18n.t("controlCenter.rotation"),
       on: rotation.locked, enabled: rotation.sensor, act: root.toggleRotation },
     { key: "awake", glyph: "", label: Commons.I18n.t("controlCenter.awake"),
       on: root.stayAwake, enabled: !!root.idleService, act: root.toggleAwake },
     { key: "keyboard", glyph: "󰌌", label: Commons.I18n.t("controlCenter.keyboard"),
       on: root.keyboardShown, enabled: true, act: root.showKeyboard }
-  ]
+  ].concat(root.torchAvailable ? [
+    { key: "torch", glyph: root.torchOn ? "󰉄" : "󰉅", label: Commons.I18n.t("controlCenter.torch"),
+      on: root.torchOn, enabled: true, act: root.toggleTorch }
+  ] : [])
   // Live once their backend exists (media); power profiles, Focus and Night Light are.
   // Focus is live: the notifications' Do Not Disturb, as the notification
   // center's header switches it.
