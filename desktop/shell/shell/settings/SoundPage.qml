@@ -32,14 +32,20 @@ Item {
   }
 
   function rows(output) {
-    var list = []
+    var matched = []
     for (var i = 0; i < page.nodes.length; i++) {
       var n = page.nodes[i]
       if (!n || n.isStream) continue
       if (output ? !n.isSink : (n.isSink || !AudioModel.isAudioSource(n))) continue
       if (AudioNodes.platformHides(n.name, page.nodeNames)) continue
-      list.push({ id: n.id, name: String(n.name || ""), label: AudioModel.nodeLabel(n, Commons.I18n.t),
-                  glyph: output ? AudioModel.sinkGlyph(n) : AudioModel.sourceGlyph(n) })
+      matched.push(n)
+    }
+    if (output) matched = AudioModel.sortAudioSinks(matched)
+    var list = []
+    for (var j = 0; j < matched.length; j++) {
+      var m = matched[j]
+      list.push({ id: m.id, name: String(m.name || ""), label: AudioModel.nodeLabel(m, Commons.I18n.t),
+                  glyph: output ? AudioModel.sinkGlyph(m) : AudioModel.sourceGlyph(m) })
     }
     return list
   }

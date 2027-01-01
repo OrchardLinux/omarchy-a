@@ -78,6 +78,55 @@ function platformHidesNode(name, hints, nodeNames) {
   return false
 }
 
+// Internal Apple MCA, Cirrus codec, and Omarchy PipeWire limiter node patterns
+// that should never surface as raw hardware or filter identifiers in UI lists.
+var SPEAKER_LIMITER_RE = /^omarchy\.[a-z0-9_.-]*speaker[-_.]limiter\b/i
+var SPEAKER_ROUTING_RE = /^omarchy\.[a-z0-9_.-]*speaker[-_.]routing\b/i
+var APPLE_MCA_CODEC_RE = /(?:^|[\s._-])(?:(?:s8000|s5l89\d+x|t\d+)[-_]mca[-_](?:cs35l\d+|cs42l\d+|hifi|speaker)[^\n]*|cs35l19|cs42l81|cs42l63)(?:[\s._-]|$)/i
+var INPUT_HINT_RE = /\b(?:mic(?:rophone)?s?|input|capture)\b|alsa_input\./i
+var HEADPHONE_HINT_RE = /\b(?:headphone|headset|earbud|earphone|airpod)s?\b/i
+var EXTERNAL_SINK_RE = /\b(?:bluetooth|bluez|hdmi|displayport|airplay|raop|chromecast|cast)\b|^raop_sink\.|^bluez_output\.|^omarchy\.cast\./i
+
+function cleanInternalDeviceLabel(text, isInput) {
+  var raw = String(text || "").trim()
+  if (!raw) return ""
+  if (SPEAKER_LIMITER_RE.test(raw)) return "iPad Speakers"
+  if (APPLE_MCA_CODEC_RE.test(raw)) {
+    if (HEADPHONE_HINT_RE.test(raw)) return "Headphones"
+    if (isInput === true || (isInput !== false && INPUT_HINT_RE.test(raw))) return "Built-in Microphone"
+    return "iPad Speakers"
+  }
+  return ""
+}
+
+function isBuiltInSpeakerNode(node) {
+  if (!node || node.isSink === false) return false
+  var p = node.ready && node.properties ? node.properties : {}
+  var fields = [
+    node.name || "",
+    node.nickname || "",
+    node.nick || "",
+    node.description || "",
+    p["node.name"] || "",
+    p["node.nick"] || "",
+    p["node.description"] || "",
+    p["device.profile.description"] || "",
+    p["device.icon-name"] || "",
+    p["device.product.name"] || ""
+  ]
+  var blob = fields.join(" ")
+  if (HEADPHONE_HINT_RE.test(blob) || EXTERNAL_SINK_RE.test(blob)) return false
+  for (var i = 0; i < fields.length; i++) {
+    var value = String(fields[i] || "").trim()
+    if (!value) continue
+    if (SPEAKER_LIMITER_RE.test(value) || SPEAKER_ROUTING_RE.test(value)) return true
+    if (APPLE_MCA_CODEC_RE.test(value) && !INPUT_HINT_RE.test(value)) return true
+    if (/^alsa_output\.platform-sound[^.]*\.HiFi__Speaker__sink$/i.test(value)) return true
+    if (/^(?:iPad\s+)?Speakers$/i.test(value)) return true
+  }
+  return false
+}
+
 // `wpctl get-volume <id>` prints "Volume: 0.50", with " [MUTED]" when muted, on
 // the same cubic scale as PwNodeAudio.volume.
 function parseWpctlVolume(text) {
@@ -91,6 +140,8 @@ if (typeof module !== "undefined") {
     isShellLevelMeter: isShellLevelMeter,
     parsePlatformAudio: parsePlatformAudio,
     platformHidesNode: platformHidesNode,
+    cleanInternalDeviceLabel: cleanInternalDeviceLabel,
+    isBuiltInSpeakerNode: isBuiltInSpeakerNode,
     parseWpctlVolume: parseWpctlVolume
   }
 }
