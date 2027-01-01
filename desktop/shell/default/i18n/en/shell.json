@@ -249,6 +249,7 @@
   "controlCenter.auto": "auto",
   "controlCenter.noBattery": "No battery",
   "controlCenter.awake": "Awake",
+  "controlCenter.torch": "Torch",
   "controlCenter.balanced": "Balanced",
   "controlCenter.bluetooth": "Bluetooth",
   "controlCenter.connectedCount": "%1 connected",

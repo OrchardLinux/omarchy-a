@@ -751,6 +751,11 @@ Item {
     // the finger's x is in the icon's parent.
     property bool reorderable: false
     property bool dragging: false
+    // Held as pressed, and dimmed, until the app's window shows: a slow start
+    // must not look like a missed tap. Still, not pulsing, so it draws nothing
+    // while the app needs the processor.
+    readonly property bool launching: !!root.appLibrary && !!cell.entry
+      && root.appLibrary.launchingId !== "" && root.appLibrary.launchingId === String(cell.entry.id || "")
     signal dragStarted(real fingerX)
     signal dragMoved(real fingerX)
     signal dragEnded()
@@ -766,7 +771,8 @@ Item {
       fillMode: Image.PreserveAspectFit
       smooth: true
       mipmap: true
-      scale: tap.pressed || (reorder.pressed && !cell.dragging) ? 0.88 : 1
+      scale: cell.launching || tap.pressed || (reorder.pressed && !cell.dragging) ? 0.88 : 1
+      opacity: cell.launching ? 0.45 : 1
       Behavior on scale { NumberAnimation { duration: Style.duration(90) } }
     }
 
@@ -781,20 +787,14 @@ Item {
       // White and a soft dark shadow, so a label reads on any wallpaper
       // without a panel behind the icons; on a light theme (its wallpapers
       // are light) the theme's own text colour and a light shadow instead.
-      // The software renderer cannot draw the shadow; a label there stays
-      // plain.
+      // Text.Raised draws the drop shadow inline without allocating an
+      // offscreen FBO per icon label.
       color: root.lightTheme ? Commons.Color.foreground : "white"
+      style: Text.Raised
+      styleColor: root.lightTheme ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.6)
       font.family: Style.font.menuFamily
       font.weight: Font.Medium
       font.pixelSize: Math.max(12, Style.font.body)
-      layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
-      layer.effect: MultiEffect {
-        shadowEnabled: true
-        shadowColor: root.lightTheme ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.6)
-        shadowVerticalOffset: 1
-        shadowHorizontalOffset: 0
-        shadowBlur: 0.25
-      }
       horizontalAlignment: Text.AlignHCenter
       elide: Text.ElideRight
       maximumLineCount: 1

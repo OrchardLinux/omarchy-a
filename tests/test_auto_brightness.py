@@ -270,6 +270,31 @@ class AutoBrightness(unittest.TestCase):
         for got, level in zip(goals, (229, 1067, 1352, 1498, 1670, 1790, 1991)):
             self.assertAlmostEqual(got, level / 2047 * 100, delta=0.5)
 
+    def test_the_iphone_xr_takes_its_profile(self):
+        profile = PROJECT / 'desktop/configuration/auto-brightness/iphone-xr.conf'
+        self.with_board('apple,n841', 'apple,t8020', 'apple,arm-platform')
+        self.assertEqual(self.run_harness('profile')[0], f'VAL {profile}')
+        # iOS's curve on N841: 2.8 nits (6.5 %) dark, ending at 91.9 %.
+        goals = [float(v.split()[1]) for v in self.run_harness('goal 0', 'goal 30', 'goal 100000')]
+        for got, want in zip(goals, (6.5, 62.5, 91.9)):
+            self.assertAlmostEqual(got, want, delta=0.01)
+
+    def test_a_dark_room_reaches_the_floor_through_wide_hysteresis(self):
+        # Hands-on test 2026-12-31, iPhone XR: covering the notch dimmed to
+        # 15.2 % and stopped. The last move came at 0.6 lux; dark is 0.47
+        # from it in log lux, inside hysteresis = 0.80 (0.59).
+        self.with_board('apple,n841', 'apple,t8020', 'apple,arm-platform')
+        out = self.run_harness(
+            'policy_reset',
+            f'policy_state {math.log1p(0.6):.9f} 0.0',
+            'policy_decide 0.05 100.0 15.2',
+            f'policy_state {math.log1p(11.0):.9f} 0.0',
+            'policy_decide 31 100.0 57.2',
+        )
+        self.assertTrue(out[2].startswith('VAL '))
+        self.assertAlmostEqual(float(out[2].split()[1]), 7.1, delta=0.3)
+        self.assertEqual(out[4], 'NONE')  # mid-curve tilts still held by the gates
+
     def test_other_boards_keep_the_generic_curve(self):
         self.with_board('apple,j71bap', 'apple,t8010', 'apple,arm-platform')
         self.assertEqual(self.run_harness('profile', 'curve_pct 80'), ['VAL ', 'VAL 58.000000000'])

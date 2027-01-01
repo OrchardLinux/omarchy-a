@@ -120,7 +120,7 @@ ShellRoot {
 
   readonly property CenterLoader controlCenter: CenterLoader {
     id: controlCenterLoader
-    keepAlive: !!item && item.writingBrightness
+    keepAlive: true
     noteName: "omarchy-control-center-open"
     readonly property var rootShell: shell
     readonly property bool popupStyle: !!item && item.popupStyle
@@ -136,6 +136,7 @@ ShellRoot {
   }
   readonly property CenterLoader notificationCenter: CenterLoader {
     id: notificationCenterLoader
+    keepAlive: true
     noteName: "omarchy-notification-center-open"
     readonly property var rootShell: shell
     OnDemandLoader {
