@@ -15,6 +15,9 @@ release is checked here and released on by hand.
 ## Unreleased
 
 - Control Center, Notification Center, and Home open without GPU offscreen-layer stalls or first-frame spring jumps.
+- Plugging in a charger while a Smart Cover is closed keeps the screen dark
+  instead of lighting the display inside the closed cover; opening the cover
+  still wakes it as usual.
 - Logging out no longer leaves a blank screen when the old shell is slow to
   end or hangs: the new session waits for it, ends it after 5 seconds and
   starts its own.
