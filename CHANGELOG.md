@@ -14,9 +14,6 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- An idle desktop starts about a tenth as many programs: the check for a lost
-  GPU waits for the shell's log to grow instead of reading it every two
-  seconds, and notices a loss at once.
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.
@@ -65,6 +62,10 @@ release is checked here and released on by hand.
   206-209 MB to 169 MB on the iPad mini 4, and a photo grid swipe holds
   60 fps. A window hidden behind the lock no longer stops the shell: with a
   PIN set, the PIN pad shows instead of the boot logo staying (adamcooper).
+- An idle desktop starts about a tenth as many programs: the check for a lost
+  GPU waits for the shell's log to grow instead of reading it every two
+  seconds, and notices a loss at once
+  (adamcooper).
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's

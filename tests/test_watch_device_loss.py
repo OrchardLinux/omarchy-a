@@ -11,6 +11,13 @@ PROJECT = Path(__file__).resolve().parents[1]
 LAUNCH_SHELL = PROJECT / 'desktop/shell/bin/omarchy-launch-shell'
 
 
+def gnu_tail() -> bool:
+    try:
+        return subprocess.run(['tail', '--version'], capture_output=True, timeout=5).returncode == 0
+    except OSError:
+        return False
+
+
 def _extract_watch_fn() -> str:
     lines = LAUNCH_SHELL.read_text().splitlines()
     start = next(i for i, l in enumerate(lines) if l.startswith('watch_device_loss()'))
@@ -25,7 +32,7 @@ class WatchDeviceLoss(unittest.TestCase):
         self.assertIn('--pid=', fn)
         self.assertNotIn('sleep 2', fn)
 
-    @unittest.skipUnless(shutil.which('tail') and shutil.which('bash'), 'needs bash and GNU tail')
+    @unittest.skipUnless(shutil.which('bash') and gnu_tail(), 'needs bash and GNU tail')
     def test_kills_target_on_new_device_loss_and_ignores_prior_lines(self):
         fn = _extract_watch_fn()
         with tempfile.TemporaryDirectory(prefix='omarchy-watch-loss-') as tmp:
@@ -66,7 +73,7 @@ class WatchDeviceLoss(unittest.TestCase):
                     target.kill()
                     target.wait(timeout=3)
 
-    @unittest.skipUnless(shutil.which('tail') and shutil.which('bash'), 'needs bash and GNU tail')
+    @unittest.skipUnless(shutil.which('bash') and gnu_tail(), 'needs bash and GNU tail')
     def test_exits_cleanly_when_target_exits_normally(self):
         fn = _extract_watch_fn()
         with tempfile.TemporaryDirectory(prefix='omarchy-watch-exit-') as tmp:
