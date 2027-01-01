@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply brcmfmac station power save on connection, cable, or profile changes
+After=NetworkManager.service omarchy-powerprofilesd.service
+ConditionPathExists=!/run/omarchy-wifi-pm.pause
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15
+ExecStart=/usr/libexec/omarchy-wifi-pm

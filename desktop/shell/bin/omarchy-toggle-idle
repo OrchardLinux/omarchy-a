@@ -5,7 +5,7 @@
 # omarchy:args=[toggle|stay-awake|allow-idle|status]
 # omarchy:examples=omarchy toggle idle | omarchy toggle idle stay-awake | omarchy-toggle-idle --status
 
-STATE_DIR="$HOME/.local/state/omarchy/indicators"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/indicators"
 STATE_FILE="$STATE_DIR/stay-awake"
 
 stay_awake_enabled() {
@@ -28,14 +28,26 @@ print_idle_state() {
   fi
 }
 
+notify_daemons() {
+  local sync_helper="${OMARCHY_POWERD_SYNC_IDLE:-/usr/libexec/omarchy-powerd-sync-idle}"
+  if [[ -x $sync_helper ]]; then
+    "$sync_helper" >/dev/null 2>&1 || true
+  fi
+  if command -v omarchy-shell >/dev/null 2>&1; then
+    OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}" omarchy-shell -q idle sync >/dev/null 2>&1 || true
+  fi
+}
+
 apply_state() {
   case "$1" in
     stay-awake)
       mkdir -p "$STATE_DIR"
       touch "$STATE_FILE"
+      notify_daemons
       ;;
     allow-idle)
       rm -f "$STATE_FILE"
+      notify_daemons
       ;;
   esac
 }

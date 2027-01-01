@@ -1,0 +1,2 @@
+# SYSTEMD_WANTS alone would miss cable changes on an already active supply.
+SUBSYSTEM=="power_supply", ACTION=="add|change", ATTR{online}=="[01]", RUN+="/usr/bin/systemctl --no-block start omarchy-wifi-pm.service"

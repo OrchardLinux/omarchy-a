@@ -1,0 +1,77 @@
+#!/bin/sh
+# Apply brcmfmac station power save based on external power, power profile, and
+# Stay Awake state. Never bounces the link or modifies stored NetworkManager profiles.
+set -eu
+export LC_ALL=C
+
+power_supply_dir=${OMARCHY_POWER_SUPPLY_DIR:-/sys/class/power_supply}
+net_dir=${OMARCHY_NET_DIR:-/sys/class/net}
+pause_file=${OMARCHY_WIFI_PM_PAUSE:-/run/omarchy-wifi-pm.pause}
+stay_awake_file=${OMARCHY_STAY_AWAKE_FILE:-/home/tablet/.local/state/omarchy/indicators/stay-awake}
+
+online=""
+for supply in "$power_supply_dir"/*; do
+    [ -r "$supply/online" ] || continue
+    stype=$(cat "$supply/type" 2>/dev/null || true)
+    case "$stype" in
+        USB|USB_*|Mains) ;;
+        *) continue ;;
+    esac
+    val=$(cat "$supply/online" 2>/dev/null || true)
+    case "$val" in
+        1) online=1; break ;;
+        0) online=0 ;;
+    esac
+done
+case "$online" in 0|1) ;; *) exit 0 ;; esac
+
+profile=$(busctl --system --timeout=2s --auto-start=no get-property \
+    net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles \
+    ActiveProfile 2>/dev/null) || profile='s "balanced"'
+
+case "$profile" in
+    's "power-saver"') want=on ;;
+    's "performance"') want=off ;;
+    's "balanced"') if [ "$online" = 0 ]; then want=on; else want=off; fi ;;
+    *) exit 0 ;;
+esac
+
+# While Stay Awake is active on external power, keep Wi-Fi power save off so
+# brcmfmac stays responsive and does not stall long-lived connections.
+if [ "$online" = 1 ] && [ -f "$stay_awake_file" ]; then
+    want=off
+fi
+
+is_brcmfmac() {
+    dev=$1
+    drv=$(basename "$(readlink "$dev/driver" 2>/dev/null)" 2>/dev/null || true)
+    if [ "$drv" = brcmfmac ]; then
+        return 0
+    fi
+    # On USB-attached brcmfmac (such as BCM4330 over HSIC), net/wlan0/device
+    # points to the parent USB device while brcmfmac binds a child interface.
+    if [ "$drv" = usb ]; then
+        for intf in "$dev"/*:*/driver; do
+            [ -L "$intf" ] || continue
+            [ "$(basename "$(readlink "$intf")")" = brcmfmac ] && return 0
+        done
+    fi
+    return 1
+}
+
+for net in "$net_dir"/*; do
+    [ -e "$net/phy80211" ] || continue
+    is_brcmfmac "$net/device" || continue
+    iface=${net##*/}
+    iw dev "$iface" info | grep -Eq '^[[:space:]]*type managed$' || continue
+    uuid=$(nmcli -w 2 -g GENERAL.CON-UUID device show "$iface") || continue
+    case "$uuid" in ''|--|*[!a-fA-F0-9-]*) continue ;; esac
+    # Explicit enable, disable, and ignore are owned by the connection profile.
+    pref=$(nmcli -w 2 -g 802-11-wireless.powersave connection show uuid "$uuid") || continue
+    case "$pref" in 0|'0 (default)'|default) ;; *) continue ;; esac
+    current=$(iw dev "$iface" get power_save) || continue
+    [ "$current" = "Power save: $want" ] && continue
+    [ ! -e "$pause_file" ] || exit 0
+    iw dev "$iface" set power_save "$want"
+    iw dev "$iface" get power_save | grep -Fx "Power save: $want"
+done

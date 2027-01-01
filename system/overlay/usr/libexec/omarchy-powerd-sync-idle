@@ -1,0 +1,136 @@
+#!/bin/sh
+# Sync persisted Stay Awake, Low Power, or shell idle settings to omarchy-powerd.
+set -eu
+
+DEFAULT_LOCK_SEC=300
+DEFAULT_BLANK_SEC=0
+LOWPOWER_SLEEP_SEC=90
+
+wait_for_sock=0
+print_result=0
+for arg in "$@"; do
+    case "$arg" in
+        --wait) wait_for_sock=1 ;;
+        --print) print_result=1 ;;
+    esac
+done
+
+resolve_home() {
+    if [ -n "${OMARCHY_HOME:-}" ]; then
+        printf '%s\n' "$OMARCHY_HOME"
+        return
+    fi
+    if [ "$(id -u)" -ne 0 ] && [ -n "${HOME:-}" ]; then
+        printf '%s\n' "$HOME"
+        return
+    fi
+    if [ -d /home/tablet ]; then
+        printf '/home/tablet\n'
+        return
+    fi
+    printf '%s\n' "${HOME:-/root}"
+}
+
+home_dir=$(resolve_home)
+if [ "$(id -u)" -ne 0 ] && [ -n "${XDG_STATE_HOME:-}" ]; then
+    state_base=$XDG_STATE_HOME
+elif [ -n "${OMARCHY_STATE_HOME:-}" ]; then
+    state_base=$OMARCHY_STATE_HOME
+else
+    state_base="$home_dir/.local/state"
+fi
+
+if [ "$(id -u)" -ne 0 ] && [ -n "${XDG_CONFIG_HOME:-}" ]; then
+    cfg_base=$XDG_CONFIG_HOME
+elif [ -n "${OMARCHY_CONFIG_HOME:-}" ]; then
+    cfg_base=$OMARCHY_CONFIG_HOME
+else
+    cfg_base="$home_dir/.config"
+fi
+
+compute_command() {
+    stay_awake_file="$state_base/omarchy/indicators/stay-awake"
+    if [ -f "$stay_awake_file" ]; then
+        printf 'active 0 0\n'
+        return
+    fi
+
+    lp_file="$cfg_base/omarchy/lowpower.json"
+    if [ -r "$lp_file" ] && command -v jq >/dev/null 2>&1; then
+        lp_active=$(jq -r 'if type == "object" and .enabled == true and ((has("aggressive_sleep") | not) or .aggressive_sleep == true) then "yes" else "no" end' "$lp_file" 2>/dev/null || printf 'no')
+        if [ "$lp_active" = "yes" ]; then
+            printf 'idle-config %d %d\n' "$LOWPOWER_SLEEP_SEC" "$LOWPOWER_SLEEP_SEC"
+            return
+        fi
+    fi
+
+    lock_s=$DEFAULT_LOCK_SEC
+    blank_s=$DEFAULT_BLANK_SEC
+    if command -v jq >/dev/null 2>&1; then
+        for sub in omarchy-ipad omarchy; do
+            shell_cfg="$cfg_base/$sub/shell.json"
+            [ -r "$shell_cfg" ] || continue
+            parsed=$(jq -r 'if type == "object" and (.idle | type == "object") then
+                [(.idle.lock | if type == "number" and . >= 0 then floor else -1 end),
+                 (.idle.blank | if type == "number" and . >= 0 then floor else -1 end)] | @tsv
+                else empty end' "$shell_cfg" 2>/dev/null || true)
+            if [ -n "$parsed" ]; then
+                lv=$(printf '%s' "$parsed" | cut -f1)
+                bv=$(printf '%s' "$parsed" | cut -f2)
+                case "$lv" in ''|*[!0-9]*) ;; *) lock_s=$lv ;; esac
+                case "$bv" in ''|*[!0-9]*) ;; *) blank_s=$bv ;; esac
+                break
+            fi
+        done
+    fi
+
+    if [ "$lock_s" -gt 0 ] && [ "$blank_s" -ge "$lock_s" ]; then
+        blank_s=0
+    fi
+    printf 'idle-config %d %d\n' "$lock_s" "$blank_s"
+}
+
+powerctl=${OMARCHY_POWERCTL:-/usr/libexec/omarchy-powerctl}
+sock_path=${OMARCHY_POWERD_SOCK:-/run/omarchy-powerd.sock}
+wifi_pm=${OMARCHY_WIFI_PM:-/usr/libexec/omarchy-wifi-pm}
+cmd=$(compute_command)
+
+send_once() {
+    [ -x "$powerctl" ] || return 1
+    out=$(OMARCHY_POWERD_SOCK="$sock_path" "$powerctl" "$cmd" 2>/dev/null) || return 1
+    case "$out" in
+        ok*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+ok=0
+if [ "$wait_for_sock" -eq 1 ]; then
+    tries=0
+    while [ "$tries" -lt 50 ]; do
+        if send_once; then
+            ok=1
+            break
+        fi
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+else
+    if send_once; then
+        ok=1
+    fi
+fi
+
+if [ "$print_result" -eq 1 ]; then
+    if [ "$ok" -eq 1 ]; then
+        printf '%s -> ok\n' "$cmd"
+    else
+        printf '%s -> failed\n' "$cmd"
+    fi
+fi
+
+if [ "$(id -u)" -eq 0 ] && [ -x "$wifi_pm" ]; then
+    "$wifi_pm" >/dev/null 2>&1 || true
+fi
+
+[ "$ok" -eq 1 ]

@@ -4,6 +4,7 @@ After=systemd-logind.service
 
 [Service]
 ExecStart=/usr/libexec/omarchy-powerd
+ExecStartPost=-/usr/libexec/omarchy-powerd-sync-idle --wait
 Restart=always
 RestartSec=1
 # The lock and every button go through this daemon, so it is the last thing

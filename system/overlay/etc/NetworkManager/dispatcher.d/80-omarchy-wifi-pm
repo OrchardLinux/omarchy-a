@@ -1,0 +1,5 @@
+#!/bin/sh
+# Reapply Wi-Fi station power save after association or USB reprobe.
+[ "$2" = up ] || exit 0
+[ -e "/sys/class/net/$1/phy80211" ] || exit 0
+exec /usr/bin/systemctl --no-block start omarchy-wifi-pm.service
