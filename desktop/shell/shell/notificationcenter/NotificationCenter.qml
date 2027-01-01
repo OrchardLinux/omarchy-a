@@ -240,7 +240,9 @@ Item {
   FrameAnimation {
     id: spring
     onTriggered: {
-      var elapsed = root.springFirstTick ? Math.min(frameTime, 1 / 60) : Math.min(frameTime, 0.05)
+      // As the control center's: the first tick takes one frame, not the
+      // cold window's creation; later slow frames move it further.
+      var elapsed = root.springFirstTick ? Math.min(frameTime, 1 / 60) : Math.min(frameTime, 0.25)
       root.springFirstTick = false
       var stiffness = root.springTarget > 0 ? 260 : 195
       var damping = 2 * Math.sqrt(stiffness) * (root.springTarget > 0 ? 0.86 : 1.0)

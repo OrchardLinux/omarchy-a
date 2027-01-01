@@ -484,9 +484,11 @@ Item {
   FrameAnimation {
     id: spring
     onTriggered: {
-      // Clamp the first tick so cold window-creation latency does not advance
-      // the whole entrance slide in a single jump.
-      var elapsed = root.springFirstTick ? Math.min(frameTime, 1 / 60) : Math.min(frameTime, 0.05)
+      // The real time since the last frame, in small fixed steps: a slow
+      // frame (software rendering) moves it further rather than slower. The
+      // first tick takes one frame: its frameTime holds the cold window's
+      // creation, which advanced the whole entrance slide in one jump.
+      var elapsed = root.springFirstTick ? Math.min(frameTime, 1 / 60) : Math.min(frameTime, 0.25)
       root.springFirstTick = false
       // Softer going out: it is seen to travel up rather than vanish.
       var stiffness = root.springTarget > 0 ? 260 : 195
