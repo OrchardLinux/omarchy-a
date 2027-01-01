@@ -17,6 +17,9 @@ release is checked here and released on by hand.
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.
+- Logging out no longer leaves a blank screen when the old shell is slow to
+  end or hangs: the new session waits for it, ends it after 5 seconds and
+  starts its own.
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.
