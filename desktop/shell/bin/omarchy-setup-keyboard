@@ -1,0 +1,187 @@
+#!/bin/bash
+
+# omarchy:summary=Select the keyboard layouts available for switching
+
+# Labwc port of upstream Omarchy's command, under its name: upstream's sets
+# Hyprland and fcitx5 through a Python program. Labwc takes one list of
+# layouts for every hardware keyboard from its environment files, and reads
+# them again on SIGHUP. The choice has a file of its own there, read after the
+# person's ~/.config/labwc/environment, which is never written.
+#
+#   omarchy-setup-keyboard                 open the menu; each tap applies
+#   omarchy-setup-keyboard --apply JSON    apply these labels (what the menu runs)
+set -euo pipefail
+
+labwc_config=${XDG_CONFIG_HOME:-$HOME/.config}/labwc
+choice=$labwc_config/environment.d/50-keyboard-layouts.env
+rules=${OMARCHY_XKB_RULES:-/usr/share/X11/xkb/rules/base.lst}
+
+# Upstream's installer list, as the XKB layouts it gives there.
+layouts='us|English (US)
+gb|English (UK)
+us:dvorak|English (US, Dvorak)
+us:colemak|English (US, Colemak)
+by|Belarusian
+be|Belgian
+bg:phonetic|Bulgarian
+hr|Croatian
+cz:qwerty|Czech
+dk|Danish
+nl|Dutch
+ee|Estonian
+fi|Finnish
+fr|French
+ca|French (Canada)
+ch:fr|French (Switzerland)
+ge|Georgian
+de|German
+ch|German (Switzerland)
+gr|Greek
+il|Hebrew
+hu|Hungarian
+is|Icelandic
+ie|Irish
+it|Italian
+jp|Japanese
+kz|Kazakh
+kr:kr104|Korean
+kg|Kyrgyz
+la|Lao
+lv:apostrophe|Latvian
+lt|Lithuanian
+mk|Macedonian
+no|Norwegian
+pl|Polish
+pt|Portuguese
+br|Portuguese (Brazil)
+ro|Romanian
+ru|Russian
+rs:latin|Serbian
+sk|Slovak
+si|Slovenian
+es|Spanish
+latam|Spanish (Latin American)
+se|Swedish
+tj|Tajik
+tr|Turkish
+ua|Ukrainian'
+# Layouts without Latin letters, as upstream has them: US goes first, so
+# shortcuts keep their letters.
+non_latin=' af am ara bd bg by et ge gr il in iq ir kg kh kz la lk mk mm mn mv np rs ru sy th tj ua '
+
+declare -A label key_of
+keys=()
+add() {
+  [[ -z ${label[$1]:-} ]] || return 0
+  label[$1]=$2 key_of[$2]=$1
+  keys+=("$1")
+}
+
+# The value labwc ends up with for one variable: the last one its files set.
+# With --others, without the menu's own file.
+setting() {
+  local file line value=''
+  for file in "$labwc_config/environment" "$labwc_config"/environment.d/*.env; do
+    [[ -f $file ]] || continue
+    [[ ${2:-} != --others || $file != "$choice" ]] || continue
+    while IFS= read -r line || [[ -n $line ]]; do
+      [[ $line =~ ^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
+      value=${BASH_REMATCH[1]}
+      value=${value%"${value##*[![:space:]]}"}
+    done <"$file"
+  done
+  printf '%s\n' "$value"
+}
+
+# The layouts in use, in switching order: layout or layout:variant, one a line.
+selection() {
+  local names variants i
+  IFS=, read -ra names <<<"$(setting XKB_DEFAULT_LAYOUT)"
+  IFS=, read -ra variants <<<"$(setting XKB_DEFAULT_VARIANT)"
+  ((${#names[@]})) || names=(us)
+  for i in "${!names[@]}"; do
+    printf '%s\n' "${names[i]}${variants[i]:+:${variants[i]}}"
+  done
+}
+
+reload() {
+  local labwc=${LABWC_PID:-$(pgrep -u "$(id -u)" -x labwc | head -1 || true)}
+  [[ -z $labwc ]] || kill -HUP "$labwc"
+}
+
+fail() {
+  omarchy-notification-send "$(omarchy-i18n input.keyboardLayoutsFailed)" "$1" || true
+  echo "$1" >&2
+  exit 1
+}
+
+apply() {
+  local picked=() ordered=() key name text names='' variants='' options before=''
+  mapfile -t picked < <(jq -r '.[]' <<<"$1")
+  ((${#picked[@]})) || fail "$(omarchy-i18n input.keyboardLayoutRequired)"
+  for text in "${picked[@]}"; do
+    [[ -n ${key_of[$text]:-} ]] || { echo "Not a keyboard layout: $text" >&2; exit 2; }
+    ordered+=("${key_of[$text]}")
+  done
+  if [[ $non_latin == *" ${ordered[0]%%:*} "* ]]; then
+    picked=("${ordered[@]}") ordered=(us)
+    for key in "${picked[@]}"; do [[ $key == us ]] || ordered+=("$key"); done
+  fi
+  for key in "${ordered[@]}"; do
+    name=${key%%:*}
+    names+=,$name
+    variants+=,${key:${#name}+1}
+  done
+  # The person's own options stay. With more than one layout and no shortcut of
+  # theirs, both Alt keys together switch, as upstream; its grp:alts_toggle
+  # would make AltGr a plain Alt, and AltGr types @ on many of these layouts.
+  options=$(setting XKB_DEFAULT_OPTIONS --others)
+  if ((${#ordered[@]} > 1)) && [[ ,$options != *,grp:* ]]; then
+    options+=${options:+,}grp:alt_altgr_toggle
+  fi
+
+  mkdir -p "${choice%/*}"
+  [[ ! -f $choice ]] || before=$(<"$choice")
+  # Every variable each time: labwc keeps the value of one that is gone.
+  printf 'XKB_DEFAULT_LAYOUT=%s\nXKB_DEFAULT_VARIANT=%s\nXKB_DEFAULT_OPTIONS=%s\n' \
+    "${names#,}" "${variants#,}" "$options" >"$choice.new"
+  mv "$choice.new" "$choice"
+  if [[ $(selection) != "$(printf '%s\n' "${ordered[@]}")" ]]; then
+    # A file of the person's that labwc reads later sets another layout.
+    if [[ -n $before ]]; then printf '%s\n' "$before" >"$choice"; else rm -f "$choice"; fi
+    fail "$(omarchy-i18n input.keyboardLayoutOverride)"
+  fi
+  reload
+  for key in "${ordered[@]}"; do printf '%s\n' "${label[$key]}"; done | jq -Rnc '[inputs]'
+}
+
+while IFS='|' read -r key text; do add "$key" "$text"; done <<<"$layouts"
+# Apple's keyboards place some symbols differently: XKB has them as "mac".
+if [[ -r $rules ]]; then
+  while read -r key text; do add "${key%:}:mac" "$text"; done \
+    < <(sed -n '/^! variant/,/^! option/s/^ *mac  *//p' "$rules")
+fi
+mapfile -t current < <(selection)
+# One set by hand that the list lacks shows by its XKB name.
+for key in "${current[@]}"; do add "$key" "$key"; done
+
+case ${1:-} in
+  '') ;;
+  --apply) (($# == 2)) || exit 2; apply "$2"; exit ;;
+  *) echo 'Usage: omarchy-setup-keyboard [--apply JSON]' >&2; exit 2 ;;
+esac
+
+# The current ones first, in switching order, then the rest by name.
+rows=() selected=()
+for key in "${current[@]}"; do
+  rows+=("${label[$key]}") selected+=(--selected "${label[$key]}")
+done
+while IFS= read -r text; do
+  [[ $'\n'$(printf '%s\n' "${current[@]}")$'\n' == *$'\n'"${key_of[$text]}"$'\n'* ]] || rows+=("$text")
+done < <(printf '%s\n' "${label[@]}" | LC_ALL=C sort)
+on_change=$(jq -nc --arg self "$(readlink -f "$0")" '[$self, "--apply"]')
+status=0
+omarchy-menu-select 'Keyboard Layouts' "${rows[@]}" -- --multiple --width 620 --maxheight 650 \
+  --on-change "$on_change" --change-key typing:keyboard "${selected[@]}" >/dev/null || status=$?
+# 1: closed. Every tap was applied already.
+((status <= 1)) || fail 'The selection menu could not open'

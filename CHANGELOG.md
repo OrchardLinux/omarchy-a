@@ -93,6 +93,10 @@ release is checked here and released on by hand.
   the tablet. After a long sleep it could take more than ten minutes to catch
   up. Whenever it is more than 5 points off for 2 minutes, it now goes straight
   to the real value.
+- Settings > Keyboard > Keyboard Inputs works: choose the layouts of a hardware
+  keyboard, Apple's own included (such as Norwegian (Macintosh)). They apply
+  at once and stay after a restart. With more than one, both Alt keys together
+  switch between them. The row did nothing before.
 - Touch ID: on a tablet whose fingerprint sensor Linux can use, Setup ›
   Security › Fingerprint appears and enrolls a finger that unlocks the lock
   screen, and the 6-digit PIN keeps working beside it. Before, the setup did

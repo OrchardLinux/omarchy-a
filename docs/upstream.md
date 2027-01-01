@@ -45,7 +45,9 @@ the channel's repositories as `omarchy-channel-set` sets them, never
 upstream's templates), `omarchy-dev-add-migration`, `omarchy-toggle-bar`,
 `omarchy-toggle-enabled`, `omarchy-menu-images`, `omarchy-bluetooth-device`,
 `omarchy-launch-browser` and `omarchy-launch-webapp` (Firefox; upstream's web
-apps need Chromium).
+apps need Chromium),
+`omarchy-setup-keyboard` (labwc's `environment.d`; upstream's Python program
+sets Hyprland and fcitx5).
 
 **Upstream's with one change:** `omarchy-update-firmware` ends well when
 fwupd has nothing to update (its exit status 2); `omarchy-update-confirm`
