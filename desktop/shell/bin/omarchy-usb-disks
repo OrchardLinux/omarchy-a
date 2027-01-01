@@ -4,13 +4,32 @@
 # omarchy:hidden=true
 
 # Succeeds when the running kernel has a USB storage driver (usb-storage or
-# uas), built in or as a module it can load. The session starts the removable
-# storage mounter only then. The 32-bit kernel (orchard_applearmv7_defconfig)
-# has neither: on an iPad mini 1 the only USB host controller carries the
-# internal Wi-Fi, and a disk has no port.
+# uas), built in or as a module it can load, and the board is not limited to
+# an internal-only Wi-Fi HSIC host controller. The session starts the removable
+# storage mounter only then. On an iPad mini 1 (32-bit) the kernel has no USB
+# storage driver; on 64-bit Apple A7 boards (iPad Air, iPad mini 2/3, iPhone 5s)
+# the kernel ships usb-storage, but the only USB host controller is the internal
+# apple-a7-wlan HSIC bus carrying the BCM43241/BCM43342 radio.
 
 sysfs=${OMARCHY_USB_DISKS_SYSFS:-/sys}
 modules=${OMARCHY_USB_DISKS_MODULES:-/lib/modules/$(uname -r)}
+
+# If root hubs are visible in sysfs and every one belongs to the internal
+# apple-a7-wlan HSIC radio controller, there is no external USB host port.
+shopt -s nullglob
+hubs=("$sysfs"/bus/usb/devices/usb*)
+shopt -u nullglob
+if (( ${#hubs[@]} > 0 )); then
+  external=0
+  for hub in "${hubs[@]}"; do
+    target=$(readlink -f "$hub" 2>/dev/null || printf '%s' "$hub")
+    case "$target" in
+      */apple-a7-wlan/*) ;;
+      *) external=1; break ;;
+    esac
+  done
+  (( external == 1 )) || exit 1
+fi
 
 for driver in usb-storage uas; do
   [[ -d $sysfs/bus/usb/drivers/$driver ]] && exit 0

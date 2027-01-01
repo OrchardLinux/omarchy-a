@@ -14,6 +14,7 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Apple A7 boards whose only USB host controller is the internal `apple-a7-wlan` HSIC Wi-Fi bus no longer start `udiskie` at session launch, saving ~46 MiB of RAM on 1 GB devices.
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
