@@ -16,6 +16,9 @@ release is checked here and released on by hand.
 
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
+- Plugging in a charger while a Smart Cover is closed keeps the screen dark
+  instead of lighting the display inside the closed cover; opening the cover
+  still wakes it as usual.
 - Logging out no longer leaves a blank screen when the old shell is slow to
   end or hangs: the new session waits for it, ends it after 5 seconds and
   starts its own.
