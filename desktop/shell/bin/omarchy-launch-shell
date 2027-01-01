@@ -71,6 +71,44 @@ prune_dead_instances() {
   return 0
 }
 
+# Whether PID runs Quickshell: its command line is empty once it exited, and a
+# reused pid is another program. Only the program's name: after a crash
+# Quickshell starts itself again under the same pid, without its arguments.
+is_shell() {
+  local program
+  IFS= read -r -d '' program 2>/dev/null < "/proc/$1/cmdline" && [[ ${program##*/} == quickshell ]]
+}
+
+# quickshell -n refuses, with status 0, to start beside a running shell of this
+# config on the same display, and a new Labwc takes the old one's socket name:
+# the shell of an ended session, still exiting or hung, left the new session
+# without one (omarchy-a#641). Give it 5 s to exit, then kill it. A shell whose
+# Labwc still runs stays.
+# shortcut: a shell that even SIGKILL cannot end (a thread stuck in the kernel)
+# still blocks -n; drop -n for that start if it is ever seen.
+end_orphaned_shells() {
+  local link pid labwc tick
+  for link in "$XDG_RUNTIME_DIR"/quickshell/by-pid/*; do
+    pid=${link##*/}
+    is_shell "$pid" || continue
+    labwc=$(tr '\0' '\n' 2>/dev/null < "/proc/$pid/environ" | sed -n 's/^LABWC_PID=//p')
+    [[ -n $labwc ]] || continue
+    kill -0 "$labwc" 2>/dev/null && continue
+    for ((tick = 0; tick < 50; tick++)); do
+      is_shell "$pid" || continue 2
+      sleep 0.1
+    done
+    logger -t omarchy-shell "the shell of an ended session did not exit; killing it"
+    kill -KILL "$pid" 2>/dev/null
+    # Its instance lock is held until it is gone.
+    for ((tick = 0; tick < 50; tick++)); do
+      is_shell "$pid" || break
+      sleep 0.1
+    done
+  done
+  return 0
+}
+
 # A shell whose GPU was lost (Mesa: "device lost", Zink: VK_ERROR_DEVICE_LOST,
 # after another process hung the GPU and its reset took the shell's work with
 # it) neither recovers nor exits: Qt waits on a render thread that never
@@ -80,21 +118,23 @@ prune_dead_instances() {
 # when it reports the loss: the loop below starts a new one, with a new GPU
 # context. SIGKILL: a hung shell does not handle SIGTERM. Ends with the shell.
 watch_device_loss() {
-  local pid=$1 from now
+  local pid=$1 from line fd tail_pid
   from=$(wc -c < "$log" 2>/dev/null || echo 0)
-  while kill -0 "$pid" 2>/dev/null; do
-    sleep 2
-    now=$(wc -c < "$log" 2>/dev/null || echo 0)
-    (( now < from )) && from=0
-    if (( now > from )) &&
-      tail -c +"$((from + 1))" "$log" 2>/dev/null | head -c "$((now - from))" |
-        grep -qE 'device lost|VK_ERROR_DEVICE_LOST'; then
+  # Follow the log via inotify instead of polling sleep/wc every 2 s (which
+  # forked ~1.5 processes/s at idle). -s 2 bounds how often GNU tail checks
+  # --pid in-process with zero child forks; new writes wake immediately.
+  exec {fd}< <(tail -F -s 2 -c +"$((from + 1))" --pid="$pid" "$log" 2>/dev/null)
+  tail_pid=$!
+  while IFS= read -r -u "$fd" line; do
+    if [[ $line == *'device lost'* || $line == *'VK_ERROR_DEVICE_LOST'* ]]; then
       logger -t omarchy-shell "the shell lost its GPU; starting it again"
       kill -KILL "$pid" 2>/dev/null
-      return 0
+      break
     fi
-    from=$now
   done
+  exec {fd}<&-
+  kill "$tail_pid" 2>/dev/null
+  wait "$tail_pid" 2>/dev/null
   return 0
 }
 
@@ -122,7 +162,9 @@ printf '%s\n' "$$" > "$XDG_RUNTIME_DIR/omarchy-launch-shell.pid"
 attempts=0
 window_started=$SECONDS
 while true; do
+  end_orphaned_shells
   (( terminating )) && exit 0
+  restarting=0  # asked for during the wait: this start is it
   prune_dead_instances
   # Neither center is open in a shell that has not started. A note left by a
   # crash makes Home and the bottom swipe treat that center as open. Overview
@@ -161,4 +203,7 @@ while true; do
   (( ++attempts <= 5 )) || { logger -t omarchy-shell "the shell died $attempts times in two minutes; not starting it again"; exit 1; }
   logger -t omarchy-shell "the shell ended with status $status; starting it again"
   sleep 1
+  # A Labwc that was still exiting may be gone, and the next one up: the shell
+  # there is its own launcher's to start.
+  compositor_alive || exit 0
 done
