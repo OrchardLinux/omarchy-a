@@ -28,8 +28,10 @@ orchard `docs/bring-up/suspend.md`); this model decides when.
 7. Playback keeps playing: dark and running instead of asleep, volume keys
    working.
 8. A board without suspend behaves the same, minus sleep.
-9. Being plugged in lights the screen, as on any tablet, asleep or awake. Being
-   unplugged wakes the kernel (orchard) but stays dark and sleeps again.
+9. Being plugged in lights the screen, as on any tablet, asleep or awake,
+   unless a Smart Cover is closed (the cover keeps the screen dark until it
+   opens). Being unplugged wakes the kernel (orchard) but stays dark and sleeps
+   again.
 10. **A lock takes effect at once and never depends on the shell.** In the same
     step as the dark, before the shell is asked for anything, the daemon takes
     every input device (`EVIOCGRAB`): no touch or key reaches any app. It lets
@@ -144,7 +146,8 @@ measured as 3.36 s); the key timestamps can. It:
 - reads every input device that reports `SW_MACHINE_COVER` (the iPad
   Smart Cover; the kernel names two hall sensors, each its own device). The
   cover is closed while any sensor says so: closing it is a `lock`, opening
-  it a `wake`. The kernel wakes the iPad from sleep when the cover opens;
+  it a `wake`, and plugging in a charger while closed keeps the screen dark.
+  The kernel wakes the iPad from sleep when the cover opens;
   the sensors are polled and report the opening right after resume;
 - owns the backlight: it fades to brightness 0, then blanks through `bl_power`
   where available so panels that clamp brightness to a lit minimum also go
