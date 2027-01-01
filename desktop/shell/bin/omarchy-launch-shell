@@ -118,21 +118,23 @@ end_orphaned_shells() {
 # when it reports the loss: the loop below starts a new one, with a new GPU
 # context. SIGKILL: a hung shell does not handle SIGTERM. Ends with the shell.
 watch_device_loss() {
-  local pid=$1 from now
+  local pid=$1 from line fd tail_pid
   from=$(wc -c < "$log" 2>/dev/null || echo 0)
-  while kill -0 "$pid" 2>/dev/null; do
-    sleep 2
-    now=$(wc -c < "$log" 2>/dev/null || echo 0)
-    (( now < from )) && from=0
-    if (( now > from )) &&
-      tail -c +"$((from + 1))" "$log" 2>/dev/null | head -c "$((now - from))" |
-        grep -qE 'device lost|VK_ERROR_DEVICE_LOST'; then
+  # Follow the log via inotify instead of polling sleep/wc every 2 s (which
+  # forked ~1.5 processes/s at idle). -s 2 bounds how often GNU tail checks
+  # --pid in-process with zero child forks; new writes wake immediately.
+  exec {fd}< <(tail -F -s 2 -c +"$((from + 1))" --pid="$pid" "$log" 2>/dev/null)
+  tail_pid=$!
+  while IFS= read -r -u "$fd" line; do
+    if [[ $line == *'device lost'* || $line == *'VK_ERROR_DEVICE_LOST'* ]]; then
       logger -t omarchy-shell "the shell lost its GPU; starting it again"
       kill -KILL "$pid" 2>/dev/null
-      return 0
+      break
     fi
-    from=$now
   done
+  exec {fd}<&-
+  kill "$tail_pid" 2>/dev/null
+  wait "$tail_pid" 2>/dev/null
   return 0
 }
 
