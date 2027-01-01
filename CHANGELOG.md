@@ -14,7 +14,6 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- Control Center, Notification Center, and Home open without GPU offscreen-layer stalls or first-frame spring jumps.
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.
@@ -29,6 +28,10 @@ release is checked here and released on by hand.
   user namespace. A tablet installed before gets the two back with this
   update; other packages' capabilities return with their next update
   (peterbollen).
+- The Control Center opens at once on the iPad 3 instead of after 3 s or
+  more, and it and the Notification Center slide in without a jump on their
+  first open. Home's icon labels get a crisp drop shadow in place of the
+  blurred one, which took a GPU layer per icon (alistairreay).
 - The iPhone 6s vibrates for key presses, notifications, calls and alarms,
   with patterns tuned for its Taptic Engine.
 - The lock-screen PIN can be changed: Settings › Lock & PIN › Change PIN asks
