@@ -14,6 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- iPhones: the Control Center has a torch tile that turns the rear camera's
+  light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.

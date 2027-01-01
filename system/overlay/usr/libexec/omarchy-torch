@@ -1,0 +1,45 @@
+#!/bin/sh
+# omarchy-torch {status|on|off|toggle}: the rear camera's torch for the
+# Control Center. The Apple ISP driver registers it as the LED class device
+# "white:flash" wherever the board has one (t8010_isp.c); udev lets video,
+# the tablet user, write its brightness (71-omarchy-torch.rules). Offered on
+# iPhones only (omarchy-a#639): status prints nothing and fails elsewhere,
+# and the Control Center then shows no torch tile.
+LED=/sys/class/leds/white:flash
+MODEL=/proc/device-tree/model
+
+present() {
+	[ -r "$LED/brightness" ] || return 1
+	tr -d '\000' < "$MODEL" 2>/dev/null | grep -q 'iPhone'
+}
+
+state() {
+	b=$(cat "$LED/brightness" 2>/dev/null) || return 1
+	if [ "${b:-0}" -gt 0 ] 2>/dev/null; then echo 1; else echo 0; fi
+}
+
+# The driver's own default torch intensity: half its top level, rounded up.
+torch_on() {
+	m=$(cat "$LED/max_brightness" 2>/dev/null) || return 1
+	[ "${m:-0}" -gt 0 ] 2>/dev/null || return 1
+	printf '%s\n' $(( (m + 1) / 2 )) > "$LED/brightness"
+}
+
+torch_off() {
+	printf '0\n' > "$LED/brightness"
+}
+
+case "${1:-status}" in
+	status|on|off|toggle) present || exit 1 ;;
+	*) echo "usage: omarchy-torch {status|on|off|toggle}" >&2; exit 2 ;;
+esac
+
+case "${1:-status}" in
+	status) state ;;
+	on) torch_on ;;
+	off) torch_off ;;
+	toggle)
+		s=$(state) || exit 1
+		if [ "$s" = "1" ]; then torch_off; else torch_on; fi
+		;;
+esac
