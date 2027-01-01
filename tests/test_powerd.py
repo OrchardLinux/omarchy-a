@@ -30,8 +30,9 @@ LOCK = ['block-input', 'dark', 'lock']
 IDLE_GRACE_SECONDS = 8.0
 SETTLE_SECONDS = 10.0
 INPUT_EVENT = struct.Struct('llHHi')
-EV_SYN, EV_KEY = 0, 1
+EV_SYN, EV_KEY, EV_SW = 0, 1, 5
 SYN_REPORT, SYN_DROPPED = 0, 3
+SW_MACHINE_COVER = 0x10
 KEY_POWER, KEY_WAKEUP, KEY_HOMEPAGE = 116, 143, 172
 KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
 
@@ -1623,6 +1624,117 @@ class EventLoop(EventLoopFixture):
         prepare_for_sleep(False)
         self.wait(lambda: not self.state_tuple()['inflight'])
         self.assertFalse(self.state_tuple()['logind_asleep'])
+
+
+class CoverChargerWake(EventLoopFixture):
+    """A charger plugged in lights a dark screen when open, but keeps it dark
+    while a Smart Cover is closed."""
+
+    def setUp(self):
+        self._prepare()
+        self.cover_read, self.cover_write = os.pipe()
+        self.uevent_read, self.uevent_write = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        for fd in (self.cover_read, self.cover_write):
+            self.addCleanup(os.close, fd)
+        self.addCleanup(self.uevent_read.close)
+        self.addCleanup(self.uevent_write.close)
+        self.extra_fds = (self.cover_read, self.uevent_read.fileno())
+
+    def start(self, **env):
+        self._start_daemon({
+            'OMARCHY_POWERD_COVER_FD': str(self.cover_read),
+            'OMARCHY_POWERD_UEVENT_FD': str(self.uevent_read.fileno()),
+            **env,
+        })
+
+    def set_cover(self, closed):
+        os.write(self.cover_write,
+                 input_event(EV_SW, SW_MACHINE_COVER, 1 if closed else 0) +
+                 input_event(EV_SYN, SYN_REPORT, 0))
+
+    def send_supply(self, name, online):
+        msg = (
+            f'change@/devices/x/power_supply/{name}\0ACTION=change\0'
+            f'SUBSYSTEM=power_supply\0POWER_SUPPLY_NAME={name}\0'
+            f'POWER_SUPPLY_ONLINE={1 if online else 0}\0'
+        ).encode()
+        self.uevent_write.send(msg)
+
+    def test_charger_wakes_the_dark_screen_while_the_cover_is_open(self):
+        self.start(OMARCHY_POWERD_SETTLE_SECONDS='5')
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == SETTLING and self.brightness() == '0')
+        self.send_supply('usb', True)
+        self.wait(lambda: self.state_tuple()['state'] == ON and self.brightness() == '1563')
+
+    def test_charger_keeps_the_screen_dark_while_the_cover_is_closed(self):
+        self.start(OMARCHY_POWERD_SETTLE_SECONDS='0.2')
+        self.set_cover(True)
+        self.wait(lambda: self.state_tuple()['state'] == SETTLING and self.brightness() == '0')
+        self.send_supply('usb', True)
+        self.wait(lambda: 'cover is closed: stays dark' in self.daemon_log.read_text())
+        self.assertEqual(self.brightness(), '0')
+        # The settle timer continues undisturbed into suspend.
+        self.wait(lambda: self.state_tuple()['state'] == SUSPENDING)
+        self.assertEqual(self.brightness(), '0')
+        # A charger plug-in arriving while SUSPENDING also keeps the screen dark.
+        self.send_supply('usb', False)
+        self.send_supply('usb', True)
+        self.wait(lambda: self.daemon_log.read_text().count('cover is closed: stays dark') >= 2)
+        self.assertEqual(self.state_tuple()['state'], SUSPENDING)
+        self.assertEqual(self.brightness(), '0')
+        # Kernel resumed for the charger with no user wake: back to SETTLING, still dark.
+        os.write(self.monitor_write, b'PrepareForSleep false\n')
+        self.wait(lambda: self.state_tuple()['state'] == SETTLING)
+        self.assertEqual(self.brightness(), '0')
+
+    def test_charger_while_closed_tracks_supply_state_and_opening_cover_wakes(self):
+        self.start(OMARCHY_POWERD_SETTLE_SECONDS='5')
+        self.set_cover(True)
+        self.wait(lambda: self.state_tuple()['state'] == SETTLING and self.brightness() == '0')
+        self.send_supply('usb', True)
+        self.wait(lambda: 'cover is closed: stays dark' in self.daemon_log.read_text())
+        self.assertEqual(self.brightness(), '0')
+        # Opening the cover wakes the screen cleanly.
+        self.set_cover(False)
+        self.wait(lambda: self.state_tuple()['state'] == ON and self.brightness() == '1563')
+        # Locking again and receiving another ONLINE=1 uevent for the already-plugged
+        # charger does not falsely look like a new plug-in.
+        self.press()
+        self.wait(lambda: self.state_tuple()['state'] == SETTLING and self.brightness() == '0')
+        self.send_supply('usb', True)
+        self.ask('test-state')
+        self.assertEqual(self.state_tuple()['state'], SETTLING)
+        self.assertEqual(self.brightness(), '0')
+        # Unplugging and re-plugging while open still wakes as usual.
+        self.send_supply('usb', False)
+        self.send_supply('usb', True)
+        self.wait(lambda: self.state_tuple()['state'] == ON and self.brightness() == '1563')
+
+    def test_charger_while_closed_and_locking_does_not_queue_a_wake(self):
+        secure = self.work / 'secure'
+        shell = self.bin_dir / 'omarchy-shell'
+        shell.write_text(f"""#!/bin/sh
+[ "$1" = -q ] && shift
+case "$1 $2" in
+  "lock lock") echo ok ;;
+  "lock status") if [ -e "{secure}" ]; then echo '{{"secure":true}}'; else echo '{{"secure":false}}'; fi ;;
+esac
+""")
+        shell.chmod(0o755)
+        self.start(
+            OMARCHY_POWERD_NO_SESSION=None,
+            OMARCHY_POWERD_TEST_USER='tablet',
+            OMARCHY_POWERD_SETTLE_SECONDS='5',
+        )
+        self.set_cover(True)
+        self.wait(lambda: self.ask('test-state').split()[7] == '1')
+        self.send_supply('usb', True)
+        self.wait(lambda: 'cover is closed: stays dark' in self.daemon_log.read_text())
+        secure.touch()
+        self.wait(lambda: self.ask('test-state').split()[7] == '0')
+        self.assertEqual(self.state_tuple()['state'], SETTLING)
+        self.assertEqual(self.brightness(), '0')
 
 
 class InstantLockFixture(EventLoopFixture):
