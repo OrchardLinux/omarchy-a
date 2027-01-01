@@ -14,9 +14,6 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- iPad Pro with four speakers: stereo and mono sound plays on all four. Only
-  the two at the Home button end got a signal. Checked by ear on an iPad Pro
-  12.9-inch (J99a) (theappartment).
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
