@@ -14,6 +14,12 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Added `omarchy-lowpower-ctl`, a configurable multi-lever Low Power Mode CLI
+  with write-once state restoration (brightness cap, optional daemon pause,
+  idle-only Bluetooth power-off, `power-saver` profile, Wi-Fi power save, and
+  shorter idle sleep), along with `tools/omarchy-battery-bench` and
+  `tools/omarchy-boot-bench` measurement tools.
+
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark

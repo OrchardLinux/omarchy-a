@@ -1,0 +1,1084 @@
+#!/usr/bin/env bash
+# omarchy-boot-bench.sh — Cold-Boot Timing & CMA Snapshot/Comparison Benchmark Tool
+# Target: Omarchy A devices (ARM64 and ARMv7h)
+#
+# Usage:
+#   omarchy-boot-bench [--json]
+#   omarchy-boot-bench --save <label> [--dir <outdir>] [--json]
+#   omarchy-boot-bench --compare <before.json> <after.json> [--json] [--markdown]
+#   omarchy-boot-bench --self-test
+
+set -euo pipefail
+
+SCRIPT_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+
+exec python3 - "$SCRIPT_SELF" "$@" <<'PY'
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+SCRIPT_PATH = Path(sys.argv[1]).resolve()
+CLI_ARGS = sys.argv[2:]
+
+KEY_UNITS: Tuple[str, ...] = (
+    "dev-zram0.swap",
+    "systemd-zram-setup@zram0.service",
+    "sysinit.target",
+    "basic.target",
+    "dbus-broker.service",
+    "seatd.service",
+    "systemd-logind.service",
+    "omarchy-tablet-session.service",
+    "bluetooth.service",
+    "iio-sensor-proxy.service",
+    "udisks2.service",
+    "graphical.target",
+)
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_cmd(argv: List[str], timeout: float = 5.0) -> Tuple[int, str, str]:
+    if not argv or shutil.which(argv[0]) is None:
+        return 127, "", f"not found: {argv[0] if argv else ''}"
+    try:
+        res = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return res.returncode, res.stdout, res.stderr
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 124, "", str(exc)
+
+
+def read_text(path: Path) -> Optional[str]:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def default_save_dir() -> Path:
+    override = os.environ.get("OMARCHY_BOOT_BENCH_DIR")
+    if override:
+        return Path(override)
+    if os.geteuid() == 0:
+        return Path("/var/lib/omarchy/boot-bench")
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    return home / ".local" / "state" / "omarchy" / "boot-bench"
+
+
+def default_session_trace_path() -> Path:
+    override = os.environ.get("OMARCHY_SESSION_TRACE")
+    if override:
+        return Path(override)
+    # Prefer OMARCHY_SESSION_TRACE or runtime session trace
+    if os.geteuid() == 0:
+        try:
+            uid = pwd.getpwnam(os.environ.get("OMARCHY_DESKTOP_USER", "tablet")).pw_uid
+        except KeyError:
+            uid = 1000
+        return Path(f"/run/user/{uid}/omarchy-session.trace")
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt:
+        return Path(rt) / "omarchy-session.trace"
+    return Path(f"/run/user/{os.geteuid()}/omarchy-session.trace")
+
+
+# ---------------------------------------------------------------------------
+# Parsers: systemctl show, dmesg, systemd-analyze, omarchy-session.trace, meminfo
+# ---------------------------------------------------------------------------
+
+def parse_duration_to_ms(token: str) -> Optional[float]:
+    """Parses systemd-analyze duration strings like '1min 2.345s', '5.612s', '741ms', '850us' -> ms."""
+    s = token.strip()
+    if not s:
+        return None
+    total_ms = 0.0
+    matched = False
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(min|ms|us|s)\b", s):
+        matched = True
+        val = float(m.group(1))
+        unit = m.group(2)
+        if unit == "min":
+            total_ms += val * 60_000.0
+        elif unit == "s":
+            total_ms += val * 1000.0
+        elif unit == "ms":
+            total_ms += val
+        elif unit == "us":
+            total_ms += val / 1000.0
+    return round(total_ms, 3) if matched else None
+
+
+def collect_systemctl_boot() -> Dict[str, Any]:
+    props = [
+        "FirmwareTimestampMonotonic",
+        "LoaderTimestampMonotonic",
+        "KernelTimestampMonotonic",
+        "InitRDTimestampMonotonic",
+        "UserspaceTimestampMonotonic",
+        "FinishTimestampMonotonic",
+    ]
+    out: Dict[str, Any] = {
+        "available": False,
+        "timestamps_ms": {},
+        "derived_ms": {},
+        "units": {},
+    }
+
+    rc, stdout, _ = run_cmd(["systemctl", "show", *[f"-p{p}" for p in props]])
+    if rc == 0 and stdout.strip():
+        out["available"] = True
+        raw_us: Dict[str, int] = {}
+        for line in stdout.splitlines():
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            if v.isdigit():
+                raw_us[k] = int(v)
+                out["timestamps_ms"][k] = round(int(v) / 1000.0, 3)
+
+        u_us = raw_us.get("UserspaceTimestampMonotonic", 0)
+        f_us = raw_us.get("FinishTimestampMonotonic", 0)
+        initrd_us = raw_us.get("InitRDTimestampMonotonic", 0)
+        if initrd_us > 0 and u_us > initrd_us:
+            out["derived_ms"]["kernel_ms"] = round(initrd_us / 1000.0, 3)
+            out["derived_ms"]["initrd_ms"] = round((u_us - initrd_us) / 1000.0, 3)
+        elif u_us > 0:
+            out["derived_ms"]["kernel_ms"] = round(u_us / 1000.0, 3)
+            out["derived_ms"]["initrd_ms"] = 0.0
+        if f_us > 0 and u_us > 0 and f_us >= u_us:
+            out["derived_ms"]["userspace_ms"] = round((f_us - u_us) / 1000.0, 3)
+            out["derived_ms"]["total_boot_ms"] = round(f_us / 1000.0, 3)
+
+    # Key unit activation milestones
+    for unit in KEY_UNITS:
+        urc, uout, _ = run_cmd([
+            "systemctl",
+            "show",
+            "-pActiveState",
+            "-pInactiveExitTimestampMonotonic",
+            "-pActiveEnterTimestampMonotonic",
+            unit,
+        ])
+        if urc != 0 or not uout.strip():
+            continue
+        kv: Dict[str, str] = {}
+        for line in uout.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                kv[k.strip()] = v.strip()
+        inact_exit = int(kv["InactiveExitTimestampMonotonic"]) if kv.get("InactiveExitTimestampMonotonic", "").isdigit() else 0
+        act_enter = int(kv["ActiveEnterTimestampMonotonic"]) if kv.get("ActiveEnterTimestampMonotonic", "").isdigit() else 0
+        if inact_exit > 0 or act_enter > 0:
+            dur = round((act_enter - inact_exit) / 1000.0, 3) if (act_enter >= inact_exit and inact_exit > 0) else None
+            out["units"][unit] = {
+                "active_state": kv.get("ActiveState", "unknown"),
+                "start_ms": round(inact_exit / 1000.0, 3) if inact_exit > 0 else None,
+                "ready_ms": round(act_enter / 1000.0, 3) if act_enter > 0 else None,
+                "duration_ms": dur,
+            }
+    return out
+
+
+def parse_dmesg_text(text: str) -> Dict[str, Any]:
+    """
+    Parses kernel boot milestones from either standard `dmesg` lines (`[    1.378247] msg`)
+    or raw `/dev/kmsg` lines (`6,183,1378247,-;msg`).
+    """
+    out: Dict[str, Any] = {
+        "kernel_start_ms": None,
+        "h2fmi_probe_start_ms": None,
+        "sftl_vfl_ms": None,
+        "sftl_heads_ms": None,
+        "sftl_context_ms": None,
+        "sftl_journal_ms": None,
+        "sftl_scan_total_ms": None,
+        "sftl_scan_done_ms": None,
+        "sftl_ready_ms": None,
+        "backlight_on_ms": None,
+        "run_init_ms": None,
+        "ext4_recovery_ms": None,
+        "ext4_mount_ms": None,
+        "ext4_remount_ms": None,
+    }
+
+    re_dmesg = re.compile(r"^\[\s*(\d+(?:\.\d+)?)\]\s*(.*)$")
+    re_kmsg = re.compile(r"^\d+,\d+,(\d+),[^;]*;(.*)$")
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        ts_ms: Optional[float] = None
+        msg = line
+        m_dm = re_dmesg.match(line)
+        if m_dm:
+            ts_ms = round(float(m_dm.group(1)) * 1000.0, 3)
+            msg = m_dm.group(2)
+        else:
+            m_km = re_kmsg.match(line)
+            if m_km:
+                ts_ms = round(int(m_km.group(1)) / 1000.0, 3)
+                msg = m_km.group(2)
+
+        if ts_ms is not None and out["kernel_start_ms"] is None:
+            out["kernel_start_ms"] = ts_ms
+
+        if "apple-h2fmi-ro" in msg:
+            if out["h2fmi_probe_start_ms"] is None and ts_ms is not None:
+                out["h2fmi_probe_start_ms"] = ts_ms
+            if "sftl scan:" in msg:
+                m_vfl = re.search(r"\bvfl\s+(\d+(?:\.\d+)?)\s*ms", msg)
+                m_heads = re.search(r"\bheads\s+(\d+(?:\.\d+)?)\s*ms", msg)
+                m_ctx = re.search(r"\bcontext\s+(\d+(?:\.\d+)?)\s*ms", msg)
+                m_jrn = re.search(r"\bjournal\s+(\d+(?:\.\d+)?)\s*ms", msg)
+                if m_vfl:
+                    out["sftl_vfl_ms"] = float(m_vfl.group(1))
+                if m_heads:
+                    out["sftl_heads_ms"] = float(m_heads.group(1))
+                if m_ctx:
+                    out["sftl_context_ms"] = float(m_ctx.group(1))
+                if m_jrn:
+                    out["sftl_journal_ms"] = float(m_jrn.group(1))
+                if ts_ms is not None:
+                    out["sftl_scan_done_ms"] = ts_ms
+
+        if "apple-sftl" in msg and "applesftl0:" in msg and "read-write" in msg:
+            if out["sftl_ready_ms"] is None and ts_ms is not None:
+                out["sftl_ready_ms"] = ts_ms
+
+        if "apple-pmu-wled" in msg and "backlight" in msg:
+            if out["backlight_on_ms"] is None and ts_ms is not None:
+                out["backlight_on_ms"] = ts_ms
+
+        if re.search(r"Run\s+/(?:sbin/)?init\s+as\s+init\s+process", msg):
+            if out["run_init_ms"] is None and ts_ms is not None:
+                out["run_init_ms"] = ts_ms
+
+        if "EXT4-fs" in msg:
+            if "recovery complete" in msg and out["ext4_recovery_ms"] is None and ts_ms is not None:
+                out["ext4_recovery_ms"] = ts_ms
+            elif "mounted filesystem" in msg and out["ext4_mount_ms"] is None and ts_ms is not None:
+                out["ext4_mount_ms"] = ts_ms
+            elif "re-mounted" in msg and out["ext4_remount_ms"] is None and ts_ms is not None:
+                out["ext4_remount_ms"] = ts_ms
+
+    parts = [
+        v for v in (
+            out["sftl_vfl_ms"],
+            out["sftl_heads_ms"],
+            out["sftl_context_ms"],
+            out["sftl_journal_ms"],
+        )
+        if v is not None
+    ]
+    if parts:
+        out["sftl_scan_total_ms"] = round(sum(parts), 3)
+
+    return out
+
+
+def collect_dmesg() -> Dict[str, Any]:
+    dmesg_file = os.environ.get("OMARCHY_BOOT_DMESG_FILE")
+    if dmesg_file:
+        txt = read_text(Path(dmesg_file)) or ""
+        return parse_dmesg_text(txt)
+    rc, stdout, _ = run_cmd(["dmesg"], timeout=5.0)
+    if rc == 0 and stdout:
+        return parse_dmesg_text(stdout)
+    # Fallback to journalctl -k if unprivileged dmesg is restricted
+    rc2, stdout2, _ = run_cmd(["journalctl", "-k", "-b", "--no-pager", "-o", "short-monotonic"], timeout=5.0)
+    if rc2 == 0 and stdout2:
+        return parse_dmesg_text(stdout2)
+    return parse_dmesg_text("")
+
+
+def parse_systemd_analyze_time(text: str) -> Dict[str, Any]:
+    res: Dict[str, Any] = {
+        "raw": text.strip() or None,
+        "kernel_ms": None,
+        "initrd_ms": None,
+        "userspace_ms": None,
+        "total_ms": None,
+    }
+    if not text:
+        return res
+    for line in text.splitlines():
+        if "Startup finished in" in line:
+            res["raw"] = line.strip()
+            for part_name, key in (("kernel", "kernel_ms"), ("initrd", "initrd_ms"), ("userspace", "userspace_ms")):
+                m = re.search(rf"([0-9.\sminsu]+?)\s*\({part_name}\)", line)
+                if m:
+                    res[key] = parse_duration_to_ms(m.group(1))
+            m_tot = re.search(r"=\s*([0-9.\sminsu]+)", line)
+            if m_tot:
+                res["total_ms"] = parse_duration_to_ms(m_tot.group(1))
+            break
+    return res
+
+
+def parse_systemd_analyze_blame(text: str, limit: int = 15) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m = re.match(r"^((?:\d+min\s+)?\d+(?:\.\d+)?(?:ms|us|s))\s+(\S+)$", s)
+        if m:
+            ms = parse_duration_to_ms(m.group(1))
+            if ms is not None:
+                items.append({"unit": m.group(2), "duration_ms": ms})
+                if len(items) >= limit:
+                    break
+    return items
+
+
+def collect_systemd_analyze() -> Dict[str, Any]:
+    out: Dict[str, Any] = {
+        "available": shutil.which("systemd-analyze") is not None,
+        "time": parse_systemd_analyze_time(""),
+        "blame_top": [],
+        "critical_chain": [],
+    }
+    if not out["available"]:
+        return out
+    rc_t, out_t, _ = run_cmd(["systemd-analyze", "time"], timeout=5.0)
+    if rc_t == 0:
+        out["time"] = parse_systemd_analyze_time(out_t)
+    rc_b, out_b, _ = run_cmd(["systemd-analyze", "blame", "--no-pager"], timeout=5.0)
+    if rc_b == 0:
+        out["blame_top"] = parse_systemd_analyze_blame(out_b, limit=15)
+    rc_c, out_c, _ = run_cmd(["systemd-analyze", "critical-chain", "--no-pager"], timeout=5.0)
+    if rc_c == 0 and out_c:
+        out["critical_chain"] = [ln.rstrip() for ln in out_c.splitlines()[:25]]
+    return out
+
+
+def parse_session_trace_text(text: str) -> Dict[str, Any]:
+    """
+    Parses the optional session trace file supporting multiple formats:
+      - `login.enter=11.82` / `gpu.done=12.48` / `labwc.exec=12.65` / `desktop.observed=16.34`
+      - `12.480 gpu.done` or `gpu.done 12.480`
+      - `ts=12.480 event=gpu.done`
+      - JSON lines `{"event":"gpu.done","ts":12.48}`
+    """
+    events_ms: Dict[str, float] = {}
+    meta_vals: Dict[str, str] = {}
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                obj = json.loads(line)
+                ev = obj.get("event") or obj.get("name")
+                ts = obj.get("ts") if "ts" in obj else obj.get("time_s")
+                if isinstance(ev, str) and isinstance(ts, (int, float)):
+                    events_ms.setdefault(ev, round(float(ts) * 1000.0, 3))
+                continue
+            except json.JSONDecodeError:
+                pass
+
+        # Format: ts=12.48 event=gpu.done (key=val tokens on one line)
+        if "ts=" in line and "event=" in line:
+            m_ts = re.search(r"\bts=(\d+(?:\.\d+)?)", line)
+            m_ev = re.search(r"\bevent=([A-Za-z0-9._-]+)", line)
+            if m_ts and m_ev:
+                events_ms.setdefault(m_ev.group(1), round(float(m_ts.group(1)) * 1000.0, 3))
+                continue
+
+        # Format: event=12.480 or shell.exec.pid=452
+        m_eq = re.match(r"^([A-Za-z0-9._-]+)\s*=\s*(.+)$", line)
+        if m_eq:
+            key = m_eq.group(1)
+            val = m_eq.group(2).strip()
+            if key.endswith(".pid") or key == "pid":
+                meta_vals[key] = val
+                continue
+            m_num = re.match(r"^(\d+(?:\.\d+)?)(ms|s)?$", val)
+            if m_num:
+                num = float(m_num.group(1))
+                unit = m_num.group(2) or "s"
+                ms = num if unit == "ms" else num * 1000.0
+                events_ms.setdefault(key, round(ms, 3))
+            else:
+                meta_vals[key] = val
+            continue
+
+        # Format: 12.480 gpu.done ...
+        m_ts_first = re.match(r"^(\d+(?:\.\d+)?)\s+([A-Za-z][A-Za-z0-9._-]+)(?:\s+(.*))?$", line)
+        if m_ts_first:
+            events_ms.setdefault(m_ts_first.group(2), round(float(m_ts_first.group(1)) * 1000.0, 3))
+            continue
+
+        # Format: gpu.done 12.480
+        m_ev_first = re.match(r"^([A-Za-z][A-Za-z0-9._-]+)[\s:]+(\d+(?:\.\d+)?)(ms|s)?$", line)
+        if m_ev_first:
+            num = float(m_ev_first.group(2))
+            unit = m_ev_first.group(3) or "s"
+            ms = num if unit == "ms" else num * 1000.0
+            events_ms.setdefault(m_ev_first.group(1), round(ms, 3))
+
+    def get_ms(name: str) -> Optional[float]:
+        return events_ms.get(name)
+
+    def diff_ms(start_name: str, end_name: str) -> Optional[float]:
+        a = get_ms(start_name)
+        b = get_ms(end_name)
+        if a is None or b is None:
+            return None
+        return round(b - a, 3)
+
+    return {
+        "events_ms": events_ms,
+        "milestones_ms": {
+            "login.enter": get_ms("login.enter"),
+            "gpu.done": get_ms("gpu.done"),
+            "labwc.exec": get_ms("labwc.exec"),
+            "autostart.enter": get_ms("autostart.enter"),
+            "shell.exec": get_ms("shell.exec"),
+            "desktop.observed": get_ms("desktop.observed"),
+        },
+        "phases_ms": {
+            "login_to_gpu_ms": diff_ms("login.enter", "gpu.done"),
+            "gpu_to_labwc_ms": diff_ms("gpu.done", "labwc.exec"),
+            "labwc_to_desktop_ms": diff_ms("labwc.exec", "desktop.observed"),
+            "login_to_desktop_ms": diff_ms("login.enter", "desktop.observed"),
+            "boot_to_desktop_ms": get_ms("desktop.observed"),
+        },
+        "meta": meta_vals,
+    }
+
+
+def collect_session_trace(trace_path: Path) -> Dict[str, Any]:
+    txt = read_text(trace_path)
+    parsed = parse_session_trace_text(txt or "")
+    parsed["path"] = str(trace_path)
+    parsed["found"] = txt is not None and bool(txt.strip())
+
+    # Optional omarchy-desktop-ready.json sibling
+    ready_path = trace_path.parent / "omarchy-desktop-ready.json"
+    ready_txt = read_text(ready_path)
+    if ready_txt:
+        try:
+            parsed["desktop_ready_marker"] = json.loads(ready_txt)
+        except json.JSONDecodeError:
+            parsed["desktop_ready_marker"] = None
+    else:
+        parsed["desktop_ready_marker"] = None
+    return parsed
+
+
+def collect_meminfo(proc_root: Path) -> Dict[str, Any]:
+    mem: Dict[str, int] = {}
+    txt = read_text(proc_root / "meminfo") or ""
+    for line in txt.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].isdigit():
+            mem[parts[0].rstrip(":")] = int(parts[1])
+
+    def mib(key: str) -> Optional[float]:
+        v = mem.get(key)
+        return round(v / 1024.0, 2) if v is not None else None
+
+    cma_total = mem.get("CmaTotal")
+    cma_free = mem.get("CmaFree")
+    cma_used = max(0, cma_total - cma_free) if (cma_total is not None and cma_free is not None) else None
+    swap_total = mem.get("SwapTotal")
+    swap_free = mem.get("SwapFree")
+    swap_used = max(0, swap_total - swap_free) if (swap_total is not None and swap_free is not None) else None
+
+    return {
+        "mem_total_kb": mem.get("MemTotal"),
+        "mem_available_kb": mem.get("MemAvailable"),
+        "mem_free_kb": mem.get("MemFree"),
+        "shmem_kb": mem.get("Shmem"),
+        "cma_total_kb": cma_total,
+        "cma_free_kb": cma_free,
+        "cma_used_kb": cma_used,
+        "swap_total_kb": swap_total,
+        "swap_used_kb": swap_used,
+        "mem_total_mib": mib("MemTotal"),
+        "mem_available_mib": mib("MemAvailable"),
+        "cma_total_mib": mib("CmaTotal"),
+        "cma_free_mib": mib("CmaFree"),
+        "cma_used_mib": round(cma_used / 1024.0, 2) if cma_used is not None else None,
+        "swap_used_mib": round(swap_used / 1024.0, 2) if swap_used is not None else None,
+    }
+
+
+def capture_snapshot(label: Optional[str] = None, trace_override: Optional[Path] = None) -> Dict[str, Any]:
+    proc_root = Path(os.environ.get("OMARCHY_BOOT_PROC", "/proc"))
+    trace_path = trace_override or default_session_trace_path()
+
+    boot_id = (read_text(proc_root / "sys" / "kernel" / "random" / "boot_id") or "").strip() or None
+    uptime_txt = (read_text(proc_root / "uptime") or "").strip()
+    uptime_s = float(uptime_txt.split()[0]) if uptime_txt and uptime_txt.split()[0].replace(".", "", 1).isdigit() else None
+
+    sc = collect_systemctl_boot()
+    dm = collect_dmesg()
+    sa = collect_systemd_analyze()
+    tr = collect_session_trace(trace_path)
+    mem = collect_meminfo(proc_root)
+
+    # Best-available summary fields for quick headline comparison
+    userspace_ms = sa["time"]["userspace_ms"]
+    if userspace_ms is None:
+        userspace_ms = sc["derived_ms"].get("userspace_ms")
+    kernel_ms = sa["time"]["kernel_ms"]
+    if kernel_ms is None:
+        kernel_ms = sc["derived_ms"].get("kernel_ms")
+    total_systemd_ms = sa["time"]["total_ms"]
+    if total_systemd_ms is None:
+        total_systemd_ms = sc["derived_ms"].get("total_boot_ms")
+
+    summary = {
+        "kernel_ms": kernel_ms,
+        "userspace_ms": userspace_ms,
+        "systemd_total_ms": total_systemd_ms,
+        "sftl_scan_total_ms": dm["sftl_scan_total_ms"],
+        "sftl_journal_ms": dm["sftl_journal_ms"],
+        "run_init_ms": dm["run_init_ms"],
+        "ext4_mount_ms": dm["ext4_mount_ms"],
+        "login_enter_ms": tr["milestones_ms"]["login.enter"],
+        "gpu_done_ms": tr["milestones_ms"]["gpu.done"],
+        "labwc_exec_ms": tr["milestones_ms"]["labwc.exec"],
+        "desktop_observed_ms": tr["milestones_ms"]["desktop.observed"],
+        "login_to_desktop_ms": tr["phases_ms"]["login_to_desktop_ms"],
+        "cma_free_mib": mem["cma_free_mib"],
+        "mem_available_mib": mem["mem_available_mib"],
+    }
+
+    return {
+        "schema_version": 1,
+        "label": label or "snapshot",
+        "captured_at": utc_now_iso(),
+        "hostname": platform.node(),
+        "kernel_release": platform.release(),
+        "boot_id": boot_id,
+        "uptime_s": uptime_s,
+        "summary": summary,
+        "systemctl": sc,
+        "dmesg": dm,
+        "systemd_analyze": sa,
+        "session_trace": tr,
+        "memory": mem,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Save & Compare logic
+# ---------------------------------------------------------------------------
+
+def sanitize_label(label: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", label.strip()).strip("-")
+    return cleaned or "boot"
+
+
+def save_snapshot(snap: Dict[str, Any], out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    fname = f"{ts}-{sanitize_label(snap['label'])}.json"
+    dst = out_dir / fname
+    fd, tmp_name = tempfile.mkstemp(prefix=".boot-bench.", suffix=".tmp", dir=str(out_dir))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(snap, indent=2) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, dst)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return dst
+
+
+def _fmt_ms(ms: Optional[float]) -> str:
+    if ms is None:
+        return "n/a"
+    return f"{ms / 1000.0:6.3f} s ({ms:8.1f} ms)"
+
+
+def print_snapshot_human(snap: Dict[str, Any]) -> None:
+    s = snap["summary"]
+    dm = snap["dmesg"]
+    tr = snap["session_trace"]
+    mem = snap["memory"]
+
+    print(f"=== Omarchy Cold-Boot Benchmark ({snap['label']}) ===")
+    print(f"Host/Kernel : {snap['hostname']} | {snap['kernel_release']} | captured {snap['captured_at']}")
+    print("\n--- Headline Boot Metrics ---")
+    print(f"  Kernel (systemd)    : {_fmt_ms(s['kernel_ms'])}")
+    print(f"  Userspace (systemd) : {_fmt_ms(s['userspace_ms'])}")
+    print(f"  Systemd Total       : {_fmt_ms(s['systemd_total_ms'])}")
+    print(f"  Desktop Observed    : {_fmt_ms(s['desktop_observed_ms'])}")
+    print("\n--- Kernel / NAND / Filesystem (dmesg) ---")
+    print(f"  h2fmi probe start   : {_fmt_ms(dm['h2fmi_probe_start_ms'])}")
+    print(
+        f"  SFTL scan total     : {_fmt_ms(dm['sftl_scan_total_ms'])} "
+        f"[vfl={dm['sftl_vfl_ms']}ms heads={dm['sftl_heads_ms']}ms "
+        f"ctx={dm['sftl_context_ms']}ms journal={dm['sftl_journal_ms']}ms]"
+    )
+    print(f"  Run /init           : {_fmt_ms(dm['run_init_ms'])}")
+    print(f"  EXT4 root mount     : {_fmt_ms(dm['ext4_mount_ms'])}")
+    print(f"  EXT4 root remount   : {_fmt_ms(dm['ext4_remount_ms'])}")
+    print("\n--- Session Trace ---")
+    print(f"  login.enter         : {_fmt_ms(tr['milestones_ms']['login.enter'])}")
+    print(f"  gpu.done            : {_fmt_ms(tr['milestones_ms']['gpu.done'])}")
+    print(f"  labwc.exec          : {_fmt_ms(tr['milestones_ms']['labwc.exec'])}")
+    print(f"  desktop.observed    : {_fmt_ms(tr['milestones_ms']['desktop.observed'])}")
+    print(f"  login -> desktop    : {_fmt_ms(tr['phases_ms']['login_to_desktop_ms'])}")
+    print("\n--- Memory & CMA ---")
+    print(
+        f"  CmaFree             : {mem['cma_free_mib']} MiB / {mem['cma_total_mib']} MiB "
+        f"(used {mem['cma_used_mib']} MiB)"
+    )
+    print(f"  MemAvailable        : {mem['mem_available_mib']} MiB / {mem['mem_total_mib']} MiB")
+
+    blame = snap["systemd_analyze"].get("blame_top") or []
+    if blame:
+        print("\n--- Top Slowest Units (systemd-analyze blame) ---")
+        for item in blame[:8]:
+            print(f"  {item['duration_ms']:8.1f} ms  {item['unit']}")
+
+
+def compare_snapshots(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """Computes exact before-vs-after deltas in seconds, milliseconds, and %."""
+    # (key, label, getter, unit, lower_is_better)
+    metrics_spec: List[Tuple[str, str, Any, str, bool]] = [
+        ("sftl_scan_total_ms", "SFTL scan total (h2fmi)", lambda d: d["summary"].get("sftl_scan_total_ms"), "ms", True),
+        ("sftl_journal_ms", "SFTL journal replay", lambda d: d["summary"].get("sftl_journal_ms"), "ms", True),
+        ("run_init_ms", "Kernel -> Run /init", lambda d: d["summary"].get("run_init_ms"), "ms", True),
+        ("ext4_mount_ms", "EXT4 root mount", lambda d: d["summary"].get("ext4_mount_ms"), "ms", True),
+        ("kernel_ms", "systemd Kernel", lambda d: d["summary"].get("kernel_ms"), "ms", True),
+        ("userspace_ms", "systemd Userspace", lambda d: d["summary"].get("userspace_ms"), "ms", True),
+        ("systemd_total_ms", "systemd Total Boot", lambda d: d["summary"].get("systemd_total_ms"), "ms", True),
+        ("login_enter_ms", "Session login.enter", lambda d: d["summary"].get("login_enter_ms"), "ms", True),
+        ("gpu_done_ms", "Session gpu.done", lambda d: d["summary"].get("gpu_done_ms"), "ms", True),
+        ("labwc_exec_ms", "Session labwc.exec", lambda d: d["summary"].get("labwc_exec_ms"), "ms", True),
+        ("desktop_observed_ms", "Cold Boot -> desktop.observed", lambda d: d["summary"].get("desktop_observed_ms"), "ms", True),
+        ("login_to_desktop_ms", "login.enter -> desktop.observed", lambda d: d["summary"].get("login_to_desktop_ms"), "ms", True),
+        ("cma_free_mib", "CmaFree", lambda d: d["summary"].get("cma_free_mib"), "MiB", False),
+        ("mem_available_mib", "MemAvailable", lambda d: d["summary"].get("mem_available_mib"), "MiB", False),
+    ]
+
+    rows: List[Dict[str, Any]] = []
+    for key, label, fn, unit, lower_better in metrics_spec:
+        b_val = fn(before)
+        a_val = fn(after)
+        delta: Optional[float] = None
+        delta_s: Optional[float] = None
+        pct: Optional[float] = None
+        verdict = "n/a"
+        if isinstance(b_val, (int, float)) and isinstance(a_val, (int, float)):
+            delta = round(a_val - b_val, 3)
+            if unit == "ms":
+                delta_s = round(delta / 1000.0, 3)
+            if b_val != 0:
+                pct = round((delta * 100.0) / b_val, 2)
+            if abs(delta) < 1e-6:
+                verdict = "SAME"
+            elif (delta < 0 and lower_better) or (delta > 0 and not lower_better):
+                verdict = "FASTER" if lower_better else "MORE_FREE"
+            else:
+                verdict = "SLOWER" if lower_better else "LESS_FREE"
+        rows.append({
+            "key": key,
+            "label": label,
+            "unit": unit,
+            "before": b_val,
+            "after": a_val,
+            "delta": delta,
+            "delta_s": delta_s,
+            "delta_pct": pct,
+            "verdict": verdict,
+        })
+
+    # Per-unit ready_ms comparison for key systemd units
+    unit_rows: List[Dict[str, Any]] = []
+    b_units = before.get("systemctl", {}).get("units", {})
+    a_units = after.get("systemctl", {}).get("units", {})
+    for u in sorted(set(b_units.keys()) | set(a_units.keys())):
+        br = (b_units.get(u) or {}).get("ready_ms")
+        ar = (a_units.get(u) or {}).get("ready_ms")
+        if br is None and ar is None:
+            continue
+        delta = round(ar - br, 3) if (isinstance(br, (int, float)) and isinstance(ar, (int, float))) else None
+        unit_rows.append({
+            "unit": u,
+            "before_ready_ms": br,
+            "after_ready_ms": ar,
+            "delta_ms": delta,
+            "delta_s": round(delta / 1000.0, 3) if delta is not None else None,
+        })
+
+    return {
+        "before_label": before.get("label", "before"),
+        "after_label": after.get("label", "after"),
+        "before_captured_at": before.get("captured_at"),
+        "after_captured_at": after.get("captured_at"),
+        "metrics": rows,
+        "units": unit_rows,
+    }
+
+
+def print_comparison(comp: Dict[str, Any], markdown: bool = False) -> None:
+    if markdown:
+        print(f"## Cold-Boot Comparison: `{comp['before_label']}` -> `{comp['after_label']}`\n")
+        print("| Metric | Before | After | Delta (s / MiB) | Delta (ms) | % | Verdict |")
+        print("|---|---:|---:|---:|---:|---:|---|")
+        for r in comp["metrics"]:
+            if r["before"] is None and r["after"] is None:
+                continue
+            if r["unit"] == "ms":
+                b_s = f"{r['before']/1000.0:.3f} s" if r["before"] is not None else "n/a"
+                a_s = f"{r['after']/1000.0:.3f} s" if r["after"] is not None else "n/a"
+                d_s = f"{r['delta_s']:+.3f} s" if r["delta_s"] is not None else "n/a"
+                d_ms = f"{r['delta']:+.1f} ms" if r["delta"] is not None else "n/a"
+            else:
+                b_s = f"{r['before']:.2f} MiB" if r["before"] is not None else "n/a"
+                a_s = f"{r['after']:.2f} MiB" if r["after"] is not None else "n/a"
+                d_s = f"{r['delta']:+.2f} MiB" if r["delta"] is not None else "n/a"
+                d_ms = "—"
+            pct_s = f"{r['delta_pct']:+.1f}%" if r["delta_pct"] is not None else "n/a"
+            print(f"| {r['label']} | {b_s} | {a_s} | {d_s} | {d_ms} | {pct_s} | {r['verdict']} |")
+        return
+
+    print(f"=== Cold-Boot Comparison: {comp['before_label']} -> {comp['after_label']} ===")
+    print(f"{'Metric':<32}  {'Before':>12}  {'After':>12}  {'Delta (s/MiB)':>14}  {'Delta (ms)':>12}  {'Verdict':<10}")
+    print("-" * 102)
+    for r in comp["metrics"]:
+        if r["before"] is None and r["after"] is None:
+            continue
+        if r["unit"] == "ms":
+            b_s = f"{r['before']/1000.0:9.3f} s" if r["before"] is not None else "n/a"
+            a_s = f"{r['after']/1000.0:9.3f} s" if r["after"] is not None else "n/a"
+            d_s = f"{r['delta_s']:+10.3f} s" if r["delta_s"] is not None else "n/a"
+            d_ms = f"{r['delta']:+9.1f} ms" if r["delta"] is not None else "n/a"
+        else:
+            b_s = f"{r['before']:8.2f} MiB" if r["before"] is not None else "n/a"
+            a_s = f"{r['after']:8.2f} MiB" if r["after"] is not None else "n/a"
+            d_s = f"{r['delta']:+9.2f} MiB" if r["delta"] is not None else "n/a"
+            d_ms = "—"
+        print(f"{r['label']:<32}  {b_s:>12}  {a_s:>12}  {d_s:>14}  {d_ms:>12}  {r['verdict']:<10}")
+
+    if comp["units"]:
+        print("\n--- Key Unit Ready Timestamps ---")
+        print(f"{'Unit':<36}  {'Before':>10}  {'After':>10}  {'Delta (s)':>10}  {'Delta (ms)':>12}")
+        for u in comp["units"]:
+            b_s = f"{u['before_ready_ms']/1000.0:7.3f} s" if u["before_ready_ms"] is not None else "n/a"
+            a_s = f"{u['after_ready_ms']/1000.0:7.3f} s" if u["after_ready_ms"] is not None else "n/a"
+            d_s = f"{u['delta_s']:+8.3f} s" if u["delta_s"] is not None else "n/a"
+            d_ms = f"{u['delta_ms']:+9.1f} ms" if u["delta_ms"] is not None else "n/a"
+            print(f"{u['unit']:<36}  {b_s:>10}  {a_s:>10}  {d_s:>10}  {d_ms:>12}")
+
+
+# ---------------------------------------------------------------------------
+# Built-in --self-test (strictly inside script_dir/.selftest-boot, NEVER /tmp!)
+# ---------------------------------------------------------------------------
+
+def run_self_test() -> int:
+    if os.access(SCRIPT_PATH.parent, os.W_OK):
+        mock_root = SCRIPT_PATH.parent / ".selftest-boot"
+    else:
+        fallback_base = Path(os.environ.get("XDG_RUNTIME_DIR") or (Path.home() / ".cache" / "omarchy"))
+        mock_root = fallback_base / ".omarchy-boot-bench-selftest"
+    if mock_root.exists():
+        shutil.rmtree(mock_root)
+
+    passed = 0
+    failed = 0
+
+    def check(name: str, cond: bool, detail: str = "") -> None:
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  [PASS] {name}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {name}" + (f" — {detail}" if detail else ""))
+
+    old_env = dict(os.environ)
+    try:
+        bin_dir = mock_root / "bin"
+        out_dir = mock_root / "saved"
+        proc_dir = mock_root / "proc"
+        (proc_dir / "sys" / "kernel" / "random").mkdir(parents=True, exist_ok=True)
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        print("Running omarchy-boot-bench self-test suite...")
+
+        def install_fixture(variant: str) -> None:
+            if variant == "before":
+                dmesg_txt = (
+                    "[    0.000000] Booting Linux on physical CPU 0x0\n"
+                    "[    0.706475] apple-h2fmi-ro 31200000.flash-controller: bus 0: CDMA v4 ch 5\n"
+                    "[    1.378247] apple-h2fmi-ro 31200000.flash-controller: sftl scan: vfl 121 ms (1093 rds), heads 523 ms (3515 rds)\n"
+                    "[    2.198846] apple-h2fmi-ro 31200000.flash-controller: sftl scan: context 79 ms (240 rds), journal 741 ms (8193 rds), prefetch 66 cmds/11851 pgs\n"
+                    "[    2.215312] apple-sftl apple-sftl.0.auto: applesftl0: read-write, 15625000 sectors\n"
+                    "[    2.264523] apple-pmu-wled 33200000.i2c:pmu@3c:wled@d3: backlight 1024/2047, on\n"
+                    "[    2.575696] Run /init as init process\n"
+                    "[    3.494509] EXT4-fs (applesftl0p3): recovery complete\n"
+                    "[    3.496915] EXT4-fs (applesftl0p3): mounted filesystem r/w with ordered data mode.\n"
+                    "[    6.643122] EXT4-fs (applesftl0p3): re-mounted r/w.\n"
+                )
+                trace_txt = (
+                    "login.enter=11.820\n"
+                    "gpu.done=12.480\n"
+                    "labwc.exec=12.650\n"
+                    "autostart.enter=15.020\n"
+                    "shell.exec=15.440\n"
+                    "shell.exec.pid=452\n"
+                    "desktop.observed=16.340\n"
+                )
+                mem_txt = (
+                    "MemTotal:        965000 kB\n"
+                    "MemAvailable:    420000 kB\n"
+                    "MemFree:         200000 kB\n"
+                    "CmaTotal:        163840 kB\n"
+                    "CmaFree:          43008 kB\n"
+                    "SwapTotal:       524288 kB\n"
+                    "SwapFree:        500000 kB\n"
+                )
+                us_ts = 2575000
+                fin_ts = 18500000
+                sa_time = "Startup finished in 2.575s (kernel) + 15.925s (userspace) = 18.500s"
+                sa_blame = "5.612s dev-zram0.swap\n3.410s bluetooth.service\n2.105s udisks2.service\n"
+                zram_ready = 9200000
+            else:
+                dmesg_txt = (
+                    "[    0.000000] Booting Linux on physical CPU 0x0\n"
+                    "[    0.706000] apple-h2fmi-ro 31200000.flash-controller: bus 0: CDMA v4 ch 5\n"
+                    "[    1.360000] apple-h2fmi-ro 31200000.flash-controller: sftl scan: vfl 118 ms (1093 rds), heads 510 ms (3515 rds)\n"
+                    "[    1.610000] apple-h2fmi-ro 31200000.flash-controller: sftl scan: context 72 ms (240 rds), journal 120 ms (1024 rds), prefetch 12 cmds/1024 pgs\n"
+                    "[    1.625000] apple-sftl apple-sftl.0.auto: applesftl0: read-write, 15625000 sectors\n"
+                    "[    1.680000] apple-pmu-wled 33200000.i2c:pmu@3c:wled@d3: backlight 1024/2047, on\n"
+                    "[    1.950000] Run /init as init process\n"
+                    "[    2.450000] EXT4-fs (applesftl0p3): mounted filesystem r/w with ordered data mode.\n"
+                    "[    4.120000] EXT4-fs (applesftl0p3): re-mounted r/w.\n"
+                )
+                trace_txt = (
+                    "login.enter=6.200\n"
+                    "gpu.done=6.820\n"
+                    "labwc.exec=6.980\n"
+                    "autostart.enter=8.400\n"
+                    "shell.exec=8.750\n"
+                    "desktop.observed=9.640\n"
+                )
+                mem_txt = (
+                    "MemTotal:        965000 kB\n"
+                    "MemAvailable:    498000 kB\n"
+                    "MemFree:         260000 kB\n"
+                    "CmaTotal:        163840 kB\n"
+                    "CmaFree:          92160 kB\n"
+                    "SwapTotal:       524288 kB\n"
+                    "SwapFree:        520000 kB\n"
+                )
+                us_ts = 1950000
+                fin_ts = 11200000
+                sa_time = "Startup finished in 1.950s (kernel) + 9.250s (userspace) = 11.200s"
+                sa_blame = "1.200s omarchy-tablet-session.service\n450ms dev-zram0.swap\n"
+                zram_ready = 11400000
+
+            (mock_root / "dmesg.txt").write_text(dmesg_txt, encoding="utf-8")
+            (mock_root / "omarchy-session.trace").write_text(trace_txt, encoding="utf-8")
+            (proc_dir / "meminfo").write_text(mem_txt, encoding="utf-8")
+            (proc_dir / "uptime").write_text("42.50 80.10\n", encoding="utf-8")
+            (proc_dir / "sys" / "kernel" / "random" / "boot_id").write_text(f"boot-{variant}\n", encoding="utf-8")
+
+            sc_mock = bin_dir / "systemctl"
+            sc_mock.write_text(
+                f"""#!/usr/bin/env bash
+if [[ "$*" == *"UserspaceTimestampMonotonic"* ]]; then
+  echo "FirmwareTimestampMonotonic=0"
+  echo "LoaderTimestampMonotonic=0"
+  echo "KernelTimestampMonotonic=0"
+  echo "InitRDTimestampMonotonic=0"
+  echo "UserspaceTimestampMonotonic={us_ts}"
+  echo "FinishTimestampMonotonic={fin_ts}"
+elif [[ "$*" == *"dev-zram0.swap"* ]]; then
+  echo "ActiveState=active"
+  echo "InactiveExitTimestampMonotonic=3600000"
+  echo "ActiveEnterTimestampMonotonic={zram_ready}"
+else
+  echo "ActiveState=active"
+  echo "InactiveExitTimestampMonotonic=3000000"
+  echo "ActiveEnterTimestampMonotonic=4200000"
+fi
+""",
+                encoding="utf-8",
+            )
+            sc_mock.chmod(0o755)
+
+            sa_mock = bin_dir / "systemd-analyze"
+            sa_mock.write_text(
+                f"""#!/usr/bin/env bash
+case "$1" in
+  time) echo "{sa_time}" ;;
+  blame) printf '%s' "{sa_blame}" ;;
+  critical-chain) echo "graphical.target @9.250s" ;;
+  *) exit 1 ;;
+esac
+""",
+                encoding="utf-8",
+            )
+            sa_mock.chmod(0o755)
+
+        os.environ["PATH"] = f"{bin_dir}:{old_env.get('PATH', '')}"
+        os.environ["OMARCHY_BOOT_DMESG_FILE"] = str(mock_root / "dmesg.txt")
+        os.environ["OMARCHY_SESSION_TRACE"] = str(mock_root / "omarchy-session.trace")
+        os.environ["OMARCHY_BOOT_PROC"] = str(proc_dir)
+        os.environ["OMARCHY_BOOT_BENCH_DIR"] = str(out_dir)
+
+        install_fixture("before")
+        snap_before = capture_snapshot(label="before-opt")
+        before_file = save_snapshot(snap_before, out_dir)
+        check("before SFTL scan total == 1464.0 ms (121+523+79+741)", snap_before["summary"]["sftl_scan_total_ms"] == 1464.0)
+        check("before Run /init == 2575.696 ms", snap_before["summary"]["run_init_ms"] == 2575.696)
+        check("before EXT4 mount == 3496.915 ms", snap_before["summary"]["ext4_mount_ms"] == 3496.915)
+        check("before desktop.observed == 16340.0 ms", snap_before["summary"]["desktop_observed_ms"] == 16340.0)
+        check("before login->desktop == 4520.0 ms", snap_before["summary"]["login_to_desktop_ms"] == 4520.0)
+        check("before CmaFree == 42.0 MiB", snap_before["summary"]["cma_free_mib"] == 42.0)
+
+        install_fixture("after")
+        snap_after = capture_snapshot(label="after-opt")
+        after_file = save_snapshot(snap_after, out_dir)
+        check("after SFTL scan total == 820.0 ms (118+510+72+120)", snap_after["summary"]["sftl_scan_total_ms"] == 820.0)
+        check("after desktop.observed == 9640.0 ms", snap_after["summary"]["desktop_observed_ms"] == 9640.0)
+        check("after CmaFree == 90.0 MiB", snap_after["summary"]["cma_free_mib"] == 90.0)
+
+        # Reload saved files from disk and compare
+        loaded_b = json.loads(before_file.read_text(encoding="utf-8"))
+        loaded_a = json.loads(after_file.read_text(encoding="utf-8"))
+        comp = compare_snapshots(loaded_b, loaded_a)
+        by_key = {r["key"]: r for r in comp["metrics"]}
+        check(
+            "compare desktop.observed delta == -6700.0 ms (-6.700 s, FASTER)",
+            by_key["desktop_observed_ms"]["delta"] == -6700.0
+            and by_key["desktop_observed_ms"]["delta_s"] == -6.7
+            and by_key["desktop_observed_ms"]["verdict"] == "FASTER",
+            f"got {by_key['desktop_observed_ms']}",
+        )
+        check(
+            "compare SFTL scan delta == -644.0 ms (FASTER)",
+            by_key["sftl_scan_total_ms"]["delta"] == -644.0
+            and by_key["sftl_scan_total_ms"]["verdict"] == "FASTER",
+            f"got {by_key['sftl_scan_total_ms']}",
+        )
+        check(
+            "compare systemd total delta == -7300.0 ms (-7.300 s, FASTER)",
+            by_key["systemd_total_ms"]["delta"] == -7300.0
+            and by_key["systemd_total_ms"]["verdict"] == "FASTER",
+            f"got {by_key['systemd_total_ms']}",
+        )
+        check(
+            "compare CmaFree delta == +48.0 MiB (MORE_FREE)",
+            by_key["cma_free_mib"]["delta"] == 48.0
+            and by_key["cma_free_mib"]["verdict"] == "MORE_FREE",
+            f"got {by_key['cma_free_mib']}",
+        )
+
+        # Verify raw /dev/kmsg format parsing too!
+        kmsg_sample = (
+            "6,183,1378247,-;apple-h2fmi-ro 31200000.flash-controller: sftl scan: vfl 121 ms (1093 rds), heads 523 ms (3515 rds)\n"
+            "6,184,2198846,-;apple-h2fmi-ro 31200000.flash-controller: sftl scan: context 79 ms (240 rds), journal 741 ms (8193 rds)\n"
+            "6,306,2575696,-;Run /init as init process\n"
+        )
+        parsed_kmsg = parse_dmesg_text(kmsg_sample)
+        check(
+            "raw /dev/kmsg timestamp & SFTL parser works",
+            parsed_kmsg["sftl_scan_total_ms"] == 1464.0 and parsed_kmsg["run_init_ms"] == 2575.696,
+            f"got {parsed_kmsg}",
+        )
+
+        print(f"\nSelf-test complete: {passed} passed, {failed} failed.")
+        return 0 if failed == 0 else 1
+    finally:
+        os.environ.clear()
+        os.environ.update(old_env)
+        if mock_root.exists():
+            shutil.rmtree(mock_root, ignore_errors=True)
+
+
+def main(argv: List[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="omarchy-boot-bench",
+        description="Cold-Boot Timing and CMA Benchmark Tool for Omarchy A",
+    )
+    parser.add_argument("--save", metavar="LABEL", help="Capture and save current boot metrics JSON under LABEL")
+    parser.add_argument("--compare", nargs=2, metavar=("BEFORE_JSON", "AFTER_JSON"), help="Compare two saved boot JSON snapshots")
+    parser.add_argument("--dir", metavar="OUTDIR", help="Output directory for --save snapshots")
+    parser.add_argument("--trace", metavar="PATH", help="Override path to session trace file")
+    parser.add_argument("--json", action="store_true", help="Output JSON")
+    parser.add_argument("--markdown", action="store_true", help="Output Markdown table (with --compare)")
+    parser.add_argument("--self-test", action="store_true", help="Run isolated self-test suite")
+
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+
+    if args.compare:
+        b_path = Path(args.compare[0])
+        a_path = Path(args.compare[1])
+        try:
+            before = json.loads(b_path.read_text(encoding="utf-8"))
+            after = json.loads(a_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"Error reading snapshot: {exc}", file=sys.stderr)
+            return 1
+        comp = compare_snapshots(before, after)
+        if args.json:
+            print(json.dumps(comp, indent=2))
+        else:
+            print_comparison(comp, markdown=args.markdown)
+        return 0
+
+    trace_override = Path(args.trace) if args.trace else None
+    snap = capture_snapshot(label=args.save or "live", trace_override=trace_override)
+
+    if args.save:
+        out_dir = Path(args.dir) if args.dir else default_save_dir()
+        saved_path = save_snapshot(snap, out_dir)
+        if args.json:
+            print(json.dumps({"saved_path": str(saved_path), "snapshot": snap}, indent=2))
+        else:
+            print_snapshot_human(snap)
+            print(f"\nSaved boot snapshot: {saved_path}")
+        return 0
+
+    if args.json:
+        print(json.dumps(snap, indent=2))
+    else:
+        print_snapshot_human(snap)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(CLI_ARGS))
+PY

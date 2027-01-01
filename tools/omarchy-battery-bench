@@ -1,0 +1,1270 @@
+#!/usr/bin/env python3
+"""
+omarchy-battery-bench: Battery endurance, workload, and standby power benchmark for Omarchy A.
+
+Modes:
+  omarchy-battery-bench workload [--duration 300] [--cmd "<command>"] [--brightness 50] [--low-power]
+  omarchy-battery-bench standby [--duration 300] [--low-power]
+  omarchy-battery-bench snapshot [--json]
+  omarchy-battery-bench --self-test
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import pwd
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+# Fallback nominal Li-ion cell voltage when sysfs exposes charge_* without energy_* or voltage_min_design.
+DEFAULT_NOMINAL_VOLTAGE_V = 3.7
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class BenchEnv:
+    """Paths and testable sysfs/proc overrides."""
+
+    def __init__(self) -> None:
+        self.power_supply_root = Path(
+            os.environ.get("OMARCHY_BENCH_POWER_SUPPLY", "/sys/class/power_supply")
+        )
+        self.backlight_root = Path(
+            os.environ.get("OMARCHY_BENCH_BACKLIGHT", "/sys/class/backlight")
+        )
+        self.proc_root = Path(os.environ.get("OMARCHY_BENCH_PROC", "/proc"))
+        self.video_dev = Path(os.environ.get("OMARCHY_BENCH_VIDEO_DEV", "/dev/video2"))
+        self.suspend_stats_root = Path(
+            os.environ.get("OMARCHY_BENCH_SUSPEND_STATS", "/sys/power/suspend_stats")
+        )
+        self.euid = os.geteuid()
+        self.target_user, self.target_uid, self.target_home = self._resolve_user()
+        rt_override = os.environ.get("OMARCHY_BENCH_RUNTIME_DIR")
+        if rt_override:
+            self.runtime_dir = Path(rt_override)
+        elif self.euid == self.target_uid and os.environ.get("XDG_RUNTIME_DIR"):
+            self.runtime_dir = Path(os.environ["XDG_RUNTIME_DIR"])
+        else:
+            self.runtime_dir = Path(f"/run/user/{self.target_uid}")
+
+    def _resolve_user(self) -> Tuple[str, int, Path]:
+        env_user = os.environ.get("OMARCHY_DESKTOP_USER") or (
+            "tablet" if self.euid == 0 else None
+        )
+        if env_user:
+            try:
+                pw = pwd.getpwnam(env_user)
+                return pw.pw_name, pw.pw_uid, Path(pw.pw_dir)
+            except KeyError:
+                pass
+        try:
+            pw = pwd.getpwuid(self.euid)
+            return pw.pw_name, pw.pw_uid, Path(os.environ.get("HOME") or pw.pw_dir)
+        except KeyError:
+            return "tablet", self.euid, Path(os.environ.get("HOME", "/home/tablet"))
+
+
+def read_text(path: Path) -> Optional[str]:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+
+
+def read_int(path: Path) -> Optional[int]:
+    txt = read_text(path)
+    if txt is None or txt == "":
+        return None
+    try:
+        return int(txt)
+    except ValueError:
+        return None
+
+
+def run_cmd(
+    argv: List[str],
+    timeout: float = 3.0,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> Tuple[int, str, str]:
+    if not argv or shutil.which(argv[0]) is None:
+        return 127, "", f"not found: {argv[0] if argv else ''}"
+    proc_env = None
+    if extra_env:
+        proc_env = dict(os.environ)
+        proc_env.update(extra_env)
+    try:
+        res = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=proc_env,
+        )
+        return res.returncode, res.stdout.strip(), res.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 124, "", str(exc)
+
+
+# ---------------------------------------------------------------------------
+# Dialog D1974 / Apple HDQ /sys/class/power_supply/* parser
+# ---------------------------------------------------------------------------
+
+def parse_power_supply(power_supply_root: Path, design_wh_override: Optional[float] = None) -> Dict[str, Any]:
+    """
+    Reads Linux /sys/class/power_supply/* battery and charger attributes.
+
+    Handles BOTH Linux power_supply current_now conventions cleanly:
+      - Standard signed Linux convention: negative current_now while Discharging, positive while Charging.
+      - Unsigned/magnitude convention: positive current_now while Discharging.
+
+    Returns normalized discharge metrics:
+      - current_raw_ua: raw signed integer from sysfs
+      - discharge_ma: positive mA flowing OUT of battery (0.0 when actively charging into pack)
+      - net_current_ma: signed mA (+ = charging into battery, - = discharging out of battery)
+      - discharge_watts: positive W draining from battery (0.0 when charging)
+      - net_watts: signed W (+ = charging, - = discharging)
+    """
+    out: Dict[str, Any] = {
+        "battery_found": False,
+        "battery_name": None,
+        "status": "Unknown",
+        "capacity_pct": None,
+        "voltage_uv": None,
+        "voltage_v": None,
+        "current_raw_ua": None,
+        "net_current_ma": None,
+        "discharge_ma": None,
+        "power_raw_uw": None,
+        "net_watts": None,
+        "discharge_watts": None,
+        "charge_now_uah": None,
+        "charge_now_mah": None,
+        "charge_full_uah": None,
+        "charge_full_mah": None,
+        "charge_full_design_uah": None,
+        "charge_full_design_mah": None,
+        "energy_now_uwh": None,
+        "energy_full_uwh": None,
+        "energy_full_design_uwh": None,
+        "pack_health_pct": None,
+        "aged_pack_wh": None,
+        "design_pack_wh": design_wh_override,
+        "temp_c": None,
+        "cycle_count": None,
+        "external_online": False,
+        "plugged_draining": False,
+        "supplies": [],
+    }
+
+    if not power_supply_root.is_dir():
+        return out
+
+    try:
+        entries = sorted(p for p in power_supply_root.iterdir() if p.is_dir())
+    except OSError:
+        return out
+
+    bat_dir: Optional[Path] = None
+    external_types = {
+        "USB", "Mains", "USB_DCP", "USB_CDP", "USB_ACA", "USB_PD",
+        "USB_PD_DRP", "USB_C", "Wireless", "BrickID",
+    }
+
+    for entry in entries:
+        scope = read_text(entry / "scope") or ""
+        if scope == "Device":
+            continue
+        ptype = read_text(entry / "type") or ""
+        out["supplies"].append({"name": entry.name, "type": ptype})
+        if ptype == "Battery" and bat_dir is None:
+            bat_dir = entry
+        elif ptype in external_types:
+            if read_text(entry / "online") == "1":
+                out["external_online"] = True
+
+    if bat_dir is None:
+        return out
+
+    out["battery_found"] = True
+    out["battery_name"] = bat_dir.name
+    status = read_text(bat_dir / "status") or "Unknown"
+    out["status"] = status
+
+    cap = read_int(bat_dir / "capacity")
+    if cap is not None:
+        out["capacity_pct"] = max(0, min(100, cap))
+
+    uv = read_int(bat_dir / "voltage_now")
+    if uv is None:
+        uv = read_int(bat_dir / "voltage_avg")
+    if uv is not None and uv > 0:
+        out["voltage_uv"] = uv
+        out["voltage_v"] = round(uv / 1_000_000.0, 4)
+
+    raw_ua = read_int(bat_dir / "current_now")
+    if raw_ua is None:
+        raw_ua = read_int(bat_dir / "current_avg")
+    out["current_raw_ua"] = raw_ua
+
+    raw_uw = read_int(bat_dir / "power_now")
+    out["power_raw_uw"] = raw_uw
+
+    # Normalize sign semantics across negative & positive discharging current_now conventions:
+    # - status == "Discharging" -> battery is draining regardless of whether current_now is + or -
+    # - status == "Charging"    -> if current_now < 0, pack is actually draining while plugged in!
+    #                              if current_now >= 0, pack is net charging
+    # - status == "Full" / "Not charging" / other -> trust raw sign (negative = drain, positive = charge)
+    status_low = status.lower()
+    net_ua: Optional[int] = None
+    discharge_ua: Optional[int] = None
+
+    if raw_ua is not None:
+        abs_ua = abs(raw_ua)
+        if status_low == "discharging":
+            discharge_ua = abs_ua
+            net_ua = -abs_ua
+        elif status_low == "charging":
+            if raw_ua < 0:
+                discharge_ua = abs_ua
+                net_ua = raw_ua
+            else:
+                discharge_ua = 0
+                net_ua = abs_ua
+        else:
+            net_ua = raw_ua
+            discharge_ua = abs_ua if raw_ua < 0 else 0
+
+        out["net_current_ma"] = round(net_ua / 1000.0, 2)
+        out["discharge_ma"] = round(discharge_ua / 1000.0, 2)
+
+    # Compute Watts from uA * uV (preferred) or power_now (uW) fallback
+    if discharge_ua is not None and uv is not None and uv > 0:
+        discharge_w = (discharge_ua * uv) / 1e12
+        net_w = (net_ua * uv) / 1e12 if net_ua is not None else -discharge_w
+        out["discharge_watts"] = round(discharge_w, 4)
+        out["net_watts"] = round(net_w, 4)
+    elif raw_uw is not None:
+        abs_w = abs(raw_uw) / 1_000_000.0
+        if status_low == "discharging":
+            out["discharge_watts"] = round(abs_w, 4)
+            out["net_watts"] = round(-abs_w, 4)
+            if uv and uv > 0 and out["discharge_ma"] is None:
+                est_ma = (abs_w / (uv / 1_000_000.0)) * 1000.0
+                out["discharge_ma"] = round(est_ma, 2)
+                out["net_current_ma"] = round(-est_ma, 2)
+        elif status_low == "charging" and raw_uw >= 0:
+            out["discharge_watts"] = 0.0
+            out["net_watts"] = round(abs_w, 4)
+        else:
+            out["discharge_watts"] = round(abs_w if raw_uw < 0 else 0.0, 4)
+            out["net_watts"] = round(raw_uw / 1_000_000.0, 4)
+
+    # Charge & energy capacity attributes
+    charge_now = read_int(bat_dir / "charge_now")
+    charge_full = read_int(bat_dir / "charge_full")
+    charge_design = read_int(bat_dir / "charge_full_design")
+    energy_now = read_int(bat_dir / "energy_now")
+    energy_full = read_int(bat_dir / "energy_full")
+    energy_design = read_int(bat_dir / "energy_full_design")
+
+    if charge_now is not None:
+        out["charge_now_uah"] = charge_now
+        out["charge_now_mah"] = round(charge_now / 1000.0, 2)
+    if charge_full is not None and charge_full > 0:
+        out["charge_full_uah"] = charge_full
+        out["charge_full_mah"] = round(charge_full / 1000.0, 2)
+    if charge_design is not None and charge_design > 0:
+        out["charge_full_design_uah"] = charge_design
+        out["charge_full_design_mah"] = round(charge_design / 1000.0, 2)
+
+    if energy_now is not None:
+        out["energy_now_uwh"] = energy_now
+    if energy_full is not None and energy_full > 0:
+        out["energy_full_uwh"] = energy_full
+    if energy_design is not None and energy_design > 0:
+        out["energy_full_design_uwh"] = energy_design
+
+    # Nominal voltage from sysfs when available, else standard Li-ion nominal voltage.
+    v_min = read_int(bat_dir / "voltage_min_design")
+    v_max = read_int(bat_dir / "voltage_max_design")
+    if v_min and v_max and v_min > 0 and v_max >= v_min:
+        nominal_v = ((v_min + v_max) / 2.0) / 1_000_000.0
+    elif v_min and v_min > 0:
+        nominal_v = v_min / 1_000_000.0
+    else:
+        nominal_v = DEFAULT_NOMINAL_VOLTAGE_V
+
+    # Design and aged pack energy (Wh) and health percentage.
+    design_wh = design_wh_override
+    if design_wh is None:
+        if energy_design:
+            design_wh = round(energy_design / 1_000_000.0, 3)
+        elif charge_design:
+            design_wh = round((charge_design / 1_000_000.0) * nominal_v, 3)
+    out["design_pack_wh"] = round(design_wh, 3) if design_wh is not None else None
+
+    if energy_full and energy_design:
+        out["pack_health_pct"] = round((energy_full * 100.0) / energy_design, 2)
+        out["aged_pack_wh"] = round(energy_full / 1_000_000.0, 3)
+    elif energy_full:
+        out["aged_pack_wh"] = round(energy_full / 1_000_000.0, 3)
+        if design_wh and design_wh > 0:
+            out["pack_health_pct"] = round((out["aged_pack_wh"] * 100.0) / design_wh, 2)
+    elif charge_full and charge_design:
+        ratio = charge_full / float(charge_design)
+        out["pack_health_pct"] = round(ratio * 100.0, 2)
+        if design_wh and design_wh > 0:
+            out["aged_pack_wh"] = round(design_wh * ratio, 3)
+        else:
+            out["aged_pack_wh"] = round((charge_full / 1_000_000.0) * nominal_v, 3)
+    elif charge_full:
+        wh = (charge_full / 1_000_000.0) * nominal_v
+        out["aged_pack_wh"] = round(wh, 3)
+        if design_wh and design_wh > 0:
+            out["pack_health_pct"] = round((wh * 100.0) / design_wh, 2)
+
+    temp_raw = read_int(bat_dir / "temp")
+    if temp_raw is not None:
+        # Linux power_supply temp is in tenths of degree Celsius (e.g. 333 -> 33.3 C)
+        out["temp_c"] = round(temp_raw / 10.0, 1)
+
+    out["cycle_count"] = read_int(bat_dir / "cycle_count")
+
+    if out["external_online"] and status_low != "full":
+        if status_low == "discharging" or (net_ua is not None and net_ua < -15_000):
+            out["plugged_draining"] = True
+
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Backlight, CPU, CMA, hardware video device, Suspend stats
+# ---------------------------------------------------------------------------
+
+def sample_backlight(backlight_root: Path) -> Dict[str, Any]:
+    res: Dict[str, Any] = {"found": False, "name": None, "pct": None, "raw": None, "max": None, "bl_power": None}
+    if not backlight_root.is_dir():
+        return res
+    try:
+        entries = sorted(p for p in backlight_root.iterdir() if p.is_dir())
+    except OSError:
+        return res
+    entries.sort(key=lambda p: (0 if p.name == "apple-pmu-wled" else 1, p.name))
+    for d in entries:
+        mx = read_int(d / "max_brightness")
+        cur = read_int(d / "brightness")
+        if mx and mx > 0 and cur is not None:
+            res.update({
+                "found": True,
+                "name": d.name,
+                "raw": cur,
+                "max": mx,
+                "pct": round((cur * 100.0) / mx, 1),
+                "bl_power": read_int(d / "bl_power"),
+            })
+            return res
+    return res
+
+
+def set_backlight_pct(backlight_root: Path, pct: int) -> Tuple[bool, Optional[int]]:
+    """Sets backlight to pct% and returns (ok, previous_raw)."""
+    bl = sample_backlight(backlight_root)
+    if not bl["found"]:
+        return False, None
+    prev_raw = int(bl["raw"])
+    max_val = int(bl["max"])
+    clamped = max(1, min(100, int(pct)))
+    target_raw = max(1, min(max_val, (clamped * max_val + 50) // 100))
+    br_path = backlight_root / bl["name"] / "brightness"
+    try:
+        with br_path.open("w", encoding="utf-8") as fh:
+            fh.write(f"{target_raw}\n")
+        return True, prev_raw
+    except OSError:
+        pass
+    rc, _, _ = run_cmd(["brightnessctl", "-q", "set", str(target_raw)], timeout=2.0)
+    if rc == 0:
+        return True, prev_raw
+    rc, _, _ = run_cmd(["omarchy-brightness-display", str(clamped)], timeout=2.0)
+    return rc == 0, prev_raw
+
+
+def restore_backlight_raw(backlight_root: Path, raw: Optional[int]) -> bool:
+    if raw is None:
+        return False
+    bl = sample_backlight(backlight_root)
+    if not bl["found"]:
+        return False
+    target = max(1, min(int(bl["max"]), int(raw)))
+    br_path = backlight_root / bl["name"] / "brightness"
+    try:
+        with br_path.open("w", encoding="utf-8") as fh:
+            fh.write(f"{target}\n")
+        return True
+    except OSError:
+        rc, _, _ = run_cmd(["brightnessctl", "-q", "set", str(target)], timeout=2.0)
+        return rc == 0
+
+
+def read_proc_stat_totals(proc_root: Path) -> Optional[Tuple[int, int]]:
+    """Returns (idle_jiffies, total_jiffies) from /proc/stat."""
+    txt = read_text(proc_root / "stat")
+    if not txt:
+        return None
+    for line in txt.splitlines():
+        if line.startswith("cpu "):
+            parts = line.split()[1:]
+            vals = [int(x) for x in parts if x.isdigit()]
+            if len(vals) >= 4:
+                idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+                total = sum(vals)
+                return idle, total
+    return None
+
+
+def cpu_pct_from_deltas(
+    prev: Optional[Tuple[int, int]],
+    curr: Optional[Tuple[int, int]],
+) -> Optional[float]:
+    if not prev or not curr:
+        return None
+    d_idle = curr[0] - prev[0]
+    d_total = curr[1] - prev[1]
+    if d_total <= 0:
+        return None
+    busy = max(0, d_total - max(0, d_idle))
+    return round((busy * 100.0) / d_total, 2)
+
+
+def sample_meminfo(proc_root: Path) -> Dict[str, Any]:
+    mem: Dict[str, int] = {}
+    txt = read_text(proc_root / "meminfo")
+    if txt:
+        for line in txt.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                mem[parts[0].rstrip(":")] = int(parts[1])
+    cma_total = mem.get("CmaTotal")
+    cma_free = mem.get("CmaFree")
+    avail = mem.get("MemAvailable")
+    return {
+        "cma_total_kb": cma_total,
+        "cma_free_kb": cma_free,
+        "cma_free_mib": round(cma_free / 1024.0, 2) if cma_free is not None else None,
+        "cma_total_mib": round(cma_total / 1024.0, 2) if cma_total is not None else None,
+        "mem_available_kb": avail,
+        "mem_available_mib": round(avail / 1024.0, 1) if avail is not None else None,
+    }
+
+
+def sample_video2_status(env: BenchEnv) -> Dict[str, Any]:
+    """Checks whether /dev/video2 (VXD390 HW decoder) exists and which PIDs hold it open."""
+    target = str(env.video_dev)
+    holders: List[Dict[str, Any]] = []
+    if env.proc_root.is_dir():
+        try:
+            for entry in env.proc_root.iterdir():
+                if not entry.name.isdigit():
+                    continue
+                fd_dir = entry / "fd"
+                if not fd_dir.is_dir():
+                    continue
+                matched = False
+                try:
+                    for fd_entry in fd_dir.iterdir():
+                        try:
+                            link = os.readlink(fd_entry)
+                        except OSError:
+                            continue
+                        if link == target or link.endswith("/video2"):
+                            matched = True
+                            break
+                except OSError:
+                    continue
+                if matched:
+                    comm = read_text(entry / "comm") or "unknown"
+                    holders.append({"pid": int(entry.name), "comm": comm})
+        except OSError:
+            pass
+    return {
+        "device": target,
+        "exists": env.video_dev.exists(),
+        "open": len(holders) > 0,
+        "holders": holders,
+    }
+
+
+def _extract_json_line(text: str) -> Optional[Dict[str, Any]]:
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        obj = json.loads(text)
+        if isinstance(obj, dict):
+            return obj
+    except json.JSONDecodeError:
+        pass
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    return obj
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def detect_lowpower_active(env: BenchEnv) -> bool:
+    for p in (
+        env.runtime_dir / "omarchy-lowpower",
+        Path("/run/omarchy-lowpower"),
+        env.target_home / ".local" / "state" / "omarchy" / "low-power.enabled",
+    ):
+        if p.exists():
+            return True
+    return False
+
+
+def read_suspend_count(env: BenchEnv) -> Optional[int]:
+    return read_int(env.suspend_stats_root / "success")
+
+
+# ---------------------------------------------------------------------------
+# Projection math & report generation
+# ---------------------------------------------------------------------------
+
+def compute_projections(
+    avg_discharge_watts: Optional[float],
+    avg_discharge_ma: Optional[float],
+    aged_pack_wh: Optional[float],
+    design_pack_wh: Optional[float],
+    charge_full_mah: Optional[float],
+    pct_drained: Optional[float],
+    duration_s: float,
+) -> Dict[str, Any]:
+    """
+    Computes projected runtime from 100% battery on both the current aged pack
+    and the design pack capacity reported by sysfs (or --design-wh).
+    """
+    proj: Dict[str, Any] = {
+        "aged_pack_wh": aged_pack_wh,
+        "design_pack_wh": design_pack_wh,
+        "projected_hours_aged_pack": None,
+        "projected_hours_aged_by_ma": None,
+        "projected_hours_aged_by_pct": None,
+        "projected_hours_design_pack": None,
+        "pct_per_hour": None,
+    }
+
+    if duration_s > 0 and pct_drained is not None and pct_drained > 0:
+        pct_hr = (pct_drained * 3600.0) / duration_s
+        proj["pct_per_hour"] = round(pct_hr, 3)
+        if pct_hr > 0:
+            proj["projected_hours_aged_by_pct"] = round(100.0 / pct_hr, 2)
+
+    if avg_discharge_watts is not None and avg_discharge_watts > 0.001:
+        if design_pack_wh is not None and design_pack_wh > 0:
+            proj["projected_hours_design_pack"] = round(design_pack_wh / avg_discharge_watts, 2)
+        if aged_pack_wh is not None and aged_pack_wh > 0:
+            proj["projected_hours_aged_pack"] = round(aged_pack_wh / avg_discharge_watts, 2)
+
+    if avg_discharge_ma is not None and avg_discharge_ma > 0.1 and charge_full_mah and charge_full_mah > 0:
+        proj["projected_hours_aged_by_ma"] = round(charge_full_mah / avg_discharge_ma, 2)
+        if proj["projected_hours_aged_pack"] is None:
+            proj["projected_hours_aged_pack"] = proj["projected_hours_aged_by_ma"]
+
+    if proj["projected_hours_aged_pack"] is None and proj["projected_hours_aged_by_pct"] is not None:
+        proj["projected_hours_aged_pack"] = proj["projected_hours_aged_by_pct"]
+
+    return proj
+
+
+def _mean(vals: List[float]) -> Optional[float]:
+    return (sum(vals) / len(vals)) if vals else None
+
+
+def summarize_samples(
+    mode: str,
+    samples: List[Dict[str, Any]],
+    duration_actual_s: float,
+    meta: Dict[str, Any],
+) -> Dict[str, Any]:
+    ma_vals = [s["power"]["discharge_ma"] for s in samples if s["power"]["discharge_ma"] is not None]
+    w_vals = [s["power"]["discharge_watts"] for s in samples if s["power"]["discharge_watts"] is not None]
+    v_vals = [s["power"]["voltage_v"] for s in samples if s["power"]["voltage_v"] is not None]
+    cpu_vals = [s["cpu_pct"] for s in samples if s["cpu_pct"] is not None]
+    cma_vals = [s["mem"]["cma_free_mib"] for s in samples if s["mem"]["cma_free_mib"] is not None]
+    bl_vals = [s["backlight"]["pct"] for s in samples if s["backlight"]["pct"] is not None]
+    temp_vals = [s["power"]["temp_c"] for s in samples if s["power"]["temp_c"] is not None]
+
+    caps = [s["power"]["capacity_pct"] for s in samples if s["power"]["capacity_pct"] is not None]
+    charges = [s["power"]["charge_now_mah"] for s in samples if s["power"]["charge_now_mah"] is not None]
+
+    start_cap = caps[0] if caps else None
+    end_cap = caps[-1] if caps else None
+    pct_drained: Optional[float] = None
+    if start_cap is not None and end_cap is not None:
+        pct_drained = round(float(start_cap - end_cap), 2)
+
+    charge_drained_mah: Optional[float] = None
+    if len(charges) >= 2:
+        charge_drained_mah = round(charges[0] - charges[-1], 2)
+
+    aged_wh = next((s["power"]["aged_pack_wh"] for s in reversed(samples) if s["power"]["aged_pack_wh"]), None)
+    design_wh = next((s["power"]["design_pack_wh"] for s in reversed(samples) if s["power"]["design_pack_wh"]), None)
+    charge_full_mah = next((s["power"]["charge_full_mah"] for s in reversed(samples) if s["power"]["charge_full_mah"]), None)
+    charge_design_mah = next((s["power"]["charge_full_design_mah"] for s in reversed(samples) if s["power"]["charge_full_design_mah"]), None)
+    pack_health = next((s["power"]["pack_health_pct"] for s in reversed(samples) if s["power"]["pack_health_pct"]), None)
+    cycle_count = next((s["power"]["cycle_count"] for s in reversed(samples) if s["power"]["cycle_count"] is not None), None)
+
+    avg_ma = round(_mean(ma_vals), 2) if ma_vals else None
+    avg_w = round(_mean(w_vals), 3) if w_vals else None
+    avg_v = round(_mean(v_vals), 3) if v_vals else None
+
+    est_pct_drained = pct_drained
+    if (est_pct_drained is None or est_pct_drained == 0.0) and avg_ma and charge_full_mah and duration_actual_s > 0:
+        mah_used = avg_ma * (duration_actual_s / 3600.0)
+        est_pct_drained = round((mah_used * 100.0) / charge_full_mah, 3)
+
+    projections = compute_projections(
+        avg_discharge_watts=avg_w,
+        avg_discharge_ma=avg_ma,
+        aged_pack_wh=aged_wh,
+        design_pack_wh=design_wh,
+        charge_full_mah=charge_full_mah,
+        pct_drained=pct_drained,
+        duration_s=duration_actual_s,
+    )
+
+    video_dev_open_samples = sum(1 for s in samples if s["video_dev"]["open"])
+    charging_samples = sum(1 for s in samples if (s["power"]["status"] or "").lower() == "charging" and not s["power"]["plugged_draining"])
+
+    return {
+        "mode": mode,
+        "generated_at": utc_now_iso(),
+        "duration_s": round(duration_actual_s, 2),
+        "sample_count": len(samples),
+        "meta": meta,
+        "warning_charging_detected": charging_samples > 0,
+        "power_summary": {
+            "avg_discharge_ma": avg_ma,
+            "min_discharge_ma": round(min(ma_vals), 2) if ma_vals else None,
+            "max_discharge_ma": round(max(ma_vals), 2) if ma_vals else None,
+            "avg_discharge_watts": avg_w,
+            "min_discharge_watts": round(min(w_vals), 3) if w_vals else None,
+            "max_discharge_watts": round(max(w_vals), 3) if w_vals else None,
+            "avg_voltage_v": avg_v,
+            "avg_temp_c": round(_mean(temp_vals), 1) if temp_vals else None,
+            "capacity_start_pct": start_cap,
+            "capacity_end_pct": end_cap,
+            "battery_pct_drained_reported": pct_drained,
+            "battery_pct_drained_estimated": est_pct_drained,
+            "charge_drained_mah": charge_drained_mah,
+        },
+        "battery_pack": {
+            "charge_full_mah": charge_full_mah,
+            "charge_full_design_mah": charge_design_mah,
+            "pack_health_pct": pack_health,
+            "aged_pack_wh": aged_wh,
+            "design_pack_wh": design_wh,
+            "cycle_count": cycle_count,
+        },
+        "projections": projections,
+        "system_summary": {
+            "avg_brightness_pct": round(_mean(bl_vals), 1) if bl_vals else None,
+            "avg_cpu_pct": round(_mean(cpu_vals), 2) if cpu_vals else None,
+            "avg_cma_free_mib": round(_mean(cma_vals), 2) if cma_vals else None,
+            "min_cma_free_mib": round(min(cma_vals), 2) if cma_vals else None,
+            "video_dev_open_samples": video_dev_open_samples,
+        },
+        "samples": samples,
+    }
+
+
+def _fmt(val: Any, suffix: str = "", ndigits: int = 2) -> str:
+    if val is None:
+        return "n/a"
+    if isinstance(val, float):
+        return f"{val:.{ndigits}f}{suffix}"
+    return f"{val}{suffix}"
+
+
+def format_report_markdown(report: Dict[str, Any]) -> str:
+    ps = report["power_summary"]
+    bp = report["battery_pack"]
+    pr = report["projections"]
+    ss = report["system_summary"]
+    lines = [
+        f"# Omarchy Battery Benchmark ({report['mode']})",
+        "",
+        f"- **Generated:** {report['generated_at']}",
+        f"- **Duration:** {report['duration_s']:.1f} s ({report['sample_count']} samples)",
+        f"- **Low Power Mode:** {'ON' if report['meta'].get('low_power_active') else 'OFF'}",
+    ]
+    if report["meta"].get("command"):
+        lines.append(f"- **Command:** `{report['meta']['command']}`")
+    if report["warning_charging_detected"]:
+        lines.append("- **WARNING:** Charger was connected during part of the run; unplug external power for accurate discharge hours.")
+    lines += [
+        "",
+        "| Metric | Value |",
+        "|---|---:|",
+        f"| Average Discharge Current | {_fmt(ps['avg_discharge_ma'], ' mA', 1)} |",
+        f"| Average Discharge Power | {_fmt(ps['avg_discharge_watts'], ' W', 3)} |",
+        f"| Average Battery Voltage | {_fmt(ps['avg_voltage_v'], ' V', 3)} |",
+        f"| Battery % Drained (sysfs / est.) | {_fmt(ps['battery_pct_drained_reported'], '%', 1)} / {_fmt(ps['battery_pct_drained_estimated'], '%', 2)} |",
+        f"| Current Aged Pack Capacity | {_fmt(bp['aged_pack_wh'], ' Wh', 2)} ({_fmt(bp['pack_health_pct'], '% health', 1)}, {_fmt(bp['charge_full_mah'], ' mAh', 0)}) |",
+        f"| Design Pack Capacity | {_fmt(bp['design_pack_wh'], ' Wh', 2)} |",
+        f"| Projected Hours from 100% (Aged Pack) | **{_fmt(pr['projected_hours_aged_pack'], ' h', 2)}** |",
+        f"| Projected Hours from 100% (Design Pack) | **{_fmt(pr['projected_hours_design_pack'], ' h', 2)}** |",
+        f"| Average Backlight | {_fmt(ss['avg_brightness_pct'], '%', 1)} |",
+        f"| Average CPU Utilization | {_fmt(ss['avg_cpu_pct'], '%', 1)} |",
+        f"| Average / Min CMA Free | {_fmt(ss['avg_cma_free_mib'], ' MiB', 1)} / {_fmt(ss['min_cma_free_mib'], ' MiB', 1)} |",
+        f"| Video Device Active Samples | {ss['video_dev_open_samples']}/{report['sample_count']} |",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def print_summary_table(report: Dict[str, Any]) -> None:
+    ps = report["power_summary"]
+    bp = report["battery_pack"]
+    pr = report["projections"]
+    ss = report["system_summary"]
+
+    print(f"\n=== Omarchy Battery Benchmark Summary ({report['mode'].upper()}) ===")
+    if report["warning_charging_detected"]:
+        print("  [WARN] Charging detected during run; unplug external power for true discharge hours.")
+    rows = [
+        ("Duration / Samples", f"{report['duration_s']:.1f} s ({report['sample_count']} samples)"),
+        ("Low Power Mode", "ON" if report["meta"].get("low_power_active") else "OFF"),
+        ("Avg Discharge Current", f"{_fmt(ps['avg_discharge_ma'], ' mA', 1)} (min {_fmt(ps['min_discharge_ma'], '', 1)} / max {_fmt(ps['max_discharge_ma'], '', 1)})"),
+        ("Avg Discharge Power", f"{_fmt(ps['avg_discharge_watts'], ' W', 3)} (min {_fmt(ps['min_discharge_watts'], '', 3)} / max {_fmt(ps['max_discharge_watts'], '', 3)})"),
+        ("Avg Voltage / Temp", f"{_fmt(ps['avg_voltage_v'], ' V', 3)} / {_fmt(ps['avg_temp_c'], ' C', 1)}"),
+        ("Battery % Drained", f"{_fmt(ps['battery_pct_drained_reported'], '%', 1)} reported ({ps['capacity_start_pct']}% -> {ps['capacity_end_pct']}%) | {_fmt(ps['battery_pct_drained_estimated'], '%', 2)} est."),
+        ("Aged Pack Capacity", f"{_fmt(bp['aged_pack_wh'], ' Wh', 2)} ({_fmt(bp['charge_full_mah'], ' mAh', 0)} / {_fmt(bp['charge_full_design_mah'], ' mAh', 0)}, {_fmt(bp['pack_health_pct'], '%', 1)} health)"),
+        ("Design Pack Capacity", f"{_fmt(bp['design_pack_wh'], ' Wh', 2)}"),
+        ("Projected 100% (Aged)", f"{_fmt(pr['projected_hours_aged_pack'], ' hours', 2)}"),
+        ("Projected 100% (Design)", f"{_fmt(pr['projected_hours_design_pack'], ' hours', 2)}"),
+        ("Backlight / CPU Avg", f"{_fmt(ss['avg_brightness_pct'], '%', 1)} / {_fmt(ss['avg_cpu_pct'], '%', 1)}"),
+        ("CMA Free (Avg / Min)", f"{_fmt(ss['avg_cma_free_mib'], ' MiB', 1)} / {_fmt(ss['min_cma_free_mib'], ' MiB', 1)}"),
+        ("Video Device Active", f"open in {ss['video_dev_open_samples']}/{report['sample_count']} samples"),
+    ]
+    w = max(len(k) for k, _ in rows)
+    for k, v in rows:
+        print(f"  {k:<{w}} : {v}")
+
+
+def take_sample(
+    env: BenchEnv,
+    prev_cpu: Optional[Tuple[int, int]],
+    elapsed_s: float,
+    design_wh_override: Optional[float] = None,
+) -> Tuple[Dict[str, Any], Optional[Tuple[int, int]]]:
+    cur_cpu = read_proc_stat_totals(env.proc_root)
+    cpu_pct = cpu_pct_from_deltas(prev_cpu, cur_cpu)
+    sample = {
+        "t_s": round(elapsed_s, 2),
+        "ts": utc_now_iso(),
+        "power": parse_power_supply(env.power_supply_root, design_wh_override=design_wh_override),
+        "backlight": sample_backlight(env.backlight_root),
+        "cpu_pct": cpu_pct,
+        "mem": sample_meminfo(env.proc_root),
+        "video_dev": sample_video2_status(env),
+        "low_power_active": detect_lowpower_active(env),
+    }
+    return sample, cur_cpu
+
+
+def run_snapshot(env: BenchEnv, as_json: bool, design_wh_override: Optional[float] = None) -> int:
+    cpu0 = read_proc_stat_totals(env.proc_root)
+    if cpu0 is not None:
+        time.sleep(0.2)
+    sample, _ = take_sample(env, cpu0, 0.0, design_wh_override=design_wh_override)
+    p = sample["power"]
+    proj = compute_projections(
+        avg_discharge_watts=p["discharge_watts"],
+        avg_discharge_ma=p["discharge_ma"],
+        aged_pack_wh=p["aged_pack_wh"],
+        design_pack_wh=p["design_pack_wh"],
+        charge_full_mah=p["charge_full_mah"],
+        pct_drained=None,
+        duration_s=0.0,
+    )
+    snap = {
+        "snapshot": sample,
+        "instant_projections": proj,
+        "suspend_success_count": read_suspend_count(env),
+    }
+    if as_json:
+        print(json.dumps(snap, indent=2))
+        return 0
+
+    print("=== Omarchy Live Power Snapshot ===")
+    print(
+        f"Battery   : {p['status']} | {_fmt(p['capacity_pct'], '%', 0)} | "
+        f"{_fmt(p['voltage_v'], ' V', 3)} | {_fmt(p['net_current_ma'], ' mA', 1)} "
+        f"(drain {_fmt(p['discharge_ma'], ' mA', 1)} / {_fmt(p['discharge_watts'], ' W', 3)}) | "
+        f"temp={_fmt(p['temp_c'], ' C', 1)}"
+    )
+    print(
+        f"Pack      : {_fmt(p['charge_now_mah'], ' mAh', 0)} / {_fmt(p['charge_full_mah'], ' mAh', 0)} "
+        f"(design {_fmt(p['charge_full_design_mah'], ' mAh', 0)}, health {_fmt(p['pack_health_pct'], '%', 1)}, "
+        f"aged={_fmt(p['aged_pack_wh'], ' Wh', 2)}, design={_fmt(p['design_pack_wh'], ' Wh', 2)}, cycles={_fmt(p['cycle_count'], '', 0)})"
+    )
+    print(
+        f"Projected : {_fmt(proj['projected_hours_aged_pack'], ' h', 2)} (aged pack) | "
+        f"{_fmt(proj['projected_hours_design_pack'], ' h', 2)} (design pack)"
+    )
+    bl = sample["backlight"]
+    mem = sample["mem"]
+    vd = sample["video_dev"]
+    print(
+        f"Display   : backlight={_fmt(bl['pct'], '%', 1)} ({bl['raw']}/{bl['max']}) | "
+        f"low_power={'ON' if sample['low_power_active'] else 'OFF'}"
+    )
+    print(
+        f"System    : CPU={_fmt(sample['cpu_pct'], '%', 1)} | "
+        f"CmaFree={_fmt(mem['cma_free_mib'], ' MiB', 1)} / {_fmt(mem['cma_total_mib'], ' MiB', 1)} | "
+        f"MemAvail={_fmt(mem['mem_available_mib'], ' MiB', 1)} | "
+        f"video_dev_open={vd['open']}"
+    )
+    return 0
+
+
+def run_benchmark_loop(
+    env: BenchEnv,
+    mode: str,
+    duration_s: float,
+    interval_s: float,
+    command: Optional[str] = None,
+    brightness_pct: Optional[int] = None,
+    enable_low_power: bool = False,
+    design_wh_override: Optional[float] = None,
+    warmup_s: float = 0.0,
+    as_json: bool = False,
+    json_out: Optional[str] = None,
+    md_out: Optional[str] = None,
+    quiet: bool = False,
+) -> Dict[str, Any]:
+    stop_flag = {"stop": False}
+
+    def _on_sig(_signum: int, _frame: Any) -> None:
+        stop_flag["stop"] = True
+
+    old_int = signal.signal(signal.SIGINT, _on_sig)
+    old_term = signal.signal(signal.SIGTERM, _on_sig)
+
+    prev_lowpower_was_enabled = False
+    toggled_lowpower = False
+    prev_brightness_raw: Optional[int] = None
+    workload_proc: Optional[subprocess.Popen[Any]] = None
+
+    try:
+        if enable_low_power and shutil.which("omarchy-lowpower-ctl") is not None:
+            rc_st, out_st, _ = run_cmd(["omarchy-lowpower-ctl", "status", "--json"], timeout=3.0)
+            if rc_st == 0:
+                st_obj = _extract_json_line(out_st) or {}
+                prev_lowpower_was_enabled = bool(st_obj.get("enabled", False))
+            if not prev_lowpower_was_enabled:
+                rc_en, _, _ = run_cmd(["omarchy-lowpower-ctl", "enable"], timeout=6.0)
+                toggled_lowpower = rc_en == 0
+
+        if brightness_pct is not None:
+            ok_bl, prev_raw = set_backlight_pct(env.backlight_root, brightness_pct)
+            if ok_bl:
+                prev_brightness_raw = prev_raw
+
+        if command:
+            workload_proc = subprocess.Popen(
+                ["sh", "-c", command],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+        if warmup_s > 0 and not stop_flag["stop"]:
+            time.sleep(warmup_s)
+
+        suspend_start = read_suspend_count(env)
+        samples: List[Dict[str, Any]] = []
+        prev_cpu = read_proc_stat_totals(env.proc_root)
+        t_start = time.monotonic()
+        next_tick = t_start
+
+        if not as_json and not quiet:
+            print(
+                f"Starting {mode} benchmark (duration={duration_s:.0f}s, interval={interval_s:g}s"
+                + (f", brightness={brightness_pct}%" if brightness_pct is not None else "")
+                + (", low-power=ON" if enable_low_power else "")
+                + ")..."
+            )
+            print("  t(s)   Status       Cap%    mA      Watts    V     BL%   CPU%  CMA(MiB)  VDev")
+
+        while not stop_flag["stop"]:
+            now = time.monotonic()
+            elapsed = now - t_start
+            sample, prev_cpu = take_sample(env, prev_cpu, elapsed, design_wh_override=design_wh_override)
+            samples.append(sample)
+
+            if not as_json and not quiet:
+                p = sample["power"]
+                bl = sample["backlight"]
+                mem = sample["mem"]
+                vdev_str = "OPEN" if sample["video_dev"]["open"] else "--"
+                print(
+                    f"  {elapsed:5.1f}  {(p['status'] or '?'):<11}  "
+                    f"{_fmt(p['capacity_pct'], '', 0):>4}  "
+                    f"{_fmt(p['discharge_ma'], '', 1):>6}  "
+                    f"{_fmt(p['discharge_watts'], '', 3):>6}  "
+                    f"{_fmt(p['voltage_v'], '', 2):>4}  "
+                    f"{_fmt(bl['pct'], '', 0):>4}  "
+                    f"{_fmt(sample['cpu_pct'], '', 1):>5}  "
+                    f"{_fmt(mem['cma_free_mib'], '', 1):>8}  "
+                    f"{vdev_str:<4}"
+                )
+
+            if elapsed >= duration_s:
+                break
+            next_tick += interval_s
+            sleep_for = min(max(0.0, next_tick - time.monotonic()), max(0.0, duration_s - (time.monotonic() - t_start)))
+            if sleep_for > 0:
+                time.sleep(sleep_for)
+
+        actual_duration = max(0.0, time.monotonic() - t_start)
+        suspend_end = read_suspend_count(env)
+        meta: Dict[str, Any] = {
+            "command": command,
+            "requested_brightness_pct": brightness_pct,
+            "requested_low_power": enable_low_power,
+            "low_power_active": detect_lowpower_active(env),
+            "interval_s": interval_s,
+            "suspend_count_delta": (
+                (suspend_end - suspend_start)
+                if suspend_start is not None and suspend_end is not None
+                else None
+            ),
+        }
+        report = summarize_samples(mode, samples, actual_duration, meta)
+
+        if json_out:
+            p_out = Path(json_out)
+            p_out.parent.mkdir(parents=True, exist_ok=True)
+            p_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if md_out:
+            p_md = Path(md_out)
+            p_md.parent.mkdir(parents=True, exist_ok=True)
+            p_md.write_text(format_report_markdown(report), encoding="utf-8")
+
+        if not quiet:
+            if as_json:
+                print(json.dumps(report, indent=2))
+            else:
+                print_summary_table(report)
+                if json_out:
+                    print(f"\nSaved JSON report: {json_out}")
+                if md_out:
+                    print(f"Saved Markdown report: {md_out}")
+        return report
+    finally:
+        signal.signal(signal.SIGINT, old_int)
+        signal.signal(signal.SIGTERM, old_term)
+        if workload_proc is not None and workload_proc.poll() is None:
+            try:
+                os.killpg(workload_proc.pid, signal.SIGTERM)
+                workload_proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    os.killpg(workload_proc.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+        if prev_brightness_raw is not None:
+            restore_backlight_raw(env.backlight_root, prev_brightness_raw)
+        if toggled_lowpower and not prev_lowpower_was_enabled:
+            run_cmd(["omarchy-lowpower-ctl", "disable"], timeout=6.0)
+
+
+def run_self_test() -> int:
+    script_dir = Path(__file__).resolve().parent
+    if os.access(script_dir, os.W_OK):
+        mock_root = script_dir / ".selftest-bench"
+    else:
+        fallback_base = Path(os.environ.get("XDG_RUNTIME_DIR") or (Path.home() / ".cache" / "omarchy"))
+        mock_root = fallback_base / ".omarchy-battery-bench-selftest"
+    if mock_root.exists():
+        shutil.rmtree(mock_root)
+
+    passed = 0
+    failed = 0
+
+    def check(name: str, cond: bool, detail: str = "") -> None:
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  [PASS] {name}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {name}" + (f" ({detail})" if detail else ""))
+
+    old_env = dict(os.environ)
+    try:
+        ps_neg = mock_root / "ps_neg"
+        bat_neg = ps_neg / "battery"
+        usb_neg = ps_neg / "usb"
+        ps_pos = mock_root / "ps_pos"
+        bat_pos = ps_pos / "battery"
+        ps_chg = mock_root / "ps_chg"
+        bat_chg = ps_chg / "battery"
+        usb_chg = ps_chg / "usb"
+
+        bl_dir = mock_root / "backlight" / "panel-backlight"
+        proc_dir = mock_root / "proc"
+        pid_fd_dir = proc_dir / "4242" / "fd"
+        rt_dir = mock_root / "run" / "user" / "1000"
+        out_dir = mock_root / "reports"
+
+        for d in (bat_neg, usb_neg, bat_pos, bat_chg, usb_chg, bl_dir, pid_fd_dir, rt_dir, out_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        print("Running omarchy-battery-bench self-test suite...")
+
+        for k, v in {
+            "type": "Battery",
+            "status": "Discharging",
+            "capacity": "82",
+            "voltage_now": "3800000",
+            "current_now": "-850000",
+            "charge_now": "6155000",
+            "charge_full": "7507000",
+            "charge_full_design": "11560000",
+            "temp": "333",
+            "cycle_count": "637",
+        }.items():
+            (bat_neg / k).write_text(f"{v}\n", encoding="utf-8")
+        (usb_neg / "type").write_text("USB\n", encoding="utf-8")
+        (usb_neg / "online").write_text("0\n", encoding="utf-8")
+
+        p1 = parse_power_supply(ps_neg, design_wh_override=42.5)
+        check("negative current_now discharging -> +850.0 mA", p1["discharge_ma"] == 850.0, f"got {p1['discharge_ma']}")
+        check("negative current_now uA*uV -> 3.230 W", math.isclose(p1["discharge_watts"], 3.23, abs_tol=0.001), f"got {p1['discharge_watts']}")
+        check("aged pack health 64.94%", math.isclose(p1["pack_health_pct"], 64.94, abs_tol=0.05), f"got {p1['pack_health_pct']}")
+        check("aged pack Wh ~27.60 Wh", math.isclose(p1["aged_pack_wh"], 27.599, abs_tol=0.05), f"got {p1['aged_pack_wh']}")
+
+        p1_auto = parse_power_supply(ps_neg)
+        check("sysfs design_pack_wh auto-derived ~42.77 Wh", math.isclose(p1_auto["design_pack_wh"], 42.772, abs_tol=0.05), f"got {p1_auto['design_pack_wh']}")
+
+        for k, v in {
+            "type": "Battery",
+            "status": "Discharging",
+            "capacity": "82",
+            "voltage_now": "3800000",
+            "current_now": "850000",
+            "charge_now": "6155000",
+            "charge_full": "7507000",
+            "charge_full_design": "11560000",
+        }.items():
+            (bat_pos / k).write_text(f"{v}\n", encoding="utf-8")
+
+        p2 = parse_power_supply(ps_pos)
+        check("positive current_now discharging -> +850.0 mA", p2["discharge_ma"] == 850.0, f"got {p2['discharge_ma']}")
+        check("positive current_now uA*uV -> 3.230 W", math.isclose(p2["discharge_watts"], 3.23, abs_tol=0.001), f"got {p2['discharge_watts']}")
+        check("positive discharging net_current_ma is negative", p2["net_current_ma"] == -850.0, f"got {p2['net_current_ma']}")
+
+        for k, v in {
+            "type": "Battery",
+            "status": "Charging",
+            "capacity": "35",
+            "voltage_now": "3753000",
+            "current_now": "593000",
+            "charge_now": "2600000",
+            "charge_full": "7507000",
+            "charge_full_design": "11560000",
+        }.items():
+            (bat_chg / k).write_text(f"{v}\n", encoding="utf-8")
+        (usb_chg / "type").write_text("USB\n", encoding="utf-8")
+        (usb_chg / "online").write_text("1\n", encoding="utf-8")
+
+        p3 = parse_power_supply(ps_chg)
+        check("charging state reports discharge_ma == 0.0", p3["discharge_ma"] == 0.0, f"got {p3['discharge_ma']}")
+        check("charging net_watts ~ +2.226 W", math.isclose(p3["net_watts"], 2.2255, abs_tol=0.005), f"got {p3['net_watts']}")
+        check("external_online detected", p3["external_online"] is True)
+
+        proj = compute_projections(
+            avg_discharge_watts=3.23,
+            avg_discharge_ma=850.0,
+            aged_pack_wh=p1["aged_pack_wh"],
+            design_pack_wh=42.5,
+            charge_full_mah=7507.0,
+            pct_drained=None,
+            duration_s=300.0,
+        )
+        check(
+            "aged pack projection ~8.54 h (27.60 Wh / 3.23 W)",
+            math.isclose(proj["projected_hours_aged_pack"], 8.54, abs_tol=0.05),
+            f"got {proj['projected_hours_aged_pack']}",
+        )
+        check(
+            "design pack projection ~13.16 h (42.5 Wh / 3.23 W)",
+            math.isclose(proj["projected_hours_design_pack"], 13.16, abs_tol=0.05),
+            f"got {proj['projected_hours_design_pack']}",
+        )
+
+        (bl_dir / "max_brightness").write_text("2047\n", encoding="utf-8")
+        (bl_dir / "brightness").write_text("1024\n", encoding="utf-8")
+        (proc_dir / "stat").write_text("cpu  1000 0 200 8800 0 0 0 0 0 0\n", encoding="utf-8")
+        (proc_dir / "meminfo").write_text(
+            "MemTotal:        965000 kB\nMemAvailable:    512000 kB\nCmaTotal:        163840 kB\nCmaFree:          92160 kB\n",
+            encoding="utf-8",
+        )
+        (proc_dir / "4242" / "comm").write_text("player\n", encoding="utf-8")
+        mock_v2 = mock_root / "dev_video2"
+        mock_v2.write_text("", encoding="utf-8")
+        os.symlink(str(mock_v2), pid_fd_dir / "9")
+        (rt_dir / "omarchy-lowpower").write_text('{"enabled":true}\n', encoding="utf-8")
+
+        os.environ["OMARCHY_BENCH_POWER_SUPPLY"] = str(ps_neg)
+        os.environ["OMARCHY_BENCH_BACKLIGHT"] = str(mock_root / "backlight")
+        os.environ["OMARCHY_BENCH_PROC"] = str(proc_dir)
+        os.environ["OMARCHY_BENCH_VIDEO_DEV"] = str(mock_v2)
+        os.environ["OMARCHY_BENCH_RUNTIME_DIR"] = str(rt_dir)
+
+        env = BenchEnv()
+        json_report_path = out_dir / "workload-bench.json"
+        md_report_path = out_dir / "workload-bench.md"
+        rep = run_benchmark_loop(
+            env=env,
+            mode="workload",
+            duration_s=0.12,
+            interval_s=0.05,
+            command="sleep 5",
+            brightness_pct=50,
+            enable_low_power=False,
+            design_wh_override=42.5,
+            warmup_s=0.0,
+            as_json=True,
+            json_out=str(json_report_path),
+            md_out=str(md_report_path),
+            quiet=True,
+        )
+        check("benchmark loop captured >= 2 samples", rep["sample_count"] >= 2, f"got {rep['sample_count']}")
+        check("video device open detected", rep["system_summary"]["video_dev_open_samples"] == rep["sample_count"])
+        check("CMA Free 90.0 MiB parsed", rep["system_summary"]["avg_cma_free_mib"] == 90.0)
+        check("JSON report written and valid", json_report_path.is_file() and json.loads(json_report_path.read_text())["mode"] == "workload")
+        md_txt = md_report_path.read_text(encoding="utf-8") if md_report_path.is_file() else ""
+        check(
+            "Markdown report includes aged and design pack projections",
+            "Projected Hours from 100% (Aged Pack)" in md_txt
+            and "Projected Hours from 100% (Design Pack)" in md_txt
+            and "13.16 h" in md_txt,
+        )
+
+        print(f"\nSelf-test complete: {passed} passed, {failed} failed.")
+        return 0 if failed == 0 else 1
+    finally:
+        os.environ.clear()
+        os.environ.update(old_env)
+        if mock_root.exists():
+            shutil.rmtree(mock_root, ignore_errors=True)
+
+
+def main(argv: List[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="omarchy-battery-bench",
+        description="Battery workload endurance and standby power benchmark for Omarchy A",
+    )
+    parser.add_argument("--self-test", action="store_true", help="Run isolated self-test suite")
+    sub = parser.add_subparsers(dest="mode")
+
+    p_wl = sub.add_parser("workload", aliases=["video"], help="Benchmark active workload battery endurance")
+    p_wl.add_argument("--duration", type=float, default=300.0, help="Benchmark duration in seconds (default: 300)")
+    p_wl.add_argument("--interval", type=float, default=5.0, help="Sampling interval in seconds (default: 5)")
+    p_wl.add_argument("--cmd", default=None, help="Optional shell command to run during the benchmark")
+    p_wl.add_argument("--brightness", type=int, default=50, help="Target backlight %% (default: 50)")
+    p_wl.add_argument("--low-power", action="store_true", help="Enable Low Power Mode during test")
+    p_wl.add_argument("--design-wh", type=float, default=None, help="Override design pack capacity in Wh")
+    p_wl.add_argument("--warmup", type=float, default=5.0, help="Settle warmup seconds (default: 5)")
+    p_wl.add_argument("--json", action="store_true", help="Emit JSON report to stdout")
+    p_wl.add_argument("--json-out", help="Write JSON report to file")
+    p_wl.add_argument("--md-out", help="Write Markdown report to file")
+
+    p_stby = sub.add_parser("standby", help="Benchmark standby/idle battery drain")
+    p_stby.add_argument("--duration", type=float, default=300.0, help="Benchmark duration in seconds (default: 300)")
+    p_stby.add_argument("--interval", type=float, default=5.0, help="Sampling interval in seconds (default: 5)")
+    p_stby.add_argument("--low-power", action="store_true", help="Enable Low Power Mode during test")
+    p_stby.add_argument("--design-wh", type=float, default=None, help="Override design pack capacity in Wh")
+    p_stby.add_argument("--json", action="store_true", help="Emit JSON report to stdout")
+    p_stby.add_argument("--json-out", help="Write JSON report to file")
+    p_stby.add_argument("--md-out", help="Write Markdown report to file")
+
+    p_snap = sub.add_parser("snapshot", help="Instant live watt, mA, capacity, and CMA readout")
+    p_snap.add_argument("--design-wh", type=float, default=None, help="Override design pack capacity in Wh")
+    p_snap.add_argument("--json", action="store_true", help="Output JSON")
+
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+
+    if not args.mode:
+        parser.print_help()
+        return 2
+
+    env = BenchEnv()
+
+    if args.mode == "snapshot":
+        return run_snapshot(env, as_json=args.json, design_wh_override=args.design_wh)
+
+    if args.mode in ("workload", "video"):
+        run_benchmark_loop(
+            env=env,
+            mode=args.mode,
+            duration_s=max(1.0, args.duration),
+            interval_s=max(0.5, args.interval),
+            command=args.cmd,
+            brightness_pct=args.brightness,
+            enable_low_power=args.low_power,
+            design_wh_override=args.design_wh,
+            warmup_s=max(0.0, args.warmup),
+            as_json=args.json,
+            json_out=args.json_out,
+            md_out=args.md_out,
+        )
+        return 0
+
+    if args.mode == "standby":
+        run_benchmark_loop(
+            env=env,
+            mode="standby",
+            duration_s=max(1.0, args.duration),
+            interval_s=max(0.5, args.interval),
+            command=None,
+            brightness_pct=None,
+            enable_low_power=args.low_power,
+            design_wh_override=args.design_wh,
+            warmup_s=0.0,
+            as_json=args.json,
+            json_out=args.json_out,
+            md_out=args.md_out,
+        )
+        return 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
