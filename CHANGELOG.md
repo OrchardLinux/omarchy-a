@@ -14,9 +14,6 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- Closing an app when memory runs out keeps working after an update. Until
-  now systemd-oomd stopped watching the apps, without a word, as soon as the
-  user's systemd reloaded its units, which updates of some packages make it do.
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.
@@ -49,6 +46,10 @@ release is checked here and released on by hand.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
+- Closing an app when memory runs out keeps working after an update. Until
+  now systemd-oomd stopped watching the apps, without a word, as soon as the
+  user's systemd reloaded its units, which updates of some packages make it do
+  (adamcooper).
 - The home screen stays on its page of apps when the screen turns: after a
   swipe, turning between portrait and landscape dropped it onto Today
   (ryzensnyper).
