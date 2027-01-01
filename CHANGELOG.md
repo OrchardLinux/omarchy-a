@@ -14,8 +14,31 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Plugging in a charger while a Smart Cover is closed keeps the screen dark
+  instead of lighting the display inside the closed cover; opening the cover
+  still wakes it as usual.
+- Logging out no longer leaves a blank screen when the old shell is slow to
+  end or hangs: the new session waits for it, ends it after 5 seconds and
+  starts its own.
+- 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
+  libx264) works on the iPad 4 instead of crashing at start; the image takes
+  Orchard's x264 in place of Arch Linux ARM's.
+- Rootless Podman works on an installed tablet: the root keeps the file
+  capabilities its packages set, so `newuidmap` and `newgidmap` can map a
+  user namespace. A tablet installed before gets the two back with this
+  update; other packages' capabilities return with their next update
+  (peterbollen).
+- The iPhone 6s vibrates for key presses, notifications, calls and alarms,
+  with patterns tuned for its Taptic Engine.
+- The lock-screen PIN can be changed: Settings › Lock & PIN › Change PIN asks
+  on the lock screen's PIN pad for the current PIN, then the new one twice.
+  A wrong current PIN or two new ones that differ change nothing and say so;
+  Cancel keeps the old PIN.
 - 32-bit iPhones and iPads: the Omarchy splash also shows while the installer
   starts and runs, as on the other devices.
+- Wi-Fi is back sooner after sleep where the tablet has been before: it looks
+  on the channels it last used before it searches all of them (about 3 s
+  sooner on an iPad Air).
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
@@ -37,7 +60,8 @@ release is checked here and released on by hand.
 - The shell and Qt Quick apps draw through Mesa's PowerVR Vulkan on the A8
   to A10 rather than Zink's OpenGL on top of it: the shell's PSS fell from
   206-209 MB to 169 MB on the iPad mini 4, and a photo grid swipe holds
-  60 fps.
+  60 fps. A window hidden behind the lock no longer stops the shell: with a
+  PIN set, the PIN pad shows instead of the boot logo staying (adamcooper).
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's

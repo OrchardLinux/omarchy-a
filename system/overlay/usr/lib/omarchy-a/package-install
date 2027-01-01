@@ -98,6 +98,21 @@ enable_fstrim() {
   fi
 }
 
+# Tablets installed before omarchy-wifi-wake.service never had it enabled by
+# the image. Once (the stamp), so an owner who disables it keeps that choice.
+# Without --now: the next sleep starts it.
+enable_wifi_wake() {
+  local stamp=/var/lib/omarchy-a/wifi-wake.enabled
+  [[ ! -e $stamp ]] || return 0
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  if systemctl enable omarchy-wifi-wake.service; then
+    { mkdir -p "${stamp%/*}" && : >"$stamp"; } 2>/dev/null || true
+  else
+    echo "omarchy-a: enable omarchy-wifi-wake.service by hand" >&2
+  fi
+}
+
 # Upstream's passwordless sudo (omarchy-sudo-passwordless) grants sudo for a
 # time only while no transaction of this package is under way: its pacman hook
 # (05-omarchy-passwordless-revoke.hook) revokes the timed grants and leaves a
@@ -150,6 +165,7 @@ post_install() {
   enable_powerprofilesd
   enable_big_cores
   enable_fstrim
+  enable_wifi_wake
   sign_repositories
   move_to_edge
   passwordless_sudo_ready ||
@@ -203,8 +219,30 @@ sign_repositories() {
   rm -f "$new"
 }
 
+# Roots were packed without their file capabilities (omarchy-a#636), so the
+# tablets installed from them have none: shadow's newuidmap and newgidmap lack
+# the ones its package sets (Arch builds it --with-fcaps; shadow's
+# src/Makefile.am runs setcap cap_setuid+ep and cap_setgid+ep), and rootless
+# Podman cannot map its user namespace. Set them back where they are missing,
+# the package's own values. A file's capability comes back with its package's
+# next update too: pacman extracts extended attributes.
+SHADOW_CAPABILITIES=(/usr/bin/newuidmap=cap_setuid+ep /usr/bin/newgidmap=cap_setgid+ep)
+restore_shadow_capabilities() {
+  local entry path
+  command -v getcap >/dev/null && command -v setcap >/dev/null || return 0
+  for entry in "${SHADOW_CAPABILITIES[@]}"; do
+    path=${entry%%=*}
+    [[ -f $path && ! -L $path ]] || continue
+    [[ -z $(getcap "$path" 2>/dev/null) ]] || continue
+    [[ $(pacman -Qqo "$path" 2>/dev/null) == shadow ]] || continue
+    setcap "${entry#*=}" "$path" ||
+      echo "omarchy-a: run pacman -S shadow to give $path its capability back" >&2
+  done
+}
+
 post_upgrade() {
   local old=${1:-}
+  restore_shadow_capabilities
   # The login screen is gone (the session starts locked): its copies of the
   # theme, which the tablet user published for it, have no reader any more.
   rm -rf -- /var/lib/omarchy-greeter-theme
@@ -215,6 +253,7 @@ post_upgrade() {
   enable_powerprofilesd
   enable_big_cores
   enable_fstrim
+  enable_wifi_wake
   sign_repositories
   move_to_edge
   passwordless_sudo_ready ||

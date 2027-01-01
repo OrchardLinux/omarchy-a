@@ -842,7 +842,7 @@ Panel {
                 color: Qt.darker(root.bar.foreground, 1.4)
                 font.pixelSize: Style.font.bodySmall
 
-                RotationAnimator on rotation {
+                RotationAnimation on rotation {
                   running: root.savingLocation && !Style.reduceMotion
                   from: 0; to: 360
                   duration: Style.duration(800)

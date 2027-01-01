@@ -19,6 +19,15 @@ Item {
   property bool authenticatingPassword: false
   property string failureMessage: ""
   property int failedAttempts: 0
+  // Settings › Change PIN: "current", "new" or "repeat" (lock/Service.qml);
+  // "" on any other lock.
+  property string pinChangeStep: ""
+  // What the PIN entry asks for while the PIN is changed.
+  readonly property string pinChangePrompt: pinChangeStep === "current"
+    ? Commons.I18n.t("lock.enterCurrentPin", "Enter your current PIN")
+    : pinChangeStep === "new" ? Commons.I18n.t("lock.enterNewPin", "Enter a new PIN")
+    : pinChangeStep === "repeat" ? Commons.I18n.t("lock.repeatNewPin", "Enter the new PIN again")
+    : ""
   property bool inputEnabled: true
   property bool loadBackground: true
   property string passwordText: ""
@@ -31,7 +40,7 @@ Item {
   property var panelScreen: null
 
   readonly property bool touchPin: Quickshell.env("OMARCHY_TOUCH_MODE") === "1"
-  readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
+  readonly property string placeholderText: pinChangePrompt || Commons.I18n.t("lock.enterPassword")
   readonly property int fieldWidth: Math.min(Style.space(phone ? 306 : 372), Math.max(1, width - 48))
   readonly property int fieldHeight: touchPin ? 0 : Style.space(phone ? 52 : 60)
   readonly property int outlineThickness: 3
@@ -109,6 +118,7 @@ Item {
   signal submitPassword(string password)
   signal passwordTextEdited(string password)
   signal clearFailureRequested()
+  signal cancelPinChange()
   signal wakeRequested()
 
   function forcePasswordFocus() {
@@ -128,7 +138,9 @@ Item {
         event.accepted = true
         return
       }
-      if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
+      if (event.key === Qt.Key_Escape && root.pinChangeStep !== "" && root.passwordText.length === 0) {
+        root.cancelPinChange()
+      } else if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
         root.passwordTextEdited("")
       } else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
         root.editPin(root.passwordText.slice(0, -1))
@@ -420,7 +432,10 @@ Item {
                   event.accepted = true
                   return
                 }
-                if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
+                if (event.key === Qt.Key_Escape && root.pinChangeStep !== "" && passwordInput.text.length === 0) {
+                  root.cancelPinChange()
+                  event.accepted = true
+                } else if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
                   root.passwordTextEdited("")
                   event.accepted = true
                 }
@@ -479,9 +494,11 @@ Item {
                 id: pinKey
                 required property string modelData
                 readonly property bool backspaceKey: modelData === "⌫"
+                // The empty cell is Cancel while the PIN is changed.
+                readonly property bool cancelKey: modelData === "" && root.pinChangeStep !== ""
                 width: root.pt("keyWidth")
                 height: root.pt("keyHeight")
-                opacity: modelData === "" ? 0 : (root.pinBusy ? 0.55 : 1)
+                opacity: modelData === "" && !cancelKey ? 0 : (root.pinBusy ? 0.55 : 1)
 
                 Rectangle {
                   anchors.fill: parent
@@ -509,6 +526,37 @@ Item {
                       root.editPin(root.passwordText + pinKey.modelData)
                     }
                     root.forcePasswordFocus()
+                  }
+                }
+
+                Rectangle {
+                  anchors.fill: parent
+                  radius: Style.cornerRadius
+                  visible: cancelMouse.pressed
+                  color: Util.alpha(Commons.Color.lock.text, 0.12)
+                }
+                Text {
+                  objectName: "lockCancelPinChange"
+                  visible: pinKey.cancelKey
+                  anchors.centerIn: parent
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  text: Commons.I18n.t("lock.cancel", "Cancel")
+                  color: Commons.Color.lock.text
+                  font.family: Style.font.family
+                  font.pixelSize: root.pt("date")
+                  fontSizeMode: Text.HorizontalFit
+                  minimumPixelSize: Style.space(9)
+                  horizontalAlignment: Text.AlignHCenter
+                  elide: Text.ElideRight
+                }
+                MouseArea {
+                  id: cancelMouse
+                  anchors.fill: parent
+                  enabled: pinKey.cancelKey && !root.pinBusy
+                  onClicked: {
+                    root.wakeRequested()
+                    root.cancelPinChange()
                   }
                 }
               }
@@ -566,9 +614,12 @@ Item {
           // failure, and one appears inside it without moving anything.
           height: root.touchPin ? root.pt("stack") : root.pt("message")
           textFormat: Text.PlainText
+          // A PIN change's step shows here too (the field's placeholder says
+          // it in password mode), in the lock's text colour.
           text: root.errorState ? root.failureMessage
+            : root.touchPin && root.pinChangePrompt !== "" ? root.pinChangePrompt
             : (root.fingerprintConfigured && root.fingerprintUnavailable && !root.touchPin ? Commons.I18n.t("lock.fingerprintUnavailable") : "")
-          color: root.failureColor
+          color: !root.errorState && root.touchPin && root.pinChangePrompt !== "" ? Commons.Color.lock.text : root.failureColor
           font.family: Style.font.family
           font.pixelSize: root.pt("failure")
           font.bold: true
