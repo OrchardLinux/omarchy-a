@@ -108,6 +108,9 @@ release is checked here and released on by hand.
 - The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
   Make something, show only where `omarchy-agent-make` is installed (it is
   still held back). Without it a tap closed the panel and did nothing.
+- More memory for apps on every tablet with a USB host controller (about
+  20 MB on an iPad mini 2): the program that mounts USB sticks no longer waits
+  in memory for one. A stick is mounted when it is plugged in, as before.
 
 ## [0.6.4] - 2026-12-28
 
