@@ -1,0 +1,10 @@
+// The local active tablet session may change its own lock-screen PIN
+// (Settings > Lock & PIN > Change PIN) without a password: the helper the
+// action names takes the current PIN and checks it before it changes
+// anything. Remote or inactive sessions and other users keep the default
+// policy.
+polkit.addRule(function(action, subject) {
+  if (action.id === "org.omarchy.pin-change" &&
+      subject.user === "tablet" && subject.local && subject.active)
+    return polkit.Result.YES;
+});

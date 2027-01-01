@@ -80,6 +80,69 @@ class ImageProduction(unittest.TestCase):
                 self.assertFalse([n for n in names if 'orchard-j71b' in n or 'omarchy-diagnostics' in n or
                                   n in ('usr/bin/orchard-device', 'usr/libexec/omarchy-dropbear')])
 
+    def test_file_capabilities_reach_the_public_root(self):
+        from release import public_root
+        # newuidmap's capability as shadow's package sets it (cap_setuid=ep), as GNU tar --xattrs
+        # stores it in the base: a pax record of raw bytes.
+        caps = b'\x01\x00\x00\x02\x80' + bytes(15)
+        record = 'SCHILY.xattr.security.capability'
+        files = {'usr/lib/systemd/systemd': b'systemd', 'usr/bin/sudo': b'sudo', 'usr/bin/newuidmap': b'map',
+                 'usr/share/omarchy/shell/shell.qml': b'shell',
+                 'etc/group': b'seat:x:1:\nvideo:x:2:\ninput:x:3:\n',
+                 'etc/gshadow': b'seat:!*::\nvideo:!*::\ninput:!*::\n'}
+        output = io.BytesIO()
+        with tarfile.open(fileobj=output, mode='w:gz') as bundle:
+            for name, value in files.items():
+                member = tarfile.TarInfo(name)
+                member.size, member.mode = len(value), 0o755
+                if name == 'usr/bin/newuidmap':
+                    member.pax_headers = {record: caps.decode('utf-8', 'surrogateescape')}
+                bundle.addfile(member, io.BytesIO(value))
+            link = tarfile.TarInfo('lib')
+            link.type, link.linkname = tarfile.SYMTYPE, 'usr/lib'
+            bundle.addfile(link)
+        data = output.getvalue()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, receipt = root / 'base.gz', root / 'base.json'
+            base.write_bytes(data)
+            receipt.write_text(json.dumps({'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}))
+            with patch.object(public_root, 'privileged_entries', return_value={}):
+                public_root.build(base, receipt, root / 'release', 'test')
+            raw = subprocess.check_output(['zstd', '-dq', '-c', str(root / 'release/rootfs.tar.zst')])
+            with tarfile.open(fileobj=io.BytesIO(raw)) as bundle:
+                kept = bundle.getmember('usr/bin/newuidmap').pax_headers
+                self.assertEqual(kept[record].encode('utf-8', 'surrogateescape'), caps)
+                self.assertNotIn(record, bundle.getmember('usr/bin/sudo').pax_headers)
+
+    def test_the_base_keeps_file_capabilities_and_no_other_attribute(self):
+        script = (PROJECT / 'system/assemble-rootfs').read_text()
+        command = script[script.index('\ntar --hard-dereference'):script.index('| gzip -1')]
+        self.assertIn('--xattrs --xattrs-include=security.capability', command)
+        self.assertIn('--format=posix', command)
+        self.assertNotIn("--xattrs-include='*'", command)
+
+    def test_an_upgrade_gives_shadows_helpers_their_capabilities_back(self):
+        import re
+        script = (PROJECT / 'system/overlay/usr/lib/omarchy-a/package-install').read_text()
+        function = re.search(r'(?ms)^restore_shadow_capabilities\(\) \{.*?^\}', script).group(0)
+        self.assertIn('SHADOW_CAPABILITIES=(/usr/bin/newuidmap=cap_setuid+ep /usr/bin/newgidmap=cap_setgid+ep)',
+                      script)
+        self.assertIn('post_upgrade() {\n  local old=${1:-}\n  restore_shadow_capabilities\n', script)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('newuidmap', 'newgidmap', 'newsomething'):
+                (root / name).write_bytes(b'elf')
+            # getcap: newgidmap has its capability already; pacman: newsomething is not shadow's.
+            stubs = (f'getcap() {{ [[ $1 != {root}/newgidmap ]] || echo "$1 cap_setgid=ep"; }}\n'
+                     f'pacman() {{ [[ $2 == {root}/newsomething ]] && echo other || echo shadow; }}\n'
+                     f'setcap() {{ echo "setcap $*" >> {root}/calls; }}\n'
+                     f'SHADOW_CAPABILITIES=({root}/newuidmap=cap_setuid+ep {root}/newgidmap=cap_setgid+ep '
+                     f'{root}/newsomething=cap_net_raw+ep {root}/missing=cap_setuid+ep)\n')
+            subprocess.run(['bash', '-euo', 'pipefail', '-c', stubs + function + '\nrestore_shadow_capabilities'],
+                           check=True, timeout=10)
+            self.assertEqual((root / 'calls').read_text(), f'setcap cap_setuid+ep {root}/newuidmap\n')
+
     def test_a_base_with_kernel_modules_is_refused(self):
         from release import public_root
         data = stream([('usr/lib/modules/6.1-generic/modules.dep', 'file', b'')])
