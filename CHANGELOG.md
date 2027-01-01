@@ -82,6 +82,9 @@ release is checked here and released on by hand.
   and less bright in ordinary indoor light (BLTs-Ice).
 - Auto-brightness on the iPhone XR follows iOS's curve for its screen and
   no longer pumps the screen up and down as the phone tilts indoors.
+- Auto-brightness reaches the bottom of its curve in a dark room. Before, on
+  a board with wide hysteresis (the iPhone XR) it could stop short, at
+  15-30 % where the curve ends at 6.5 %.
 - The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
   Make something, show only where `omarchy-agent-make` is installed (it is
   still held back). Without it a tap closed the panel and did nothing.
