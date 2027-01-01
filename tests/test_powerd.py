@@ -870,7 +870,11 @@ class Integration(unittest.TestCase):
         files = system_files()
         self.assertEqual(files['usr/libexec/omarchy-powerd'][1], 0o755)
         self.assertEqual(files['usr/libexec/omarchy-powerctl'][1], 0o755)
+        self.assertEqual(files['usr/libexec/omarchy-powerd-sync-idle'][1], 0o755)
+        self.assertEqual(files['usr/libexec/omarchy-wifi-pm'][1], 0o755)
         self.assertEqual(files['usr/lib/systemd/system/omarchy-powerd.service'][1], 0o644)
+        self.assertIn('ExecStartPost=-/usr/libexec/omarchy-powerd-sync-idle --wait',
+                      (PROJECT / 'system/overlay/usr/lib/systemd/system/omarchy-powerd.service').read_text())
         self.assertIn("multi-user.target.wants/omarchy-powerd.service", (PROJECT / 'release/audit.py').read_text())
 
     def test_the_daemon_is_never_killed_for_memory_goes_first_and_stays_in_ram(self):

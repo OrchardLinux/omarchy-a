@@ -14,6 +14,11 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Stay Awake stays active across `omarchy-powerd` restarts and package updates,
+  and toggling it from `omarchy-toggle-idle` notifies `omarchy-powerd` and the
+  shell right away. On external power with Stay Awake active, `brcmfmac` Wi-Fi
+  keeps station power save off so long-lived connections stay responsive.
+
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
