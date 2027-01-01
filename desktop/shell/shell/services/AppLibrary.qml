@@ -53,6 +53,15 @@ Item {
   property bool launchOsdOpen: false
   property string launchOsdMessage: ""
 
+  // Launch guard. A slow first start (Firefox on a 1 GB iPad) shows nothing
+  // for seconds, and every further tap started another copy of the app until
+  // the OOM killer ended them. While a desktop id is starting, launching it
+  // again only shows that it is: until a new window of it appears or
+  // launchGuardMs passes, as long as the dock pulses the app's dot.
+  // Desktop id -> { at, classes, windows }.
+  readonly property int launchGuardMs: 10000
+  property var startingApps: ({})
+
   // Emitted whenever the visible application set may have changed: desktop
   // entries appeared or vanished, or the hidden-entry filters reloaded.
   signal appsChanged()
@@ -199,6 +208,10 @@ Item {
     var id = String(desktopId || "")
     var entry = DesktopEntries.byId(id)
     if (!entry) return
+    if (root.isStarting(id)) {
+      root.showStillStarting(name)
+      return
+    }
     // Quickshell parses the entry's Exec line; uwsm-app (the Labwc port's, in
     // bin/) runs it in the app's own systemd user scope, named after the
     // desktop id, so a task manager can tell which processes are one app.
@@ -210,9 +223,70 @@ Item {
       return
     }
     var argv = ["uwsm-app", "-a", id, "--"].concat(command)
+    root.markStarting(id, entry)
+    root.beginLaunchFeedback(name)
+    // Detached, as before: the app must not inherit a pipe of the shell's.
+    // A Quickshell Process closes its pipes once uwsm-app returns, and an app
+    // that then writes to stdout or stderr (foot warns at startup) dies of
+    // SIGPIPE. So the guard ends on the app's new window or on the clock.
     var directory = String(entry.workingDirectory || "")
     if (directory) Quickshell.execDetached({ command: argv, workingDirectory: directory })
     else Quickshell.execDetached(argv)
+  }
+
+  function isStarting(id) {
+    var start = root.startingApps[id]
+    return !!start && Date.now() - start.at < root.launchGuardMs
+  }
+
+  // The window classes an entry's windows carry: its id, or its StartupWMClass.
+  function windowClasses(entry) {
+    return [root.normalizeDesktopId(entry.id), String(entry.startupClass || "")]
+      .filter(function(id) { return id }).map(function(id) { return id.toLowerCase() })
+  }
+
+  function windowCount(classes) {
+    var windows = ToplevelManager.toplevels.values
+    var count = 0
+    for (var i = 0; i < windows.length; i++)
+      if (classes.indexOf(String(windows[i].appId || "").toLowerCase()) >= 0) count++
+    return count
+  }
+
+  function markStarting(id, entry) {
+    var classes = root.windowClasses(entry)
+    var next = ({})
+    var now = Date.now()
+    for (var key in root.startingApps)
+      if (now - root.startingApps[key].at < root.launchGuardMs) next[key] = root.startingApps[key]
+    next[id] = { at: now, classes: classes, windows: root.windowCount(classes) }
+    root.startingApps = next
+  }
+
+  function endStarting(id) {
+    if (!root.startingApps[id]) return
+    var next = Object.assign({}, root.startingApps)
+    delete next[id]
+    root.startingApps = next
+  }
+
+  // An app is no longer starting once it has a window more than it had.
+  function settleStarting() {
+    for (var id in root.startingApps) {
+      var start = root.startingApps[id]
+      if (root.windowCount(start.classes) > start.windows) root.endStarting(id)
+    }
+  }
+
+  // A tap on an app that is still starting: the launch OSD, at once, saying so.
+  function showStillStarting(name) {
+    root.launchToplevelCount = root.toplevelCount()
+    root.launchActiveToplevel = ToplevelManager.activeToplevel
+    root.launchOsdMessage = name ? I18n.t("appLibrary.stillStarting").arg(String(name)) : I18n.t("appLibrary.stillStartingApp")
+    launchDelay.stop()
+    launchTimeout.restart()
+    root.launchOsdOpen = true
+    Quickshell.execDetached(["omarchy-shell", "osd", "show", JSON.stringify({ icon: "󱓞", message: root.launchOsdMessage, duration: 0 })])
   }
 
   // omarchy-launch-or-focus: brings the first window whose app id holds the
@@ -474,7 +548,10 @@ Item {
 
   Connections {
     target: ToplevelManager.toplevels
-    function onValuesChanged() { root.maybeFinishLaunchFeedback() }
+    function onValuesChanged() {
+      root.settleStarting()
+      root.maybeFinishLaunchFeedback()
+    }
   }
 
   Connections {
