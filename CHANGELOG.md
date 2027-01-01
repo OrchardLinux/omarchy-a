@@ -14,6 +14,10 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Audio output and input lists in Control Center and Settings map internal
+  Apple MCA codec names and PipeWire speaker limiter sinks to clean labels
+  (`iPad Speakers` and `Built-in Microphone`) and sort built-in speakers first.
+
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark

@@ -99,7 +99,7 @@ Panel {
     for (var i = 0; i < candidateSinks.length; i++)
       if (sinkAvailable(candidateSinks[i])) list.push(candidateSinks[i])
     if (sink && list.indexOf(sink) < 0) list.unshift(sink)
-    return list
+    return Model.sortAudioSinks(list)
   }
 
   readonly property var rawAudioSources: {

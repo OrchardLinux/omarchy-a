@@ -73,8 +73,29 @@ function parseSinkAvailability(raw) {
   return next
 }
 
-function friendlyDeviceLabel(text) {
+var SPEAKER_LIMITER_RE = /^omarchy\.[a-z0-9_.-]*speaker[-_.]limiter\b/i
+var SPEAKER_ROUTING_RE = /^omarchy\.[a-z0-9_.-]*speaker[-_.]routing\b/i
+var APPLE_MCA_CODEC_RE = /(?:^|[\s._-])(?:(?:s8000|s5l89\d+x|t\d+)[-_]mca[-_](?:cs35l\d+|cs42l\d+|hifi|speaker)[^\n]*|cs35l19|cs42l81|cs42l63)(?:[\s._-]|$)/i
+var INPUT_HINT_RE = /\b(?:mic(?:rophone)?s?|input|capture)\b|alsa_input\./i
+var HEADPHONE_HINT_RE = /\b(?:headphone|headset|earbud|earphone|airpod)s?\b/i
+var EXTERNAL_SINK_RE = /\b(?:bluetooth|bluez|hdmi|displayport|airplay|raop|chromecast|cast)\b|^raop_sink\.|^bluez_output\.|^omarchy\.cast\./i
+
+function cleanInternalDeviceLabel(text, isInput) {
+  var raw = String(text || "").trim()
+  if (!raw) return ""
+  if (SPEAKER_LIMITER_RE.test(raw)) return "iPad Speakers"
+  if (APPLE_MCA_CODEC_RE.test(raw)) {
+    if (HEADPHONE_HINT_RE.test(raw)) return "Headphones"
+    if (isInput === true || (isInput !== false && INPUT_HINT_RE.test(raw))) return "Built-in Microphone"
+    return "iPad Speakers"
+  }
+  return ""
+}
+
+function friendlyDeviceLabel(text, isInput) {
   var label = String(text || "").trim()
+  var internal = cleanInternalDeviceLabel(label, isInput)
+  if (internal) return internal
   label = label.replace(/^sof-soundwire\s+/i, "")
   label = label.replace(/^built-?in audio\s+/i, "")
   label = label.replace(/\s+Output$/i, "")
@@ -92,9 +113,61 @@ function nodeLabel(node, tr) {
   var t = typeof tr === "function" ? tr : function(key, english) { return english }
   if (!node) return t("audio.unknownDevice", "Unknown")
   var p = nodeProps(node)
-  var nickname = friendlyDeviceLabel(node.nickname || node.nick || p["node.nick"] || p["device.profile.description"] || "")
+  var isInput = node.isSink === false
+  var rawNick = String(node.nickname || node.nick || p["node.nick"] || p["device.profile.description"] || "").trim()
+  var rawDesc = String(node.description || p["node.description"] || "").trim()
+  var rawName = String(node.name || p["node.name"] || "").trim()
+  if (!isHeadphones(node)) {
+    var mapped = cleanInternalDeviceLabel(rawNick, isInput)
+      || cleanInternalDeviceLabel(rawDesc, isInput)
+      || cleanInternalDeviceLabel(rawName, isInput)
+    if (mapped) return mapped
+  }
+  var nickname = friendlyDeviceLabel(rawNick, isInput)
   if (nickname) return nickname
-  return friendlyDeviceLabel(node.description || p["node.description"] || node.name || t("audio.unknownDevice", "Unknown"))
+  return friendlyDeviceLabel(rawDesc || rawName || t("audio.unknownDevice", "Unknown"), isInput)
+}
+
+function isBuiltInSpeakers(node) {
+  if (!node || node.isSink === false || isHeadphones(node)) return false
+  var p = nodeProps(node)
+  var fields = [
+    node.name || "",
+    node.nickname || "",
+    node.nick || "",
+    node.description || "",
+    p["node.name"] || "",
+    p["node.nick"] || "",
+    p["node.description"] || "",
+    p["device.profile.description"] || "",
+    p["device.icon-name"] || "",
+    p["device.product.name"] || ""
+  ]
+  if (EXTERNAL_SINK_RE.test(fields.join(" "))) return false
+  for (var i = 0; i < fields.length; i++) {
+    var value = String(fields[i] || "").trim()
+    if (!value) continue
+    if (SPEAKER_LIMITER_RE.test(value) || SPEAKER_ROUTING_RE.test(value)) return true
+    if (APPLE_MCA_CODEC_RE.test(value) && !INPUT_HINT_RE.test(value)) return true
+    if (/^alsa_output\.platform-sound[^.]*\.HiFi__Speaker__sink$/i.test(value)) return true
+    if (/^(?:iPad\s+)?Speakers$/i.test(value)) return true
+  }
+  return false
+}
+
+// Keep built-in speakers first in output lists without mutating the input array
+// or disturbing the relative order of headphones, Bluetooth, AirPlay, or Cast outputs.
+function sortAudioSinks(list) {
+  var values = list && list.length ? list : []
+  var builtIn = []
+  var others = []
+  for (var i = 0; i < values.length; i++) {
+    var node = values[i]
+    if (!node) continue
+    if (isBuiltInSpeakers(node)) builtIn.push(node)
+    else others.push(node)
+  }
+  return builtIn.concat(others)
 }
 
 function isHeadphones(node) {
@@ -281,9 +354,12 @@ if (typeof module !== "undefined") {
     rowSnapshot: rowSnapshot,
     outputVolumeName: outputVolumeName,
     parseSinkAvailability: parseSinkAvailability,
+    cleanInternalDeviceLabel: cleanInternalDeviceLabel,
     friendlyDeviceLabel: friendlyDeviceLabel,
     nodeProps: nodeProps,
     nodeLabel: nodeLabel,
+    isBuiltInSpeakers: isBuiltInSpeakers,
+    sortAudioSinks: sortAudioSinks,
     isHeadphones: isHeadphones,
     sinkGlyph: sinkGlyph,
     sourceGlyph: sourceGlyph,
