@@ -1,0 +1,13 @@
+#!/bin/bash
+
+# omarchy:summary=Show word autocomplete suggestions above the on-screen keyboard, or not
+# Off by default. Turned on, the keyboard-autocomplete-on flag tells
+# omarchy-keyboard to pass --predict to wvkbd-mobintl and reserve a dedicated
+# suggestion bar above the toolbar row.
+set -euo pipefail
+[[ $# == 0 ]] || { echo 'Usage: omarchy-toggle-keyboard-autocomplete' >&2; exit 2; }
+toggles=$HOME/.local/state/omarchy/toggles
+on=$toggles/keyboard-autocomplete-on
+mkdir -p "$toggles"
+if [[ -e $on ]]; then rm -f "$on"; else : >"$on"; fi
+omarchy-keyboard restart >/dev/null 2>&1 || true

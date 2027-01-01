@@ -1653,16 +1653,31 @@ static void run_keyboard(void)
 	if (!load_colors(colors_path, &colors))
 		exit(1);
 
-	char *args[40];
+	char toggle_path[PATH_MAX];
+	bool predict_on = false, emoji_on = false;
+	snprintf(toggle_path, sizeof(toggle_path),
+		 "%s/.local/state/omarchy/toggles/keyboard-autocomplete-on", home);
+	if (access(toggle_path, F_OK) == 0)
+		predict_on = true;
+	snprintf(toggle_path, sizeof(toggle_path),
+		 "%s/.local/state/omarchy/toggles/keyboard-emoji-on", home);
+	if (access(toggle_path, F_OK) == 0)
+		emoji_on = true;
+
+	char *args[44];
 	int argc = 0;
 	args[argc++] = g_binary;
 	args[argc++] = "--hidden";
 	/* No key bubbles: Henrik found them jarring (2026-12-11). */
 	args[argc++] = "--no-popup";
 	args[argc++] = "-H";
-	args[argc++] = "270";
+	args[argc++] = predict_on ? "306" : "270";
 	args[argc++] = "-L";
 	args[argc++] = "220";
+	if (predict_on)
+		args[argc++] = "--predict";
+	if (emoji_on)
+		args[argc++] = "--emoji";
 	args[argc++] = "--bg";
 	args[argc++] = colors.background;
 	args[argc++] = "--fg";
