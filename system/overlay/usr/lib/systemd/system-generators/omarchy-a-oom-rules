@@ -1,0 +1,22 @@
+#!/bin/sh
+# Names systemd-oomd's rules (oomd/rules.d) for the apps' cgroup, user@.service,
+# on every board but those with less than 1.5 GiB of RAM: a 1 GB iPad Air was
+# still usable at 50% pressure (user@.service.d/10-omarchy-a-oomd.conf), which
+# omarchy-a-stall would close an app at. They keep the 60% rule alone.
+#
+# systemd runs it with the output directory as $1, for the system manager and,
+# through user-generators/omarchy-a-oom-rules, for the user's: that one's root
+# slice is the same cgroup, and the two have to say the same
+# (user/-.slice.d/10-omarchy-a-oomd.conf).
+set -eu
+out=${1:?usage: omarchy-a-oom-rules NORMAL_DIR}
+mem=$(awk '/^MemTotal:/ {print int($2 / 1024)}' "${OMARCHY_MEMINFO:-/proc/meminfo}")
+[ "${mem:-0}" -ge 1536 ] || exit 0
+
+case ${SYSTEMD_SCOPE:-system} in
+user) unit=-.slice section=Slice ;;
+*) unit=user@.service section=Service ;;
+esac
+mkdir -p "$out/$unit.d"
+printf '# omarchy-a-oom-rules (%s MiB of RAM)\n[%s]\nOOMRules=omarchy-a-swap omarchy-a-stall\n' \
+	"$mem" "$section" > "$out/$unit.d/50-omarchy-a-oom-rules.conf"

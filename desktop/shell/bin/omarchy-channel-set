@@ -6,11 +6,11 @@
 # omarchy:requires-sudo=true
 
 # Upstream Omarchy's channels, as pacman repositories. edge is
-# [orchard-edge] (OrchardLinux/packages): the -dev twin of each of Omarchy
-# A's packages and of Mesa, built from its newest main commit. A twin provides,
+# [orchard-edge] (OrchardLinux/packages) with the -dev twins of installed
+# packages that have one for this architecture. A twin provides,
 # conflicts with and replaces its package, so swapping is one pacman -S that
-# removes the other (--ask 4 answers that question), and on edge every
-# pacman -Syu swaps in a twin for a package installed later. edge also puts
+# removes the other (--ask 4 answers that question). Select each twin
+# explicitly since [orchard] comes first in pacman.conf. edge also puts
 # orchard's dev kernel in place, the one every Omarchy A channel runs. stable
 # takes the repository out, swaps the released packages back and keeps the
 # kernel. Omarchy A has no rc and no dev channel.
@@ -26,7 +26,7 @@ layer=${OMARCHY_PLATFORM_LAYER:-/usr/lib/orchard/platform.json}
 # The packages with a twin in [orchard-edge]; omarchy-a is always there.
 # A twin the repository does not have (not built yet for this architecture)
 # is left out of the swap.
-packages='omarchy-a omaweb omacam omactivity mesa ladybird'
+packages='omarchy-a omaweb omacam omactivity mesa ladybird cellular-intel'
 
 usage() {
   echo 'Usage: omarchy-channel-set stable|edge' >&2
