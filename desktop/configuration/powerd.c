@@ -4535,6 +4535,12 @@ static void start_uevents(struct daemon *d)
 		}
 		closedir(dir);
 	}
+	const char *ufd_s = getenv("OMARCHY_POWERD_UEVENT_FD");
+	if (ufd_s && *ufd_s) {
+		d->uevents_fd = atoi(ufd_s);
+		fcntl(d->uevents_fd, F_SETFL, O_NONBLOCK);
+		return;
+	}
 	if (d->no_dbus)
 		return;
 	int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
@@ -4566,8 +4572,18 @@ static void read_uevents(struct daemon *d)
 		char name[64];
 		bool online = false;
 		if (parse_supply_uevent(buf, (size_t)n, name, sizeof(name), &online)) {
-			if (supply_plugged_in(&d->supplies, name, online))
-				daemon_feed(d, EV_WAKE, false, 0.0);
+			/* Always record the supply's online state so a later
+			 * uevent after the cover opens does not look like a new
+			 * plug-in; wake only while the cover is open. */
+			if (supply_plugged_in(&d->supplies, name, online)) {
+				if (cover_any_closed(&d->cover)) {
+					if (d->machine.state != ST_ON)
+						log_msg("charger (%s): cover is closed: stays dark",
+							name[0] ? name : "power_supply");
+				} else {
+					daemon_feed(d, EV_WAKE, false, 0.0);
+				}
+			}
 		}
 	}
 }
@@ -5002,6 +5018,13 @@ static void daemon_run(struct daemon *d)
 		fcntl(ifd, F_SETFL, O_NONBLOCK);
 		add_input(d->inputs, &d->input_count, ifd, "fake-touch");
 	}
+	const char *cfd_s = getenv("OMARCHY_POWERD_COVER_FD");
+	if (cfd_s && *cfd_s) {
+		int cfd = atoi(cfd_s);
+		fcntl(cfd, F_SETFL, O_NONBLOCK);
+		add_input(d->covers, &d->cover_count, cfd, "fake-cover");
+		cover_set_initial(&d->cover, cfd, false);
+	}
 	const char *mfd_s = getenv("OMARCHY_POWERD_MONITOR_FD");
 	if (mfd_s && *mfd_s) {
 		d->test_monitor_fd = atoi(mfd_s);
@@ -5322,10 +5345,9 @@ static void daemon_run(struct daemon *d)
 			read_test_monitor(d);
 		if (pfds[idx_server].revents & POLLIN)
 			handle_control(d, server_fd);
-		if (idx_uev >= 0 && (pfds[idx_uev].revents & POLLIN))
-			read_uevents(d);
 
-		/* Covers heard nothing while their device was held: read again. */
+		/* Covers heard nothing while their device was held: read again
+		 * before uevents check whether the cover is closed. */
 		if (d->covers_resync) {
 			d->covers_resync = false;
 			for (int i = d->cover_count - 1; i >= 0; i--) {
@@ -5340,6 +5362,8 @@ static void daemon_run(struct daemon *d)
 				}
 			}
 		}
+		if (idx_uev >= 0 && (pfds[idx_uev].revents & POLLIN))
+			read_uevents(d);
 
 		bool inputs_ready = false;
 		for (int i = 0; i < input_watched; i++)

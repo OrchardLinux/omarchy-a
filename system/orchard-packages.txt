@@ -51,6 +51,9 @@ omarchy-speedtest armv7h
 # qtengine, the Qt platform theme the session sets (QT_QPA_PLATFORMTHEME): upstream Omarchy
 # publishes it for aarch64 only; the Orchard repository has ARMv7's.
 qtengine armv7h
+# x264, FFmpeg's H.264 encoder, with its CPU probe guarded: Arch Linux ARM's dies with SIGILL
+# at start on cores whose PMU is not readable from user mode (the A6X iPad 4's Swift).
+x264 armv7h
 # Repairs programs linked without the workaround for Cortex-A53 erratum 843419 (Arch Linux
 # ARM's are), in the image and on every update; other CPUs run them as before.
 fix-cortex-a53-843419 aarch64

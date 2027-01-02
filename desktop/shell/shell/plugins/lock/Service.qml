@@ -47,6 +47,19 @@ Item {
   // off. A wrong PIN changes nothing and counts as on any lock (the failed
   // attempts, pam_faillock); the lock ending any other way drops the request.
   property bool pinOffPending: false
+  // Settings › Lock & PIN › Change PIN, on the same PIN entry: Settings asks
+  // requestPinChange(), the session locks and asks for the current PIN (the
+  // lock's own PAM check: its failed-attempt count and pam_faillock), then for
+  // a new PIN and for the new PIN again. /usr/lib/omarchy-a/pin-change
+  // (pkexec) checks the current PIN once more and replaces the installer's
+  // hash; then the session unlocks. Cancel keeps the PIN. A blank screen or
+  // any lock request ends the change, so a verified PIN never waits on a
+  // dark tablet for someone else's new one. The PINs are kept here only until
+  // the helper has them, and never logged.
+  // "", "current", "new" or "repeat".
+  property string pinChangeStep: ""
+  property string pinChangeCurrent: ""
+  property string pinChangeNew: ""
   // Orchard: greetd logs the tablet in without a prompt and the session starts
   // locked (arch-ipad-login-session sets OMARCHY_START_LOCKED). The lock is
   // taken as soon as its PIN check is known; Labwc's startup cover lifts only
@@ -376,8 +389,10 @@ Item {
     if (fingerprintPam.active) fingerprintPam.abort()
   }
 
-  function beginLock() {
-    if (!root.requirePin) return false
+  // ALWAYS: lock even without Require PIN on wake (Change PIN asks for the
+  // PIN on the lock screen all the same).
+  function beginLock(always) {
+    if (!root.requirePin && !always) return false
     if (!passwordPamConfigured) {
       logEvent("lock-denied: missing-pam")
       return false
@@ -411,6 +426,84 @@ Item {
     return "asked"
   }
 
+  // Settings › Lock & PIN › Change PIN.
+  function requestPinChange() {
+    if (!passwordPamConfigured) return "unavailable"
+    if (root.currentlyLocked()) return "locked"
+    if (!beginLock(true)) return "failed"
+    root.pinChangeStep = "current"
+    logEvent("pin-change: asking for the current PIN")
+    return "asked"
+  }
+
+  function endPinChange() {
+    root.pinChangeStep = ""
+    root.pinChangeCurrent = ""
+    root.pinChangeNew = ""
+    pinChangeProc.secret = ""
+  }
+
+  // Cancel before the current PIN is in: the lock stays, as any lock (or,
+  // without Require PIN on wake, the desktop comes back). After it: nothing
+  // changes and the desktop comes back.
+  function cancelPinChange() {
+    if (root.pinChangeStep === "" || pinChangeProc.running) return
+    var verified = root.pinChangeStep !== "current"
+    endPinChange()
+    root.enteredPassword = ""
+    root.failureMessage = ""
+    logEvent("pin-change: cancelled")
+    if (verified || !root.requirePin) root.finishUnlock()
+    else root.startFingerprint()
+  }
+
+  // The new PIN, then the new PIN again: checked here, no PAM.
+  function submitNewPin(pin) {
+    runWake()
+    root.failureMessage = ""
+    if (!/^[0-9]{6}$/.test(pin)) {
+      root.failureMessage = I18n.t("lock.pinSixDigits", "The PIN has 6 digits")
+      return
+    }
+    if (root.pinChangeStep === "new") {
+      root.pinChangeNew = pin
+      root.pinChangeStep = "repeat"
+      return
+    }
+    if (pin !== root.pinChangeNew) {
+      root.pinChangeNew = ""
+      root.pinChangeStep = "new"
+      root.failureMessage = I18n.t("lock.pinsDiffer", "The PINs did not match")
+      return
+    }
+    root.authenticatingPassword = true
+    pinChangeProc.secret = root.pinChangeCurrent + "\n" + root.pinChangeNew + "\n"
+    pinChangeProc.running = true
+  }
+
+  function finishPinChange(exitCode) {
+    root.authenticatingPassword = false
+    if (!root.lockRequested || root.pinChangeStep !== "repeat") return
+    if (exitCode === 0) {
+      logEvent("pin-change: PIN changed")
+      endPinChange()
+      root.finishUnlock()
+      Quickshell.execDetached(["omarchy-notification-send", "-g", "󰌆", I18n.t("lock.pinChanged", "PIN changed")])
+      return
+    }
+    // The helper read the current PIN as wrong (3) or could not write the new
+    // one: ask again from the step that failed.
+    logEvent("pin-change: not changed, exit " + exitCode)
+    root.pinChangeNew = ""
+    if (exitCode === 3) {
+      root.pinChangeCurrent = ""
+      root.pinChangeStep = "current"
+    } else {
+      root.pinChangeStep = "new"
+    }
+    root.failureMessage = I18n.t("lock.pinNotChanged", "The PIN was not changed")
+  }
+
   function applyPinOff() {
     root.pinOffPending = false
     if (!shell || typeof shell.mutateShellConfig !== "function") return
@@ -431,6 +524,7 @@ Item {
     idleBlankTimer.stop()
     sessionLock.locked = false
     root.pinOffPending = false
+    root.endPinChange()
     logEvent("unlocked")
     if (firstLock) {
       firstLock = false
@@ -549,6 +643,12 @@ Item {
   }
 
   function runBlank() {
+    if (root.pinChangeStep !== "" && !pinChangeProc.running) {
+      logEvent("pin-change: dropped, the screen went dark")
+      root.endPinChange()
+      root.enteredPassword = ""
+      root.failureMessage = ""
+    }
     pauseFingerprint()
     if (!blankProcess.running) blankProcess.running = true
   }
@@ -556,6 +656,10 @@ Item {
   function submitPassword(value) {
     var password = String(value || "")
     if (!lockRequested || authenticatingPassword || password.length === 0) return
+    if (pinChangeStep === "new" || pinChangeStep === "repeat") {
+      submitNewPin(password)
+      return
+    }
 
     runWake()
     pendingPassword = password
@@ -591,6 +695,8 @@ Item {
   function startFingerprint() {
     // Turning the PIN off takes the PIN itself.
     if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused || pinOffPending) return
+    // So does changing it.
+    if (pinChangeStep !== "") return
     if (fingerprintPam.active || fingerprintAuthenticating) return
 
     fingerprintAuthenticating = true
@@ -692,6 +798,7 @@ Item {
       }
 
       if (!locked) root.pinOffPending = false
+      if (!locked) root.endPinChange()
       if (!locked && root.lockRequested) {
         root.lockRequested = false
         root.pendingSessionLock = false
@@ -721,6 +828,7 @@ Item {
         authenticatingPassword: root.authenticatingPassword
         failureMessage: root.failureMessage
         failedAttempts: root.failedAttempts
+        pinChangeStep: root.pinChangeStep
         inputEnabled: root.lockRequested
         loadBackground: root.locked
         passwordText: root.enteredPassword
@@ -729,6 +837,7 @@ Item {
         onPasswordTextEdited: function(password) { root.enteredPassword = password }
         onSubmitPassword: function(password) { root.submitPassword(password) }
         onClearFailureRequested: root.failureMessage = ""
+        onCancelPinChange: root.cancelPinChange()
         onWakeRequested: root.runInputWake()
       }
 
@@ -795,12 +904,21 @@ Item {
     onPamMessage: root.respondToPasswordPrompt()
 
     onCompleted: function(result) {
+      var attempted = root.pendingPassword
       root.authenticatingPassword = false
       root.pendingPassword = ""
 
       if (!root.lockRequested) return
       if (result === PamResult.Success) {
         root.passwordAttemptOpen = false
+        if (root.pinChangeStep === "current") {
+          // The current PIN is right: the lock stays for the new one.
+          root.pinChangeCurrent = attempted
+          root.pinChangeStep = "new"
+          root.failedAttempts = 0
+          root.enteredPassword = ""
+          return
+        }
         if (root.pinOffPending) root.applyPinOff()
         root.finishUnlock()
       } else root.handlePasswordFailure()
@@ -809,6 +927,24 @@ Item {
     onError: function(error) {
       root.handlePasswordFailure()
     }
+  }
+
+  // Change PIN's root half; the PINs go on its stdin, never on its command line.
+  Process {
+    id: pinChangeProc
+    property string secret: ""
+    command: ["pkexec", "/usr/lib/omarchy-a/pin-change"]
+    stdinEnabled: true
+    onStarted: { write(secret); secret = "" }
+    onExited: function(exitCode) { root.finishPinChange(exitCode) }
+  }
+  // A helper that never started (no pkexec) has no exit to report: the keys
+  // would stay busy. It counts as not changed.
+  Timer {
+    interval: 2000
+    repeat: true
+    running: root.authenticatingPassword && root.pinChangeStep === "repeat"
+    onTriggered: if (!pinChangeProc.running) root.finishPinChange(1)
   }
 
   PamContext {
@@ -1198,6 +1334,14 @@ Item {
         return "ok"
       }
       if (!root.passwordPamConfigured) return "missing-pam"
+      // A lock (Power, the Smart Cover, a sleep) during Change PIN is a lock
+      // like any other: the change ends.
+      if (root.pinChangeStep !== "" && !pinChangeProc.running) {
+        root.logEvent("pin-change: dropped, the tablet was locked")
+        root.endPinChange()
+        root.enteredPassword = ""
+        root.failureMessage = ""
+      }
       // omarchy-system-sleep-lock asks for the lock before every suspend.
       if (root.currentlyLocked()) root.noteSleepRequested()
       if (!root.currentlyLocked() && !root.beginLock()) return "failed"
@@ -1233,6 +1377,7 @@ Item {
         secure: sessionLock.secure || (!root.requirePin && !root.currentlyLocked()),
         requirePin: root.requirePin,
         pinOffPending: root.pinOffPending,
+        pinChange: root.pinChangeStep,
         realScreens: root.realScreenCount(),
         passwordPam: root.passwordPamConfigured,
         fingerprint: root.fingerprintConfigured,

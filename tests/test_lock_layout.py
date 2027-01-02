@@ -73,6 +73,13 @@ class LockLayout(unittest.TestCase):
         self.assertEqual(phone['lower'], 0)
         self.assertEqual(tablet['lower'], 0)
 
+    def test_pin_keypad_registers_on_press(self):
+        text = VIEW.read_text()
+        pin_mouse = text[text.index('id: pinMouse'):]
+        pin_mouse = pin_mouse[:pin_mouse.index('}')]
+        self.assertIn('onPressed:', pin_mouse)
+        self.assertNotIn('onClicked:', pin_mouse)
+
 
 if __name__ == '__main__':
     unittest.main()
