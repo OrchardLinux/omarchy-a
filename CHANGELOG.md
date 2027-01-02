@@ -69,6 +69,9 @@ release is checked here and released on by hand.
 - The home screen stays on its page of apps when the screen turns: after a
   swipe, turning between portrait and landscape dropped it onto Today
   (ryzensnyper).
+- Switching to Edge now selects `cellular-intel-dev` when the Intel cellular
+  service is installed and the Edge package is available. Switching back to
+  stable restores `cellular-intel`.
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the

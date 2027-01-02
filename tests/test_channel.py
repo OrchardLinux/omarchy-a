@@ -129,6 +129,22 @@ class ChannelSet(unittest.TestCase):
         self.assertEqual(code, 0, result.stderr)
         self.assertIn('pacman -S --needed --noconfirm --ask 4 omarchy-a-dev omaweb-dev', calls)
 
+    def test_cellular_provider_follows_both_channel_switches(self):
+        code, calls, result = self.run_command(SET, 'edge', INSTALLED='omarchy-a cellular-intel')
+        self.assertEqual(code, 0, result.stderr)
+        self.assertIn('pacman -S --needed --noconfirm --ask 4 omarchy-a-dev cellular-intel-dev', calls)
+
+        code, calls, result = self.run_command(SET, 'stable', INSTALLED='omarchy-a-dev cellular-intel-dev')
+        self.assertEqual(code, 0, result.stderr)
+        self.assertIn('pacman -S --noconfirm --ask 4 omarchy-a cellular-intel', calls)
+
+    def test_edge_skips_cellular_without_an_installed_provider_or_an_available_twin(self):
+        for installed, unavailable in [('omarchy-a', ''), ('omarchy-a cellular-intel', 'cellular-intel-dev')]:
+            with self.subTest(installed=installed, unavailable=unavailable):
+                code, calls, result = self.run_command(SET, 'edge', INSTALLED=installed, UNAVAILABLE=unavailable)
+                self.assertEqual(code, 0, result.stderr)
+                self.assertIn('pacman -S --needed --noconfirm --ask 4 omarchy-a-dev', calls)
+
     def test_edge_twice_changes_the_file_once(self):
         self.run_command(SET, 'edge')
         code, calls, _ = self.run_command(SET, 'edge', INSTALLED='omarchy-a-dev omacam-dev')
