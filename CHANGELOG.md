@@ -76,7 +76,10 @@ release is checked here and released on by hand.
   `orchard-warm-load` loads the newest installed kernel for kexec when the
   tablet shuts down (`orchard-warm-load.service`, so no kernel image is held
   in memory while it is in use) and the bookmark, the menu's Restart and
-  `systemctl reboot` then start the next kernel in place.
+  `systemctl reboot` then start the next kernel in place. The load also takes
+  kernels installed as loader entries in `/boot/loader/entries` (a dev kernel
+  that exists only there), and `orchard-warm-load --default` or `--entry
+  NAME` load the entry `/boot/loader/loader.conf` names or a named one.
 - Closing an app when memory runs out keeps working after an update. Until
   now systemd-oomd stopped watching the apps, without a word, as soon as the
   user's systemd reloaded its units, which updates of some packages make it do

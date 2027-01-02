@@ -11,7 +11,7 @@ ExecStart=/bin/true
 # At shutdown, once nothing needs the memory any more: the loaded kernel image
 # and initrd stay allocated until the kexec runs (about 55 MB of MemAvailable
 # on the iPad mini 4), so they are loaded here and not at start.
-ExecStop=/usr/lib/omarchy-a/orchard-warm-load --newest
+ExecStop=/usr/lib/omarchy-a/orchard-warm-load --default --if-rebooting
 
 [Install]
 WantedBy=multi-user.target
