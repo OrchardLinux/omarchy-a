@@ -1,0 +1,15 @@
+# Half the swap in use and the apps waiting for memory a fifth of the time for
+# 5 s: close the app the kernel is working through hardest, one left in the
+# background, before the screen stops. systemd-oomd's own swap rule
+# (-.slice.d) wants 90% of swap used and under 10% of memory available. zram is
+# RAM too, so a 2 GB board does not get there: an overloaded 2 GB test machine
+# stopped at 75%, with the apps waiting over 40% of the time.
+# Not kill-by-swap: it passes over every app with less than 5% of the swap,
+# 193 MB on an iPad mini 4, where the largest had 69, and then closes nothing,
+# or the app in front if only that one is over it.
+# The app in front is closed last (omarchy-app-memory).
+[Rule]
+SwapUsageMax=50%
+MemoryPressureAbove=20%
+LastingSec=5s
+Action=kill-by-pgscan

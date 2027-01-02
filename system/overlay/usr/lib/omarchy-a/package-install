@@ -24,6 +24,10 @@ SERVICES=(omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-roo
 restart_services() {
   [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
   ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  # First, so that systemd-oomd knows the rules (oomd/rules.d) by the time the
+  # reload names them to it (omarchy-a-oom-rules).
+  ! systemctl --quiet is-active systemd-oomd.service || systemctl reload systemd-oomd.service ||
+    echo "omarchy-a: systemd-oomd did not read its rules again" >&2
   systemctl daemon-reload || echo "omarchy-a: systemd did not reload its units" >&2
   # try-restart: a stopped or disabled service stays as it is. --no-block: the
   # transaction never waits on it.
