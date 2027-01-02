@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -101,6 +102,59 @@ class UserReload(unittest.TestCase):
         self.assertTrue(watched(), 'after systemctl --user daemon-reload')
         run('systemctl', 'reload', unit)
         self.assertTrue(watched(), "after the reload pacman's hook does")
+        rules = run('systemctl', 'show', '-P', 'OOMRules', unit)
+        self.assertEqual(run('systemctl', '--user', f'--machine={uid}@.host', 'show', '-P', 'OOMRules', '--', '-.slice'), rules)
+
+
+class Rules(unittest.TestCase):
+    """The rules that can fire where 90% of swap or 60% pressure for 30 s do not."""
+
+    GENERATOR = OVERLAY.parent / 'system-generators/omarchy-a-oom-rules'
+
+    def rule(self, name):
+        text = (OVERLAY.parent / f'oomd/rules.d/{name}.oomrule').read_text()
+        self.assertIn('\n[Rule]\n', text)
+        return dict(line.split('=', 1) for line in text.split('[Rule]\n')[1].splitlines())
+
+    def generate(self, mib, scope):
+        with tempfile.TemporaryDirectory() as temporary:
+            meminfo, out = Path(temporary) / 'meminfo', Path(temporary) / 'out'
+            meminfo.write_text(f'MemTotal:       {mib * 1024} kB\nMemFree:        1000 kB\n')
+            out.mkdir()
+            subprocess.run(['sh', str(self.GENERATOR), str(out)], check=True, timeout=10,
+                           env={**os.environ, 'OMARCHY_MEMINFO': str(meminfo), 'SYSTEMD_SCOPE': scope})
+            return {str(f.relative_to(out)): f.read_text() for f in out.rglob('*') if f.is_file()}
+
+    def test_filling_swap_with_stalls_closes_an_app_of_any_size(self):
+        # kill-by-swap passes over an app with less than 5% of the swap.
+        self.assertEqual(self.rule('omarchy-a-swap'), {'SwapUsageMax': '50%', 'MemoryPressureAbove': '20%',
+                                                       'LastingSec': '5s', 'Action': 'kill-by-pgscan'})
+
+    def test_a_standstill_does_not_wait_for_swap(self):
+        self.assertEqual(self.rule('omarchy-a-stall'), {'MemoryPressureAbove': '40%', 'LastingSec': '10s',
+                                                        'Action': 'kill-by-pgscan'})
+
+    def test_both_managers_name_the_rules_from_one_and_a_half_gib_up(self):
+        shipped = sorted(f.stem for f in (OVERLAY.parent / 'oomd/rules.d').glob('*.oomrule'))
+        for scope, unit, section in (('system', 'user@.service', 'Service'), ('user', '-.slice', 'Slice')):
+            for mib in (480, 1000, 1535):
+                self.assertEqual(self.generate(mib, scope), {}, (scope, mib))
+            for mib in (1536, 1930, 2900, 3900):
+                with self.subTest(scope=scope, mib=mib):
+                    (path, text), = self.generate(mib, scope).items()
+                    self.assertEqual(path, f'{unit}.d/50-omarchy-a-oom-rules.conf')
+                    self.assertIn(f'\n[{section}]\nOOMRules=', text)
+                    self.assertEqual(sorted(text.split('OOMRules=')[1].split()), shipped)
+
+    def test_the_user_managers_generator_runs_the_same_one_for_its_side(self):
+        user = OVERLAY.parent / 'user-generators' / self.GENERATOR.name
+        self.assertIn(f'SYSTEMD_SCOPE=user exec /usr/lib/systemd/system-generators/{self.GENERATOR.name} "$@"', user.read_text())
+        for generator in (user, self.GENERATOR):
+            self.assertTrue(os.access(generator, os.X_OK), generator)
+
+    def test_a_session_service_is_closed_after_the_apps(self):
+        text = (OVERLAY.parent / 'user/service.d/10-omarchy-a-oomd.conf').read_text()
+        self.assertIn('[Service]\nManagedOOMPreference=avoid\n', text)
 
 
 class OomScores(unittest.TestCase):

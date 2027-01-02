@@ -1,0 +1,3 @@
+#!/bin/sh
+# The system manager's generator, which also knows what the user manager needs.
+SYSTEMD_SCOPE=user exec /usr/lib/systemd/system-generators/omarchy-a-oom-rules "$@"
