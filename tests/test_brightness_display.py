@@ -149,6 +149,32 @@ class BrightnessDisplayTests(unittest.TestCase):
         self.assertEqual(self.run_script('--no-osd', '--monitor', 'Unknown-1', '50%').stdout, '50\n')
         self.assertEqual(self.raw(), 1024)
 
+    def test_no_osd_skips_touch_monitor_refresh(self):
+        tools = self.base / 'tools'
+        tools.mkdir(exist_ok=True)
+        log = self.base / 'shell.log'
+        stub = tools / 'omarchy-shell'
+        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\n')
+        stub.chmod(0o755)
+        env = {**os.environ, 'IPADLINUX_BACKLIGHT_DIR': str(self.base),
+               'OMARCHY_TOUCH_MODE': '1', 'PATH': f'{tools}:{os.environ["PATH"]}'}
+
+        result = subprocess.run(['bash', str(SCRIPT), '--no-osd', '55%'],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(log.exists())
+
+        result = subprocess.run(['bash', str(SCRIPT), '+5%'],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(log.read_text().strip(), '-q omarchy.monitor refresh')
+
+    def test_display_page_streams_brightness_like_control_center(self):
+        display = (PROJECT / 'desktop/shell/shell/settings/DisplayPage.qml').read_text()
+        self.assertIn('["omarchy-brightness-display", "--stream"]', display)
+        self.assertIn('stdinEnabled: true', display)
+        self.assertNotIn('--no-osd', display)
+
 
 class BrightnessKeysMigration(unittest.TestCase):
     def migrate(self, text):

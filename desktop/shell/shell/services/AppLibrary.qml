@@ -44,6 +44,9 @@ Item {
   property var pendingVersions: ({})
   property bool versionRescanQueued: false
 
+  // The desktop id of the app being started, from the tap until its window
+  // shows, so its icon can say the tap landed; "" when none is.
+  property string launchingId: ""
   property int launchSerial: 0
   property int launchToplevelCount: 0
   property var launchActiveToplevel: null
@@ -199,6 +202,7 @@ Item {
     var id = String(desktopId || "")
     var entry = DesktopEntries.byId(id)
     if (!entry) return
+    root.beginLaunchFeedback(id, name)
     // Quickshell parses the entry's Exec line; uwsm-app (the Labwc port's, in
     // bin/) runs it in the app's own systemd user scope, named after the
     // desktop id, so a task manager can tell which processes are one app.
@@ -348,8 +352,9 @@ Item {
     for (var i = 0; i < windows.length; i++) windows[i].close()
   }
 
-  function beginLaunchFeedback(name) {
+  function beginLaunchFeedback(id, name) {
     root.launchSerial++
+    root.launchingId = id
     root.launchToplevelCount = root.toplevelCount()
     root.launchActiveToplevel = ToplevelManager.activeToplevel
     root.launchOsdMessage = name ? I18n.t("appLibrary.launching").arg(String(name)) : I18n.t("appLibrary.launchingApp")
@@ -359,6 +364,7 @@ Item {
 
   function closeLaunchFeedback(serial) {
     if (serial !== root.launchSerial) return
+    root.launchingId = ""
     launchDelay.stop()
     launchTimeout.stop()
     if (root.launchOsdOpen) {

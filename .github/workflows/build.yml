@@ -401,6 +401,7 @@ jobs:
             out/release-armv7/release.toml
             out/release-armv7/root.blocks.zst
             out/release-armv7/root.map.json
+            out/release-armv7/logo.bin
             out/release-armv7/build-receipt.json
             out/release-armv7/rootfs.json
           compression-level: 0

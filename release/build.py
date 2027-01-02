@@ -54,8 +54,7 @@ def main():
                              splash=args.splash, architecture=args.architecture)
     snapshot.command(args.orchard, 'orchard.image.root_image', args.output / 'rootfs.tar.zst', '--output', args.output)
     root = json.loads((args.output / 'root-image.json').read_text())
-    if args.architecture == 'aarch64':   # a 32-bit release has no logo
-        shutil.copyfile(args.logo, args.output / 'logo.bin')
+    shutil.copyfile(args.logo, args.output / 'logo.bin')
     published = write_manifests(args.output, args.release, root, revision, architecture=args.architecture)
     # Assembly provenance is separate from the public installation contract.
     receipt = {'schema': 3, 'release': args.release, 'architecture': args.architecture, 'orchard': revision,

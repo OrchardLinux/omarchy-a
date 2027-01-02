@@ -1,7 +1,7 @@
 """Write the release's install manifest and the index that pins it.
 
-A release carries only its own system: the root as a block image, and on
-arm64 its logo. Everything else an install needs (kernels, modules, DTBs,
+A release carries only its own system: the root as a block image and
+its logo. Everything else an install needs (kernels, modules, DTBs,
 initrd, install tools, board data, Pongo, m1n1, the 32-bit boards' loaders)
 the installer takes from the Orchard build the user chose, not from here.
 """
@@ -85,8 +85,7 @@ def write(output, version, root, orchard, *, architecture='aarch64'):
                                           'passwordless_sudo': False})
     document += table('root', {key: value for key, value in root.items() if key != 'map'})
     document += table('root.map', root['map'])
-    if architecture == 'aarch64':   # a 32-bit release has no logo
-        document += table('logo', receipt(output / 'logo.bin'))
+    document += table('logo', receipt(output / 'logo.bin'))
     manifest = output / 'release.toml'
     with manifest.open('x') as stream:
         stream.write(document)

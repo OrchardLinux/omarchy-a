@@ -69,7 +69,15 @@ class DeadInstances(unittest.TestCase):
         self.assertLess(text.index('  prune_dead_instances\n'), start)
 
 
-@unittest.skipUnless(shutil.which('bash'), 'the launcher is bash')
+def gnu_tail():
+    """The watch follows the log with GNU tail (--pid), as on the tablet."""
+    try:
+        return subprocess.run(['tail', '--version'], capture_output=True, timeout=5).returncode == 0
+    except OSError:
+        return False
+
+
+@unittest.skipUnless(shutil.which('bash') and gnu_tail(), 'the launcher is bash; the watch needs GNU tail')
 class DeviceLost(unittest.TestCase):
     """A shell that lost its GPU is killed, so the launcher starts a new one."""
 
