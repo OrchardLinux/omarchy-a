@@ -10,8 +10,8 @@ import "SettingsModel.js" as Model
 // The Settings window: an ordinary window (it shows in Exposé and the dock,
 // sits beside other windows, and opens maximised on tablets like every
 // window), hosted by the shell so it shares the menu, the panels and the
-// theme without a second copy of Qt in memory. It exists only while open:
-// closing it destroys it and gives its memory back.
+// theme without a second copy of Qt in memory. Closing it hides it and keeps
+// it warm for 30 s for instant re-open before destroying it to free memory.
 //
 // Opened by `omarchy-settings [page]`, the launcher's Settings button, and
 // IPC (`omarchy-shell omarchy.settings open <page>`), with deep links:
@@ -57,11 +57,21 @@ Item {
     root.opened = false
   }
 
+  Timer {
+    id: closeUnloadTimer
+    interval: 30000
+    onTriggered: {
+      if (!root.opened) windowLoader.source = ""
+    }
+  }
+
   onOpenedChanged: {
-    if (opened) windowLoader.setSource(Qt.resolvedUrl("SettingsWindow.qml"), { host: root })
-    else {
-      windowLoader.source = ""
-      Qt.callLater(function() { gc() })
+    if (opened) {
+      closeUnloadTimer.stop()
+      if (!windowLoader.item) windowLoader.setSource(Qt.resolvedUrl("SettingsWindow.qml"), { host: root })
+    } else {
+      bluetoothScan = false
+      closeUnloadTimer.restart()
     }
   }
 

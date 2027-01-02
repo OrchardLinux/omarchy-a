@@ -27,7 +27,7 @@ HELD = {
     'Ui/OverlayWindow.qml': '&& !Commons.Startup.desktopHeld',
     'Ui/KeyboardPanel.qml': '&& !Startup.desktopHeld',
     'Ui/SpeedTestOverlay.qml': 'visible: open && !Startup.desktopHeld',
-    'settings/SettingsWindow.qml': 'visible: !Commons.Startup.desktopHeld',
+    'settings/SettingsWindow.qml': 'visible: host.opened && !Commons.Startup.desktopHeld',
 }
 
 

@@ -3,34 +3,25 @@
 # ~/.config/labwc/autostart runs it; Labwc runs that once its socket is up.
 # One balanced, compositor-owned HideCursor action. No pointer warping or
 # recurring key injection; normal pointer motion restores visibility.
-/usr/libexec/omarchy-wtype -M alt -M logo h -m logo -m alt > "$XDG_RUNTIME_DIR/omarchy-startup-cursor.log" 2>&1 || true
-# Nothing from the previous compositor session is still open. The overview
-# is labwc's. The center notes are the shell's: a crash leaves them, and
-# Home and the bottom swipe then treat a closed center as open. The shell
-# drops the center notes again whenever it starts (omarchy-center-note),
-# including a restart that does not run this file.
+# Nothing from the previous compositor session is still open.
 rm -f -- "$XDG_RUNTIME_DIR/omarchy-overview-open" \
         "$XDG_RUNTIME_DIR/omarchy-control-center-open" \
         "$XDG_RUNTIME_DIR/omarchy-notification-center-open"
 # Hardware output timing and mode come from the kernel bundle.
 # On the verified native portrait panel, set logical scale before mapping UI.
 /usr/libexec/arch-ipad-scale-output > "$XDG_RUNTIME_DIR/arch-ipad-display.log" 2>&1 || true
-# Turn the panel with the device (iio-sensor-proxy); a no-op without an accelerometer.
-/usr/libexec/arch-ipad-rotate-output > "$XDG_RUNTIME_DIR/arch-ipad-rotation.log" 2>&1 &
-# Let user services launched after the compositor see its actual Wayland socket.
-systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE > "$XDG_RUNTIME_DIR/arch-ipad-user-env.log" 2>&1
-# Sensor policy follows the compositor lifetime; it stays off until enabled.
-/usr/libexec/arch-ipad-auto-brightness > "$XDG_RUNTIME_DIR/arch-ipad-auto-brightness.log" 2>&1 &
-# The output's mute follows the side mute switch; exits without one.
-/usr/libexec/omarchy-mute-switch > "$XDG_RUNTIME_DIR/omarchy-mute-switch.log" 2>&1 &
-# Keep the theme-coloured keyboard resident but hidden until the user taps Show.
+# Start the shell immediately once display scale is set so the lock screen maps ASAP.
 export OMARCHY_PATH=/usr/share/omarchy
-printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
-"$OMARCHY_PATH/bin/omarchy-keyboard" run > "$XDG_RUNTIME_DIR/omarchy-keyboard.log" 2>&1 &
-# The shell, started again if it dies (omarchy-launch-shell); logs to
-# $XDG_RUNTIME_DIR/omarchy-shell.log.
 : > "$XDG_RUNTIME_DIR/omarchy-shell.log"
 "$OMARCHY_PATH/bin/omarchy-launch-shell" &
+# Background non-blocking session helpers in parallel with shell startup.
+/usr/libexec/omarchy-wtype -M alt -M logo h -m logo -m alt > "$XDG_RUNTIME_DIR/omarchy-startup-cursor.log" 2>&1 &
+systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE > "$XDG_RUNTIME_DIR/arch-ipad-user-env.log" 2>&1 &
+/usr/libexec/arch-ipad-rotate-output > "$XDG_RUNTIME_DIR/arch-ipad-rotation.log" 2>&1 &
+/usr/libexec/arch-ipad-auto-brightness > "$XDG_RUNTIME_DIR/arch-ipad-auto-brightness.log" 2>&1 &
+/usr/libexec/omarchy-mute-switch > "$XDG_RUNTIME_DIR/omarchy-mute-switch.log" 2>&1 &
+printf '0\n' > "$XDG_RUNTIME_DIR/omarchy-keyboard-visible"
+"$OMARCHY_PATH/bin/omarchy-keyboard" run > "$XDG_RUNTIME_DIR/omarchy-keyboard.log" 2>&1 &
 
 # Removable storage mounts for the user through udisks (no programs run from
 # it; omarchy-powerd keeps new USB devices off while the screen is locked).

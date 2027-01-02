@@ -78,7 +78,7 @@ Item {
   property bool feedbackRechecked: false
   Process {
     id: vibratorCheck
-    command: ["sh", "-c", "command -v fbcli >/dev/null || exit 1; for d in /sys/class/input/event*; do udevadm info -q property \"$d\" 2>/dev/null | grep -qx FEEDBACKD_TYPE=vibra && exit 0; done; exit 1"]
+    command: ["sh", "-c", "command -v fbcli >/dev/null || exit 1; for f in /sys/class/input/event*/device/capabilities/ff; do [ -r \"$f\" ] && read -r v < \"$f\" && [ \"$v\" != \"0\" ] && [ -n \"$v\" ] && exit 0; done; exit 1"]
     running: true
     onExited: function(code) { service.feedbackVibrator = code === 0 }
   }

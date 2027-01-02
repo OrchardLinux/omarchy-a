@@ -9,7 +9,7 @@ Loader {
   onRequestedChanged: if (requested) active = true
 
   Timer {
-    interval: 1500
+    interval: 30000
     running: loader.active && !loader.requested && !loader.keepAlive
     onTriggered: loader.active = false
   }

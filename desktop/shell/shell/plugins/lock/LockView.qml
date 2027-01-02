@@ -83,10 +83,9 @@ Item {
   // A wrong PIN is drawn in the theme's red: some themes (Tokyo Night) give
   // the lock's error text their plain foreground.
   readonly property color failureColor: Commons.Color.urgent
-  // A soft shadow in the theme's background under the clock, the slots and
-  // the failure: readable on any wallpaper without darkening all of it. The
-  // GPU draws it; software rendering goes without.
-  readonly property bool gpu: Quickshell.env("QT_QUICK_BACKEND") !== "software"
+  // Skip heavy offscreen MultiEffect Gaussian blur FBO passes on mobile/tile
+  // GPUs to keep lock-screen first-frame and keypad touch latency minimal.
+  readonly property bool gpu: false
   // A soft dark shadow (the theme background at 80 %, about 8 px of blur,
   // 1 px down): text stays readable over busy parts of the wallpaper.
   component Shade: MultiEffect {
