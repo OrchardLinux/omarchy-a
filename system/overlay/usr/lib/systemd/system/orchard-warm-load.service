@@ -1,0 +1,17 @@
+[Unit]
+Description=Load the kernel for a warm restart
+Documentation=https://github.com/OrchardLinux/orchard/issues/972
+ConditionPathExists=/sys/kernel/kexec_loaded
+ConditionPathExists=/usr/bin/kexec
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+# At shutdown, once nothing needs the memory any more: the loaded kernel image
+# and initrd stay allocated until the kexec runs (about 55 MB of MemAvailable
+# on the iPad mini 4), so they are loaded here and not at start.
+ExecStop=/usr/lib/omarchy-a/orchard-warm-load --newest
+
+[Install]
+WantedBy=multi-user.target

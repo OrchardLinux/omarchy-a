@@ -1,0 +1,59 @@
+#!/bin/bash
+# Load the installed kernel for a warm restart (kexec): the next Restart then
+# goes straight back to Linux instead of Apple's tethered boot chain
+# (OrchardLinux/orchard#972).
+#   orchard-warm-load            the version that is running
+#   orchard-warm-load --newest   the newest installed one (the service, at shutdown)
+#   orchard-warm-load --unload   forget it: Restart ends in recovery mode again
+# The device tree stays the one of the last cold start: kexec hands the running
+# one on. A changed device tree needs a start with the computer.
+set -euo pipefail
+modules=${WARM_MODULES:-/usr/lib/modules}
+kallsyms=${WARM_KALLSYMS:-/proc/kallsyms}
+cmdline=${WARM_CMDLINE:-/proc/cmdline}
+kexec=${WARM_KEXEC:-kexec}
+tries=${WARM_TRIES:-30}
+die() { echo "orchard-warm-load: $*" >&2; exit 1; }
+
+case ${1:-} in ''|--newest|--unload) ;; *) die "usage: orchard-warm-load [--newest | --unload]" ;; esac
+[ -n "${WARM_KEXEC:-}" ] || [ "$(id -u)" = 0 ] || die "run it with sudo"
+command -v "$kexec" > /dev/null || die "kexec not found (kexec-tools is not installed)"
+
+# Forget what is loaded first: an old kernel must never start on new modules.
+"$kexec" -s -u || die "could not unload the old kernel"
+[ "${1:-}" != --unload ] || { echo "No kernel loaded."; exit 0; }
+
+# Only from a kernel that stops its coprocessors itself (OrchardLinux/linux#617).
+# Without that, the sound chip's firmware would keep running in the next
+# kernel's memory. Its module may still be loading early in a start, so wait
+# for it (while the module is not there yet). A kernel without the fix is no
+# error at start (the service runs on every boot): nothing is loaded until the
+# kernel is updated.
+if ! grep -q ' apple_sio_shutdown' "$kallsyms" && [ ! -d /sys/module/apple_sio ]; then
+	while [ "$tries" -gt 0 ]; do
+		grep -q ' apple_sio_shutdown' "$kallsyms" && break
+		[ -d /sys/module/apple_sio ] && { sleep 1; break; }
+		tries=$((tries - 1))
+		sleep 1
+	done
+fi
+if ! grep -q ' apple_sio_shutdown' "$kallsyms"; then
+	echo "orchard-warm-load: this kernel lacks the restart fixes of OrchardLinux/linux#617; nothing loaded" >&2
+	exit 0
+fi
+
+if [ "${1:-}" = --newest ]; then
+	version=
+	for d in "$modules"/*/; do
+		d=${d%/}
+		[ -f "$d/vmlinuz" ] && [ ! -e "$d/.orchard-kept" ] || continue
+		if [ -z "$version" ] || [ "$d/vmlinuz" -nt "$modules/$version/vmlinuz" ]; then version=${d##*/}; fi
+	done
+	[ -n "$version" ] || die "no installed kernel in $modules"
+else
+	version=${WARM_RELEASE:-$(uname -r)}
+fi
+for f in vmlinuz initrd; do [ -s "$modules/$version/$f" ] || die "$modules/$version/$f is missing"; done
+
+"$kexec" -s -l "$modules/$version/vmlinuz" --initrd="$modules/$version/initrd" --append="$(cat "$cmdline")"
+echo "Loaded $version: Restart now returns to Linux."

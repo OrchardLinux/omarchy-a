@@ -150,7 +150,7 @@ def build(base, base_receipt, outdir, release, tools=None, splash=None, architec
                 wants = [('multi-user.target.wants/' + unit, unit) for unit in
                          ('omarchy-pacman-init.service', 'orchard-usb-network.service', 'orchard-ssh.service',
                           'omarchy-powerd.service', 'omarchy-powerprofilesd.service', 'omarchy-wifi-country.service',
-                          'omarchy-big-cores.service')]
+                          'omarchy-big-cores.service', 'orchard-warm-load.service')]
                 wants.append(('getty.target.wants/serial-getty@ttyGS0.service', 'serial-getty@.service'))
                 wants.append(('sleep.target.wants/omarchy-wifi-wake.service', 'omarchy-wifi-wake.service'))
                 # A weekly trim of the storage, as assemble-rootfs enables it.

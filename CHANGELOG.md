@@ -69,6 +69,12 @@ release is checked here and released on by hand.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
+- Restart goes back to Linux without DFU on the A8 and A8X tablets when the
+  running kernel has the shutdown handlers of OrchardLinux/linux#617:
+  `orchard-warm-load` loads the newest installed kernel for kexec when the
+  tablet shuts down (`orchard-warm-load.service`, so no kernel image is held
+  in memory while it is in use) and the bookmark, the menu's Restart and
+  `systemctl reboot` then start the next kernel in place.
 - Closing an app when memory runs out keeps working after an update. Until
   now systemd-oomd stopped watching the apps, without a word, as soon as the
   user's systemd reloaded its units, which updates of some packages make it do
