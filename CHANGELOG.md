@@ -28,6 +28,7 @@ release is checked here and released on by hand.
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.
+- Apple A7 boards whose only USB host controller is the internal `apple-a7-wlan` HSIC Wi-Fi bus no longer start `udiskie` at session launch, saving ~46 MiB of RAM on 1 GB devices.
 - Logging out no longer leaves a blank screen when the old shell is slow to
   end or hangs: the new session waits for it, ends it after 5 seconds and
   starts its own.
