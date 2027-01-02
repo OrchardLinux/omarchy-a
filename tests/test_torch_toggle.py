@@ -63,8 +63,44 @@ class TorchStagingTests(unittest.TestCase):
     def test_helper_and_rule_are_staged(self):
         self.assertEqual(mode(HELPER), 0o755)
         rule = RULES.read_text()
+        self.assertIn('ACTION=="add|change"', rule)
         self.assertIn('KERNEL=="white:flash"', rule)
         self.assertIn('chgrp video /sys/class/leds/%k/brightness', rule)
+
+    def test_package_install_triggers_torch_rule_on_live_system(self):
+        install = ROOT / 'system/overlay/usr/lib/omarchy-a/package-install'
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_systemd = base / 'run-systemd'
+            run_systemd.mkdir()
+            led_brightness = base / 'white-flash-brightness'
+            led_brightness.write_text('0\n')
+            bin_dir = base / 'bin'
+            bin_dir.mkdir()
+            calls = base / 'udevadm.calls'
+            calls.write_text('')
+            (bin_dir / 'udevadm').write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\n')
+            (bin_dir / 'systemd-detect-virt').write_text('#!/bin/sh\nexit 1\n')
+            for tool in ('udevadm', 'systemd-detect-virt'):
+                (bin_dir / tool).chmod(0o755)
+            script = install.read_text().replace(
+                '/sys/class/leds/white:flash/brightness', str(led_brightness),
+            ).replace('/run/systemd/system', str(run_systemd))
+            snippet = f'{script.rsplit("\ncase ", 1)[0]}\napply_torch_rule\n'
+            env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+            subprocess.run(['bash', '-c', snippet], check=True, env=env)
+            self.assertEqual(
+                calls.read_text().splitlines(),
+                [
+                    'control --reload',
+                    'trigger --action=add --subsystem-match=leds --sysname-match=white:flash',
+                ],
+            )
+            # Without the LED node (e.g. iPads), udevadm is not invoked.
+            calls.write_text('')
+            led_brightness.unlink()
+            subprocess.run(['bash', '-c', snippet], check=True, env=env)
+            self.assertEqual(calls.read_text().splitlines(), [])
 
     def test_tile_only_where_the_helper_offers_it(self):
         qml = QML.read_text()
