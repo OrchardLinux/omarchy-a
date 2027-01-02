@@ -1,4 +1,6 @@
 {
+  "appMemory.closed": "%1 was closed",
+  "appMemory.closedBody": "Memory ran out. Open it again to go on.",
   "display.restartFootForFontSize": "Restart Foot to apply the new terminal font size",
   "system.firmwareFailed": "Reboot to BIOS failed",
   "system.firmwareRetry": "Could not reboot into the firmware setup. This machine may not support it.",

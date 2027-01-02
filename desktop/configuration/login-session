@@ -184,7 +184,7 @@ if [[ -n $gpu ]]; then
       if [[ -n $gpu_gles ]]; then
         export QSG_RHI_BACKEND=opengl
       elif [[ $gpu_driver == powervr && $gpu_mesa != asahi ]]; then
-        export QSG_RHI_BACKEND=vulkan
+        export QSG_RHI_BACKEND=vulkan QSG_NO_VSYNC=1
       fi
     else
       # The probe runs with the environment the desktop would get. The login
@@ -214,10 +214,18 @@ if [[ -n $gpu ]]; then
             # A8, A8X, A9 and A10) has a Qt Vulkan backend: Zink in between
             # cost the shell 37 MB PSS (206-209 MB to 169 MB) and 53 MB RSS
             # on the iPad mini 4, with the same picture.
+            # QSG_NO_VSYNC: a window the compositor does not show (one behind
+            # the lock) gets no frame callback, and Mesa's FIFO present waits
+            # for one without a limit when Labwc offers no wp_fifo_v1: Qt's
+            # render thread, and the shell's main thread with it, lock screen
+            # included, would stop for good (#643). Without vsync Qt presents
+            # in MAILBOX, paces each window by its frame callbacks itself and
+            # stops drawing one after 100 ms without, as on OpenGL. The image
+            # count stays Mesa's PowerVR one (PVR_WSI_WL_IMAGES).
             if [[ -n $gpu_gles ]]; then
               export QSG_RHI_BACKEND=opengl
             elif [[ $gpu_driver == powervr && $gpu_mesa != asahi ]]; then
-              export QSG_RHI_BACKEND=vulkan
+              export QSG_RHI_BACKEND=vulkan QSG_NO_VSYNC=1
             fi
             if [[ -n $gpu_cache ]]; then
               mkdir -p "$(dirname "$gpu_cache")" 2>/dev/null || true

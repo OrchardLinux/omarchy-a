@@ -336,7 +336,7 @@ class Install(unittest.TestCase):
             self.assertFalse((root / 'arch-ipad-ui-manifest.json').exists())
 
     def run_hook(self, root, *argv, booted=True, chroot=False, systemctl_fails=False, psi=True, big_cores_done=False,
-                 powerprofilesd_done=False, fstrim_done=False, run_lock=False):
+                 powerprofilesd_done=False, fstrim_done=False, wifi_wake_done=True, run_lock=False):
         """The hook with systemctl, systemd-detect-virt and pacman replaced; what systemctl was asked."""
         run = root / 'run-systemd'
         run.mkdir(exist_ok=True) if booted else shutil.rmtree(run, ignore_errors=True)
@@ -369,6 +369,11 @@ class Install(unittest.TestCase):
             fstrim_stamp.write_text('')
         else:
             fstrim_stamp.unlink(missing_ok=True)
+        wifi_wake_stamp = root / 'wifi-wake.enabled'
+        if wifi_wake_done:
+            wifi_wake_stamp.write_text('')
+        else:
+            wifi_wake_stamp.unlink(missing_ok=True)
         psi_path = root / 'psi-memory'
         if psi:
             psi_path.write_text('some avg10=0.00\n')
@@ -382,6 +387,7 @@ class Install(unittest.TestCase):
             '/var/lib/omarchy-a/big-cores.enabled', str(stamp)).replace(
             '/var/lib/omarchy-a/powerprofilesd.enabled', str(ppd_stamp)).replace(
             '/var/lib/omarchy-a/fstrim.enabled', str(fstrim_stamp)).replace(
+            '/var/lib/omarchy-a/wifi-wake.enabled', str(wifi_wake_stamp)).replace(
             # The computer's own pacman.conf (an Arch one) would move it to edge.
             '/etc/pacman.conf', str(root / 'pacman.conf')).replace(
             # Passwordless sudo's marker, lock and grants: the computer's own are not touched.
@@ -393,7 +399,27 @@ class Install(unittest.TestCase):
         path.write_text(script)
         result = subprocess.run(['bash', str(path), *argv], capture_output=True, text=True, check=True,
                                 env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
-        return calls.read_text().splitlines(), result
+        asked = calls.read_text().splitlines()
+        self.memory_calls = [call for call in asked if call == 'daemon-reload' or self.of_memory(call)]
+        return [call for call in asked if not self.of_memory(call)], result
+
+    @staticmethod
+    def of_memory(call):
+        """systemd-oomd's rules, which have a test of their own."""
+        return call.endswith(('is-active systemd-oomd.service', 'reload systemd-oomd.service'))
+
+    def test_an_update_reads_the_memory_rules_before_the_reload_that_names_them(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            self.run_hook(root, 'post-upgrade', '0.6.4-2', '0.6.4-1')
+            self.assertEqual(self.memory_calls, [
+                '--quiet is-active systemd-oomd.service', 'reload systemd-oomd.service', 'daemon-reload'])
+            # systemd-oomd is off, or the board has no PSI.
+            self.run_hook(root, 'post-upgrade', '0.6.4-2', '0.6.4-1', systemctl_fails=True)
+            self.assertEqual(self.memory_calls, ['--quiet is-active systemd-oomd.service', 'daemon-reload'])
+            self.run_hook(root, 'post-upgrade', '0.6.4-2', '0.6.4-1', booted=False)
+            self.assertEqual(self.memory_calls, [])
 
     def test_an_update_restarts_the_running_power_daemon_only_on_a_running_system(self):
         # A logout restarts the session, not its system services: an old
@@ -454,6 +480,17 @@ class Install(unittest.TestCase):
                                            powerprofilesd_done=True, fstrim_done=True)[0],
                              restart)
 
+    def test_the_wifi_search_after_sleep_is_enabled_once_not_on_every_upgrade(self):
+        restart = ['daemon-reload', '--no-block try-restart omarchy-powerd.service omarchy-powerprofilesd.service omarchy-nand-rootcheck.service']
+        kept = {'big_cores_done': True, 'powerprofilesd_done': True, 'fstrim_done': True}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.6.5-1', '0.6.4-1', wifi_wake_done=False, **kept)[0],
+                             restart + ['enable omarchy-wifi-wake.service'])
+            self.assertTrue((root / 'wifi-wake.enabled').exists())
+            self.assertEqual(self.run_hook(root, 'post-upgrade', '0.6.5-1', '0.6.4-1', **kept)[0], restart)
+
     def test_the_weekly_trim_is_enabled_once_not_on_every_upgrade(self):
         # Tablets installed before the image enabled fstrim.timer get it from
         # the first upgrade; an owner who turns it off afterwards keeps it off.
@@ -513,6 +550,8 @@ class Install(unittest.TestCase):
         restarted = re.search(r'^SERVICES=\((.*)\)$', INSTALL.read_text(), re.M).group(1).split()
         # Cutting the link an update may run over: never restarted.
         kept = {'orchard-ssh.service', 'orchard-usb-network.service'}
+        # Started before each sleep, ends by itself after the wake: the next one runs the new code.
+        kept.add('omarchy-wifi-wake.service')
         for unit in sorted(units.glob('*.service')):
             with self.subTest(unit=unit.name):
                 oneshot = 'Type=oneshot' in unit.read_text()

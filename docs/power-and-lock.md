@@ -28,8 +28,10 @@ orchard `docs/bring-up/suspend.md`); this model decides when.
 7. Playback keeps playing: dark and running instead of asleep, volume keys
    working.
 8. A board without suspend behaves the same, minus sleep.
-9. Being plugged in lights the screen, as on any tablet, asleep or awake. Being
-   unplugged wakes the kernel (orchard) but stays dark and sleeps again.
+9. Being plugged in lights the screen, as on any tablet, asleep or awake,
+   unless a Smart Cover is closed (the cover keeps the screen dark until it
+   opens). Being unplugged wakes the kernel (orchard) but stays dark and sleeps
+   again.
 10. **A lock takes effect at once and never depends on the shell.** In the same
     step as the dark, before the shell is asked for anything, the daemon takes
     every input device (`EVIOCGRAB`): no touch or key reaches any app. It lets
@@ -76,6 +78,25 @@ never used it. Turning the setting off takes the current PIN: the session
 locks, and only an unlock by PIN on the lock screen (not a fingerprint)
 turns it off; a wrong PIN changes nothing and counts as on any lock. Turning
 it on takes effect at once.
+
+**Changing the PIN.** The PIN is the installer's: a SHA-512 crypt hash per
+user in `/etc/orchard/pin` (`user:hash`, root's, the user's group, mode
+0640), which `/usr/lib/orchard/pin-check` checks for the
+`omarchy-lock-password` and `greetd` PAM services. Settings › Lock & PIN ›
+*Change PIN* locks the session (with or without *Require PIN on wake*) and
+asks on the lock screen's PIN entry for the current PIN, through the lock's
+own PAM check (its failed attempts and pam_faillock count as on any lock; a
+fingerprint does not count), then for a new PIN and for the new PIN again.
+`/usr/lib/omarchy-a/pin-change`, run through pkexec (polkit lets the tablet's
+own active session without a password: rule `60-omarchy-tablet-pin.rules`),
+takes both PINs on stdin, checks the current one again with `pin-check`
+(a wrong one costs 2 s, and requests run one at a time), and renames a new
+file with the new hash, the same owner and mode, over the old one; then the
+session unlocks and a notification says the PIN changed. *Cancel* in the
+keypad's empty cell keeps the PIN: before the current PIN is in, the lock
+stays as any lock; after it, the desktop comes back. A dark screen or any
+lock request ends the change, so a checked PIN never waits for someone
+else's new one. No PIN is logged.
 
 Logout ends Labwc, and `arch-ipad-login-session` starts it again behind the
 lock, in the same login session; so does a crash. A desktop that ends within
@@ -125,7 +146,8 @@ measured as 3.36 s); the key timestamps can. It:
 - reads every input device that reports `SW_MACHINE_COVER` (the iPad
   Smart Cover; the kernel names two hall sensors, each its own device). The
   cover is closed while any sensor says so: closing it is a `lock`, opening
-  it a `wake`. The kernel wakes the iPad from sleep when the cover opens;
+  it a `wake`, and plugging in a charger while closed keeps the screen dark.
+  The kernel wakes the iPad from sleep when the cover opens;
   the sensors are polled and report the opening right after resume;
 - owns the backlight: it fades to brightness 0, then blanks through `bl_power`
   where available so panels that clamp brightness to a lit minimum also go

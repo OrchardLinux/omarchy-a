@@ -32,6 +32,7 @@ User-installed plugins live alongside these conceptually but on disk under
 | Weather       | `omarchy.weather`         | `bar-widget`            | `panels/weather/BarWidget.qml`        |
 | Media         | `omarchy.media`           | `service`, `bar-widget` | `services/media/Service.qml`, `services/media/BarWidget.qml` |
 | Battery       | `omarchy.battery`         | `service`               | `services/battery/Service.qml`        |
+| Memory        | `omarchy.memory`          | `service`               | `services/memory/Service.qml`         |
 | Idle          | `omarchy.idle`            | `service`               | `services/idle/Service.qml`           |
 | Night light   | `omarchy.nightlight`      | `service`               | `services/nightlight/Service.qml`     |
 | Remote session | `omarchy.remote-session` | `service`               | `services/remote-session/Service.qml` |
