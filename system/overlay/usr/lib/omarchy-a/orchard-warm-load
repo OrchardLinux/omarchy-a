@@ -7,6 +7,7 @@
 #   orchard-warm-load --default  the entry /boot/loader/loader.conf names
 #   orchard-warm-load --entry N  one loader entry (its name, a glob, or a file)
 #   orchard-warm-load --unload   forget it: Restart ends in recovery mode again
+#   orchard-warm-load --if-rebooting  load only when a reboot is queued (the service)
 # A loader entry is a BLS conf in /boot/loader/entries: its linux and initrd
 # paths are relative to /boot, and its options replace the running command line.
 # The device tree stays the one of the last cold start: kexec hands the running
@@ -19,17 +20,21 @@ loader_conf=${WARM_LOADER_CONF:-$boot/loader/loader.conf}
 kallsyms=${WARM_KALLSYMS:-/proc/kallsyms}
 cmdline=${WARM_CMDLINE:-/proc/cmdline}
 kexec=${WARM_KEXEC:-kexec}
+systemctl=${WARM_SYSTEMCTL:-systemctl}
+running=${WARM_RUNNING:-$(uname -r)}
 tries=${WARM_TRIES:-30}
 die() { echo "orchard-warm-load: $*" >&2; exit 1; }
 usage() { die "usage: orchard-warm-load [--newest | --default | --entry NAME | --unload]"; }
 
 mode=running
 entry_name=
+if_rebooting=
 while [ $# -gt 0 ]; do
 	case $1 in
 		--newest) mode=newest ;;
 		--default) mode=default ;;
 		--unload) mode=unload ;;
+		--if-rebooting) if_rebooting=1 ;;
 		--entry) [ $# -ge 2 ] || usage; entry_name=$2; mode=entry; shift ;;
 		*) usage ;;
 	esac
@@ -38,6 +43,17 @@ done
 
 [ -n "${WARM_KEXEC:-}" ] || [ "$(id -u)" = 0 ] || die "run it with sudo"
 command -v "$kexec" > /dev/null || die "kexec not found (kexec-tools is not installed)"
+
+# The service runs at every stop: a stop, disable --now or power-off must not
+# load a kernel (it would hold the image until the next start). Load only when
+# a reboot is queued.
+if [ -n "$if_rebooting" ]; then
+	if ! "$systemctl" list-jobs --no-legend reboot.target 2>/dev/null |
+	   grep -qE '[[:space:]]reboot\.target[[:space:]]+start'; then
+		echo "orchard-warm-load: not rebooting; nothing loaded"
+		exit 0
+	fi
+fi
 
 tmp_initrd=
 trap '[ -z "$tmp_initrd" ] || rm -f "$tmp_initrd"' EXIT
@@ -186,10 +202,18 @@ case $mode in
 		;;
 esac
 
+report_loaded() {
+	if [ "$1" = "$running" ]; then
+		echo "Loaded $1: Restart now returns to Linux."
+	else
+		echo "Loaded $1 (running $running): Restart now returns to Linux."
+	fi
+}
+
 if [ "$kind" = module ]; then
 	for f in vmlinuz initrd; do [ -s "$modules/$id/$f" ] || die "$modules/$id/$f is missing"; done
 	"$kexec" -s -l "$modules/$id/vmlinuz" --initrd="$modules/$id/initrd" --append="$(cat "$cmdline")"
-	echo "Loaded $id: Restart now returns to Linux."
+	report_loaded "$id"
 	exit 0
 fi
 [ "$kind" = entry ] || die "no installed kernel found"
@@ -223,4 +247,4 @@ if [ -n "$initrd_path" ]; then
 else
 	"$kexec" -s -l "$kernel" --append="$append"
 fi
-echo "Loaded $version: Restart now returns to Linux."
+report_loaded "$version"

@@ -99,7 +99,7 @@ class WarmLoad(unittest.TestCase):
         # tablet is in use (omarchy-a#625).
         self.assertIn('RemainAfterExit=yes', unit)
         self.assertIn('ExecStart=/bin/true', unit)
-        self.assertIn('ExecStop=/usr/lib/omarchy-a/orchard-warm-load --newest', unit)
+        self.assertIn('ExecStop=/usr/lib/omarchy-a/orchard-warm-load --default --if-rebooting', unit)
         self.assertNotIn('ExecStart=/usr/lib/omarchy-a/orchard-warm-load', unit)
         self.assertIn('ConditionPathExists=/sys/kernel/kexec_loaded', unit)
         self.assertIn('ConditionPathExists=/usr/bin/kexec', unit)
@@ -329,3 +329,48 @@ class WarmLoadEntries(unittest.TestCase):
         self.assertEqual(calls[1], f'-s -l {self.boot}/a/linux --initrd={self.boot}/a/initrd '
                                    '--append=root=/dev/a')
         self.assertEqual(self.initrd_seen.read_text(), 'A')
+
+    def add_systemctl(self, jobs):
+        stub = self.root / 'systemctl'
+        stub.write_text(f'#!/bin/sh\nprintf %s\\n "{jobs}"\n')
+        stub.chmod(0o755)
+        self.env['WARM_SYSTEMCTL'] = str(stub)
+
+    def test_the_service_runs_default_not_newest(self):
+        self.assertIn('--default --if-rebooting', UNIT.read_text())
+        self.assertNotIn('ExecStop=/usr/lib/omarchy-a/orchard-warm-load --newest', UNIT.read_text())
+
+    def test_service_loads_when_a_reboot_is_queued(self):
+        self.add_systemctl(' 12 reboot.target                                     start   waiting')
+        self.dev_entry(mtime=self.OLD + 10)
+        calls, result = self.run_script('--default', '--if-rebooting')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(calls[0], '-s -u')
+        self.assertTrue(calls[1].startswith(f'-s -l {self.boot}/dev/linux'), calls)
+
+    def test_service_does_not_load_on_stop_or_poweroff(self):
+        self.dev_entry()
+        for jobs in ('', ' 45 orchard-warm-load.service                           stop    running',
+                     ' 46 poweroff.target                                   start   waiting'):
+            with self.subTest(jobs=jobs):
+                self.add_systemctl(jobs)
+                calls, result = self.run_script('--default', '--if-rebooting')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls, [])
+                self.assertIn('not rebooting; nothing loaded', result.stdout + result.stderr)
+
+    def test_loading_another_kernel_names_the_running_one(self):
+        self.dev_entry(version='7.4.0-new')
+        self.env['WARM_RUNNING'] = '7.4.0-old'
+        calls, result = self.run_script('--entry', 'dev-entry')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Loaded 7.4.0-new (running 7.4.0-old): Restart now returns to Linux.', result.stdout)
+
+    def test_loading_the_running_kernel_does_not_repeat_it(self):
+        self.dev_entry(version='7.4.0-same')
+        self.env['WARM_RUNNING'] = '7.4.0-same'
+        calls, result = self.run_script('--entry', 'dev-entry')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Loaded 7.4.0-same: Restart now returns to Linux.', result.stdout)
+        self.assertNotIn('(running', result.stdout)
