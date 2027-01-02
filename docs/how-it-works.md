@@ -46,7 +46,7 @@ A release is the Omarchy A system alone, the same for every device:
 | `index.toml` | Pins the release's installation manifest by size and SHA-256 (and a 32-bit root's as `[releases.armv7]`). |
 | `release.toml` | Names the release, how the installer sets up its account, and the root image, its map and the logo, each with its size and SHA-256. |
 | `root.blocks.zst`, `root.map.json` | The persistent Omarchy A filesystem as the block image the installer writes: Arch userspace, desktop, applications and configuration. |
-| `logo.bin` | The Omarchy mark shown while the tablet starts (arm64). |
+| `logo.bin` | The Omarchy mark shown while the tablet starts. |
 
 The root carries no kernel. Everything else an install needs comes from the Orchard build the user chooses: Pongo, m1n1 and the 32-bit boards' loaders, the install tools, board data, and orchard's platform layer (kernel, initrd, every board's device tree and the modules). The layer for the device's platform goes into the root at install time (`/usr/lib/modules/<version>/`), and the installer writes the boot entry from it.
 

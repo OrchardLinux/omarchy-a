@@ -120,7 +120,7 @@ ShellRoot {
 
   readonly property CenterLoader controlCenter: CenterLoader {
     id: controlCenterLoader
-    keepAlive: !!item && item.writingBrightness
+    keepAlive: true
     noteName: "omarchy-control-center-open"
     readonly property var rootShell: shell
     readonly property bool popupStyle: !!item && item.popupStyle
@@ -136,6 +136,7 @@ ShellRoot {
   }
   readonly property CenterLoader notificationCenter: CenterLoader {
     id: notificationCenterLoader
+    keepAlive: true
     noteName: "omarchy-notification-center-open"
     readonly property var rootShell: shell
     OnDemandLoader {
@@ -1156,6 +1157,13 @@ ShellRoot {
   function requestPinOff() {
     var lock = AuthServiceStore.services["omarchy.lock"]
     return lock ? lock.requestPinOff() : "unavailable"
+  }
+
+  // Settings › Lock & PIN › Change PIN: the lock asks for the current PIN and
+  // the new one on its own PIN entry.
+  function requestPinChange() {
+    var lock = AuthServiceStore.services["omarchy.lock"]
+    return lock ? lock.requestPinChange() : "unavailable"
   }
 
   function isAuthenticationService(manifest, pluginId) {

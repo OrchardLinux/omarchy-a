@@ -72,12 +72,12 @@ def audit(manifest, orchard=None):
     architecture = validate(root_receipt.get('architecture', 'aarch64'))
     root_path = asset(manifest, {'file': 'rootfs.tar.zst', **{key: value for key, value in root_receipt.items()
                                                               if key in ('bytes', 'sha256')}}, 'root')
-    # The release is the root alone (and on arm64 its logo): the installer takes everything
+    # The release is the root and its logo: the installer takes everything
     # else from the chosen Orchard.
-    if (architecture == 'aarch64') != bool(record['logo']):
-        raise ValueError('An arm64 release has a logo, a 32-bit one none')
+    if not record['logo']:
+        raise ValueError('The release has no logo')
     for role, item in (('root image', record['root']), ('root map', record['root']['map']),
-                       *((('logo', record['logo']),) if record['logo'] else ())):
+                       ('logo', record['logo'])):
         asset(manifest, item, role)
     hashes, links, modes, owners, groups, sizes = {}, {}, {}, {}, {}, {}
     names, ancestors, directories = set(), set(), set()

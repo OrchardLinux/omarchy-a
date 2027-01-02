@@ -765,10 +765,25 @@ static bool policy_decide(struct policy *p, double level, double lux,
 			return false;
 		}
 	} else {
-		if (fabs(level - p->ref_level) < log1p(p->conf->hysteresis))
-			return false;
-		if (fabs(goal - current_pct) < p->conf->min_pct_step)
-			return false;
+		/*
+		 * Near the curve's ends the hysteresis and step gates would
+		 * strand the screen short of them: in log lux, 0.6 lux and dark
+		 * are 0.47 apart, inside a wide band, so a dark room kept the
+		 * level of the last move (15-30 % on a 6.5 % floor). A goal
+		 * within a point of either end takes a move of a point or more.
+		 */
+		double lo = policy_goal(p, 0.0);
+		double hi = policy_goal(p, INFINITY);
+		bool at_end = fabs(goal - lo) < 1.0 || fabs(goal - hi) < 1.0;
+		if (at_end) {
+			if (fabs(goal - current_pct) < 1.0)
+				return false;
+		} else {
+			if (fabs(level - p->ref_level) < log1p(p->conf->hysteresis))
+				return false;
+			if (fabs(goal - current_pct) < p->conf->min_pct_step)
+				return false;
+		}
 		double interval = (goal > current_pct)
 			? p->conf->min_interval_up : p->conf->min_interval;
 		if (now - p->last_move < interval)

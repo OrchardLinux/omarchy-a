@@ -11,6 +11,11 @@ class NotificationSheetTests(unittest.TestCase):
         sheet = center.split('id: sheet', 1)[1].split('Flickable {', 1)[0]
         self.assertNotIn('layer.enabled', sheet)
 
+    def test_the_control_center_card_slides_without_an_animation_texture(self):
+        center = (SHELL / 'controlcenter/ControlCenter.qml').read_text()
+        card = center.split('id: card', 1)[1].split('readonly property real mainHeight:', 1)[0]
+        self.assertNotIn('layer.enabled', card)
+
     def test_the_weather_is_built_between_frames(self):
         shell = (SHELL / 'shell.qml').read_text()
         loader = shell.split('id: weatherLoader', 1)[1].split('sourceComponent:', 1)[0]

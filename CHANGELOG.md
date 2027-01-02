@@ -14,6 +14,47 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- When memory runs out, an app left in the background is closed, with a
+  notification that says which, and the app in front is the last to go. Before,
+  the app in front could be the one that closed, without a word. On devices with
+  2 GB or more it also happens within seconds; a 2 GB one could stall for as
+  long as the apps were open. The closed app loses what was not saved.
+- iPhones: the Control Center has a torch tile that turns the rear camera's
+  light on and off (ykaito).
+- Plugging in a charger while a Smart Cover is closed keeps the screen dark
+  instead of lighting the display inside the closed cover; opening the cover
+  still wakes it as usual.
+- Logging out no longer leaves a blank screen when the old shell is slow to
+  end or hangs: the new session waits for it, ends it after 5 seconds and
+  starts its own.
+- A tapped Home icon stays dimmed and slightly smaller until its app's window
+  shows, so a slow start does not look like a missed tap. A start that takes
+  over two seconds also says "Launching …".
+- 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
+  libx264) works on the iPad 4 instead of crashing at start; the image takes
+  Orchard's x264 in place of Arch Linux ARM's.
+- Rootless Podman works on an installed tablet: the root keeps the file
+  capabilities its packages set, so `newuidmap` and `newgidmap` can map a
+  user namespace. A tablet installed before gets the two back with this
+  update; other packages' capabilities return with their next update
+  (peterbollen).
+- The Control Center opens at once on the iPad 3 instead of after 3 s or
+  more, and it and the Notification Center slide in without a jump on their
+  first open. Home's icon labels get a crisp drop shadow in place of the
+  blurred one, which took a GPU layer per icon (alistairreay).
+- The iPhone 6s vibrates for key presses, notifications, calls and alarms,
+  with patterns tuned for its Taptic Engine.
+- The lock-screen PIN can be changed: Settings › Lock & PIN › Change PIN asks
+  on the lock screen's PIN pad for the current PIN, then the new one twice.
+  A wrong current PIN or two new ones that differ change nothing and say so;
+  Cancel keeps the old PIN.
+- The lock screen's PIN keys count a digit as soon as a finger touches them,
+  as on iOS: a tap that slides off a key is no longer lost (danlovaj).
+- 32-bit iPhones and iPads: the Omarchy splash also shows while the installer
+  starts and runs, as on the other devices.
+- Wi-Fi is back sooner after sleep where the tablet has been before: it looks
+  on the channels it last used before it searches all of them (about 3 s
+  sooner on an iPad Air).
 - Diagnostic bundle helper (`omarchy-diag`): collects a 0600-permission
   diagnostic archive from allowlisted system/hardware logs and prints a
   Markdown summary for bug reports, redacting secrets, tokens, serials,
@@ -21,9 +62,16 @@ release is checked here and released on by hand.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
+- Closing an app when memory runs out keeps working after an update. Until
+  now systemd-oomd stopped watching the apps, without a word, as soon as the
+  user's systemd reloaded its units, which updates of some packages make it do
+  (adamcooper).
 - The home screen stays on its page of apps when the screen turns: after a
   swipe, turning between portrait and landscape dropped it onto Today
   (ryzensnyper).
+- Switching to Edge now selects `cellular-intel-dev` when the Intel cellular
+  service is installed and the Edge package is available. Switching back to
+  stable restores `cellular-intel`.
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the
@@ -35,7 +83,16 @@ release is checked here and released on by hand.
 - The shell and Qt Quick apps draw through Mesa's PowerVR Vulkan on the A8
   to A10 rather than Zink's OpenGL on top of it: the shell's PSS fell from
   206-209 MB to 169 MB on the iPad mini 4, and a photo grid swipe holds
-  60 fps.
+  60 fps. A window hidden behind the lock no longer stops the shell: with a
+  PIN set, the PIN pad shows instead of the boot logo staying (adamcooper).
+- An idle desktop starts about a tenth as many programs: the check for a lost
+  GPU waits for the shell's log to grow instead of reading it every two
+  seconds, and notices a loss at once
+  (adamcooper).
+- On iPhones with a CS42L75, apps can select the bottom left, bottom right,
+  rear and front microphones. All four inputs have 35 dB of gain and peak
+  protection. One filter per microphone keeps the processing cost down.
+  The bottom left input keeps the default source name for calls.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
@@ -60,6 +117,9 @@ release is checked here and released on by hand.
 - Auto-brightness on the iPhone 8 Plus follows iOS's curve for its screen:
   clearly brighter in a dim room, where it turned the screen down too far,
   and less bright in ordinary indoor light (BLTs-Ice).
+- Auto-brightness on the iPhone XR follows iOS's curve for its screen, no
+  longer pumps the screen up and down as the phone tilts indoors, and dims
+  all the way in a dark room instead of stopping at 15-30 % (danlovaj).
 - The Agents panel's Theme, Plugin and App starters, and the menu's Agent ›
   Make something, show only where `omarchy-agent-make` is installed (it is
   still held back). Without it a tap closed the panel and did nothing.
