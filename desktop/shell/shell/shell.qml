@@ -2102,6 +2102,8 @@ ShellRoot {
       var dismissed = shell.controlCenter.opened || shell.notificationCenter.opened
       shell.controlCenter.close()
       shell.notificationCenter.close()
+      // Home's search is a layer, not a window: labwc --home leaves it up.
+      IpcRegistry.call("omarchy.home", "closeSearch", [])
       var stamp = Number(timestamp)
       if (overview === "1") {
         // In the overview, as in an iPhone's app switcher: on to the home screen.
