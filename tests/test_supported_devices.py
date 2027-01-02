@@ -25,6 +25,8 @@ TABLE = """# Device compatibility
 | iPad 5 (Wi-Fi) | A9, TSMC | ✅ | ✅ | ✅ | – |
 | iPhone 6s Plus | A9, Samsung | ✅ | ✅ | ✅ | – |
 | iPad Pro 2 (12.9-inch, Wi-Fi) | A10X | ✅ | ❌ | ✅ | – |
+| Galaxy S5 (SM-G900F) | MSM8974 Pro | ✅ | ✅ | ✅ | – |
+| Fire HD 8 / HD 8 Plus (2020) | MT8168 | 🤔 | ❌ | ✅ | – |
 
 Not working on any device yet: cameras.
 
@@ -34,6 +36,7 @@ Not working on any device yet: cameras.
 | --- | --- |
 | A5 | S5L8940X |
 | A13 | T8030 |
+| MT8168 | MT8168 |
 """
 
 
@@ -51,8 +54,11 @@ class SupportedDevices(unittest.TestCase):
         block = supported.block(TABLE)
         self.assertIn('**For the whole Apple A-series platform, A5 to A13.** Installs confirmed on A7, A9 and A10X.', block)
         self.assertIn('**Installed and running on** the iPad Air, iPad 5, iPhone 6s Plus and iPad Pro 2 (12.9-inch).', block)
-        self.assertIn('**Fully GPU-accelerated desktop on** the iPad 5 and iPhone 6s Plus.', block)
+        self.assertIn('**Also installs on** the Galaxy S5 (SM-G900F).', block)
+        self.assertIn('**Fully GPU-accelerated desktop on** the iPad 5, iPhone 6s Plus and Galaxy S5 (SM-G900F).', block)
         self.assertNotIn('mini 3', block)
+        self.assertNotIn('Fire HD 8', block)
+        self.assertNotIn('MT8168', block)
 
     def test_check_fails_until_write(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,6 +90,15 @@ class SupportedDevices(unittest.TestCase):
         readme = f'# Tools\n\n{supported.PLATFORM_START}\n{supported.PLATFORM_END}\n'
         self.assertIn('from A5 to A13.', supported.replaced(readme, TABLE))
         self.assertNotIn(supported.START, supported.replaced(readme, TABLE))
+
+    def test_non_apple_installs_do_not_join_the_apple_chip_range(self):
+        block = supported.block(TABLE)
+        self.assertNotIn('MSM8974', block)
+        self.assertNotIn('MT8168', block)
+        without_galaxy = supported.block(TABLE.replace(
+            '| Galaxy S5 (SM-G900F) | MSM8974 Pro | ✅ |',
+            '| Galaxy S5 (SM-G900F) | MSM8974 Pro | 🤔 |'))
+        self.assertNotIn('**Also installs on**', without_galaxy)
 
     def test_builds_only_warn_and_an_hourly_workflow_proposes_the_block(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()

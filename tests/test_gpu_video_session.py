@@ -6,6 +6,8 @@ import tempfile
 import unittest
 import unittest.mock
 
+import sealed  # noqa: F401: keeps the intentional SIGSEGV from filing a crash report
+
 PROJECT = Path(__file__).resolve().parents[1]
 SESSION = PROJECT / 'desktop/configuration/login-session'
 START, END = '# A board with a GPU', 'export PATH=/usr/local/bin:/usr/bin'

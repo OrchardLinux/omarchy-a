@@ -2,11 +2,12 @@
 """The README's list of where Omarchy A runs, from orchard's compatibility table.
 
 The block between <!-- supported:start --> and <!-- supported:end --> in
-README.md names the chip range orchard covers (its Chips table), the chips and
-device models with a confirmed install (an
-Installs ✅ in the table's "Does my device work?" section) and the models whose
-desktop runs on the GPU (a GPU ✅). A model is named without its variant: iPad
-Air (Wi-Fi) is the iPad Air. A README with a <!-- platform:start --> /
+README.md names the Apple chip range orchard covers (its Chips table), the chips
+and device models with a confirmed install (an
+Installs ✅ in the table's "Does my device work?" section), the other boards
+with a confirmed install, and the models whose desktop runs on the GPU (a GPU
+✅). A model is named without its variant: iPad Air (Wi-Fi) is the iPad Air. A
+README with a <!-- platform:start --> /
 <!-- platform:end --> block instead (OrchardLinux/tools' README) gets the
 one-line chip range there: --readme ../tools/README.md.
 
@@ -34,6 +35,9 @@ START, END = '<!-- supported:start -->', '<!-- supported:end -->'
 PLATFORM_START, PLATFORM_END = '<!-- platform:start -->', '<!-- platform:end -->'
 # Parenthesised words that name a variant of a model, not the model.
 VARIANT = {'Wi-Fi', 'Cellular', 'China', 'GSM', 'Global', 'Intel', 'Qualcomm', 'S8000', 'S8003'}
+# Apple's A-series chips: the Apple platform is the only one orchard covers as
+# a whole; every other board is named one by one.
+APPLE_CHIP = re.compile(r'A[0-9]')
 YES = '✅'
 ORG = 'OrchardLinux'
 # Each description with the confirmed chip range: None is the organisation.
@@ -74,26 +78,38 @@ def listed(names):
     return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
 
 
+def apple(chip):
+    """Whether CHIP is one of Apple's A-series chips."""
+    return bool(APPLE_CHIP.match(chip.split(',')[0].strip()))
+
+
 def confirmed_chips(table):
-    """The chips with a confirmed install, lowest first (the table's order)."""
-    return list(dict.fromkeys(chip.split(',')[0] for _, chip, installs, _ in rows(table) if installs == YES))
+    """The Apple chips with a confirmed install, lowest first (the table's order)."""
+    return list(dict.fromkeys(chip.split(',')[0] for device, chip, installs, _ in rows(table)
+                              if installs == YES and apple(chip)))
 
 
 def chip_range(table):
-    """(lowest, highest) chip orchard covers: the first and last of its Chips table."""
+    """(lowest, highest) Apple chip orchard covers: the first and last Apple row of its Chips table."""
     section = table.split('\n## Chips', 1)[1].split('\n## ', 1)[0]
     names = [line.strip('|').split('|')[0].strip() for line in section.splitlines() if line.startswith('|')][2:]
+    names = [name for name in names if apple(name)]
     return names[0], names[-1]
 
 
 def block(table):
     found = list(rows(table))
     installs = [(model(device), chip.split(',')[0]) for device, chip, installs, _ in found if installs == YES]
+    apple_installs = [name for name, chip in installs if apple(chip)]
+    other_installs = [name for name, chip in installs if not apple(chip)]
     gpu = [model(device) for device, _, _, gpu in found if gpu == YES]
     lowest, highest = chip_range(table)
     lines = [START, '', f'**For the whole Apple A-series platform, {lowest} to {highest}.** '
-             f'Installs confirmed on {listed(confirmed_chips(table))}.', '',
-             f'**Installed and running on** the {listed(name for name, _ in installs)}.']
+             f'Installs confirmed on {listed(confirmed_chips(table))}.']
+    if apple_installs:
+        lines += ['', f'**Installed and running on** the {listed(apple_installs)}.']
+    if other_installs:
+        lines += ['', f'**Also installs on** the {listed(other_installs)}.']
     if gpu:
         lines += ['', f'**Fully GPU-accelerated desktop on** the {listed(gpu)}.']
     return '\n'.join(lines + ['', END])

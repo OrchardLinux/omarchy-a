@@ -69,6 +69,28 @@ class UsbDisks(unittest.TestCase):
         (self.modules / 'modules.dep').write_text('kernel/drivers/x/not-usb-storage.ko:\nkernel/drivers/x/uas-extra.ko:\n')
         self.assertFalse(self.can())
 
+
+    def test_internal_a7_wifi_only_host_cannot(self):
+        (self.modules / 'modules.dep').write_text('kernel/drivers/usb/storage/usb-storage.ko.zst:\n')
+        devs = self.tmp / 'sys/bus/usb/devices'
+        devs.mkdir(parents=True)
+        wifi_hub = self.tmp / 'sys/devices/platform/apple-a7-wlan/usb1'
+        wifi_hub.mkdir(parents=True)
+        (devs / 'usb1').symlink_to(wifi_hub)
+        self.assertFalse(self.can())
+
+    def test_external_host_alongside_a7_wifi_can(self):
+        (self.modules / 'modules.dep').write_text('kernel/drivers/usb/storage/usb-storage.ko.zst:\n')
+        devs = self.tmp / 'sys/bus/usb/devices'
+        devs.mkdir(parents=True)
+        wifi_hub = self.tmp / 'sys/devices/platform/apple-a7-wlan/usb1'
+        ext_hub = self.tmp / 'sys/devices/platform/xhci/usb2'
+        wifi_hub.mkdir(parents=True)
+        ext_hub.mkdir(parents=True)
+        (devs / 'usb1').symlink_to(wifi_hub)
+        (devs / 'usb2').symlink_to(ext_hub)
+        self.assertTrue(self.can())
+
     def test_the_session_asks_before_it_starts_udiskie(self):
         autostart = AUTOSTART.read_text(encoding='utf-8')
         ask = autostart.index('"$OMARCHY_PATH/bin/omarchy-usb-disks"')
