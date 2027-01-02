@@ -138,6 +138,19 @@ passwordless_sudo_ready() (
   rm -f -- "$blocker"
 )
 
+# The rear camera's torch LED already appeared at boot, so installing or
+# upgrading into 71-omarchy-torch.rules leaves its brightness owned by root
+# until the next reboot. Reload and trigger that LED's udev rule on a live
+# system so the Control Center toggle works immediately after an update.
+apply_torch_rule() {
+  [[ -e /sys/class/leds/white:flash/brightness ]] || return 0
+  [[ -d /run/systemd/system && ! -L /run/systemd/system ]] || return 0
+  ! systemd-detect-virt --quiet --chroot 2>/dev/null || return 0
+  command -v udevadm >/dev/null || return 0
+  udevadm control --reload 2>/dev/null || true
+  udevadm trigger --action=add --subsystem-match=leds --sysname-match=white:flash 2>/dev/null || true
+}
+
 post_install() {
   # A tablet installed before this package had the desktop copied into the
   # tablet user's home, its commands linked from /usr/local/bin and its helpers
@@ -166,6 +179,7 @@ post_install() {
   enable_big_cores
   enable_fstrim
   enable_wifi_wake
+  apply_torch_rule
   sign_repositories
   move_to_edge
   passwordless_sudo_ready ||
@@ -254,6 +268,7 @@ post_upgrade() {
   enable_big_cores
   enable_fstrim
   enable_wifi_wake
+  apply_torch_rule
   sign_repositories
   move_to_edge
   passwordless_sudo_ready ||
