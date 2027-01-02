@@ -43,6 +43,11 @@ Item {
   readonly property bool active: root.screens.length > 0
 
   readonly property var appLibrary: shell ? shell.appLibrary : null
+
+  // Home is what the user is looking at: it shows, with no overview and no
+  // window over it.
+  readonly property bool inFront: root.active && !(root.shell && root.shell.overviewOpen)
+    && !ToplevelManager.toplevels.values.some(function(window) { return !window.minimized })
   // A light theme (a light background): the labels take its text colour.
   readonly property bool lightTheme: {
     var c = Commons.Color.background

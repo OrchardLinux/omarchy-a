@@ -33,7 +33,7 @@ ShellRoot {
   property AppLibrary appLibrary: AppLibrary { }
 
   // Orchard: the home screen answers the stock Apps menu action
-  // (`omarchy-shell omarchy.dock apps`): Home, Super and the menu's Apps go
+  // (`omarchy-shell omarchy.dock apps`): Home, Super and the menu's Home go
   // home (labwc's home action, the bottom swipe's whole way), Super+Space
   // opens its search; the overview opening puts the search away.
   ShellIpc {
