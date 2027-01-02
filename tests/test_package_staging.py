@@ -13,6 +13,13 @@ HERE = PROJECT / 'desktop'
 
 @unittest.skipUnless(shutil.which('bash'), 'bash runs desktop/install-tree')
 class PackageStagingTests(unittest.TestCase):
+    def test_cs42l75_filter_and_session_helper_ship_together(self):
+        root = tree()
+        self.assertEqual(mode(root / 'usr/lib/omarchy-a/cs42l75-microphone.so'), 0o644)
+        self.assertEqual(mode(root / 'usr/libexec/omarchy-cs42l75-microphones'), 0o755)
+        unit = root / 'usr/lib/systemd/user/wireplumber.service.d/64-cs42l75-microphones.conf'
+        self.assertIn('ExecStartPre=-/usr/libexec/omarchy-cs42l75-microphones', unit.read_text())
+
     def test_xr_haptics_session_files(self):
         target = tree()
         units = target / 'usr/lib/systemd/user'
