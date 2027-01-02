@@ -11,12 +11,23 @@ import tempfile
 import time
 import unittest
 
+import sealed  # noqa: F401: keeps the keyboard away from the real session
+
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'desktop/configuration/keyboard.c'
 
 TAP = 'release 80 2'
 DRAG = 'release 600 140'
 LONG_PRESS = 'release 900 3'
+
+
+def no_outputs(tmp):
+    """A PATH on which wlr-randr finds no compositor."""
+    tools = tmp / 'tools'
+    tools.mkdir()
+    (tools / 'wlr-randr').write_text('#!/bin/sh\nexit 1\n')
+    (tools / 'wlr-randr').chmod(0o755)
+    return f'{tools}:{os.environ.get("PATH", "/usr/bin:/bin")}'
 
 
 @functools.lru_cache(maxsize=1)
@@ -684,7 +695,7 @@ class ControllerIntegrationTests(unittest.TestCase):
             )
             fake_wvkbd.chmod(0o755)
             env = {
-                'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                'PATH': no_outputs(tmp_path),
                 'HOME': str(home),
                 'XDG_RUNTIME_DIR': str(runtime),
                 'OMARCHY_PATH': str(omarchy),
@@ -779,7 +790,7 @@ class ReplacedKeyboardTests(unittest.TestCase):
         self.wvkbd.parent.mkdir(parents=True)
         shutil.copy(fake_wvkbd(), self.wvkbd)
         self.env = {
-            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+            'PATH': no_outputs(tmp),
             'HOME': str(tmp / 'home'),
             'XDG_RUNTIME_DIR': str(self.runtime),
             'OMARCHY_PATH': str(tmp / 'omarchy'),
