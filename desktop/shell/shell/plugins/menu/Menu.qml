@@ -109,6 +109,9 @@ Item {
   // Shared application engine (entries, hidden filters, icons, launch,
   // removal), owned by the shell and also used by the standalone launcher.
   readonly property var appLibrary: root.shell ? root.shell.appLibrary : null
+  readonly property var homeService: root.shell && root.shell.services ? root.shell.firstPartyServiceFor("omarchy.home") : null
+  readonly property bool homeInFront: !!(root.homeService && root.homeService.inFront)
+  onHomeInFrontChanged: if (root.opened && !root.dmenuActive) root.rebuildDisplay()
   property bool deleteConfirmOpen: false
   property var deleteTarget: null
   onOpenedChanged: if (!opened) { deleteConfirmOpen = false; deleteTarget = null }
@@ -565,6 +568,8 @@ Item {
   // submenus are also hidden when none of their descendants are visible;
   // provider-backed menus stay visible because their rows load on demand.
   function isVisible(entry) {
+    // A row that only goes Home does nothing while Home is in front.
+    if (root.homeInFront && entry && entry.action === "omarchy-shell omarchy.dock apps") return false
     return MenuModel.isVisible(root.items, root.itemOrder, root.whenResults, entry)
   }
 
@@ -744,7 +749,8 @@ Item {
         if (!root.isDescendantOf(entry.id, active)) continue
         if (!root.matchesQuery(entry, query)) continue
 
-        var detail = root.parentPathFor(entry.id)
+        // The apps row goes Home; its apps are still listed under its title.
+        var detail = entry.kind === "app" ? (root.items.apps.title || root.items.apps.label) : root.parentPathFor(entry.id)
         var row = root.displayRow(entry, detail, root.searchScore(entry, query))
         if (entry.parent === active) currentRows.push(row)
         else drilldownRows.push(row)

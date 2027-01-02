@@ -21,7 +21,8 @@
   //                  installed instead of vanishing from the list.
 
   // Root Menu
-  "apps": {"icon":"󰀻","label":"Apps","aliases":["app","applications"],"provider":"apps","action":"omarchy-shell omarchy.dock apps"},
+  // Orchard: this row goes Home (omarchy.dock apps), so the menu hides it while Home is in front.
+  "apps": {"icon":"󰋜","label":"Home","title":"Apps","aliases":["app","applications"],"provider":"apps","action":"omarchy-shell omarchy.dock apps"},
   // Orchard: the agent commands are not part of the tablet; the section shows once they are.
   "agent": {"icon":"󰚩","label":"Agent","when":"omarchy-cmd-present omarchy-agent"},
   "appearance": {"icon":"󰏘","label":"Appearance","aliases":["style"]},

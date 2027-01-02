@@ -872,7 +872,7 @@ Item {
 
                 Heading {
                   visible: root.search.groups.length > 0
-                  text: root.entry("apps") ? root.entry("apps").label : ""
+                  text: root.entry("apps") ? (root.entry("apps").title || root.entry("apps").label) : ""
                 }
 
                 Grid {
