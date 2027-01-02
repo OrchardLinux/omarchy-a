@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.memory",
+  "name": "Memory",
+  "version": "1.0.0",
+  "author": "Omarchy",
+  "description": "Spares the app in front when memory runs out",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}

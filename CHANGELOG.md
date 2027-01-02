@@ -14,12 +14,17 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- Apple A7 boards whose only USB host controller is the internal `apple-a7-wlan` HSIC Wi-Fi bus no longer start `udiskie` at session launch, saving ~46 MiB of RAM on 1 GB devices.
+- When memory runs out, an app left in the background is closed, with a
+  notification that says which, and the app in front is the last to go. Before,
+  the app in front could be the one that closed, without a word. On devices with
+  2 GB or more it also happens within seconds; a 2 GB one could stall for as
+  long as the apps were open. The closed app loses what was not saved.
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.
+- Apple A7 boards whose only USB host controller is the internal `apple-a7-wlan` HSIC Wi-Fi bus no longer start `udiskie` at session launch, saving ~46 MiB of RAM on 1 GB devices.
 - Logging out no longer leaves a blank screen when the old shell is slow to
   end or hangs: the new session waits for it, ends it after 5 seconds and
   starts its own.
@@ -65,6 +70,9 @@ release is checked here and released on by hand.
 - The home screen stays on its page of apps when the screen turns: after a
   swipe, turning between portrait and landscape dropped it onto Today
   (ryzensnyper).
+- Switching to Edge now selects `cellular-intel-dev` when the Intel cellular
+  service is installed and the Edge package is available. Switching back to
+  stable restores `cellular-intel`.
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the
@@ -82,6 +90,10 @@ release is checked here and released on by hand.
   GPU waits for the shell's log to grow instead of reading it every two
   seconds, and notices a loss at once
   (adamcooper).
+- On iPhones with a CS42L75, apps can select the bottom left, bottom right,
+  rear and front microphones. All four inputs have 35 dB of gain and peak
+  protection. One filter per microphone keeps the processing cost down.
+  The bottom left input keeps the default source name for calls.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's
