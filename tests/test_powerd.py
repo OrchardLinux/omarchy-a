@@ -17,6 +17,8 @@ import time
 import unittest
 import xml.etree.ElementTree as ET
 
+import sealed  # noqa: F401: keeps the daemon away from the real session
+
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'desktop/configuration/powerd.c'
 
@@ -1091,6 +1093,11 @@ class EventLoopFixture(unittest.TestCase):
             f'case "$*" in *ActiveState*) cat "{self.unit_state_file}";; esac\n'
         )
         (bin_dir / 'systemctl').chmod(0o755)
+        # The shell and the screenshot tool are not there to answer; a test
+        # that wants them to writes its own.
+        for name in ('omarchy-shell', 'omasnap'):
+            (bin_dir / name).write_text('#!/bin/sh\nexit 127\n')
+            (bin_dir / name).chmod(0o755)
 
         self.key_read, self.key_write = os.pipe()
         self.monitor_read, self.monitor_write = os.pipe()

@@ -5,6 +5,8 @@ import tempfile
 import time
 import unittest
 
+import sealed  # noqa: F401: keeps the script away from the real session
+
 
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / 'desktop/shell/bin/omarchy-brightness-display'
@@ -156,6 +158,8 @@ class BrightnessDisplayTests(unittest.TestCase):
         stub = tools / 'omarchy-shell'
         stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\n')
         stub.chmod(0o755)
+        (tools / 'omarchy-osd').write_text('#!/bin/sh\n')
+        (tools / 'omarchy-osd').chmod(0o755)
         env = {**os.environ, 'IPADLINUX_BACKLIGHT_DIR': str(self.base),
                'OMARCHY_TOUCH_MODE': '1', 'PATH': f'{tools}:{os.environ["PATH"]}'}
 
