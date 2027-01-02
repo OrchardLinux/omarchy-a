@@ -35,7 +35,10 @@ const Quickshell = { execDetached: (args) => opened.push(args[1] + '@' + now) };
 const pages = [];
 const IpcRegistry = { call: (target, method) => pages.push(target + '.' + method) };
 const center = () => ({ opened: false, close() {} });
-const shell = { homeLocked: () => false, controlCenter: center(), notificationCenter: center() };
+const hidden = [];
+const shell = { homeLocked: () => false, controlCenter: center(), notificationCenter: center(),
+  openPanelIds: { 'omarchy.menu': true, 'omarchy.wifiqr': true },
+  hide(id) { hidden.push(id + '@' + now); delete this.openPanelIds[id]; } };
 const homePress = { stamp: 0, dismissedCenter: false,
   get running() { return due !== null },
   restart() { due = now + %d }, stop() { due = null } };
@@ -78,9 +81,23 @@ class HomePressTests(unittest.TestCase):
         self.assertEqual(self.opened((0, 100)), ['--home'])
 
     def test_one_press_asks_for_the_home_page_and_a_double_does_not(self):
-        for presses, pages in ((((0, 100),), 'omarchy.home.homePage'), (((0, 100), (200, 300)), '')):
+        for presses, asked in ((((0, 100),), True), (((0, 100), (200, 300)), False)):
             result = subprocess.run(['node', '-e', harness(presses, 'pages')], capture_output=True, text=True, check=True)
-            self.assertEqual(result.stdout.strip(), pages)
+            self.assertEqual('omarchy.home.homePage' in result.stdout.split(), asked)
+
+    def test_every_press_puts_the_search_away_at_once(self):
+        # Before the wait for a second press, as the centers; a double too, so
+        # the overview does not open under it.
+        for presses in (((0, 100),), ((0, 100), (200, 300))):
+            result = subprocess.run(['node', '-e', harness(presses, 'pages')], capture_output=True, text=True, check=True)
+            calls = result.stdout.split()
+            self.assertEqual(calls[0], 'omarchy.home.closeSearch')
+            self.assertEqual(calls.count('omarchy.home.closeSearch'), len(presses))
+
+    def test_a_press_hides_every_summoned_panel_at_once(self):
+        # The Omarchy menu, the Wi-Fi QR code and the like, on the press itself.
+        result = subprocess.run(['node', '-e', harness(((0, 100),), 'hidden')], capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.split(), ['omarchy.menu@100', 'omarchy.wifiqr@100'])
 
 
 if __name__ == '__main__':
