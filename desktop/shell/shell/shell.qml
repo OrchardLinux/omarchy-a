@@ -2102,8 +2102,11 @@ ShellRoot {
       var dismissed = shell.controlCenter.opened || shell.notificationCenter.opened
       shell.controlCenter.close()
       shell.notificationCenter.close()
-      // Home's search is a layer, not a window: labwc --home leaves it up.
+      // Home's search and the summoned panels (the Omarchy menu, the
+      // Wi-Fi QR code) are layers, not windows: labwc --home leaves them up.
       IpcRegistry.call("omarchy.home", "closeSearch", [])
+      var panels = Object.keys(shell.openPanelIds)
+      for (var i = 0; i < panels.length; i++) shell.hide(panels[i])
       var stamp = Number(timestamp)
       if (overview === "1") {
         // In the overview, as in an iPhone's app switcher: on to the home screen.

@@ -35,7 +35,10 @@ const Quickshell = { execDetached: (args) => opened.push(args[1] + '@' + now) };
 const pages = [];
 const IpcRegistry = { call: (target, method) => pages.push(target + '.' + method) };
 const center = () => ({ opened: false, close() {} });
-const shell = { homeLocked: () => false, controlCenter: center(), notificationCenter: center() };
+const hidden = [];
+const shell = { homeLocked: () => false, controlCenter: center(), notificationCenter: center(),
+  openPanelIds: { 'omarchy.menu': true, 'omarchy.wifiqr': true },
+  hide(id) { hidden.push(id + '@' + now); delete this.openPanelIds[id]; } };
 const homePress = { stamp: 0, dismissedCenter: false,
   get running() { return due !== null },
   restart() { due = now + %d }, stop() { due = null } };
@@ -90,6 +93,11 @@ class HomePressTests(unittest.TestCase):
             calls = result.stdout.split()
             self.assertEqual(calls[0], 'omarchy.home.closeSearch')
             self.assertEqual(calls.count('omarchy.home.closeSearch'), len(presses))
+
+    def test_a_press_hides_every_summoned_panel_at_once(self):
+        # The Omarchy menu, the Wi-Fi QR code and the like, on the press itself.
+        result = subprocess.run(['node', '-e', harness(((0, 100),), 'hidden')], capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.split(), ['omarchy.menu@100', 'omarchy.wifiqr@100'])
 
 
 if __name__ == '__main__':

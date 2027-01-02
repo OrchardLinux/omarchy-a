@@ -14,8 +14,8 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
-- The Home button closes the home screen's search, as it does the Control Center
-  and the Notification Center.
+- The Home button closes the home screen's search, the Omarchy menu and the
+  speed tests, as it does the Control Center and the Notification Center.
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
