@@ -13,6 +13,7 @@ import time
 import unittest
 
 from package_tree import system_files
+import sealed  # noqa: F401: keeps the scripts away from the real session
 
 PROJECT = Path(__file__).resolve().parents[1]
 DAEMON_SRC = PROJECT / 'desktop/configuration/powerprofilesd.c'
@@ -199,6 +200,8 @@ class DaemonIntegration(unittest.TestCase):
             shutil.copy2(self.ctl, bin_dir / 'powerprofilesctl')
             shutil.copy2(LIST_SCRIPT, bin_dir / 'omarchy-powerprofiles-list')
             shutil.copy2(SET_SCRIPT, bin_dir / 'omarchy-powerprofiles-set')
+            (bin_dir / 'omarchy-shell').write_text('#!/bin/sh\n')
+            (bin_dir / 'omarchy-shell').chmod(0o755)
 
             driver = f"""
 import json, os, subprocess, sys, time

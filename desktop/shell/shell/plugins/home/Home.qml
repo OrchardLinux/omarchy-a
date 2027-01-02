@@ -436,6 +436,7 @@ Item {
         onTranslationChanged: if (active) {
           var nextPull = Math.max(0, translation.y - dragThreshold)
           if (nextPull > 0 && home.pull === 0) {
+            settle.stop()
             pages.positionViewAtIndex(pages.currentIndex, ListView.Beginning)
           }
           home.pull = nextPull
@@ -446,6 +447,13 @@ Item {
           if (home.pull > 0) search.followEnd(home.pull > full * 0.4)
           home.pull = 0
         }
+      }
+
+      NumberAnimation {
+        id: settle
+        target: pages
+        property: "contentX"
+        easing.type: Easing.OutCubic
       }
 
       ListView {
@@ -481,10 +489,64 @@ Item {
         property bool userOnToday: false
         onCurrentIndexChanged: {
           root.todayShown = root.hasToday && currentIndex === 0
-          if (dragging || flicking)
+          if (dragging || flicking || settle.running)
             userOnToday = root.todayShown
         }
+        // A page let go keeps the finger's speed and slows onto its place.
+        // ListView's own snap starts from a standstill, so the page stopped
+        // under the finger and then set off again.
+        property int dragStart: 0
+        property var trail: []
+        property bool held: false
+        onContentXChanged: if (dragging) {
+          trail.push({ time: Date.now(), x: contentX })
+          if (trail.length > 6) trail.shift()
+        }
+        onDraggingChanged: {
+          if (dragging) {
+            settle.stop()
+            trail = []
+            dragStart = width > 0 ? Math.round((contentX - originX) / width) : currentIndex
+          } else if (interactive) {
+            settleDown()
+          }
+        }
+        // A finger put on a page that is still moving holds it. In here, as
+        // the view takes the touch before a handler of its parent sees it.
+        PointHandler {
+          acceptedDevices: PointerDevice.TouchScreen
+          onActiveChanged: {
+            if (active) {
+              pages.held = settle.running
+              settle.stop()
+            } else if (pages.held) {
+              pages.held = false
+              if (!pages.dragging && !settle.running) pages.settleDown()
+            }
+          }
+        }
+        function settleDown() {
+          if (width <= 0) return
+          // Pixels per millisecond over the last moves; one that rested has none.
+          var now = Date.now()
+          var moves = trail.filter(function(move) { return now - move.time < 90 })
+          trail = []
+          var last = moves[moves.length - 1]
+          var speed = moves.length > 1 && last.time > moves[0].time
+            ? (last.x - moves[0].x) / (last.time - moves[0].time) : 0
+          var page = HomeModel.settlePage(dragStart, (contentX - originX) / width, speed / width, count)
+          var to = originX + page * width
+          // An animation's first frame is where it starts: a frame ahead, or
+          // the page stands still for one.
+          var ahead = contentX + speed * 16
+          settle.from = (to - contentX) * speed > 0 && (to - ahead) * speed > 0 ? ahead : contentX
+          settle.to = to
+          settle.duration = Style.duration(HomeModel.settleDuration(to - contentX, speed))
+          settle.restart()
+          if (settle.duration === 0) userOnToday = root.todayShown
+        }
         function goHome() {
+          settle.stop()
           userOnToday = false
           pages.currentIndex = root.homeIndex
           pages.positionViewAtIndex(root.homeIndex, ListView.Beginning)
@@ -502,6 +564,7 @@ Item {
         property bool startedHome: false
         function startHome() {
           if (width <= 0 || count <= root.homeIndex) return
+          settle.stop()
           if (!startedHome || (!userOnToday && currentIndex < root.homeIndex)) {
             startedHome = true
             goHome()

@@ -1,0 +1,7 @@
+# All apps waiting for memory 40% of the time for 10 s, whatever swap says:
+# data that hardly compresses fills RAM long before half the swap is in use.
+# user@.service.d's 60% for 30 s comes too late for that, or never.
+[Rule]
+MemoryPressureAbove=40%
+LastingSec=10s
+Action=kill-by-pgscan

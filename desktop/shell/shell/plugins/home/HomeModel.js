@@ -97,6 +97,27 @@ function pageCount(hasToday, appPages) {
   return homeIndex(hasToday) + Math.max(1, appPages)
 }
 
+// The page a finger let go of: the next one the way it was going, or the
+// nearest when it was hardly moving. Never more than one from the page the
+// drag began on, and a flick back returns there. start: that page; at: where
+// the view is, in pages; speed: pages per millisecond.
+function settlePage(start, at, speed, count) {
+  var page = Math.round(at)
+  if (Math.abs(speed) > 0.0004) {
+    var way = speed > 0 ? 1 : -1
+    page = (at - start) * way < 0 ? start : start + way
+  }
+  page = Math.max(start - 1, Math.min(start + 1, page))
+  return Math.max(0, Math.min(count - 1, page))
+}
+
+// How long the rest of the way takes. An OutCubic animation starts at three
+// times its average speed, so this long starts it at the finger's.
+function settleDuration(distance, speed) {
+  if (distance * speed <= 0) return 260
+  return Math.max(140, Math.min(320, 3 * distance / speed))
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     PHONE_WIDTH: PHONE_WIDTH,
@@ -111,6 +132,8 @@ if (typeof module !== "undefined") {
     rowsFor: rowsFor,
     paginate: paginate,
     homeIndex: homeIndex,
-    pageCount: pageCount
+    pageCount: pageCount,
+    settlePage: settlePage,
+    settleDuration: settleDuration
   }
 }

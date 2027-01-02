@@ -14,11 +14,21 @@ release is checked here and released on by hand.
 
 ## Unreleased
 
+- Booting no longer waits for `dev-zram0.swap` before reaching `sysinit.target`:
+  zram0 swap initializes in parallel while `dbus-broker`, `seatd`,
+  `systemd-logind`, and the graphical session start, cutting about 5.6 seconds
+  from cold boot on an iPad 3 while keeping clean swapoff on shutdown.
+- When memory runs out, an app left in the background is closed, with a
+  notification that says which, and the app in front is the last to go. Before,
+  the app in front could be the one that closed, without a word. On devices with
+  2 GB or more it also happens within seconds; a 2 GB one could stall for as
+  long as the apps were open. The closed app loses what was not saved.
 - iPhones: the Control Center has a torch tile that turns the rear camera's
   light on and off (ykaito).
 - Plugging in a charger while a Smart Cover is closed keeps the screen dark
   instead of lighting the display inside the closed cover; opening the cover
   still wakes it as usual.
+- Apple A7 boards whose only USB host controller is the internal `apple-a7-wlan` HSIC Wi-Fi bus no longer start `udiskie` at session launch, saving ~46 MiB of RAM on 1 GB devices.
 - Logging out no longer leaves a blank screen when the old shell is slow to
   end or hangs: the new session waits for it, ends it after 5 seconds and
   starts its own.
@@ -28,6 +38,8 @@ release is checked here and released on by hand.
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.
+- Home screen: a page you let go of keeps the finger's speed and slows onto its
+  place. It used to stop for a moment and then set off again.
 - Rootless Podman works on an installed tablet: the root keeps the file
   capabilities its packages set, so `newuidmap` and `newgidmap` can map a
   user namespace. A tablet installed before gets the two back with this
@@ -57,6 +69,15 @@ release is checked here and released on by hand.
 - With the screen dark, the touchscreen stays off until the screen lights
   again: a touch in a pocket no longer reaches the PIN keypad of the hidden
   lock screen (ryzensnyper).
+- Restart goes back to Linux without DFU on the A8 and A8X tablets when the
+  running kernel has the shutdown handlers of OrchardLinux/linux#617:
+  `orchard-warm-load` loads the newest installed kernel for kexec when the
+  tablet shuts down (`orchard-warm-load.service`, so no kernel image is held
+  in memory while it is in use) and the bookmark, the menu's Restart and
+  `systemctl reboot` then start the next kernel in place. The load also takes
+  kernels installed as loader entries in `/boot/loader/entries` (a dev kernel
+  that exists only there), and `orchard-warm-load --default` or `--entry
+  NAME` load the entry `/boot/loader/loader.conf` names or a named one.
 - Closing an app when memory runs out keeps working after an update. Until
   now systemd-oomd stopped watching the apps, without a word, as soon as the
   user's systemd reloaded its units, which updates of some packages make it do
@@ -64,6 +85,12 @@ release is checked here and released on by hand.
 - The home screen stays on its page of apps when the screen turns: after a
   swipe, turning between portrait and landscape dropped it onto Today
   (ryzensnyper).
+- Switching to Edge now selects `cellular-intel-dev` when the Intel cellular
+  service is installed and the Edge package is available. Switching back to
+  stable restores `cellular-intel`.
+- Stereo and mono sound plays on all four speakers of the iPad Pro 12.9-inch,
+  not only the two at the Home button end: a stream with fewer channels than
+  the speakers is spread over all of them (theappartment).
 - iPad Pro 11-inch and 12.9-inch (2018): stereo keeps its left and right as
   the screen turns. Their panel is driven landscape, so the four speakers'
   routing was a quarter turn off: held upright, or with the connector on the
@@ -81,15 +108,10 @@ release is checked here and released on by hand.
   GPU waits for the shell's log to grow instead of reading it every two
   seconds, and notices a loss at once
   (adamcooper).
-- Restart goes back to Linux without DFU on the A8 and A8X tablets when the
-  running kernel has the shutdown handlers of OrchardLinux/linux#617:
-  `orchard-warm-load` loads the newest installed kernel for kexec when the
-  tablet shuts down (`orchard-warm-load.service`, so no kernel image is held
-  in memory while it is in use) and the bookmark, the menu's Restart and
-  `systemctl reboot` then start the next kernel in place. The load also takes
-  kernels installed as loader entries in `/boot/loader/entries` (a dev kernel
-  that exists only there), and `orchard-warm-load --default` or `--entry
-  NAME` load the entry `/boot/loader/loader.conf` names or a named one.
+- On iPhones with a CS42L75, apps can select the bottom left, bottom right,
+  rear and front microphones. All four inputs have 35 dB of gain and peak
+  protection. One filter per microphone keeps the processing cost down.
+  The bottom left input keeps the default source name for calls.
 - The update's "what's new" link opens the notes of what the update
   installs: the newest release on the stable channel, the newest dev build on
   edge. It opened the changelog of work not released yet. Every dev build's

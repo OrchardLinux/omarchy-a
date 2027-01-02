@@ -15,6 +15,8 @@ UNITS = OVERLAY / 'usr/lib/systemd/system'
 SERVICE = UNITS / 'omarchy-zram-recompress.service'
 TIMER = UNITS / 'omarchy-zram-recompress.timer'
 DROP_IN = UNITS / 'systemd-zram-setup@zram0.service.d/omarchy-zram-recompress.conf'
+SWAP_ASYNC = UNITS / 'dev-zram0.swap.d/99-omarchy-async.conf'
+SETUP_ASYNC = UNITS / 'systemd-zram-setup@zram0.service.d/99-omarchy-async.conf'
 
 
 def unit(path):
@@ -100,6 +102,27 @@ class Config(unittest.TestCase):
         self.assertEqual(service['ExecStart'], '/usr/libexec/omarchy-zram-recompress')
         self.assertEqual(service['CPUSchedulingPolicy'], 'idle')
         self.assertEqual(service['Nice'], '19')
+
+    def test_zram0_swap_does_not_block_swap_target_and_unmounts_cleanly(self):
+        lines = [line.strip() for line in SWAP_ASYNC.read_text().splitlines()
+                 if line.strip() and not line.strip().startswith('#')]
+        self.assertIn('DefaultDependencies=no', lines)
+        self.assertIn('Conflicts=umount.target', lines)
+        befores = [line for line in lines if line.startswith('Before=')]
+        self.assertEqual(befores, ['Before=', 'Before=umount.target'])
+
+    def test_zram0_setup_runs_asynchronously_at_reduced_boot_priority(self):
+        setup = unit(SETUP_ASYNC)
+        self.assertEqual(setup['Unit']['DefaultDependencies'], 'no')
+        self.assertEqual(setup['Service']['Nice'], '5')
+        self.assertEqual(setup['Service']['StartupCPUWeight'], '40')
+        self.assertEqual(setup['Service']['IOSchedulingClass'], 'best-effort')
+        self.assertEqual(setup['Service']['IOSchedulingPriority'], '6')
+        sys.path.insert(0, str(PROJECT / 'tests'))
+        from package_tree import system_files
+        files = system_files()
+        self.assertEqual(files['usr/lib/systemd/system/dev-zram0.swap.d/99-omarchy-async.conf'][1], 0o644)
+        self.assertEqual(files['usr/lib/systemd/system/systemd-zram-setup@zram0.service.d/99-omarchy-async.conf'][1], 0o644)
 
 
 if __name__ == '__main__':

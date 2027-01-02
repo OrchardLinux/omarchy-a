@@ -409,7 +409,27 @@ class Install(unittest.TestCase):
         path.write_text(script)
         result = subprocess.run(['bash', str(path), *argv], capture_output=True, text=True, check=True,
                                 env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
-        return calls.read_text().splitlines(), result
+        asked = calls.read_text().splitlines()
+        self.memory_calls = [call for call in asked if call == 'daemon-reload' or self.of_memory(call)]
+        return [call for call in asked if not self.of_memory(call)], result
+
+    @staticmethod
+    def of_memory(call):
+        """systemd-oomd's rules, which have a test of their own."""
+        return call.endswith(('is-active systemd-oomd.service', 'reload systemd-oomd.service'))
+
+    def test_an_update_reads_the_memory_rules_before_the_reload_that_names_them(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'local/bin').mkdir(parents=True)
+            self.run_hook(root, 'post-upgrade', '0.6.4-2', '0.6.4-1')
+            self.assertEqual(self.memory_calls, [
+                '--quiet is-active systemd-oomd.service', 'reload systemd-oomd.service', 'daemon-reload'])
+            # systemd-oomd is off, or the board has no PSI.
+            self.run_hook(root, 'post-upgrade', '0.6.4-2', '0.6.4-1', systemctl_fails=True)
+            self.assertEqual(self.memory_calls, ['--quiet is-active systemd-oomd.service', 'daemon-reload'])
+            self.run_hook(root, 'post-upgrade', '0.6.4-2', '0.6.4-1', booted=False)
+            self.assertEqual(self.memory_calls, [])
 
     def test_an_update_restarts_the_running_power_daemon_only_on_a_running_system(self):
         # A logout restarts the session, not its system services: an old
