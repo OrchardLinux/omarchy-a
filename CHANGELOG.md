@@ -38,6 +38,8 @@ release is checked here and released on by hand.
 - 32-bit iPhones and iPads: H.264 video encoding (x264, and FFmpeg with
   libx264) works on the iPad 4 instead of crashing at start; the image takes
   Orchard's x264 in place of Arch Linux ARM's.
+- Home screen: a page you let go of keeps the finger's speed and slows onto its
+  place. It used to stop for a moment and then set off again.
 - Rootless Podman works on an installed tablet: the root keeps the file
   capabilities its packages set, so `newuidmap` and `newgidmap` can map a
   user namespace. A tablet installed before gets the two back with this
